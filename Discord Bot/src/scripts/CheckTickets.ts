@@ -1202,6 +1202,13 @@ function checkQuestions(client: BotClient): void {
 
     check("Zu große Datei nur als Name", plan.upload.length === 1 && plan.tooBig[0] === "b.mp4");
 
+    // W-0157 (Review): zusammen höchstens die Grenze - der Bot lädt jede Datei erst in den Speicher - und höchstens 10 je Nachricht.
+    const budget = FilePlan([{ name: "a.mp4", size: 40e6 }, { name: "b.mp4", size: 40e6 }, { name: "c.png", size: 5e6 }] as IAnswerFile[], 50e6);
+    const many = FilePlan(Array.from({ length: 12 }, (_, index) => ({ name: `${index}.png`, size: 1000 })) as IAnswerFile[], 50e6);
+
+    check("Dateien zusammen höchstens die Grenze", budget.upload.map((file) => file.name).join() === "a.mp4,c.png" && budget.tooBig.join() === "b.mp4", JSON.stringify(budget));
+    check("Höchstens 10 Dateien je Nachricht", many.upload.length === 10 && many.tooBig.length === 2);
+
     const guild = FakeGuild();
     const config = DefaultConfig();
     const cleaned = client.ticketService.Clean(guild, { options: [{ id: "spieler", name: "Spieler", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }] }, config);
@@ -1211,6 +1218,14 @@ function checkQuestions(client: BotClient): void {
     check(
         "Thema nur mit Hinweistexten: abgelehnt, das Modal hätte nichts zum Ausfüllen",
         throwsTicketError(() => client.ticketService.Clean(guild, { options: [{ name: "Regeln", questions: [{ id: "regeln", kind: "info", label: "Bitte lies die Regeln" }] }] }, config))
+    );
+    // W-0157 (Review): ein schon gespeichertes Thema nur mit Hinweistexten blockiert andere Änderungen nicht.
+    const infoOnly = CleanQuestions([{ id: "hinweis", kind: "info", label: "Bitte lies die Regeln" }]);
+    const legacy = { ...config, options: [{ ...config.options[0]!, id: "regeln", name: "Regeln", questions: infoOnly }] };
+
+    check(
+        "Altes Thema nur mit Hinweistexten: andere Änderungen lassen sich speichern",
+        !throwsTicketError(() => client.ticketService.Clean(guild, { limit: 2, options: [{ id: "regeln", name: "Regeln", questions: infoOnly }] }, legacy))
     );
     check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
 }
@@ -1263,6 +1278,8 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     system.options = [
         { ...system.options[0]!, id: "spieler", name: "Spieler", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" },
         { ...system.options[0]!, id: "staff", name: "Staff", code: "STF" },
+        // W-0157 (Review): ein altes Thema nur mit Hinweistexten - kein Modal ohne Eingabefeld.
+        { ...system.options[0]!, id: "regeln", name: "Regeln", code: "REG", questions: CleanQuestions([{ id: "hinweis", kind: "info", label: "Bitte lies die Regeln" }]) },
     ];
 
     const guild = {
@@ -1297,6 +1314,9 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     loose.tickets.OpenOf = async () => [];
     loose.tickets.OpenModMail = async () => null;
     loose.ticketService.Open = async (...args: unknown[]) => {
+        // Wie das echte Open: es prüft die Sperre selbst.
+        if (blocked) throw new TicketError("Du bist für Tickets auf diesem Server gesperrt.", "blacklisted");
+
         opened.push(args);
 
         return FakeTicket({ systemId: system.id, optionId: String(args[3]) });
@@ -1401,6 +1421,13 @@ async function checkAskFlow(client: BotClient): Promise<void> {
 
         check("Absenden: Ticket mit den Antworten", opened.length === 1 && answers.length === 3 && answers[1]?.value === "💎 Grand Champion", JSON.stringify(answers).slice(0, 300));
 
+        // W-0157 (Review): Thema nur mit Hinweistexten öffnet sofort, ohne Modal.
+        calls.length = 0;
+        opened.length = 0;
+        await handler.Execute(click(OpenId(system.id, "regeln")) as unknown as Interaction);
+
+        check("Altes Thema nur mit Hinweistexten: öffnet ohne Modal", !calls.some((call) => call.startsWith("modal:")) && opened.length === 1, calls.join(" | ").slice(0, 200));
+
         // W-0157 (Punkt 12): ein altes Panel ohne System-ID (ticket:open:<thema>) öffnet im ersten System.
         opened.length = 0;
         await handler.Execute(click(`${TICKET_PREFIX}:open:staff`) as unknown as Interaction);
@@ -1439,6 +1466,23 @@ async function checkAskFlow(client: BotClient): Promise<void> {
             );
 
             check("ModMail-Absage vor den Fragen: Text des ModMail-Systems", replies.join().includes("MODMAIL-SPERRE"), replies.join(" | ").slice(0, 300));
+
+            // W-0157 (Review): auch ein Thema ohne Fragen zeigt den Text des ModMail-Systems.
+            replies.length = 0;
+            await handler.Execute(
+                click(`${TICKET_PREFIX}:dmopt:${GUILD}`, {
+                    guild: null,
+                    isButton: () => false,
+                    isStringSelectMenu: () => true,
+                    values: ["staff"],
+                    message: { edit: async (payload: unknown) => void replies.push(JSON.stringify(payload)) },
+                    deferUpdate: async function (this: { deferred: boolean }) {
+                        this.deferred = true;
+                    },
+                }) as unknown as Interaction
+            );
+
+            check("ModMail-Absage ohne Fragen: Text des ModMail-Systems", replies.join().includes("MODMAIL-SPERRE"), replies.join(" | ").slice(0, 300));
         } finally {
             blocked = false;
             loose.ticketSystems.ModMailOf = keptModMail;

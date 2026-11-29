@@ -364,10 +364,22 @@ export function AnswerLines(answers: ITicketAnswer[], room: number): string {
 
 /** Welche Dateien ins Ticket passen. Zu große stehen dort nur mit Namen. */
 export function FilePlan(files: IAnswerFile[], limitBytes: number): { upload: IAnswerFile[]; tooBig: string[] } {
-    return {
-        upload: files.filter((file) => file.size <= limitBytes),
-        tooBig: files.filter((file) => file.size > limitBytes).map((file) => file.name),
-    };
+    const upload: IAnswerFile[] = [];
+    const tooBig: string[] = [];
+    let total = 0;
+
+    // W-0157 (Review): zusammen höchstens die Grenze - discord.js lädt jede Datei erst
+    // in den Speicher - und höchstens 10 Dateien, mehr nimmt Discord je Nachricht nicht.
+    for (const file of files) {
+        if (upload.length < 10 && total + file.size <= limitBytes) {
+            upload.push(file);
+            total += file.size;
+        } else {
+            tooBig.push(file.name);
+        }
+    }
+
+    return { upload, tooBig };
 }
 
 /**

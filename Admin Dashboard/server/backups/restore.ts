@@ -94,7 +94,20 @@ async function ticketSettingsToSystem(query: TransactionQuery, guildId: string, 
     }
 
     const current = jsonObject(first.config);
-    await query("UPDATE ticket_systems SET config = ? WHERE id = ?", [JSON.stringify({ ...settings, name: current?.name ?? "Support", emoji: current?.emoji ?? null }), first.id]);
+    const next: Row = { ...settings, name: current?.name ?? "Support", emoji: current?.emoji ?? null };
+    // Wie im Bot: höchstens ein System per ModMail, ein Forum gehört höchstens einem System.
+    const others = (await query<{ config: unknown }[]>("SELECT config FROM ticket_systems WHERE guild_id = ? AND deleted_at IS NULL AND id <> ?", [guildId, first.id])).map((row) =>
+        jsonObject(row.config)
+    );
+
+    if (next.contact === "modmail" && others.some((other) => other?.contact === "modmail")) next.contact = "direct";
+
+    if (next.forumId && others.some((other) => other?.forumId === next.forumId)) {
+        next.forumId = null;
+        next.surface = "channel";
+    }
+
+    await query("UPDATE ticket_systems SET config = ? WHERE id = ?", [JSON.stringify(next), first.id]);
 
     return 1;
 }

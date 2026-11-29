@@ -237,7 +237,8 @@ export default class TicketHandler extends Event {
         const system = await service.ResolveSystem(guild.id, systemId).catch(() => null);
         const option = system?.options.find((entry) => entry.id === optionId);
 
-        if (!system || !option?.questions.length) return false;
+        // W-0157 (Review): ein altes Thema nur mit Hinweistexten öffnet ohne Modal - eins ohne Eingabefeld nimmt Discord nicht sicher an.
+        if (!system || !option?.questions.some((question) => question.kind !== "info")) return false;
 
         try {
             await service.Check(guild, interaction.user, system, option, true);
@@ -712,9 +713,8 @@ export default class TicketHandler extends Event {
 
             await this.client.ticketService.FlushPending(interaction.user, ticket);
         } catch (error) {
-            if (!(error instanceof TicketError)) throw error;
-
-            await interaction.message.edit(Edit(ErrorView(error.message)));
+            // W-0157 (Review): wie mit Fragen - Gesperrte sehen den Text des ModMail-Systems.
+            await this.Refuse(interaction, error, guild, modmail);
         }
     }
 

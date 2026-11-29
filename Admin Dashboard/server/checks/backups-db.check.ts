@@ -364,6 +364,26 @@ export async function checkBackupsDb(config: IConfig, http: IHttp): Promise<void
             assert.equal(second?.limit, 1, "das zweite System bleibt, wie es ist");
         });
 
+        await check("W-0157: altes Backup macht aus dem ersten System kein zweites ModMail und kein zweites Forum", async () => {
+            await query("DELETE FROM ticket_systems WHERE guild_id = ?", [GUILD]);
+            await query("INSERT INTO ticket_systems (guild_id, position, config) VALUES (?, 0, ?), (?, 1, ?)", [
+                GUILD,
+                JSON.stringify({ name: "Support", emoji: "🎫", contact: "direct", surface: "channel", forumId: null }),
+                GUILD,
+                JSON.stringify({ name: "Partner", emoji: null, contact: "modmail", surface: "forum", forumId: "1111111111111111111" }),
+            ]);
+            const id = await insertRaw({ ticket_settings: [{ guild_id: GUILD, config: { contact: "modmail", surface: "forum", forumId: "1111111111111111111", limit: 3 } }] });
+
+            await restoreBackup(config, { guildId: GUILD, backupId: id, areas: ["einstellungen"], actor });
+
+            const [first, second] = await ticketConfigs();
+            assert.equal(first?.limit, 3);
+            assert.equal(first?.contact, "direct", "ModMail hat schon das zweite System");
+            assert.equal(first?.forumId, null, "das Forum gehört schon dem zweiten System");
+            assert.equal(first?.surface, "channel");
+            assert.equal(second?.contact, "modmail", "das zweite System bleibt, wie es ist");
+        });
+
         await check("W-0157: altes Backup auf einem Server ohne System legt „Support“ an", async () => {
             await query("DELETE FROM ticket_systems WHERE guild_id = ?", [GUILD]);
             const id = await insertRaw({ ticket_settings: [{ guild_id: GUILD, config: { limit: 2 } }] });

@@ -89,8 +89,14 @@ export function UploadLimit(guild: Pick<Guild, "premiumTier"> | null | undefined
     return tier >= 3 ? 100 * 1024 * 1024 : tier === 2 ? 50 * 1024 * 1024 : MAX_RELAY_FILE;
 }
 
-/** W-0157: Nur Hinweistexte ergäben ein Modal ohne Feld - Discord braucht etwas zum Ausfüllen. */
-function AskableQuestions(topic: string, questions: ITicketQuestion[]): ITicketQuestion[] {
+/**
+ * W-0157: Nur Hinweistexte ergäben ein Modal ohne Feld - Discord braucht etwas zum Ausfüllen.
+ * Geprüft wird nur, was sich gerade ändert: ein schon gespeichertes Thema blockiert
+ * sonst jede andere Änderung und das Duplizieren (Review).
+ */
+function AskableQuestions(topic: string, questions: ITicketQuestion[], before: ITicketQuestion[] | undefined): ITicketQuestion[] {
+    if (before && JSON.stringify(before) === JSON.stringify(questions)) return questions;
+
     if (questions.length > 0 && questions.every((question) => question.kind === "info")) {
         throw new TicketError(`Das Thema „${topic}“ hat nur Hinweistexte. Ein Modal braucht mindestens ein Feld zum Ausfüllen.`);
     }
@@ -361,7 +367,7 @@ export default class TicketService {
                     supportRoleId: role(raw.supportRoleId),
                     opened: raw.opened ? CleanDoc(raw.opened, guild.id) : null,
                     // W-0156: ohne Angabe bleiben die bisherigen Fragen des Themas.
-                    questions: raw.questions === undefined ? (previous.options.find((option) => option.id === id)?.questions ?? []) : AskableQuestions(name, CleanQuestions(raw.questions, (value) => this.CleanEmoji(value))),
+                    questions: raw.questions === undefined ? (previous.options.find((option) => option.id === id)?.questions ?? []) : AskableQuestions(name, CleanQuestions(raw.questions, (value) => this.CleanEmoji(value)), previous.options.find((option) => option.id === id)?.questions),
                     modalTitle:
                         raw.modalTitle === undefined
                             ? (previous.options.find((option) => option.id === id)?.modalTitle ?? null)
@@ -1107,7 +1113,7 @@ export default class TicketService {
         const { upload, tooBig } = FilePlan(files, UploadLimit(channel.guild));
         // Dateinamen kommen vom User - als Text, nie als Link oder Formatierung.
         const names = (list: string[]): string => list.map((name) => escapeMarkdown(name, { maskedLink: true })).join(", ");
-        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${names(tooBig)}` : "";
+        const note = tooBig.length ? `-# Nicht hochgeladen, zu groß oder zu viele: ${names(tooBig)}` : "";
 
         try {
             await channel.send({ content: ["📎 Aus den Fragen beim Öffnen", note].filter(Boolean).join("\n"), files: upload.map((file) => ({ attachment: file.url, name: file.name })), allowedMentions: { parse: [] } });
