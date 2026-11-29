@@ -59,6 +59,7 @@ import logger from "../utils/logger";
 import { IsLogTarget, SendLog, WarmLogTarget } from "../utils/logtarget";
 import { NewRoleProblem } from "../utils/rolegate";
 import ApplyFlow from "./ApplyFlow";
+import { SENSITIVE } from "../constants/Sensitive";
 
 /**
  * Ein Satz für den Bewerber oder das Dashboard. status: was die Webseite als
@@ -101,12 +102,6 @@ function Text(value: unknown, max: number, fallback = ""): string {
 
 const DAY = 86_400_000;
 
-/**
- * W-0048: Fragen nach Zugangs- oder Zahlungsdaten. Die Formulare stehen
- * öffentlich auf unserer Domain (/bewerben/<server>). So etwas darauf stuft
- * Google Safe Browsing als Phishing ein und warnt dann vor allen Seiten.
- */
-const SENSITIVE = /pass(wort|word)|kennwort|\btoken\b|\b2fa\b|zwei-?faktor|two-?factor|authenticator|backup-?codes?|wiederherstellungs-?code|recovery-?code|kreditkarte|credit ?card|\biban\b|\bcv[cv]\b|seed ?phrase/i;
 
 /** Was Bewerber und Prüfer im eigenen Kanal dürfen - dieselben Rechte wie im Ticket (TicketService). */
 const MEMBER_ALLOW: PermissionsString[] = ["ViewChannel", "SendMessages", "ReadMessageHistory", "AttachFiles", "EmbedLinks"];

@@ -55,6 +55,7 @@ import {
     PanelState,
     PRIORITIES,
     PRIORITY_LABELS,
+    QUESTION_LIMITS,
     SLOWMODE_STEPS,
     SURFACES,
     TicketAction,
@@ -73,6 +74,7 @@ import logger from "../utils/logger";
 /** Harte Obergrenze offener Tickets je Person: 24 Auswahlpunkte plus „ohne Grenze“ (Discord: 25). */
 const OPEN_CAP = settingDef("tickets", "maxOpenPerUser")?.max ?? 24;
 import { IsLogTarget, WarmLogTarget } from "../utils/logtarget";
+import { CleanQuestions } from "./tickets/TicketQuestions";
 
 /** Ein Grund, den der Nutzer lesen soll - kein Programmfehler. */
 export class TicketError extends Error {
@@ -326,8 +328,14 @@ export default class TicketService {
                     tagId: previous.options.find((option) => option.id === id)?.tagId ?? null,
                     supportRoleId: role(raw.supportRoleId),
                     opened: raw.opened ? CleanDoc(raw.opened, guild.id) : null,
-                    questions: previous.options.find((option) => option.id === id)?.questions ?? [],
-                    modalTitle: previous.options.find((option) => option.id === id)?.modalTitle ?? null,
+                    // W-0156: ohne Angabe bleiben die bisherigen Fragen des Themas.
+                    questions: raw.questions === undefined ? (previous.options.find((option) => option.id === id)?.questions ?? []) : CleanQuestions(raw.questions, (value) => this.CleanEmoji(value)),
+                    modalTitle:
+                        raw.modalTitle === undefined
+                            ? (previous.options.find((option) => option.id === id)?.modalTitle ?? null)
+                            : typeof raw.modalTitle === "string" && raw.modalTitle.trim()
+                              ? raw.modalTitle.trim().slice(0, QUESTION_LIMITS.modalTitle)
+                              : null,
                 });
             }
         }

@@ -123,6 +123,31 @@ export const CORE_ACTIONS: readonly TicketAction[] = ["close", "claim", "unclaim
 /** Der Schlüssel von src/config/ticketactions.json im ConfigService. */
 export const ACTIONS_CONFIG = "ticketactions";
 
+/** W-0156: die Feldarten einer Frage im Modal vor dem Öffnen. */
+export const QUESTION_KINDS = ["short", "long", "select", "radio", "checkboxes", "checkbox", "file", "info"] as const;
+
+/** W-0156: Grenzen der Fragen - die meisten setzt Discord. */
+export const QUESTION_LIMITS = {
+    /** Felder in einem Modal. */
+    fields: 5,
+    label: 45,
+    description: 100,
+    placeholder: 100,
+    short: 32,
+    modalTitle: 45,
+    /** Ein Hinweistext darf länger sein als eine Frage. */
+    info: 1000,
+    /** Einträge einer Auswahlliste. */
+    choices: 25,
+    choiceText: 100,
+    /** Länge einer Text-Antwort. */
+    text: 4000,
+    files: 10,
+} as const;
+
+/** Einträge bei Einfach- und Mehrfachauswahl: so viele nimmt Discord (RadioGroupBuilder, CheckboxGroupBuilder). */
+export const CHOICE_GROUP_MAX = 10;
+
 export const MAX_OPTIONS = 25;
 export const MAX_LIMIT = 10;
 export const MAX_NOTE = 1000;

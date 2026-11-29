@@ -14,7 +14,7 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Collection, Guild, GuildMember, Interaction, Message, User } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, Guild, GuildMember, Interaction, Message, User } from "discord.js";
 import { SetFlags } from "../utils/moduleFlags";
 import { NewSetupState, SetupView } from "../builder/TicketSetupPanel";
 import BotClient from "../client/BotClient";
@@ -34,6 +34,7 @@ import {
     TicketNumber,
     AssignCodes,
     AskId,
+    CHOICE_GROUP_MAX,
     DmId,
     OpenId,
     ParseTicketId,
@@ -44,7 +45,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import TicketHandler from "../events/tickets/TicketHandler";
 import { AttachmentKey } from "../constants/Transcripts";
-import { ITicket, ITicketConfig, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import { ITicketContext, SlowmodeLabel, TicketError } from "../services/TicketService";
 import { ILiveAccess, Preview } from "../services/LiveService";
@@ -959,6 +961,130 @@ async function checkDatabase(client: BotClient): Promise<void> {
 }
 
 /** W-0156: Tabelle ticket_systems, Umzug aus ticket_settings, Antworten am Ticket. */
+/* ----------------------------------------------------------
+   W-0156: Fragen vor dem Öffnen
+   ---------------------------------------------------------- */
+const SAMPLE: ITicketQuestion[] = [
+    { id: "epic", kind: "short", label: "Epic-Name", description: "", placeholder: "Dein Name in Rocket League", required: true, min: 3, max: 32, multiple: false, choices: [], short: "" },
+    {
+        id: "rang",
+        kind: "select",
+        label: "Höchster Rang",
+        description: "Dein Rang in 3v3 aus dieser Season",
+        placeholder: "Wähle eine Option",
+        required: true,
+        min: 1,
+        max: 1,
+        multiple: false,
+        choices: [
+            { label: "Champion", emoji: "💠", description: "Champion I bis III" },
+            { label: "Grand Champion", emoji: "💎", description: "GC I bis III" },
+            { label: "Supersonic Legend", emoji: "🏆", description: "" },
+        ],
+        short: "Rang",
+    },
+    { id: "warum", kind: "long", label: "Warum willst du zu uns?", description: "", placeholder: "Erzähl kurz von dir …", required: true, min: 30, max: 1000, multiple: false, choices: [], short: "Warum zu uns?" },
+    { id: "tracker", kind: "file", label: "Tracker-Screenshot", description: "Optional, hilft uns bei der Einschätzung", placeholder: "", required: false, min: 0, max: 1, multiple: false, choices: [], short: "Tracker" },
+];
+
+/** Antworten wie aus einem Modal: Texte, Auswahlen, Haken und Dateien aus einem Objekt. */
+function FakeSource(values: Record<string, string | string[] | boolean | IAnswerFile[]>): IAnswerSource {
+    const at = (id: string) => values[id];
+    const list = (id: string) => (Array.isArray(at(id)) ? (at(id) as unknown[]) : []);
+
+    return {
+        text: (id) => (typeof at(id) === "string" ? (at(id) as string) : null),
+        values: (id) => (typeof list(id)[0] === "string" ? (list(id) as string[]) : []),
+        checked: (id) => at(id) === true,
+        files: (id) => (typeof list(id)[0] === "object" ? (list(id) as IAnswerFile[]) : []),
+    };
+}
+
+function throwsTicketError(run: () => unknown): boolean {
+    try {
+        run();
+
+        return false;
+    } catch (error) {
+        return error instanceof TicketError;
+    }
+}
+
+function checkQuestions(client: BotClient): void {
+    console.log("\n  — Fragen vor dem Öffnen (W-0156) —");
+
+    check("Höchstens 5 Felder", CleanQuestions(Array.from({ length: 6 }, (_, i) => ({ label: `Frage ${i}`, kind: "short" }))).length === 5);
+    check("Frage auf 45 Zeichen gekürzt", CleanQuestions([{ label: "x".repeat(60), kind: "short" }])[0]?.label.length === 45);
+    check("Unbekannte Feldart fällt weg", CleanQuestions([{ label: "A", kind: "video" }]).length === 0);
+    check("Auswahl ohne Einträge fällt weg", CleanQuestions([{ label: "Rang", kind: "select", choices: [] }]).length === 0);
+    check("Einfachauswahl braucht zwei Einträge", CleanQuestions([{ label: "Team", kind: "radio", choices: [{ label: "A" }] }]).length === 0);
+    check("IDs eindeutig", new Set(CleanQuestions([{ id: "a", label: "A" }, { id: "a", label: "B" }]).map((q) => q.id)).size === 2);
+    check("Passwort-Frage abgelehnt", throwsTicketError(() => CleanQuestions([{ label: "Dein Passwort", kind: "short" }])));
+    check("Passwort im Eintrag abgelehnt", throwsTicketError(() => CleanQuestions([{ label: "Zugang", kind: "select", choices: [{ label: "Passwort schicken" }] }])));
+    check("Die Beispiel-Fragen bleiben, wie sie sind", JSON.stringify(CleanQuestions(SAMPLE)) === JSON.stringify(SAMPLE), JSON.stringify(CleanQuestions(SAMPLE)).slice(0, 300));
+    check(
+        "Mehr Einträge bei Einfachauswahl als Discord kann: gekürzt",
+        CleanQuestions([{ label: "Team", kind: "radio", choices: Array.from({ length: 12 }, (_, i) => ({ label: `T${i}` })) }])[0]?.choices.length === CHOICE_GROUP_MAX
+    );
+
+    const modal = QuestionModal("ticket:ask:1:spieler", "Spieler-Bewerbung", SAMPLE).toJSON();
+    const json = JSON.stringify(modal);
+
+    check("Modal: Titel und 4 Felder", modal.title === "Spieler-Bewerbung" && modal.components.length === 4);
+    check("Modal: Datei-Feld vorhanden", json.includes(`"type":${ComponentType.FileUpload}`));
+    check("Modal: Auswahl mit Emoji und Name als Wert", json.includes(`"value":"Grand Champion"`) && json.includes(`"name":"💎"`));
+
+    let allKinds = "";
+
+    try {
+        QuestionModal(
+            "x",
+            "Alle",
+            CleanQuestions([
+                { label: "Info", kind: "info" },
+                { label: "Team", kind: "radio", choices: Array.from({ length: CHOICE_GROUP_MAX }, (_, i) => ({ label: `T${i}` })) },
+                { label: "Spiele", kind: "checkboxes", choices: [{ label: "RL" }, { label: "FN" }], required: false },
+                { label: "Regeln gelesen", kind: "checkbox" },
+                { label: "Plattform", kind: "select", multiple: true, choices: [{ label: "PC" }, { label: "PS" }], max: 2 },
+            ])
+        ).toJSON();
+    } catch (error) {
+        allKinds = String(error);
+    }
+
+    check("Modal: alle Feldarten bauen", allKinds === "", allKinds);
+
+    const read = ReadAnswers(
+        FakeSource({ epic: "MecryTv", rang: ["Grand Champion"], gone: "x", tracker: [{ name: "a.png", url: "https://cdn/a.png", size: 1000, contentType: "image/png" }] }),
+        SAMPLE
+    );
+
+    check("Antworten in Reihenfolge der Fragen, Kurzname als Beschriftung", read.answers[1]?.label === "Rang" && read.answers[0]?.value === "MecryTv" && read.answers[0]?.label === "Epic-Name");
+    check("Auswahl liefert Eintrag mit Emoji", read.answers[1]?.value === "💎 Grand Champion");
+    check("Antwort auf gelöschte Frage fällt weg", !read.answers.some((answer) => answer.id === "gone"));
+    check("Leere optionale Antwort fällt weg, Datei kommt mit", read.files.length === 1 && read.answers.some((answer) => answer.id === "tracker" && (answer.files ?? [])[0] === "a.png"));
+
+    const FIVE_LONG: ITicketAnswer[] = Array.from({ length: 5 }, (_, i) => ({ id: `q${i}`, label: `Frage ${i}`, value: "x".repeat(1024) }));
+    const lines = AnswerLines(FIVE_LONG, 3000);
+
+    check("Fünf lange Antworten bleiben im Rahmen", lines.length <= 3000 && lines.includes("…"), String(lines.length));
+    check(
+        "Antworten fett mit Wert darunter",
+        AnswerLines([{ id: "a", label: "Epic-Name", value: "MecryTv" }, { id: "b", label: "Regeln", value: true }], 500) === "**Epic-Name**\nMecryTv\n**Regeln**\nJa"
+    );
+
+    const plan = FilePlan([{ name: "a.png", size: 5e6 }, { name: "b.mp4", size: 30e6 }] as IAnswerFile[], 10e6);
+
+    check("Zu große Datei nur als Name", plan.upload.length === 1 && plan.tooBig[0] === "b.mp4");
+
+    const guild = FakeGuild();
+    const config = DefaultConfig();
+    const cleaned = client.ticketService.Clean(guild, { options: [{ id: "spieler", name: "Spieler", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }] }, config);
+
+    check("Clean übernimmt Fragen am Thema", cleaned.options[0]?.questions.length === 4 && cleaned.options[0]?.modalTitle === "Spieler-Bewerbung");
+    check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1083,6 +1209,7 @@ async function main(): Promise<void> {
     checkPlaceholders();
     checkDocs();
     checkClean(client);
+    checkQuestions(client);
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);
