@@ -6,6 +6,7 @@
  */
 import { History, IRect, resizeBox, shortcutOwner, snapMove, studioShortcut, typedNumber } from "../dashboard/client/layout/StudioCore";
 import { authorOf, canAddBlock, shownAccent, switchAccent, canDuplicate, docCost, duplicatePart, EMBED_MAX, messageLength, messageParts, movePart, offered, removePart, restore, IStudioBody as IBody, IStudioBlock } from "../dashboard/client/layout/MessageStudioCore";
+import { addQuestion, canAdd, duplicateQuestion, IQuestion, moveQuestion, removeQuestion, sampleAnswers, switchKind } from "../dashboard/client/layout/TicketQuestionsCore";
 
 let failures = 0;
 
@@ -262,6 +263,48 @@ function checkAccent(): void {
     check("Anderer Editor ohne gemerkte Farbe: Lila wie bisher", other.accent === "#8a4dff", other.accent);
 }
 
+/** W-0156: das Fragen-Studio - Fragen hinzufügen, verschieben, duplizieren, Feldart wechseln. */
+function checkQuestions(): void {
+    console.log("\nFragen-Studio (W-0156)");
+
+    let questions: IQuestion[] = [];
+
+    for (const kind of ["short", "select", "long", "file", "checkbox"] as const) questions = addQuestion(questions, kind);
+
+    check("Fünf Felder gehen", questions.length === 5);
+    check("Bei 5 ist Schluss", !canAdd(questions) && addQuestion(questions, "short").length === 5);
+    check("Neue Auswahl hat zwei Einträge", questions[1]!.choices.length === 2);
+
+    const copied = duplicateQuestion(questions.slice(0, 4), 1);
+
+    check("Duplizieren: neue ID, gleicher Inhalt, direkt dahinter", copied[2]!.id !== copied[1]!.id && copied[2]!.label === copied[1]!.label && copied.length === 5);
+    check("Duplizieren bei 5 geht nicht", duplicateQuestion(questions, 0).length === 5);
+    check("Verschieben am Rand ändert nichts", moveQuestion(questions, 0, -1) === questions && moveQuestion(questions, 4, 1) === questions);
+    check("Verschieben tauscht", moveQuestion(questions, 0, 1)[1]!.id === questions[0]!.id);
+    check("Löschen", removeQuestion(questions, 2).length === 4 && !removeQuestion(questions, 2).some((question) => question.id === questions[2]!.id));
+
+    const select = { ...questions[1]!, label: "Rang", description: "aus dieser Season" };
+    const short = switchKind(select, "short");
+
+    check("Feldart wechseln behält Frage und Beschreibung", short.label === "Rang" && short.description === "aus dieser Season" && short.kind === "short");
+    check("Feldart wechseln leert die Einträge", short.choices.length === 0 && switchKind(short, "radio").choices.length === 2);
+    check("Ja/Nein ist nie Pflicht", switchKind(select, "checkbox").required === false);
+
+    const answers = sampleAnswers([{ ...questions[0]!, label: "Epic-Name", short: "" }, { ...select, short: "Rang" }]);
+
+    check("Beispiel-Antworten mit Kurzname", answers.length === 2 && answers[1]!.label === "Rang" && typeof answers[0]!.value === "string");
+
+    const history = new History<IQuestion[]>();
+    const before = removeQuestion(questions, 4);
+
+    history.remember(before);
+
+    const after = addQuestion(before, "short");
+    const back = history.undo(after);
+
+    check("Rückgängig nimmt das Hinzufügen zurück", back?.length === 4);
+}
+
 checkHistory();
 checkTyping();
 checkMove();
@@ -269,6 +312,7 @@ checkResize();
 checkShortcuts();
 checkMessageParts();
 checkAccent();
+checkQuestions();
 
 console.log(failures ? `\n${failures} Prüfung(en) fehlgeschlagen.` : "\nAlles in Ordnung.");
 process.exit(failures ? 1 : 0);

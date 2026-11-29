@@ -5908,3 +5908,61 @@ body.sg-locked{overflow:hidden}
   .tksysbar{flex-wrap:wrap}
   .tksysbar__pick{flex:1;min-width:0}
 }
+
+/* W-0156: Fragen vor dem Öffnen - Zeile in der Themen-Karte und das Studio */
+.tkqrow{display:flex;align-items:center;gap:10px;padding:8px 0 2px;border-top:1px solid var(--line)}
+.tkqrow__text{flex:1;display:grid;gap:2px;min-width:0}
+.tkqrow__text b{font-size:13px;font-weight:600}
+.tkqrow__text span{font-size:12px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tkqrow__count{font-family:var(--f-accent);font-size:12px;color:var(--text-2);padding:3px 8px;background:var(--glass-2)}
+.tkq-back svg{transform:rotate(180deg)}
+.tkq-topic{min-height:36px;padding:0 10px;border:0;border-radius:8px;background:#121620;box-shadow:inset 0 0 0 1px #1f2430;color:#e5e7eb;font:600 12.5px var(--f-label)}
+.tkq-label{display:flex;justify-content:space-between;gap:8px}
+.tkq-label small{color:#6b7683}
+.tkq-canvas{display:flex;flex-direction:column;align-items:center;gap:18px}
+.tkq-stage{width:100%;display:flex;justify-content:center}
+.tkq-modal{width:100%;max-width:460px;border-radius:12px;background:#313338;color:#dbdee1;box-shadow:0 12px 40px rgba(0,0,0,.55);overflow:hidden;font-family:'gg sans','Segoe UI',system-ui,sans-serif}
+.tkq-modal__head{display:flex;align-items:center;gap:10px;padding:18px 18px 6px}
+.tkq-modal__head b{flex:1;font-size:20px;color:#f2f3f5}
+.tkq-modal__head svg{width:18px;height:18px;color:#b5bac1}
+.tkq-modal__icon{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#ff1e2d,#7a0a12)}
+.tkq-modal__body{display:grid;gap:22px;padding:14px 18px 20px}
+.tkq-modal__foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px;background:#2b2d31}
+.tkq-modal__foot span{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:8px;font-size:14px;color:#fff}
+.tkq-go{background:#5865f2}
+.tkq-empty{margin:0;font-size:13.5px;color:#b5bac1}
+.tkq-field{position:relative;display:grid;gap:3px;border-radius:4px;cursor:pointer;outline:2px solid transparent;outline-offset:6px}
+.tkq-field:hover{outline-color:rgba(0,175,255,.35)}
+.tkq-field.is-selected{outline-color:var(--brand)}
+.tkq-field:focus-visible{outline-color:var(--blue)}
+.tkq-q{font-size:15px;font-weight:600;color:#f2f3f5}
+.tkq-q i{font-style:normal;color:#f23f43;margin-left:3px}
+.tkq-d{font-size:13.5px;color:#b5bac1}
+.tkq-info{margin:0;font-size:14.5px;line-height:1.4;white-space:pre-wrap}
+.tkq-in{display:flex;align-items:center;gap:8px;min-height:40px;margin-top:4px;padding:0 12px;border-radius:8px;background:#1e1f22;color:#6d6f78;font-size:15px}
+.tkq-in.is-value{color:#dbdee1}
+.tkq-in--area{align-items:flex-start;min-height:92px;padding-top:10px}
+.tkq-in svg{margin-left:auto;width:16px;height:16px;color:#b5bac1}
+.tkq-choices{display:grid;gap:6px;margin-top:4px}
+.tkq-choice{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:#2b2d31;font-size:14.5px}
+.tkq-choice::before{content:"";flex:none;width:16px;height:16px;border:2px solid #80848e}
+.tkq-choice--radio::before{border-radius:50%}
+.tkq-choice--checkboxes::before{border-radius:5px}
+.tkq-choice.is-on::before{border-color:#5865f2;background:#5865f2;box-shadow:inset 0 0 0 3px #2b2d31}
+.tkq-up{display:flex;align-items:center;justify-content:center;gap:8px;height:64px;margin-top:4px;border-radius:8px;border:1px dashed #4e5058;background:#2b2d31;color:#b5bac1;font-size:14px}
+.tkq-up svg{width:16px;height:16px}
+.tkq-tools{position:absolute;top:-40px;right:-6px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:#0b1016;box-shadow:0 0 0 1px rgba(255,30,45,.55);font-family:var(--f-display)}
+.tkq-tools .sto-ib{width:30px;height:28px}
+.tkq-tools .is-danger{color:var(--loss)}
+.tkq-tools__kind{padding:0 8px;font:700 11px var(--f-label);letter-spacing:.1em;text-transform:uppercase;color:#fff}
+.tkq-ticket{width:100%;max-width:460px;display:grid;gap:8px;padding:14px 16px 14px 20px;border-radius:8px;background:#393a41;border:1px solid #44454c;box-shadow:inset 4px 0 0 #00afff;color:#dbdee1;font-family:'gg sans','Segoe UI',system-ui,sans-serif}
+.tkq-ticket__title{font-size:18px;color:#f2f3f5}
+.tkq-ticket__status{margin:0;font-size:13px;color:#949ba4}
+.tkq-answers{display:grid;gap:6px;margin:4px 0;padding-top:8px;border-top:1px solid #4e5058}
+.tkq-answers dt{font-weight:700;color:#f2f3f5}
+.tkq-answers dd{margin:0}
+.tkq-opts{display:grid;gap:6px}
+.tkq-opt{display:grid;grid-template-columns:46px minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:center}
+.tkq-opt input{min-height:32px;padding:5px 8px;border:0;border-radius:6px;background:#121620;box-shadow:inset 0 0 0 1px #1f2430;color:#e5e7eb;font-size:12.5px;min-width:0}
+.tkq-opt__shown{display:none}
+.tkq-opt .is-danger{color:var(--loss)}

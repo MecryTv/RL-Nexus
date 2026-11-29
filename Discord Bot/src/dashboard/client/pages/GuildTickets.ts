@@ -22,6 +22,8 @@ import { loadGallery } from "../layout/ImagePicker.js";
 import { IEditorContext, IMessageDoc, renderPreview } from "../layout/MessageEditor.js";
 import { bodyEditor } from "../layout/BodyEditor.js";
 import { parseTicketHash, ticketHash } from "./TicketHash.js";
+import { openQuestionStudio } from "./GuildTicketQuestions.js";
+import { IQuestion } from "../layout/TicketQuestionsCore.js";
 
 interface IOption {
     id: string;
@@ -34,6 +36,9 @@ interface IOption {
     tagId: string | null;
     supportRoleId: string | null;
     opened: IMessageDoc | null;
+    /** W-0156: Fragen vor dem Öffnen und der Titel ihres Modals. */
+    questions: IQuestion[];
+    modalTitle: string | null;
 }
 
 interface IConfig {
@@ -274,6 +279,8 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     let tab: Tab = parseTicketHash(window.location.hash).tab ?? "setup";
     // Zweimal klicken: ein System ist schnell weg.
     let deleteArmed = false;
+    // W-0156: das Thema, dessen Fragen gerade im Studio offen sind (Stelle in options).
+    let questionsFor: number | null = null;
     // Welche Nachricht der Editor gerade zeigt: ein Schlüssel oder "option:<id>".
     let current = "panel";
     let panelChannel: string | null = null;
@@ -546,6 +553,7 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
         if (next !== tab) clickSound("primary");
 
         tab = next;
+        questionsFor = null;
         history.replaceState(null, "", `${window.location.pathname}${ticketHash(route.systemId, next)}`);
         paintTabs();
         paintPane();
@@ -558,13 +566,16 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
 
         pane.setAttribute("aria-labelledby", `tktab-${tab}`);
         // Im Reiter Nachrichten zeigt das Studio die Vorschau selbst.
-        side.hidden = tab === "messages";
+        // W-0156: das Fragen-Studio braucht die ganze Breite, wie das Nachrichten-Studio.
+        side.hidden = tab === "messages" || (tab === "topics" && questionsFor !== null);
         pane.parentElement?.classList.toggle("tkgrid--wide", side.hidden);
         pane.replaceChildren(
             ...(tab === "setup"
                 ? setup()
                 : tab === "topics"
-                  ? topics()
+                  ? questionsFor !== null
+                      ? questionStudio()
+                      : topics()
                   : tab === "actions"
                     ? actions()
                     : tab === "messages"
@@ -926,6 +937,8 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
                 tagId: null,
                 supportRoleId: null,
                 opened: null,
+                questions: [],
+                modalTitle: null,
             });
             touch();
             paintPane();
@@ -1119,8 +1132,65 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
                 el("div", "tktopic__tools", move(-1, "#i-up", "Nach oben"), move(1, "#i-down", "Nach unten"), remove)
             ),
             description,
+            questionRow(option, index),
             more
         );
+    }
+
+    /** W-0156: die Fragen eines Themas in Kurzform - bearbeitet werden sie im Studio. */
+    function questionRow(option: IOption, index: number): HTMLElement {
+        const edit = el("button", "btn btn--quiet tktopic__edit", icon("#i-list-checks"), option.questions.length ? "Fragen bearbeiten" : "Fragen hinzufügen");
+
+        edit.type = "button";
+        edit.dataset.key = `topic-questions:${index}`;
+        edit.disabled = !canManage;
+        edit.addEventListener("click", () => {
+            questionsFor = index;
+            paintPane();
+        });
+
+        return el(
+            "div",
+            "tkqrow",
+            el(
+                "div",
+                "tkqrow__text",
+                el("b", "", "Fragen vor dem Öffnen"),
+                el("span", "", option.questions.length ? option.questions.map((question) => question.label).join(", ") : "Keine: das Ticket öffnet sofort.")
+            ),
+            ...(option.questions.length ? [el("span", "tkqrow__count", `${option.questions.length} / 5`)] : []),
+            edit
+        );
+    }
+
+    /** W-0156: das Fragen-Studio des gewählten Themas, an der Stelle der Themen-Liste. */
+    function questionStudio(): HTMLElement[] {
+        const cfg = config!;
+        const host = el("div", "sto-wrap tkq-host");
+
+        if (questionsFor === null || !cfg.options[questionsFor]) {
+            questionsFor = null;
+
+            return topics();
+        }
+
+        openQuestionStudio(host, {
+            topics: cfg.options,
+            index: questionsFor,
+            emojis: data!.guild.emojis,
+            touch,
+            pageSave: () => saveButton,
+            back: () => {
+                questionsFor = null;
+                paintPane();
+            },
+            pick: (index) => {
+                questionsFor = index;
+                paintPane();
+            },
+        });
+
+        return [host];
     }
 
     /* ------------------------------------------------------------
