@@ -33,6 +33,9 @@ interface IEntry {
     /** Tickets des Erstellers auf diesem Server. */
     openerTickets: number;
     option: string;
+    /** W-0156: das Ticket-System - bei gelöschten der gemerkte Name. */
+    systemId?: number;
+    systemName?: string | null;
     contact: "direct" | "modmail";
     opener: IPerson;
     claimer: IPerson | null;
@@ -49,6 +52,8 @@ interface IPayload {
     transcripts: IEntry[];
     more: boolean;
     enabled: boolean;
+    /** W-0156: für die Auswahl über der Liste. */
+    systems: { id: number; name: string; emoji: string | null }[];
     /** Löschen darf nur, wer den Server verwalten darf - Supporter lesen. */
     canDelete: boolean;
 }
@@ -312,7 +317,9 @@ export function renderTranscripts(guildId: string): void {
             "div",
             "trrow__title",
             el("b", "", entry.option),
-            el("span", `tagline${entry.contact === "modmail" ? " tagline--on" : ""}`, entry.contact === "modmail" ? "ModMail" : "Klassisch")
+            el("span", `tagline${entry.contact === "modmail" ? " tagline--on" : ""}`, entry.contact === "modmail" ? "ModMail" : "Klassisch"),
+            // W-0156: ab zwei Systemen steht dabei, aus welchem das Ticket kam.
+            ...(systems.length > 1 && entry.systemName ? [el("span", "tagline", entry.systemName)] : [])
         );
 
         const who = el(
@@ -432,6 +439,7 @@ export function renderTranscripts(guildId: string): void {
         const params = new URLSearchParams();
 
         if (query) params.set("q", query);
+        if (systemFilter) params.set("system", systemFilter);
         if (!reset && entries.length) params.set("before", String(entries[entries.length - 1].id));
 
         if (reset && !quiet) list.replaceChildren(...skeleton());
@@ -462,12 +470,48 @@ export function renderTranscripts(guildId: string): void {
             hasMore = data.more;
             enabled = data.enabled;
             canDelete = data.canDelete;
+            paintSystems(data.systems ?? []);
             paint();
         } catch {
             if (mine === ticket) warn("Der Bot antwortet gerade nicht.");
         } finally {
             more.disabled = false;
         }
+    }
+
+    // W-0156: nur ein System zeigen - die Auswahl erscheint ab zwei Systemen neben der Suche.
+    let systems: IPayload["systems"] = [];
+    let systemFilter = "";
+    const systemPick = el("select", "pick trsystem");
+
+    systemPick.hidden = true;
+    systemPick.setAttribute("aria-label", "Ticket-System");
+    search.insertAdjacentElement("afterend", systemPick);
+    systemPick.addEventListener("change", () => {
+        systemFilter = systemPick.value;
+        void load(true);
+    });
+
+    function paintSystems(next: IPayload["systems"]): void {
+        systems = next;
+        systemPick.hidden = next.length < 2;
+
+        if (systemPick.options.length === next.length + 1) return;
+
+        const all = el("option", "", "Alle Systeme");
+
+        all.value = "";
+        systemPick.replaceChildren(
+            all,
+            ...next.map((system) => {
+                const option = el("option", "", `${system.emoji && !system.emoji.startsWith("<") ? `${system.emoji} ` : ""}${system.name}`);
+
+                option.value = String(system.id);
+
+                return option;
+            })
+        );
+        systemPick.value = systemFilter;
     }
 
     search.addEventListener("input", () => {

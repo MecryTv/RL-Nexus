@@ -4,7 +4,7 @@ import BotClient from "../client/BotClient";
 import { OptionOf } from "../builder/TicketPanel";
 import { RenderLive } from "../builder/TranscriptHtml";
 import { TicketContact, TicketPriority, TicketStatus } from "../constants/Tickets";
-import { ITicket, ITicketConfig, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import logger from "../utils/logger";
 
@@ -19,6 +19,10 @@ export interface ILiveTicket {
     /** Wie viele Tickets der Ersteller auf diesem Server schon hatte, dieses mitgezählt. */
     openerTickets: number;
     option: { id: string; name: string; emoji: string | null };
+    /** W-0156: das System des Tickets. */
+    system: { id: number; name: string; emoji: string | null };
+    /** W-0156: was im Modal vor dem Öffnen stand. */
+    answers: ITicketAnswer[];
     contact: TicketContact;
     status: TicketStatus;
     priority: TicketPriority | null;
@@ -194,7 +198,7 @@ export default class LiveService {
         return (await this.client.ticketSystems.Get(ticket.systemId)) ?? (await this.client.ticketSystems.First(ticket.guildId));
     }
 
-    async Summary(guild: Guild, config: ITicketConfig, ticket: ITicket, counts?: Map<string, number>): Promise<ILiveTicket> {
+    async Summary(guild: Guild, config: ITicketSystem, ticket: ITicket, counts?: Map<string, number>): Promise<ILiveTicket> {
         const option = OptionOf(config, ticket);
         const channel = ticket.channelId ? this.client.channels.cache.get(ticket.channelId) : null;
         const last = channel && "lastMessageId" in channel ? channel.lastMessageId : null;
@@ -222,6 +226,8 @@ export default class LiveService {
             userCode: ticket.openerCode ?? (await this.client.userCodes.Of(ticket.openerId).catch(() => null)),
             openerTickets: total.get(ticket.openerId) ?? 1,
             option: { id: ticket.optionId, name: option?.name ?? ticket.optionId, emoji: option?.emoji ?? null },
+            system: { id: config.id, name: config.name, emoji: config.emoji },
+            answers: ticket.answers,
             contact: ticket.contact,
             status: ticket.status,
             priority: ticket.priority,

@@ -33,6 +33,9 @@ import { ITicketContext } from "./TicketService";
 import { ModuleValue } from "../utils/moduleFlags";
 import logger from "../utils/logger";
 import { SendLog } from "../utils/logtarget";
+import { ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { ITranscriptFilter } from "../models/TicketTranscripts";
+import { DefaultConfig } from "../constants/Tickets";
 
 // Anhänge in Texten von Components V2 und Embeds: Discord löst attachment:// dort zur CDN-Adresse auf.
 const ATTACHMENT_URL = /https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:ephemeral-)?attachments\/[^"\s\\]+/g;
@@ -112,7 +115,7 @@ export default class TranscriptService {
     }
 
     private async Build(ticket: ITicket): Promise<void> {
-        const config = await this.client.ticketSystems.First(ticket.guildId);
+        const config = await this.SystemOf(ticket);
 
         if (!config.transcripts.enabled) return;
         if (await this.client.ticketTranscripts.Has(ticket.id)) return;
@@ -159,6 +162,10 @@ export default class TranscriptService {
             meta: {
                 optionId: ticket.optionId,
                 option: context.option?.name ?? ticket.optionId,
+                // W-0156: ID und Name des Systems - der Name bleibt, auch wenn es später gelöscht wird.
+                systemId: context.config.id,
+                systemName: context.config.name,
+                ...(ticket.answers.length ? { answers: ticket.answers } : {}),
                 contact: ticket.contact,
                 openerCode: ticket.openerCode,
                 opener: known(ticket.openerId) ?? { id: ticket.openerId, name: ticket.openerId, avatar: null, bot: false, color: null },
@@ -314,8 +321,13 @@ export default class TranscriptService {
     }
 
     /** Wer im Ticket zum Team zählt - dieselbe Regel wie für das Aktions-Menü. */
+    /** W-0156: das System des Tickets, auch ein gelöschtes; ohne Zeile das erste des Servers. */
+    private async SystemOf(ticket: ITicket): Promise<ITicketSystem> {
+        return (await this.client.ticketSystems.Get(ticket.systemId)) ?? (await this.client.ticketSystems.First(ticket.guildId));
+    }
+
     async TeamOf(ticket: ITicket): Promise<(member: GuildMember) => boolean> {
-        const config = await this.client.ticketSystems.First(ticket.guildId);
+        const config = await this.SystemOf(ticket);
         const scope = { config, option: OptionOf(config, ticket) };
 
         return (member) => this.client.ticketService.IsStaff(member, scope);
@@ -605,18 +617,31 @@ export default class TranscriptService {
 
     /**
      * Welche Transcripts ein Mitglied in der Liste sieht - dieselbe Regel wie
-     * CanRead: "Server verwalten" alles; die allgemeine Support-Rolle alles außer
-     * Themen mit eigener Rolle, die es nicht hat; sonst nur die Themen seiner Rollen.
+     * CanRead: "Server verwalten" und Moderatoren alles; je System die allgemeine
+     * Support-Rolle alles außer Themen mit eigener Rolle, die es nicht hat; sonst
+     * nur die Themen seiner Rollen. W-0156: gelöschte Systeme stehen nicht in
+     * systems - ihre Transcripts sehen nur Verwalter und Moderatoren.
      */
-    Visible(member: GuildMember, config: ITicketConfig): { include?: string[]; exclude?: string[] } {
-        if (member.permissions.has(PermissionFlagsBits.ManageGuild) || IsModerator(member, config)) return {};
+    Visible(member: GuildMember, systems: ITicketSystem[]): ITranscriptFilter {
+        if (member.permissions.has(PermissionFlagsBits.ManageGuild) || systems.some((system) => IsModerator(member, system))) return { all: true };
 
         const has = (role: string | null): boolean => role !== null && member.roles.cache.has(role);
-        const own = config.options.filter((option) => option.supportRoleId !== null);
+        const visible: { systemId: number; include?: string[]; exclude?: string[] }[] = [];
 
-        if (has(config.supportRoleId)) return { exclude: own.filter((option) => !has(option.supportRoleId)).map((option) => option.id) };
+        for (const system of systems) {
+            const own = system.options.filter((option) => option.supportRoleId !== null);
 
-        return { include: own.filter((option) => has(option.supportRoleId)).map((option) => option.id) };
+            if (has(system.supportRoleId)) {
+                visible.push({ systemId: system.id, exclude: own.filter((option) => !has(option.supportRoleId)).map((option) => option.id) });
+                continue;
+            }
+
+            const include = own.filter((option) => has(option.supportRoleId)).map((option) => option.id);
+
+            if (include.length) visible.push({ systemId: system.id, include });
+        }
+
+        return { all: false, systems: visible };
     }
 
     /** Löscht ein Transcript samt gesicherter Anhänge - etwa auf Wunsch des Erstellers. */
@@ -695,7 +720,14 @@ export default class TranscriptService {
         if (!member) return false;
 
         // Dieselbe Regel wie im Ticket: "Server verwalten", Moderatoren, die Support-Rolle des Themas.
-        const config = await this.client.ticketSystems.First(entry.guildId);
+        const config = meta.systemId ? await this.client.ticketSystems.Get(meta.systemId) : await this.client.ticketSystems.First(entry.guildId);
+
+        // W-0156: ein gelöschtes System - nur noch "Server verwalten" und Moderatoren.
+        if (!config || config.deletedAt) {
+            const { moderators } = await this.client.settings.Of(entry.guildId);
+
+            return this.client.ticketService.IsStaff(member, { config: { ...DefaultConfig(), moderators }, option: null });
+        }
 
         return this.client.ticketService.IsStaff(member, { config, option: config.options.find((option) => option.id === meta.optionId) ?? null });
     }

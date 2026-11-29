@@ -49,6 +49,7 @@ import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem }
 import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
+import { ITranscriptEntry } from "../models/TicketTranscripts";
 import { ITicketContext, SlowmodeLabel, TicketError } from "../services/TicketService";
 import { ILiveAccess, Preview } from "../services/LiveService";
 
@@ -604,12 +605,18 @@ async function checkLive(client: BotClient): Promise<void> {
 
     const member = (roles: string[], manage = false) =>
         ({ id: STAFF, permissions: { has: () => manage }, roles: { cache: new Map(roles.map((role) => [role, {}])) } }) as unknown as GuildMember;
-    const visible = (roles: string[], manage = false) => JSON.stringify(client.transcriptService.Visible(member(roles, manage), config));
+    // W-0156: was jemand sieht, gilt je System.
+    const PARTNER_ROLE = "90071992547400003";
+    const one: ITicketSystem = { ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null };
+    const two: ITicketSystem = { ...DefaultConfig(), id: 2, guildId: GUILD, name: "Partner", emoji: null, position: 1, deletedAt: null, supportRoleId: PARTNER_ROLE };
+    const visible = (roles: string[], manage = false, systems = [one]) => JSON.stringify(client.transcriptService.Visible(member(roles, manage), systems));
 
-    check("Transcripts: „Server verwalten“ sieht alles", visible([], true) === "{}");
-    check("Transcripts: die allgemeine Rolle sieht alles außer Themen mit eigener Rolle", visible([ROLE]) === JSON.stringify({ exclude: ["bewerbung"] }));
-    check("Transcripts: eine Themen-Rolle sieht nur ihr Thema", visible([RECRUIT]) === JSON.stringify({ include: ["bewerbung"] }));
-    check("Transcripts: ohne Rolle nichts", visible([]) === JSON.stringify({ include: [] }));
+    check("Transcripts: „Server verwalten“ sieht alles", visible([], true) === JSON.stringify({ all: true }));
+    check("Transcripts: die allgemeine Rolle sieht alles außer Themen mit eigener Rolle", visible([ROLE]) === JSON.stringify({ all: false, systems: [{ systemId: 1, exclude: ["bewerbung"] }] }));
+    check("Transcripts: eine Themen-Rolle sieht nur ihr Thema", visible([RECRUIT]) === JSON.stringify({ all: false, systems: [{ systemId: 1, include: ["bewerbung"] }] }));
+    check("Transcripts: ohne Rolle nichts", visible([]) === JSON.stringify({ all: false, systems: [] }));
+    check("Transcripts: die Rolle von System A sieht A, nicht B", visible([ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 1, exclude: ["bewerbung"] }] }));
+    check("Transcripts: die Rolle von B sieht nur B", visible([PARTNER_ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 2, exclude: [] }] }));
 
     const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), systems: [{ ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null }], manage: false, actor: { id: "check", name: "Check", staff: false } });
 
@@ -628,7 +635,60 @@ async function checkLive(client: BotClient): Promise<void> {
     check("Moderator (User) zählt bei jedem Thema zum Team", client.ticketService.IsStaff(mod([]), { config: moderated, option: bewerbung }));
     check("Moderator (Rolle) zählt bei jedem Thema zum Team", client.ticketService.IsStaff(mod([MOD_ROLE], USER), { config: moderated, option: bewerbung }));
     check("Ohne Eintrag und Rolle: kein Team", !client.ticketService.IsStaff(mod([], USER), { config: moderated, option: bewerbung }));
-    check("Transcripts: Moderatoren sehen alle", JSON.stringify(client.transcriptService.Visible(mod([MOD_ROLE], USER), moderated)) === "{}");
+    check("Transcripts: Moderatoren sehen alle", JSON.stringify(client.transcriptService.Visible(mod([MOD_ROLE], USER), [{ ...one, moderators: moderated.moderators }])) === JSON.stringify({ all: true }));
+
+    // W-0156: ein gelöschtes System - nur noch Verwalter und Moderatoren.
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const kept = { get: loose.ticketSystems.Get, first: loose.ticketSystems.First, of: loose.settings.Of };
+    const people = new Map<string, GuildMember>([
+        ["supporter", { ...member([ROLE]), id: "supporter" } as unknown as GuildMember],
+        ["admin", { ...member([], true), id: "admin" } as unknown as GuildMember],
+        ["moderator", { ...mod([MOD_ROLE], "moderator") } as unknown as GuildMember],
+    ]);
+    const fakeGuild = { id: GUILD, members: { fetch: async (id: string) => people.get(id) ?? null } } as unknown as Guild;
+    const entry = { ticketId: 1, guildId: GUILD, number: 1, code: "SUP", meta: { ...SampleTranscript().meta, systemId: 1, contact: "modmail" } } as ITranscriptEntry;
+
+    client.guilds.cache.set(GUILD, fakeGuild);
+    loose.ticketSystems.Get = async () => ({ ...one, deletedAt: new Date() });
+    loose.ticketSystems.First = async () => one;
+    loose.settings.Of = async () => ({ modules: ["tickets"], moderators: moderated.moderators });
+
+    try {
+        check("Gelöschtes System: die frühere Support-Rolle liest nicht mehr", !(await client.transcriptService.CanRead("supporter", entry)));
+        check("Gelöschtes System: „Server verwalten“ liest weiter", await client.transcriptService.CanRead("admin", entry));
+        check("Gelöschtes System: Moderatoren lesen weiter", await client.transcriptService.CanRead("moderator", entry));
+
+        loose.ticketSystems.Get = async () => one;
+
+        check("Bestehendes System: die Support-Rolle liest", await client.transcriptService.CanRead("supporter", entry));
+    } finally {
+        client.guilds.cache.delete(GUILD);
+        loose.ticketSystems.Get = kept.get;
+        loose.ticketSystems.First = kept.first;
+        loose.settings.Of = kept.of;
+    }
+
+    // Verschieben bleibt im System des Tickets.
+    const context = { ticket: FakeTicket({ systemId: 1 }), guild: { id: GUILD } as Guild, config: one, option: one.options[0]!, channel: null };
+    const moved = await client.ticketService.Transfer(context, member([], true), "partnerschaft").then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+    check("Verschieben in ein Thema eines anderen Systems geht nicht", moved === "Diese Option gibt es nicht mehr.");
+
+    // Live: System und Antworten am Ticket.
+    const summaryGuild = { id: GUILD, members: { cache: new Map() } } as unknown as Guild;
+    const summary = await client.liveService.Summary(summaryGuild, one, FakeTicket({ systemId: 1, openerCode: "7K3F", answers: [{ id: "epic", label: "Epic-Name", value: "MecryTv" }] }), new Map([[USER, 2]]));
+
+    check("Live: System am Ticket", summary.system.name === "Support" && summary.system.id === 1);
+    check("Live: Antworten am Ticket", summary.answers[0]?.value === "MecryTv");
+
+    // Transcript: Antworten oben im Verlauf.
+    const answered = SampleTranscript();
+
+    answered.meta.answers = [{ id: "epic", label: "Epic-Name", value: "MecryTv" }];
+
+    const page = RenderTranscript(answered, { file: () => null });
+
+    check("Transcript: Antworten vor der ersten Nachricht", page.includes("Epic-Name") && page.includes("MecryTv") && page.indexOf("MecryTv") < page.indexOf(`id="m-${answered.messages[0]!.id}"`));
 }
 
 /* ----------------------------------------------------------
@@ -922,6 +982,7 @@ async function checkDatabase(client: BotClient): Promise<void> {
 
     transcript.ticketId = first.id;
     transcript.number = first.number;
+    transcript.meta.systemId = 7;
     await client.ticketTranscripts.Save(transcript);
 
     const entry = await client.ticketTranscripts.Entry(first.id);
@@ -941,10 +1002,10 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Suche nach Name", (await client.ticketTranscripts.List(GUILD, "kund", null, 10)).length === 1);
     check("Suche ohne Treffer, auch mit % und _", (await client.ticketTranscripts.List(GUILD, "niemand_%", null, 10)).length === 0);
     check("Seitenweise über before", (await client.ticketTranscripts.List(GUILD, "", first.id, 10)).length === 0);
-    check("Nur die eigenen Themen: include", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: ["support"] })).length === 1);
-    check("Nur die eigenen Themen: ein fremdes Thema", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: ["bewerbung"] })).length === 0);
-    check("Nur die eigenen Themen: exclude", (await client.ticketTranscripts.List(GUILD, "", null, 10, { exclude: ["support"] })).length === 0);
-    check("Ohne eine einzige Rolle: nichts", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: [] })).length === 0);
+    check("Nur die eigenen Themen: include", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, include: ["support"] }] })).length === 1);
+    check("Nur die eigenen Themen: ein fremdes Thema", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, include: ["bewerbung"] }] })).length === 0);
+    check("Nur die eigenen Themen: exclude", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, exclude: ["support"] }] })).length === 0);
+    check("Ohne eine einzige Rolle: nichts", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [] })).length === 0);
 
     await tickets.Patch(first.id, { closedBy: STAFF, closeReason: "Erledigt" });
 
@@ -1345,6 +1406,23 @@ async function checkSystems(client: BotClient): Promise<void> {
     await client.ticketSystems.Purge(second.id);
 
     check("Purge löscht die Zeile", (await client.ticketSystems.Get(second.id)) === null);
+
+    // W-0156: die Transcript-Liste nach System.
+    for (const [ticketId, systemId] of [[900001, 51], [900002, 52]] as const) {
+        const record = SampleTranscript();
+
+        record.ticketId = ticketId;
+        record.meta.systemId = systemId;
+        await client.ticketTranscripts.Save(record);
+    }
+
+    const onlyB = await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 52 }] });
+    const filtered = await client.ticketTranscripts.List(GUILD, "", null, 10, { all: true }, 51);
+
+    check("Transcript-Liste: nur die Systeme, die jemand sieht", onlyB.length === 1 && onlyB[0]?.ticketId === 900002);
+    check("Transcript-Liste: Filter auf ein System", filtered.length === 1 && filtered[0]?.ticketId === 900001);
+
+    for (const ticketId of [900001, 900002]) await client.ticketTranscripts.Delete(ticketId);
 
     // W-0156: anlegen, kopieren, löschen - mit Grenze.
     const guild = FakeGuild();
