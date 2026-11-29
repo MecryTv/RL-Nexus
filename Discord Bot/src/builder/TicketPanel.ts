@@ -257,13 +257,43 @@ export function IsPanelMessage(message: Message, botId: string, systemId: number
     });
 }
 
-/**
- * W-0156: so viel Platz bekommen die Antworten in der Eröffnung. ponytail: fest
- * statt aus der Länge des Textes darüber gerechnet - Discord nimmt 4000 Zeichen
- * je Nachricht; eine sehr lange eigene Eröffnung plus 5 lange Antworten könnte
- * darüber kommen, dann hier den Rest ausrechnen.
- */
+/** W-0156: höchstens so viel Platz bekommen die Antworten in der Eröffnung. */
 const ANSWER_ROOM = 2500;
+/** Discord nimmt je Nachricht mit Components V2 höchstens 4000 Zeichen Text. */
+const MESSAGE_TEXT = 4000;
+/** Was nach den Antworten noch kommt: Statuszeile bzw. Ticket-ID. */
+const AFTER_ANSWERS = 250;
+
+/** Wie viel Text schon in der Nachricht steht. */
+function TextIn(builder: ComponentV2Builder): number {
+    let total = 0;
+    const walk = (node: unknown): void => {
+        if (Array.isArray(node)) node.forEach(walk);
+        else if (node && typeof node === "object") {
+            const content = (node as { content?: unknown }).content;
+
+            if (typeof content === "string") total += content.length;
+
+            Object.values(node).forEach(walk);
+        }
+    };
+
+    walk(builder.build().toJSON());
+
+    return total;
+}
+
+/**
+ * W-0156 (Review): die Antworten in den Platz, der neben einer langen eigenen
+ * Eröffnung noch frei ist. Passt kaum etwas, steht dort, wo sie zu finden sind.
+ */
+function AddAnswers(builder: ComponentV2Builder, ticket: ITicket): void {
+    if (!ticket.answers.length) return;
+
+    const room = Math.min(ANSWER_ROOM, MESSAGE_TEXT - TextIn(builder) - AFTER_ANSWERS);
+
+    builder.separator().text(room >= 150 ? AnswerLines(ticket.answers, room) : "-# Die Antworten sind zu lang für diese Nachricht. Sie stehen in Live Tickets und im Transcript.");
+}
 
 /** Eröffnung auf der Team-Seite: Nachricht, Statuszeile, Aktions-Menü. */
 export async function OpenedView(
@@ -284,7 +314,7 @@ export async function OpenedView(
     );
 
     // W-0156: was im Modal stand - zwischen Eröffnung und Statuszeile.
-    if (ticket.answers.length) builder.separator().text(AnswerLines(ticket.answers, ANSWER_ROOM));
+    AddAnswers(builder, ticket);
 
     builder.separator().subtext(StatusLine(config, ticket));
 
@@ -314,7 +344,7 @@ export async function DirectView(
         { reserve: ticket.answers.length ? 3 : 1, fallback: "## Ticket {ticket.id}" }
     );
 
-    if (ticket.answers.length) builder.separator().text(AnswerLines(ticket.answers, ANSWER_ROOM));
+    AddAnswers(builder, ticket);
 
     // Unter jeder Bestätigung: Ticket-ID und die feste ID des Users - zum Nennen, wenn er sich später meldet.
     if (ticket.openerCode) builder.subtext(`Ticket ${TicketNumber(ticket.number, ticket.code)} · deine ID: U-${ticket.openerCode}`);

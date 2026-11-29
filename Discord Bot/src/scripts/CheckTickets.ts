@@ -1148,6 +1148,7 @@ function checkQuestions(client: BotClient): void {
     const cleaned = client.ticketService.Clean(guild, { options: [{ id: "spieler", name: "Spieler", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }] }, config);
 
     check("Clean übernimmt Fragen am Thema", cleaned.options[0]?.questions.length === 4 && cleaned.options[0]?.modalTitle === "Spieler-Bewerbung");
+    check("Modal-Titel mit Passwort abgelehnt", throwsTicketError(() => client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "Gib dein Passwort ein" }] }, config)));
     check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
 }
 
@@ -1208,9 +1209,11 @@ async function checkAskFlow(client: BotClient): Promise<void> {
         iconURL: () => null,
         roles: { cache: new Map() },
         channels: { cache: new Map() },
-        members: { fetch: async () => ({ id: USER }) },
+        members: { fetch: async (options: unknown) => (fetches.push(options), { id: USER }) },
         client,
     } as unknown as Guild;
+    // Review W-0156: vor dem Modal keine Abfrage bei Discord - die 3 Sekunden gehören dem Modal.
+    const fetches: unknown[] = [];
     const loose = client as unknown as Record<string, Record<string, unknown>>;
     const kept = {
         get: loose.ticketSystems.Get,
@@ -1300,6 +1303,7 @@ async function checkAskFlow(client: BotClient): Promise<void> {
 
         check("Thema mit Fragen: das Modal kommt", calls[0]?.startsWith("modal:") === true && calls[0].includes("Spieler-Bewerbung"), calls.join(" | ").slice(0, 200));
         check("Thema mit Fragen: das Modal ist die erste Antwort, kein defer davor", !calls.includes("defer") && opened.length === 0);
+        check("Thema mit Fragen: vor dem Modal keine Abfrage bei Discord", fetches.length === 0, JSON.stringify(fetches));
 
         calls.length = 0;
         await handler.Execute(click(OpenId(system.id, "staff")) as unknown as Interaction);
@@ -1312,6 +1316,7 @@ async function checkAskFlow(client: BotClient): Promise<void> {
         await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
 
         check("Gesperrt: kein Modal, sondern die Absage", !calls.some((call) => call.startsWith("modal:")) && replies.join().includes("Gesperrt"), replies.join(" | ").slice(0, 300));
+        check("Gesperrt: erst quittiert, dann die Absage (keine 3-Sekunden-Falle)", calls[0] === "defer", calls.join(" | "));
 
         opened.length = 0;
         replies.length = 0;
@@ -1351,6 +1356,40 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     check("Eröffnung: Antworten vor der Statuszeile", full.indexOf("MecryTv") < full.indexOf("ticket:act:"));
     check("Eröffnung ohne Antworten: keine Antwort-Zeilen", !plain.includes("**Epic-Name**") && !plain.includes("MecryTv"));
     check("ModMail-Bestätigung zeigt die Antworten", asJson(await DirectView(client, guild, system, withAnswers, opener)).includes("MecryTv"));
+
+    // Review W-0156: eine lange eigene Eröffnung plus fünf lange Antworten bleiben unter Discords 4000 Zeichen.
+    const textOf = (view: ITicketView): number => {
+        let total = 0;
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                const content = (node as { content?: unknown }).content;
+
+                if (typeof content === "string") total += content.length;
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(view.components.map((component) => component.toJSON()));
+
+        return total;
+    };
+    const long = { ...system, messages: { ...system.messages, opened: { blocks: [{ type: "text" as const, body: "x".repeat(3000) }] }, dm: { blocks: [{ type: "text" as const, body: "y".repeat(3000) }] } } };
+    const many = FakeTicket({ systemId: system.id, optionId: "staff", answers: Array.from({ length: 5 }, (_, index) => ({ id: `q${index}`, label: `Frage ${index}`, value: "z".repeat(1024) })) });
+
+    check("Lange Eröffnung + lange Antworten: unter 4000 Zeichen", textOf(await OpenedView(client, guild, long, many, opener)) <= 4000, String(textOf(await OpenedView(client, guild, long, many, opener))));
+    check("Lange ModMail-Bestätigung + lange Antworten: unter 4000 Zeichen", textOf(await DirectView(client, guild, long, many, opener)) <= 4000, String(textOf(await DirectView(client, guild, long, many, opener))));
+
+    // Review W-0156: Dateinamen aus dem Modal erscheinen nicht als Link.
+    const sent: string[] = [];
+    const channel = { send: async (payload: { content: string }) => void sent.push(payload.content) };
+
+    await (client.ticketService as unknown as { AnswerFiles: (channel: unknown, files: IAnswerFile[]) => Promise<void> }).AnswerFiles(channel, [
+        { name: "[klick](https://evil.example)", url: "https://cdn/x", size: 99e6, contentType: null },
+    ]);
+
+    check("Dateiname zu groß: maskiert, kein Link", sent.length === 1 && sent[0]!.includes("\\[klick]") && !/[^\\]\[klick\]\(/.test(sent[0]!), sent.join(" | "));
 }
 
 /** W-0156: was die Dashboard-API aus einem System macht und wie sie die System-ID liest. */
@@ -1644,6 +1683,28 @@ async function checkSystems(client: BotClient): Promise<void> {
     await service.PurgeIfDone(applied.id);
 
     check("Nach dem letzten Ticket ist die Zeile weg", (await client.ticketSystems.Get(applied.id)) === null);
+
+    // Review W-0156: scheitert das Transcript, bleibt das gelöschte System - der Wiederholversuch braucht es noch.
+    const pending = await client.ticketSystems.Add(GUILD, { ...DefaultConfig(), name: "Weg", emoji: null });
+    const archive = client.transcriptService as unknown as { Archive: (ticket: ITicket) => Promise<void> };
+    const keptArchive = archive.Archive;
+
+    await client.ticketSystems.MarkDeleted(pending.id);
+
+    try {
+        archive.Archive = async () => Promise.reject(new Error("Discord nicht erreichbar"));
+        await service.ArchiveThenPurge(FakeTicket({ systemId: pending.id }), pending.id);
+
+        check("Transcript gescheitert: gelöschtes System bleibt", (await client.ticketSystems.Get(pending.id))?.deletedAt instanceof Date);
+
+        archive.Archive = async () => undefined;
+        await service.ArchiveThenPurge(FakeTicket({ systemId: pending.id }), pending.id);
+
+        check("Transcript da: gelöschtes System ist weg", (await client.ticketSystems.Get(pending.id)) === null);
+    } finally {
+        archive.Archive = keptArchive;
+        await client.ticketSystems.Purge(pending.id);
+    }
 
     await service.DeleteSystem(guild, copy.id);
 

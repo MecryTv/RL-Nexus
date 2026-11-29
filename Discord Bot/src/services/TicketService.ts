@@ -77,6 +77,14 @@ import { IsLogTarget, WarmLogTarget } from "../utils/logtarget";
 import { CleanQuestions, FilePlan, IAnswerFile } from "./tickets/TicketQuestions";
 import { FromTemplate, TicketTemplate } from "../constants/TicketTemplates";
 import { NewTicketSystem } from "../models/TicketSystems";
+import { SENSITIVE } from "../constants/Sensitive";
+
+/** W-0156 (Review): auch der Titel des Modals darf nicht nach Passwörtern oder Zahlungsdaten fragen. */
+function SafeTitle(title: string): string {
+    if (SENSITIVE.test(title)) throw new TicketError("Der Titel darf nicht nach Passwort, Token, Zwei-Faktor-Code oder Zahlungsdaten fragen. So etwas sieht nach Phishing aus.");
+
+    return title;
+}
 
 /** Ein Grund, den der Nutzer lesen soll - kein Programmfehler. */
 export class TicketError extends Error {
@@ -336,7 +344,7 @@ export default class TicketService {
                         raw.modalTitle === undefined
                             ? (previous.options.find((option) => option.id === id)?.modalTitle ?? null)
                             : typeof raw.modalTitle === "string" && raw.modalTitle.trim()
-                              ? raw.modalTitle.trim().slice(0, QUESTION_LIMITS.modalTitle)
+                              ? SafeTitle(raw.modalTitle.trim().slice(0, QUESTION_LIMITS.modalTitle))
                               : null,
                 });
             }
@@ -585,6 +593,22 @@ export default class TicketService {
         await this.PurgeIfDone(system.id);
 
         logger.user(`🎫 Ticket-System „${system.name}“ (${system.id}) auf ${guild.id} gelöscht`);
+    }
+
+    /**
+     * W-0156: erst das Transcript, dann ggf. das gelöschte System aufräumen. Scheitert
+     * das Transcript, bleibt die Zeile - der Wiederholversuch in Remove() braucht sie.
+     */
+    async ArchiveThenPurge(ticket: ITicket, systemId: number): Promise<void> {
+        try {
+            await this.client.transcriptService.Archive(ticket);
+        } catch (error) {
+            logger.warn(`📄 Transcript für ${ticket.id} fehlgeschlagen: ${String(error)}`);
+
+            return;
+        }
+
+        await this.PurgeIfDone(systemId);
     }
 
     /** Ein gelöschtes System ohne offene Tickets verschwindet ganz. */
@@ -902,10 +926,12 @@ export default class TicketService {
      * Was vor jedem Ticket gilt - bei ModMail schon vor der Themenwahl per DM.
      * Mit Option prüft es auch, ob dazu schon ein Ticket offen ist.
      */
-    async Check(guild: Guild, user: User, config: ITicketSystem | ITicketConfig, option: ITicketOption | null): Promise<void> {
+    async Check(guild: Guild, user: User, config: ITicketSystem | ITicketConfig, option: ITicketOption | null, quick = false): Promise<void> {
         // W-0108: Die alte Themenwahl in der DM öffnet nichts mehr für Ausgetretene und Gebannte.
         // Frisch geholt: ohne Members-Intent bliebe ein Ausgetretener sonst im Speicher.
-        if (!(await guild.members.fetch({ user: user.id, force: true }).catch(() => null))) throw new TicketError("Du bist auf diesem Server nicht (mehr) Mitglied.");
+        // W-0156 (Review): quick vor einem Modal - dort zählen die 3 Sekunden, die
+        // Abfrage bei Discord kommt beim Absenden (Check ohne quick in Submit und Create).
+        if (!quick && !(await guild.members.fetch({ user: user.id, force: true }).catch(() => null))) throw new TicketError("Du bist auf diesem Server nicht (mehr) Mitglied.");
 
         if (!(await this.client.settings.Of(guild.id)).modules.includes("tickets")) {
             throw new TicketError("Das Ticket-System ist auf diesem Server ausgeschaltet.");
@@ -1036,7 +1062,8 @@ export default class TicketService {
         if (files.length === 0) return;
 
         const { upload, tooBig } = FilePlan(files, MAX_RELAY_FILE);
-        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${tooBig.join(", ")}` : "";
+        // Dateinamen kommen vom User - als Text, nie als Link oder Formatierung.
+        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${tooBig.map((name) => escapeMarkdown(name, { maskedLink: true })).join(", ")}` : "";
 
         await channel
             .send({ content: ["📎 Aus den Fragen beim Öffnen", note].filter(Boolean).join("\n"), files: upload.map((file) => ({ attachment: file.url, name: file.name })), allowedMentions: { parse: [] } })
@@ -1650,12 +1677,7 @@ export default class TicketService {
 
         // Das Transcript braucht einige Sekunden - die Antwort im Menü wartet
         // nicht darauf. Remove() wartet, bevor es den Kanal löscht.
-        void this.client.transcriptService
-            .Archive(context.ticket)
-            .catch((error) => logger.warn(`📄 Transcript für ${ticket.id} fehlgeschlagen: ${String(error)}`))
-            // W-0156: war es das letzte Ticket eines gelöschten Systems, geht dessen Zeile jetzt.
-            .then(() => this.PurgeIfDone(config.id))
-            .catch((error) => logger.warn(`🎫 Gelöschtes System ${config.id} nicht aufgeräumt: ${String(error)}`));
+        void this.ArchiveThenPurge(context.ticket, config.id).catch((error) => logger.warn(`🎫 Gelöschtes System ${config.id} nicht aufgeräumt: ${String(error)}`));
 
         if (now) {
             setTimeout(() => {
@@ -1685,6 +1707,8 @@ export default class TicketService {
         }
 
         await this.client.tickets.Patch(ticket.id, { deleteAt: null });
+        // W-0156: das Transcript steht jetzt - ein gelöschtes System darf gehen.
+        await this.PurgeIfDone(ticket.systemId).catch(() => undefined);
 
         const channel = ticket.channelId ? await this.client.channels.fetch(ticket.channelId).catch(() => null) : null;
 

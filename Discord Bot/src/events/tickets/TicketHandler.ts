@@ -229,8 +229,10 @@ export default class TicketHandler extends Event {
         if (!system || !option?.questions.length) return false;
 
         try {
-            await service.Check(guild, interaction.user, system, option);
+            await service.Check(guild, interaction.user, system, option, true);
         } catch (error) {
+            // Kein Modal mehr - also erst quittieren, die Absage braucht ihre Zeit.
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             await this.Refuse(interaction, error, guild);
 
             return true;
