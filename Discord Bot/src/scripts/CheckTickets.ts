@@ -48,6 +48,7 @@ import { AttachmentKey } from "../constants/Transcripts";
 import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
 import { SystemCard, SystemIdOf } from "../routes/DashboardApiTickets";
+import { TicketsPanel } from "../services/settings/registers/Tickets";
 import { FormatChoices, ParseChoices, ParseLength, QuestionTextModal } from "../builder/TicketSetupQuestions";
 import { parseTicketHash, ticketHash } from "../dashboard/client/pages/TicketHash";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
@@ -1517,6 +1518,21 @@ async function checkSetup(client: BotClient): Promise<void> {
     check("Texte-Modal Hinweistext: nur der Text", ids({ ...SAMPLE[0]!, kind: "info" }) === "label", ids({ ...SAMPLE[0]!, kind: "info" }));
 }
 
+/** W-0156: /einstellungen tickets zeigt nur noch, was für alle Systeme gilt; Hilfe und /ticket panel kennen Systeme. */
+function checkCommands(): void {
+    console.log("\n  — Befehle und Texte für mehrere Systeme (W-0156) —");
+
+    const keys = TicketsPanel.sections.flatMap((section) => section.fields.map((field) => field.key));
+    const view = readFileSync(path.join(process.cwd(), "src", "builder", "SettingsView.ts"), "utf8");
+    const help = readFileSync(path.join(process.cwd(), "src", "constants", "HelpCatalog.ts"), "utf8");
+    const command = readFileSync(path.join(process.cwd(), "src", "commands", "admin", "Ticket.ts"), "utf8");
+
+    check("/einstellungen tickets: nur noch die Moderatoren", keys.join() === "moderators", keys.join());
+    check("/einstellungen: kein Knopf „Panel senden“ mehr für Tickets", !view.includes('panel.id === "tickets"'));
+    check("Hilfe: kein „nur eins je Server“ mehr", !help.includes("Es gibt nur eins je Server"));
+    check("/ticket panel hat ein Feld system mit Vorschlägen", /setName\("system"\)[\s\S]{0,200}setAutocomplete\(true\)/.test(command));
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1712,6 +1728,7 @@ async function main(): Promise<void> {
     checkSystemRules(client);
     checkApi();
     checkHash();
+    checkCommands();
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);
