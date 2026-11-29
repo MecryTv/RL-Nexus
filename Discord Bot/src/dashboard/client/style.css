@@ -5828,3 +5828,83 @@ body.sg-locked{overflow:hidden}
   .gzform{padding:4px 12px 12px}
   .gzform__fields{grid-template-columns:1fr}
 }
+
+/* ============================================================
+   W-0156: mehrere Ticket-Systeme - Übersicht mit Karten, Leiste im
+   Editor, Dialog „Neues System“ (Entwurf Runde 1, Variante B)
+   ============================================================ */
+.tksys-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.tksys-head__count{flex:1;font-size:13px;color:var(--text-3)}
+.tksys-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.tksys{
+  --bevel:12px;display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line-strong);
+  background:linear-gradient(165deg,rgba(255,255,255,.04),transparent 45%),var(--panel-fill);text-align:left;
+  clip-path:polygon(var(--bevel) 0,100% 0,100% calc(100% - var(--bevel)),calc(100% - var(--bevel)) 100%,0 100%,0 var(--bevel));
+}
+.tksys__head{display:flex;align-items:center;gap:11px;min-width:0}
+.tksys__head b{display:block;font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.tksys__head small{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-3)}
+.tksys__emoji{
+  --bevel:8px;flex:none;display:grid;place-items:center;width:40px;height:40px;font-size:20px;border:1px solid var(--line-strong);background:rgba(255,255,255,.03);
+  clip-path:polygon(var(--bevel) 0,100% 0,100% calc(100% - var(--bevel)),calc(100% - var(--bevel)) 100%,0 100%,0 var(--bevel));
+}
+.tksys__emoji svg{width:18px;height:18px;color:var(--text-2)}
+.tksys__meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:0;font-size:12.5px}
+.tksys__meta dt{color:var(--text-3)}
+.tksys__meta dd{margin:0;text-align:right;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tksys__topics{display:flex;flex-wrap:wrap;gap:5px}
+.tksys__nums{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tksys__nums div{padding:7px 9px;background:var(--glass)}
+.tksys__nums b{display:block;font-family:var(--f-accent);font-size:17px}
+.tksys__nums small{font-family:var(--f-label);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3)}
+.tksys__foot{display:flex;gap:6px;margin-top:auto}
+.tksys__foot .btn{flex:1;justify-content:center}
+.tksys--new{align-items:center;justify-content:center;text-align:center;min-height:240px;border-style:dashed;background:transparent;clip-path:none;color:var(--text-2);cursor:pointer}
+.tksys--new .tksys__emoji{border-style:dashed;color:var(--blue)}
+.tksys--new b{color:var(--text);font-size:15px}
+.tksys--new span:last-child{font-size:12.5px;color:var(--text-3);max-width:220px}
+.tksys--new:hover:not(:disabled){border-color:var(--blue);background:color-mix(in srgb,var(--blue) 5%,transparent)}
+.tksys--new:disabled{cursor:not-allowed;opacity:.7}
+.tksys--new:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.dotmark{flex:none;width:8px;height:8px;border-radius:50%;background:var(--text-3)}
+.dotmark.is-ok{background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 15%,transparent)}
+.dotmark.is-warn{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 15%,transparent)}
+.tkshared{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;padding:10px 12px;border:1px solid var(--line);background:var(--glass)}
+.tkshared__label{font-family:var(--f-label);font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3)}
+.tkshared__link{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;font-size:13px;color:var(--text);border:1px solid var(--line-strong);background:none;cursor:pointer}
+.tkshared__link svg{width:15px;height:15px}
+.tkshared__link small{color:var(--text-3)}
+.tkshared__link:hover{border-color:var(--blue)}
+.tkshared__link:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.tkshared__hint{margin-left:auto;font-size:12px;color:var(--text-3)}
+.tkshared__list{margin-top:10px}
+/* Leiste oben im Editor eines Systems */
+.tksysbar{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.tksysbar__back svg{transform:rotate(180deg)}
+.tksysbar__emoji{display:grid;place-items:center;width:34px;height:34px;font-size:18px}
+.tksysbar__emoji svg{width:18px;height:18px;color:var(--text-2)}
+.tksysbar__pick{width:auto;min-width:220px;max-width:100%}
+.tksysbar__grow{flex:1}
+.tksysname{display:flex;align-items:center;gap:8px;min-width:0}
+.tksysname .text{flex:1;min-width:0;width:auto}
+/* Dialog „Neues Ticket-System“ */
+.tkdialog{width:min(560px,calc(100vw - 32px))}
+.tkdialog__body{display:grid;gap:6px;padding:4px 18px 4px}
+.tkdialog__label{margin-top:8px;font-family:var(--f-label);font-size:12.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.tktpls{display:grid;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.tktpl{
+  --bevel:9px;display:grid;gap:3px;padding:10px;border:1px solid var(--line-strong);background:rgba(255,255,255,.02);text-align:left;color:var(--text);cursor:pointer;
+  clip-path:polygon(var(--bevel) 0,100% 0,100% calc(100% - var(--bevel)),calc(100% - var(--bevel)) 100%,0 100%,0 var(--bevel));
+}
+.tktpl b{font-size:13.5px;font-weight:600}
+.tktpl span{font-size:11.5px;color:var(--text-3)}
+.tktpl[aria-checked="true"]{border-color:color-mix(in srgb,var(--brand) 60%,transparent);background:color-mix(in srgb,var(--brand) 9%,transparent)}
+.tktpl:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--blue)}
+.tkdialog__copy{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text-3)}
+.tkdialog__foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px 18px}
+@media (max-width:640px){
+  .tktpls{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tkshared__hint{margin-left:0;flex-basis:100%}
+  .tksysbar{flex-wrap:wrap}
+  .tksysbar__pick{flex:1;min-width:0}
+}

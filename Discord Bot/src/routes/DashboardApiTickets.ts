@@ -200,7 +200,7 @@ export default class DashboardApiTickets extends Route {
             limits: this.Limits(guild),
             templates: TEMPLATE_IDS.map((id) => ({ id, ...TEMPLATE_LABELS[id] })),
             moderators: settings.moderators.users.length + settings.moderators.roles.length,
-            guild: { name: guild.name, roles: Resources(guild).roles, channels: Resources(guild).channels },
+            guild: Resources(guild),
             blacklist: this.Blacklist(blacklist),
         };
     }

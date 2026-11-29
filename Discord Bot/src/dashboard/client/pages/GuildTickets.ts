@@ -1,6 +1,9 @@
 /**
  * Abschnitt: Ticket-System eines Servers.
  *
+ * W-0156: der Editor für ein System. Die Übersicht aller Systeme baut
+ * GuildTicketSystems.ts; von dort kommt man hierher und zurück.
+ *
  * Oben der Stand auf einen Blick, darunter Tabs - immer nur ein Bereich offen.
  * Daneben steht die Live-Vorschau dessen, was man gerade ändert; auf schmalen
  * Seiten rutscht sie unter den Bereich. Gespeichert wird alles auf einmal über
@@ -18,6 +21,7 @@ import { emojiNode, emojiPicker, IServerEmoji } from "../layout/EmojiPicker.js";
 import { loadGallery } from "../layout/ImagePicker.js";
 import { IEditorContext, IMessageDoc, renderPreview } from "../layout/MessageEditor.js";
 import { bodyEditor } from "../layout/BodyEditor.js";
+import { parseTicketHash, ticketHash } from "./TicketHash.js";
 
 interface IOption {
     id: string;
@@ -33,6 +37,10 @@ interface IOption {
 }
 
 interface IConfig {
+    /** W-0156: ID, Name und Emoji des Systems. */
+    id: number;
+    name: string;
+    emoji: string | null;
     contact: "direct" | "modmail";
     surface: "channel" | "forum";
     style: "buttons" | "select";
@@ -74,23 +82,16 @@ interface IAction {
     core: boolean;
 }
 
-interface IBlocked {
-    userId: string;
-    name: string | null;
-    reason: string | null;
-    by: string;
-    at: string;
-}
-
 interface IPayload {
     config: IConfig;
-    /** W-0133: Grenzen, die RL Nexus diesem Server setzt. */
-    limits?: { open: number };
+    /** W-0156: alle Systeme des Servers - für den Umschalter. */
+    systems: { id: number; name: string; emoji: string | null; open: number; panel: boolean }[];
+    /** W-0133: Grenzen, die RL Nexus diesem Server setzt. W-0156: dazu die Zahl der Systeme. */
+    limits?: { open: number; systems: number };
     /** Wo das Panel wirklich steht - null, wenn die Nachricht weg ist. */
     panel: { channelId: string; url: string } | null;
     guild: IResources;
     actions: IAction[];
-    blacklist: IBlocked[];
 }
 
 export interface ITicketUser {
@@ -99,7 +100,7 @@ export interface ITicketUser {
     avatar: string | null;
 }
 
-type Tab = "setup" | "topics" | "actions" | "messages" | "panel" | "blocked";
+type Tab = "setup" | "topics" | "actions" | "messages" | "panel";
 
 // hash: der Teil hinter # in der Adresse - ein Tab lässt sich so verlinken.
 const TABS: { id: Tab; hash: string; label: string; icon: string }[] = [
@@ -108,7 +109,6 @@ const TABS: { id: Tab; hash: string; label: string; icon: string }[] = [
     { id: "actions", hash: "aktionen", label: "Aktionen", icon: "#i-settings" },
     { id: "messages", hash: "nachrichten", label: "Nachrichten", icon: "#i-message" },
     { id: "panel", hash: "panel", label: "Panel", icon: "#i-layout" },
-    { id: "blocked", hash: "sperrliste", label: "Sperrliste", icon: "#i-lock" },
 ];
 
 const MESSAGE_LABELS: Record<string, string> = {
@@ -248,8 +248,20 @@ function seg(options: [string, string][], active: string, onPick: (value: string
     return box;
 }
 
-export function renderTickets(guildId: string, canManage: boolean, user: ITicketUser): void {
+/** W-0156: was die Übersicht dem Editor mitgibt. */
+export interface IEditorRoute {
+    systemId: number;
+    /** Zurück zur Übersicht. */
+    back: () => void;
+    /** Ein anderes System öffnen (Umschalter, Duplizieren). */
+    open: (systemId: number) => void;
+}
+
+/** Baut den Editor eines Systems. Zurück kommt das Aufräumen: Knöpfe der Leiste wieder frei. */
+export function renderTickets(guildId: string, canManage: boolean, user: ITicketUser, route: IEditorRoute): () => void {
     const host = need<HTMLElement>("#tkBody");
+    // Speichern und Verwerfen stehen fest im HTML - ihre Listener gehen mit dem Editor.
+    const lifetime = new AbortController();
     const note = need<HTMLElement>("#tkNote");
     const bar = need<HTMLElement>("#tkBar");
     const saveButton = need<HTMLButtonElement>("#tkSave");
@@ -259,13 +271,16 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     let config: IConfig | null = null;
     let dirty = false;
     let saving = false;
-    let tab: Tab = TABS.find((entry) => `#${entry.hash}` === window.location.hash)?.id ?? "setup";
+    let tab: Tab = parseTicketHash(window.location.hash).tab ?? "setup";
+    // Zweimal klicken: ein System ist schnell weg.
+    let deleteArmed = false;
     // Welche Nachricht der Editor gerade zeigt: ein Schlüssel oder "option:<id>".
     let current = "panel";
     let panelChannel: string | null = null;
     // Welche Themen-Karten gerade aufgeklappt sind - übersteht das Neuzeichnen.
     const expanded = new Set<number>();
 
+    const top = el("div", "tksysbar");
     const head = el("div", "tkhead");
     const tabs = el("div", "tktabs");
     const pane = el("div", "tkpane");
@@ -291,12 +306,13 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
         paintPreview();
     }
 
-    async function send(body: unknown): Promise<Record<string, unknown> | null> {
+    async function send(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
         try {
             const response = await fetch(`${BASE}/api/guild/${encodeURIComponent(guildId)}/tickets`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
-                body: JSON.stringify(body),
+                // W-0156: jede Aktion hier gilt diesem System.
+                body: JSON.stringify({ systemId: route.systemId, ...body }),
             });
 
             const failure = await failureText(response);
@@ -319,7 +335,7 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
 
     async function load(): Promise<void> {
         try {
-            const response = await fetch(`${BASE}/api/guild/${encodeURIComponent(guildId)}/tickets`, {
+            const response = await fetch(`${BASE}/api/guild/${encodeURIComponent(guildId)}/tickets?system=${route.systemId}`, {
                 headers: { Accept: "application/json" },
             });
 
@@ -356,7 +372,8 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     function paintAll(): void {
         if (!config || !data) return;
 
-        host.replaceChildren(head, tabs, el("div", "tkgrid", pane, side));
+        host.replaceChildren(top, head, tabs, el("div", "tkgrid", pane, side));
+        paintTop();
         paintHead();
         paintTabs();
         paintPane();
@@ -366,6 +383,68 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     // Kanal oder Forum-Beitrag (Log-Kanal) - beide stehen mit Namen da.
     function channelName(id: string | null): string {
         return [...data!.guild.channels, ...(data!.guild.threads ?? [])].find((entry) => entry.id === id)?.name ?? "unbekannt";
+    }
+
+    /**
+     * W-0156: oben die Leiste des Systems - zurück zur Übersicht, ein anderes
+     * System wählen, dieses duplizieren.
+     */
+    function paintTop(): void {
+        const cfg = config!;
+        const back = el("button", "iconbtn", icon("#i-arrow"));
+
+        back.type = "button";
+        back.title = "Zur Übersicht";
+        back.setAttribute("aria-label", "Zur Übersicht aller Ticket-Systeme");
+        back.classList.add("tksysbar__back");
+        back.addEventListener("click", () => {
+            if (dirty && !window.confirm("Es gibt ungespeicherte Änderungen. Trotzdem zur Übersicht?")) return;
+
+            route.back();
+        });
+
+        const switcher = el("select", "pick tksysbar__pick");
+
+        switcher.setAttribute("aria-label", "Ticket-System wählen");
+
+        for (const entry of data!.systems) {
+            const option = el("option", "", `${entry.emoji && !entry.emoji.startsWith("<") ? `${entry.emoji} ` : ""}${entry.name}${entry.open ? ` · ${entry.open} offen` : ""}`);
+
+            option.value = String(entry.id);
+            switcher.append(option);
+        }
+
+        switcher.value = String(cfg.id);
+        switcher.addEventListener("change", () => {
+            if (dirty && !window.confirm("Es gibt ungespeicherte Änderungen. Trotzdem wechseln?")) {
+                switcher.value = String(cfg.id);
+
+                return;
+            }
+
+            route.open(Number(switcher.value));
+        });
+
+        const full = data!.systems.length >= (data!.limits?.systems ?? 3);
+        const copy = el("button", "btn btn--ghost tksysbar__copy", icon("#i-copy"), el("span", "", "Duplizieren"));
+
+        copy.type = "button";
+        copy.disabled = !canManage || full;
+        copy.title = full ? "Die Grenze an Ticket-Systemen ist erreicht. Die Grenze legt RL Nexus fest." : "Eine Kopie mit allen Themen und Fragen anlegen";
+        copy.addEventListener("click", async () => {
+            copy.disabled = true;
+
+            const result = (await send({ action: "create", name: `${cfg.name} (Kopie)`.slice(0, 40), emoji: cfg.emoji, copyOf: cfg.id })) as { system?: { id: number } } | null;
+
+            copy.disabled = false;
+
+            if (result?.system) {
+                toast("info", "Dupliziert", "Die Kopie hat alle Themen und Fragen, aber noch kein Panel.");
+                route.open(result.system.id);
+            }
+        });
+
+        top.replaceChildren(back, el("span", "tksysbar__emoji", cfg.emoji ? emojiNode(cfg.emoji, data!.guild.emojis, "tkemoji") : icon("#i-ticket")), switcher, el("span", "tksysbar__grow"), copy);
     }
 
     function paintHead(): void {
@@ -420,7 +499,6 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
         const counts: Partial<Record<Tab, string>> = {
             topics: String(cfg.options.length),
             actions: `${cfg.actions.length}/${optional}`,
-            blocked: data!.blacklist.length ? String(data!.blacklist.length) : "",
         };
 
         tabs.replaceChildren(
@@ -468,7 +546,7 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
         if (next !== tab) clickSound("primary");
 
         tab = next;
-        history.replaceState(null, "", `${window.location.pathname}#${TABS.find((entry) => entry.id === next)!.hash}`);
+        history.replaceState(null, "", `${window.location.pathname}${ticketHash(route.systemId, next)}`);
         paintTabs();
         paintPane();
         paintPreview();
@@ -491,9 +569,7 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
                     ? actions()
                     : tab === "messages"
                       ? messages()
-                      : tab === "panel"
-                        ? panel()
-                        : blocked())
+                      : panel())
         );
 
         if (key) pane.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
@@ -763,7 +839,62 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
             )
         );
 
-        return [flow, team, after];
+        return [system(), flow, team, after];
+    }
+
+    /** W-0156: Name und Emoji des Systems, und es löschen. */
+    function system(): HTMLElement {
+        const cfg = config!;
+        const name = field(cfg.name, "Name des Systems", 40, (value) => {
+            cfg.name = value;
+            touch();
+            paintTop();
+        });
+
+        name.dataset.key = "system-name";
+        name.disabled = !canManage;
+
+        const picker = emojiPicker({
+            value: cfg.emoji,
+            emojis: data!.guild.emojis,
+            label: "Emoji des Systems",
+            onPick: (value) => {
+                cfg.emoji = value;
+                touch();
+                paintTop();
+            },
+        });
+
+        picker.disabled = !canManage;
+
+        const last = data!.systems.length <= 1;
+        const remove = el("button", `btn btn--quiet is-danger${deleteArmed ? " is-sure" : ""}`, icon("#i-trash"), el("span", "", deleteArmed ? "Wirklich löschen?" : "System löschen"));
+
+        remove.type = "button";
+        remove.disabled = !canManage || last;
+        remove.title = last ? "Das letzte Ticket-System lässt sich nicht löschen." : "";
+        remove.addEventListener("click", async () => {
+            if (!deleteArmed) {
+                deleteArmed = true;
+                paintPane();
+
+                return;
+            }
+
+            remove.disabled = true;
+
+            if (await send({ action: "delete" })) {
+                toast("info", "Gelöscht", `„${cfg.name}“ ist weg. Offene Tickets laufen zu Ende, das Panel ist entfernt.`);
+                route.back();
+            }
+        });
+
+        return card(
+            "System",
+            "Name und Emoji siehst nur du, im Dashboard und in /ticket setup.",
+            row("Name", "Zum Auseinanderhalten der Systeme", el("div", "tksysname", picker, name)),
+            row("Löschen", last ? "Das letzte System bleibt immer" : "Offene Tickets laufen zu Ende, das Panel verschwindet sofort", remove)
+        );
     }
 
     /* ------------------------------------------------------------
@@ -1253,53 +1384,6 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     /* ------------------------------------------------------------
        Sperrliste
        ------------------------------------------------------------ */
-    function blocked(): HTMLElement[] {
-        if (data!.blacklist.length === 0) {
-            return [
-                el(
-                    "div",
-                    "tkempty tkempty--big",
-                    icon("#i-shield-check"),
-                    el("b", "", "Niemand ist gesperrt."),
-                    el("span", "", "Gesperrt wird im Ticket über die Aktion „Benutzer sperren“. Die Liste hier hebt Sperren wieder auf.")
-                ),
-            ];
-        }
-
-        const list = el("div", "glist");
-
-        for (const entry of data!.blacklist) {
-            const unblock = el("button", "btn btn--quiet", "Entsperren");
-
-            unblock.type = "button";
-            unblock.disabled = !canManage;
-            unblock.addEventListener("click", async () => {
-                unblock.disabled = true;
-
-                if (await send({ action: "unblock", userId: entry.userId })) {
-                    toast("info", "Entsperrt", `${entry.name ?? entry.userId} kann wieder Tickets öffnen.`);
-                    await load();
-                }
-            });
-
-            list.append(
-                el(
-                    "div",
-                    "grow",
-                    el(
-                        "div",
-                        "grow__text",
-                        el("b", "", entry.name ?? entry.userId),
-                        el("span", "", `${entry.reason ?? "ohne Grund"} · gesperrt am ${new Date(entry.at).toLocaleDateString("de-DE")}`)
-                    ),
-                    unblock
-                )
-            );
-        }
-
-        return [list];
-    }
-
     /* ------------------------------------------------------------
        Live-Vorschau
        ------------------------------------------------------------ */
@@ -1340,7 +1424,6 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     function previewKey(): string {
         if (tab === "messages") return current;
         if (tab === "actions") return "opened";
-        if (tab === "blocked") return "blacklisted";
 
         return config!.contact === "modmail" ? "modmailPanel" : "panel";
     }
@@ -1405,7 +1488,9 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
     /* ------------------------------------------------------------
        Speichern
        ------------------------------------------------------------ */
-    saveButton.addEventListener("click", async () => {
+    saveButton.addEventListener(
+        "click",
+        async () => {
         if (!config || saving) return;
 
         saving = true;
@@ -1427,18 +1512,31 @@ export function renderTickets(guildId: string, canManage: boolean, user: ITicket
         dirty = false;
         bar.hidden = true;
         toast("info", "Gespeichert", data.panel ? "Der Bot arbeitet ab sofort damit. Das Panel ist schon nachgezogen." : "Der Bot arbeitet ab sofort damit.");
+        // Name oder Emoji können sich geändert haben - der Umschalter zeigt sie.
+        data.systems = data.systems.map((entry) => (entry.id === result.config!.id ? { ...entry, name: result.config!.name, emoji: result.config!.emoji } : entry));
         paintAll();
-    });
+        },
+        { signal: lifetime.signal }
+    );
 
-    resetButton.addEventListener("click", () => {
-        if (!data) return;
+    resetButton.addEventListener(
+        "click",
+        () => {
+            if (!data) return;
 
-        config = structuredClone(data.config);
-        dirty = false;
-        bar.hidden = true;
-        saveButton.disabled = true;
-        paintAll();
-    });
+            config = structuredClone(data.config);
+            dirty = false;
+            bar.hidden = true;
+            saveButton.disabled = true;
+            paintAll();
+        },
+        { signal: lifetime.signal }
+    );
 
     void load();
+
+    return () => {
+        lifetime.abort();
+        bar.hidden = true;
+    };
 }

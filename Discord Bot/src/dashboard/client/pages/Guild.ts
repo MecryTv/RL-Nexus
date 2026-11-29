@@ -223,7 +223,7 @@ export function renderGuild(data: IPayload): void {
         whenShown(["gallery"], () => void import("./GuildGallery.js").then((module) => module.renderGallery(guild.id, guild.canManage)));
         whenShown(["backups"], () => void import("./GuildBackups.js").then((module) => module.renderBackups(guild.id)));
         whenShown(["meine-backups"], () => void import("./GuildBackups.js").then((module) => module.renderBackupList(guild.id)));
-        whenShown(["tickets"], () => void import("./GuildTickets.js").then((module) => module.renderTickets(guild.id, guild.canManage, user)));
+        whenShown(["tickets"], () => void import("./GuildTicketSystems.js").then((module) => module.renderTicketSystems(guild.id, guild.canManage, user)));
 
         if (guild.canManage) whenShown(["team"], () => void import("./GuildTeam.js").then((module) => module.renderTeam(guild.id)));
         // W-0049: Protokoll der Staff-Freigaben für alle, die verwalten - Staff selbst nie.

@@ -48,6 +48,7 @@ import { AttachmentKey } from "../constants/Transcripts";
 import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
 import { SystemCard, SystemIdOf } from "../routes/DashboardApiTickets";
+import { parseTicketHash, ticketHash } from "../dashboard/client/pages/TicketHash";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import { ITranscriptEntry } from "../models/TicketTranscripts";
@@ -1382,6 +1383,21 @@ function checkApi(): void {
     check("Karte: ohne Zahlen 0", SystemCard(system, null).open === 0 && SystemCard(system, null).total === 0);
 }
 
+/** W-0156: die Adresse im Dashboard - System und Reiter im Hash. */
+function checkHash(): void {
+    console.log("\n  — Adresse im Dashboard (W-0156) —");
+
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+    check("System und Reiter", same(parseTicketHash("#system-12/themen"), { systemId: 12, tab: "topics" }));
+    check("Nur das System", same(parseTicketHash("#system-12"), { systemId: 12, tab: null }));
+    check("Alter Hash öffnet das erste System", same(parseTicketHash("#themen"), { systemId: null, tab: "topics" }));
+    check("Leer ist die Übersicht", same(parseTicketHash(""), { systemId: null, tab: null }));
+    check("Unbekanntes bleibt Übersicht", same(parseTicketHash("#system-x/quatsch"), { systemId: null, tab: null }));
+    check("Bauen", ticketHash(12, "topics") === "#system-12/themen" && ticketHash(12) === "#system-12" && ticketHash(null) === "");
+    check("Hin und zurück", ticketHash(parseTicketHash("#system-7/panel").systemId, parseTicketHash("#system-7/panel").tab ?? undefined) === "#system-7/panel");
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1576,6 +1592,7 @@ async function main(): Promise<void> {
     checkQuestions(client);
     checkSystemRules(client);
     checkApi();
+    checkHash();
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);
