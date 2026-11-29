@@ -74,7 +74,7 @@ import logger from "../utils/logger";
 /** Harte Obergrenze offener Tickets je Person: 24 Auswahlpunkte plus „ohne Grenze“ (Discord: 25). */
 const OPEN_CAP = settingDef("tickets", "maxOpenPerUser")?.max ?? 24;
 import { IsLogTarget, WarmLogTarget } from "../utils/logtarget";
-import { CleanQuestions } from "./tickets/TicketQuestions";
+import { CleanQuestions, FilePlan, IAnswerFile } from "./tickets/TicketQuestions";
 import { FromTemplate, TicketTemplate } from "../constants/TicketTemplates";
 import { NewTicketSystem } from "../models/TicketSystems";
 
@@ -845,7 +845,7 @@ export default class TicketService {
     /* ----------------------------------------------------------
        Öffnen
        ---------------------------------------------------------- */
-    async Open(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[] = []): Promise<ITicket> {
+    async Open(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[] = [], files: IAnswerFile[] = []): Promise<ITicket> {
         const lock = `${guild.id}:${user.id}`;
 
         if (this.opening.has(lock)) throw new TicketError("Dein Ticket wird gerade schon angelegt.");
@@ -853,7 +853,7 @@ export default class TicketService {
         this.opening.add(lock);
 
         try {
-            return await this.Create(guild, user, systemId, optionId, answers);
+            return await this.Create(guild, user, systemId, optionId, answers, files);
         } finally {
             this.opening.delete(lock);
         }
@@ -943,7 +943,7 @@ export default class TicketService {
         }
     }
 
-    private async Create(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[]): Promise<ITicket> {
+    private async Create(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[], files: IAnswerFile[]): Promise<ITicket> {
         if (!this.client.databaseService.Ready) throw new TicketError(NO_DATABASE);
 
         const config = await this.Own(guild.id, systemId);
@@ -1005,6 +1005,7 @@ export default class TicketService {
             });
 
             await this.client.tickets.Patch(ticket.id, { channelId: channel.id, messageId: message.id });
+            await this.AnswerFiles(channel, files);
 
             this.channels.add(channel.id);
             ticket = (await this.client.tickets.Get(ticket.id))!;
@@ -1025,6 +1026,21 @@ export default class TicketService {
 
             throw this.Explain(error);
         }
+    }
+
+    /**
+     * W-0156: Dateien aus dem Modal lädt der Bot selbst ins Ticket - die Links
+     * von Discord laufen ab. Zu große stehen nur mit Namen da.
+     */
+    private async AnswerFiles(channel: TicketChannel, files: IAnswerFile[]): Promise<void> {
+        if (files.length === 0) return;
+
+        const { upload, tooBig } = FilePlan(files, MAX_RELAY_FILE);
+        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${tooBig.join(", ")}` : "";
+
+        await channel
+            .send({ content: ["📎 Aus den Fragen beim Öffnen", note].filter(Boolean).join("\n"), files: upload.map((file) => ({ attachment: file.url, name: file.name })), allowedMentions: { parse: [] } })
+            .catch((error) => logger.warn(`🎫 Dateien aus dem Modal nicht hochgeladen: ${String(error)}`));
     }
 
     private Overwrites(guild: Guild, config: ITicketConfig, option: ITicketOption, ticket: ITicket): OverwriteResolvable[] {

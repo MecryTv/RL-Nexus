@@ -18,6 +18,7 @@ import {
 import { ISelectEntryOptions } from "../interfaces/builder/IComponentV2Builder";
 import IConfigOption from "../interfaces/services/config/IConfigOption";
 import { ITicket, ITicketConfig, ITicketOption, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { AnswerLines } from "../services/tickets/TicketQuestions";
 
 export interface ITicketView {
     components: ContainerBuilder[];
@@ -256,6 +257,14 @@ export function IsPanelMessage(message: Message, botId: string, systemId: number
     });
 }
 
+/**
+ * W-0156: so viel Platz bekommen die Antworten in der Eröffnung. ponytail: fest
+ * statt aus der Länge des Textes darüber gerechnet - Discord nimmt 4000 Zeichen
+ * je Nachricht; eine sehr lange eigene Eröffnung plus 5 lange Antworten könnte
+ * darüber kommen, dann hier den Rest ausrechnen.
+ */
+const ANSWER_ROOM = 2500;
+
 /** Eröffnung auf der Team-Seite: Nachricht, Statuszeile, Aktions-Menü. */
 export async function OpenedView(
     client: BotClient,
@@ -271,8 +280,11 @@ export async function OpenedView(
         client,
         option?.opened ?? config.messages.opened,
         TicketValues(guild, config, { user: opener, ticket }),
-        { reserve: closed ? 2 : 4, fallback: "## Ticket {ticket.id}" }
+        { reserve: (closed ? 2 : 4) + (ticket.answers.length ? 2 : 0), fallback: "## Ticket {ticket.id}" }
     );
+
+    // W-0156: was im Modal stand - zwischen Eröffnung und Statuszeile.
+    if (ticket.answers.length) builder.separator().text(AnswerLines(ticket.answers, ANSWER_ROOM));
 
     builder.separator().subtext(StatusLine(config, ticket));
 
@@ -299,8 +311,10 @@ export async function DirectView(
         client,
         config.messages.dm,
         TicketValues(guild, config, { user: opener, ticket, mentions: false }),
-        { reserve: 1, fallback: "## Ticket {ticket.id}" }
+        { reserve: ticket.answers.length ? 3 : 1, fallback: "## Ticket {ticket.id}" }
     );
+
+    if (ticket.answers.length) builder.separator().text(AnswerLines(ticket.answers, ANSWER_ROOM));
 
     // Unter jeder Bestätigung: Ticket-ID und die feste ID des Users - zum Nennen, wenn er sich später meldet.
     if (ticket.openerCode) builder.subtext(`Ticket ${TicketNumber(ticket.number, ticket.code)} · deine ID: U-${ticket.openerCode}`);

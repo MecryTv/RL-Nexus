@@ -19,7 +19,7 @@ import { SetFlags } from "../utils/moduleFlags";
 import { NewSetupState, SetupView } from "../builder/TicketSetupPanel";
 import BotClient from "../client/BotClient";
 import { CleanDoc, IsImageSource } from "../builder/MessageDoc";
-import { InfoView, IsImageFile, IsPanelMessage, ITicketView, MenuOptions, PanelView, RELAY_MARK, RelayView } from "../builder/TicketPanel";
+import { DirectView, InfoView, IsImageFile, IsPanelMessage, ITicketView, MenuOptions, OpenedView, PanelView, RELAY_MARK, RelayView } from "../builder/TicketPanel";
 import { Duration, LIVE_CSS, RenderLive, RenderTranscript } from "../builder/TranscriptHtml";
 import { Fill, PLACEHOLDER_KEYS } from "../constants/Placeholders";
 import {
@@ -1123,6 +1123,171 @@ function checkSystemRules(client: BotClient): void {
     check("Jede Vorlage besteht Clean", TEMPLATE_IDS.every((id) => message(() => service.Clean(guild, FromTemplate(id, "Test", null, false), b)) === ""));
 }
 
+/** W-0156: Klick auf ein Thema mit Fragen - zuerst das Modal, beim Absenden noch einmal alle Prüfungen. */
+async function checkAskFlow(client: BotClient): Promise<void> {
+    console.log("\n  — Öffnen mit Fragen (W-0156) —");
+
+    (client as unknown as { user: unknown }).user = { id: BOT, displayName: "RL Nexus" };
+
+    const system: ITicketSystem = { ...DefaultConfig(), id: 21, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 0, deletedAt: null };
+
+    system.options = [
+        { ...system.options[0]!, id: "spieler", name: "Spieler", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" },
+        { ...system.options[0]!, id: "staff", name: "Staff", code: "STF" },
+    ];
+
+    const guild = {
+        id: GUILD,
+        name: "Check-Server",
+        memberCount: 3,
+        iconURL: () => null,
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+        members: { fetch: async () => ({ id: USER }) },
+        client,
+    } as unknown as Guild;
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const kept = {
+        get: loose.ticketSystems.Get,
+        first: loose.ticketSystems.First,
+        of: loose.settings.Of,
+        has: loose.ticketBlacklist.Has,
+        open: loose.tickets.OpenOf,
+        modmail: loose.tickets.OpenModMail,
+        serviceOpen: loose.ticketService.Open,
+    };
+    let blocked = false;
+    const opened: unknown[][] = [];
+
+    loose.ticketSystems.Get = async (id: number) => (id === system.id ? system : null);
+    loose.ticketSystems.First = async () => system;
+    loose.settings.Of = async () => ({ modules: ["tickets"], moderators: { users: [], roles: [] } });
+    loose.ticketBlacklist.Has = async () => blocked;
+    loose.tickets.OpenOf = async () => [];
+    loose.tickets.OpenModMail = async () => null;
+    loose.ticketService.Open = async (...args: unknown[]) => {
+        opened.push(args);
+
+        return FakeTicket({ systemId: system.id, optionId: String(args[3]) });
+    };
+
+    const calls: string[] = [];
+    const replies: string[] = [];
+    const click = (customId: string, extra: Record<string, unknown> = {}) => ({
+        customId,
+        guild,
+        guildId: GUILD,
+        user: { id: USER, username: "kunde", displayName: "Kunde", displayAvatarURL: () => "https://cdn.discordapp.com/embed/avatars/0.png", toString: () => `<@${USER}>` },
+        deferred: false,
+        replied: false,
+        isRepliable: () => true,
+        isMessageComponent: () => true,
+        isModalSubmit: () => false,
+        isButton: () => true,
+        isStringSelectMenu: () => false,
+        isUserSelectMenu: () => false,
+        showModal: async (modal: { toJSON: () => unknown }) => void calls.push(`modal:${JSON.stringify(modal.toJSON()).slice(0, 2000)}`),
+        deferReply: async function (this: { deferred: boolean }) {
+            this.deferred = true;
+            calls.push("defer");
+        },
+        reply: async function (this: { replied: boolean }, payload: unknown) {
+            this.replied = true;
+            calls.push("reply");
+            replies.push(JSON.stringify(payload));
+        },
+        editReply: async (payload: unknown) => void replies.push(JSON.stringify(payload)),
+        followUp: async (payload: unknown) => void replies.push(JSON.stringify(payload)),
+        ...extra,
+    });
+    const submit = (customId: string, values: Record<string, string | string[]>) =>
+        click(customId, {
+            isMessageComponent: () => false,
+            isModalSubmit: () => true,
+            isButton: () => false,
+            fields: {
+                getTextInputValue: (id: string) => {
+                    if (typeof values[id] !== "string") throw new Error("kein Feld");
+
+                    return values[id];
+                },
+                getStringSelectValues: (id: string) => {
+                    if (!Array.isArray(values[id])) throw new Error("kein Feld");
+
+                    return values[id];
+                },
+                getRadioGroup: () => {
+                    throw new Error("kein Feld");
+                },
+                getCheckboxGroup: () => {
+                    throw new Error("kein Feld");
+                },
+                getCheckbox: () => {
+                    throw new Error("kein Feld");
+                },
+                getUploadedFiles: () => null,
+            },
+        });
+    const handler = new TicketHandler(client);
+
+    try {
+        await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
+
+        check("Thema mit Fragen: das Modal kommt", calls[0]?.startsWith("modal:") === true && calls[0].includes("Spieler-Bewerbung"), calls.join(" | ").slice(0, 200));
+        check("Thema mit Fragen: das Modal ist die erste Antwort, kein defer davor", !calls.includes("defer") && opened.length === 0);
+
+        calls.length = 0;
+        await handler.Execute(click(OpenId(system.id, "staff")) as unknown as Interaction);
+
+        check("Thema ohne Fragen: öffnet sofort wie bisher", calls[0] === "defer" && !calls.some((call) => call.startsWith("modal:")) && opened.length === 1);
+
+        calls.length = 0;
+        replies.length = 0;
+        blocked = true;
+        await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
+
+        check("Gesperrt: kein Modal, sondern die Absage", !calls.some((call) => call.startsWith("modal:")) && replies.join().includes("Gesperrt"), replies.join(" | ").slice(0, 300));
+
+        opened.length = 0;
+        replies.length = 0;
+        await handler.Execute(submit(AskId(system.id, "spieler"), { epic: "MecryTv", rang: ["Grand Champion"], warum: "x".repeat(40) }) as unknown as Interaction);
+
+        check("Beim Absenden inzwischen gesperrt: kein Ticket", opened.length === 0 && replies.join().includes("Gesperrt"), replies.join(" | ").slice(0, 300));
+
+        blocked = false;
+        replies.length = 0;
+        await handler.Execute(submit(AskId(system.id, "weg"), { epic: "MecryTv" }) as unknown as Interaction);
+
+        check("Absenden für ein gelöschtes Thema: klare Absage", opened.length === 0 && replies.join().includes("Diese Option gibt es nicht mehr, das Panel ist wohl veraltet."), replies.join(" | ").slice(0, 300));
+
+        await handler.Execute(submit(AskId(system.id, "spieler"), { epic: "MecryTv", rang: ["Grand Champion"], warum: "x".repeat(40), weg: "alt" }) as unknown as Interaction);
+
+        const answers = (opened[0]?.[4] ?? []) as ITicketAnswer[];
+
+        check("Absenden: Ticket mit den Antworten", opened.length === 1 && answers.length === 3 && answers[1]?.value === "💎 Grand Champion", JSON.stringify(answers).slice(0, 300));
+    } finally {
+        loose.ticketSystems.Get = kept.get;
+        loose.ticketSystems.First = kept.first;
+        loose.settings.Of = kept.of;
+        loose.ticketBlacklist.Has = kept.has;
+        loose.tickets.OpenOf = kept.open;
+        loose.tickets.OpenModMail = kept.modmail;
+        loose.ticketService.Open = kept.serviceOpen;
+    }
+
+    // Die Antworten in der Eröffnung - zwischen Text und Statuszeile - und bei ModMail in der Bestätigung.
+    const opener = { id: USER, username: "kunde", displayName: "Kunde", displayAvatarURL: () => "https://cdn.discordapp.com/embed/avatars/0.png", toString: () => `<@${USER}>` } as unknown as User;
+    const asJson = (view: ITicketView) => JSON.stringify(view.components.map((component) => component.toJSON()));
+    const withAnswers = FakeTicket({ systemId: system.id, optionId: "spieler", answers: [{ id: "epic", label: "Epic-Name", value: "MecryTv" }, { id: "rang", label: "Rang", value: "💎 Grand Champion" }] });
+    const plain = asJson(await OpenedView(client, guild, system, FakeTicket({ systemId: system.id, optionId: "staff" }), opener));
+    const full = asJson(await OpenedView(client, guild, system, withAnswers, opener));
+
+    check("Eröffnung: Antworten stehen drin", full.includes("**Epic-Name**") && full.includes("MecryTv") && full.includes("💎 Grand Champion"));
+    check("Eröffnung: Antworten vor der Statuszeile", full.indexOf("MecryTv") < full.indexOf("ticket:act:"));
+    check("Eröffnung ohne Antworten: keine Antwort-Zeilen", !plain.includes("**Epic-Name**") && !plain.includes("MecryTv"));
+    check("ModMail-Bestätigung zeigt die Antworten", asJson(await DirectView(client, guild, system, withAnswers, opener)).includes("MecryTv"));
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1306,6 +1471,7 @@ async function main(): Promise<void> {
     await checkLive(client);
     await checkModMail(client);
     await checkBinding(client);
+    await checkAskFlow(client);
 
     if (await client.databaseService.Connect()) {
         try {
