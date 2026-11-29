@@ -3250,6 +3250,8 @@ body.no-motion .hero__field .run{display:none}
 .ltfilter{display:flex}
 .ltfilter button{flex:1;padding:0 8px}
 .ltsearch{width:100%}
+/* W-0157: Filter nach System, so breit wie die Suche darüber. */
+.lt__tools .pick{width:100%}
 .ltitems{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .ltitems__empty{padding:28px 16px;font-size:13px;text-align:center;color:var(--text-3)}
 .ltitem{
