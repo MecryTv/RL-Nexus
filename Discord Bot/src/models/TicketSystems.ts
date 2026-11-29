@@ -27,10 +27,21 @@ export default class TicketSystems extends Model<ITicketSystemRow> {
     readonly Table: TableName = TABLES.ticketSystems;
     readonly Key = ["id"] as const;
 
+    private creating = new Map<string, Promise<ITicketSystem>>();
+
     /** Die Systeme eines Servers ohne gelöschte, in der Reihenfolge der Karten. */
     async List(guildId: string): Promise<ITicketSystem[]> {
         const rows = await this.db.Cached(this.Table, `list:${guildId}`, () =>
             this.db.Query<ITicketSystemRow>(`SELECT * FROM \`${this.Table}\` WHERE guild_id = ? AND deleted_at IS NULL ORDER BY position, id`, [guildId])
+        );
+
+        return Promise.all(rows.map((row) => this.ToSystem(row)));
+    }
+
+    /** W-0157: die gelöschten Systeme eines Servers - es gibt sie nur, solange noch Tickets offen sind. */
+    async Deleted(guildId: string): Promise<ITicketSystem[]> {
+        const rows = await this.db.Cached(this.Table, `deleted:${guildId}`, () =>
+            this.db.Query<ITicketSystemRow>(`SELECT * FROM \`${this.Table}\` WHERE guild_id = ? AND deleted_at IS NOT NULL ORDER BY position, id`, [guildId])
         );
 
         return Promise.all(rows.map((row) => this.ToSystem(row)));
@@ -53,7 +64,19 @@ export default class TicketSystems extends Model<ITicketSystemRow> {
     async First(guildId: string): Promise<ITicketSystem> {
         const [first] = await this.List(guildId);
 
-        return first ?? this.Add(guildId, { ...DefaultConfig(), name: DEFAULT_NAME, emoji: DEFAULT_EMOJI });
+        if (first) return first;
+
+        // W-0157: Lesen zwei Wege einen leeren Server gleichzeitig, legt nur einer an.
+        // ponytail: gilt innerhalb eines Bot-Prozesses - mit mehreren Prozessen bräuchte es eine Sperre in der Datenbank.
+        const running = this.creating.get(guildId);
+
+        if (running) return running;
+
+        const created = this.Add(guildId, { ...DefaultConfig(), name: DEFAULT_NAME, emoji: DEFAULT_EMOJI }).finally(() => this.creating.delete(guildId));
+
+        this.creating.set(guildId, created);
+
+        return created;
     }
 
     /** Das System eines Servers, das per ModMail läuft - es gibt höchstens eins. */

@@ -27,7 +27,7 @@ import {
     TicketValues,
     VaultView,
 } from "../../builder/TicketPanel";
-import { ITicketContext, SlowmodeLabel, TicketError } from "../../services/TicketService";
+import { ITicketContext, NO_DATABASE, SlowmodeLabel, TicketError } from "../../services/TicketService";
 import { ParseDate, ParseTime, ZonedDate } from "../../services/RunnableService";
 import {
     AskId,
@@ -76,6 +76,9 @@ export default class TicketHandler extends Event {
         const [, action, argument] = interaction.customId.split(":");
 
         try {
+            // W-0157: Ohne Datenbank geht hier nichts - eine Absage statt einer Fehlermeldung an die Entwickler.
+            if (!this.client.databaseService.Ready) throw new TicketError(NO_DATABASE);
+
             // W-0156: die Fragen vor dem Öffnen - kein Ticket-Bezug, eigener Weg.
             if (interaction.isModalSubmit() && action === "ask") await this.Submit(interaction);
             else if (interaction.isModalSubmit()) await this.Modal(interaction, action, argument);
@@ -199,12 +202,20 @@ export default class TicketHandler extends Event {
         }
     }
 
-    /** Warum ein Ticket nicht aufgeht - Gesperrte sehen die Absage des Servers statt eines Fehlers. */
-    private async Refuse(interaction: MessageComponentInteraction | ModalSubmitInteraction, error: unknown, guild: Guild | null = interaction.guild): Promise<void> {
+    /**
+     * Warum ein Ticket nicht aufgeht - Gesperrte sehen die Absage des Servers statt eines Fehlers.
+     * W-0157: system - das System, um das es geht (per DM das ModMail-System); ohne aus dem Panel.
+     */
+    private async Refuse(
+        interaction: MessageComponentInteraction | ModalSubmitInteraction,
+        error: unknown,
+        guild: Guild | null = interaction.guild,
+        system: ITicketSystem | null = null
+    ): Promise<void> {
         if (!(error instanceof TicketError) || !guild) throw error;
 
         if (error.doc) {
-            const config = await this.PanelSystem(interaction, guild);
+            const config = system ?? (await this.PanelSystem(interaction, guild));
             const values = TicketValues(guild, config, { user: interaction.user });
 
             await this.Answer(interaction, await MessageView(this.client, guild, config, error.doc, values));
@@ -233,7 +244,7 @@ export default class TicketHandler extends Event {
         } catch (error) {
             // Kein Modal mehr - also erst quittieren, die Absage braucht ihre Zeit.
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-            await this.Refuse(interaction, error, guild);
+            await this.Refuse(interaction, error, guild, system);
 
             return true;
         }
@@ -258,6 +269,8 @@ export default class TicketHandler extends Event {
         const stored = systemId === null ? null : await this.client.ticketSystems.Get(systemId);
         const guild = interaction.guild ?? (stored ? this.client.guilds.cache.get(stored.guildId) : undefined) ?? null;
 
+        // W-0157: Per DM sagt nur das System den Server - ist es schon aufgeräumt, gibt es nichts mehr zu öffnen.
+        if (!guild && systemId !== null && !stored) throw new TicketError("Dieses Ticket-System gibt es nicht mehr.");
         if (!guild) throw new TicketError("Diesen Server erreiche ich gerade nicht.");
 
         const system = await service.ResolveSystem(guild.id, systemId);
@@ -268,7 +281,7 @@ export default class TicketHandler extends Event {
         try {
             await service.Check(guild, interaction.user, system, option);
         } catch (error) {
-            await this.Refuse(interaction, error, guild);
+            await this.Refuse(interaction, error, guild, system);
 
             return;
         }
@@ -301,9 +314,11 @@ export default class TicketHandler extends Event {
 
         if (!guild) return;
 
-        const config = await this.PanelSystem(interaction, guild);
+        // W-0157: Das Menü eines gelöschten Systems bleibt stehen - nicht mit dem ersten System überschreiben.
+        const { systemId } = ParseTicketId(interaction.customId, true);
+        const config = await this.client.ticketService.ResolveSystem(guild.id, systemId).catch(() => null);
 
-        if (config.style !== "select") return;
+        if (config?.style !== "select") return;
 
         const view = await PanelView(this.client, guild, config);
 

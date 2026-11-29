@@ -64,7 +64,7 @@ import {
     TicketPriority,
 } from "../constants/Tickets";
 import { SNOWFLAKE } from "../constants/Discord";
-import { ITicket, ITicketAnswer, ITicketConfig, ITicketModerators, ITicketOption, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketConfig, ITicketModerators, ITicketOption, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { TicketPatch } from "../models/Tickets";
 import { LimitSentence } from "../builder/LimitReply";
 import { settingDef } from "../constants/ModuleSettings";
@@ -78,6 +78,25 @@ import { CleanQuestions, FilePlan, IAnswerFile } from "./tickets/TicketQuestions
 import { FromTemplate, TicketTemplate } from "../constants/TicketTemplates";
 import { NewTicketSystem } from "../models/TicketSystems";
 import { SENSITIVE } from "../constants/Sensitive";
+
+/**
+ * W-0157: So groß darf eine Datei sein, die der Bot in den Server hochlädt -
+ * Boost-Stufe 2 hebt die Grenze auf 50 MB, Stufe 3 auf 100 MB.
+ */
+export function UploadLimit(guild: Pick<Guild, "premiumTier"> | null | undefined): number {
+    const tier = guild?.premiumTier ?? 0;
+
+    return tier >= 3 ? 100 * 1024 * 1024 : tier === 2 ? 50 * 1024 * 1024 : MAX_RELAY_FILE;
+}
+
+/** W-0157: Nur Hinweistexte ergäben ein Modal ohne Feld - Discord braucht etwas zum Ausfüllen. */
+function AskableQuestions(topic: string, questions: ITicketQuestion[]): ITicketQuestion[] {
+    if (questions.length > 0 && questions.every((question) => question.kind === "info")) {
+        throw new TicketError(`Das Thema „${topic}“ hat nur Hinweistexte. Ein Modal braucht mindestens ein Feld zum Ausfüllen.`);
+    }
+
+    return questions;
+}
 
 /** W-0156 (Review): auch der Titel des Modals darf nicht nach Passwörtern oder Zahlungsdaten fragen. */
 function SafeTitle(title: string): string {
@@ -129,7 +148,7 @@ const MEMBER_ALLOW: PermissionsString[] = ["ViewChannel", "SendMessages", "ReadM
 const BOT_ALLOW: PermissionsString[] = [...MEMBER_ALLOW, "ManageChannels", "ManageMessages", "ManageWebhooks"];
 
 const WEBHOOK_NAME = "RL Nexus Tickets";
-const NO_DATABASE = "Der Bot erreicht gerade seine Datenbank nicht.";
+export const NO_DATABASE = "Der Bot erreicht gerade seine Datenbank nicht.";
 const NO_DM =
     "Ich kann dir keine DM schicken. Erlaube in den Datenschutz-Einstellungen des Servers Direktnachrichten und versuch es nochmal.";
 // Was ein Bot ohne Boost hochladen darf. Größere Anhänge gehen als Link weiter.
@@ -210,6 +229,9 @@ export default class TicketService {
 
     // Systeme, deren Panel gerade rausgeht - zwei Klicks, ein Panel.
     private sending = new Set<number>();
+
+    // W-0157: Server, deren Ticket-Systeme gerade angelegt oder gelöscht werden - sonst rutschen zwei gleichzeitige über die Grenzen.
+    private changing = new Set<string>();
 
     private lastRelay = new LRUCache<number, number>({ max: 1000, ttl: HOUR_MS });
     private hooks = new LRUCache<string, Webhook>({ max: 200, ttl: HOUR_MS });
@@ -339,7 +361,7 @@ export default class TicketService {
                     supportRoleId: role(raw.supportRoleId),
                     opened: raw.opened ? CleanDoc(raw.opened, guild.id) : null,
                     // W-0156: ohne Angabe bleiben die bisherigen Fragen des Themas.
-                    questions: raw.questions === undefined ? (previous.options.find((option) => option.id === id)?.questions ?? []) : CleanQuestions(raw.questions, (value) => this.CleanEmoji(value)),
+                    questions: raw.questions === undefined ? (previous.options.find((option) => option.id === id)?.questions ?? []) : AskableQuestions(name, CleanQuestions(raw.questions, (value) => this.CleanEmoji(value))),
                     modalTitle:
                         raw.modalTitle === undefined
                             ? (previous.options.find((option) => option.id === id)?.modalTitle ?? null)
@@ -539,6 +561,23 @@ export default class TicketService {
      * klassisch, falls die Quelle per ModMail lief (höchstens eins per DM).
      */
     async CreateSystem(guild: Guild, input: { name: string; emoji: string | null; template: TicketTemplate | null; copyOf: number | null }): Promise<ITicketSystem> {
+        return this.Changing(guild.id, () => this.CreateSystemNow(guild, input));
+    }
+
+    /** W-0157: anlegen und löschen nacheinander je Server - die Grenze und „das letzte bleibt“ gelten auch bei zwei Klicks gleichzeitig. */
+    private async Changing<T>(guildId: string, run: () => Promise<T>): Promise<T> {
+        if (this.changing.has(guildId)) throw new TicketError("Gerade wird schon ein Ticket-System angelegt oder gelöscht. Versuch es gleich nochmal.");
+
+        this.changing.add(guildId);
+
+        try {
+            return await run();
+        } finally {
+            this.changing.delete(guildId);
+        }
+    }
+
+    private async CreateSystemNow(guild: Guild, input: { name: string; emoji: string | null; template: TicketTemplate | null; copyOf: number | null }): Promise<ITicketSystem> {
         const systems = await this.client.ticketSystems.List(guild.id);
         const max = ModuleValue("tickets", "maxSystems", guild.id);
 
@@ -583,6 +622,10 @@ export default class TicketService {
      * Transcripts behalten den Namen.
      */
     async DeleteSystem(guild: Guild, systemId: number): Promise<void> {
+        return this.Changing(guild.id, () => this.DeleteSystemNow(guild, systemId));
+    }
+
+    private async DeleteSystemNow(guild: Guild, systemId: number): Promise<void> {
         const system = await this.Own(guild.id, systemId);
 
         if ((await this.client.ticketSystems.List(guild.id)).length <= 1) throw new TicketError("Das letzte Ticket-System lässt sich nicht löschen.");
@@ -1061,13 +1104,23 @@ export default class TicketService {
     private async AnswerFiles(channel: TicketChannel, files: IAnswerFile[]): Promise<void> {
         if (files.length === 0) return;
 
-        const { upload, tooBig } = FilePlan(files, MAX_RELAY_FILE);
+        const { upload, tooBig } = FilePlan(files, UploadLimit(channel.guild));
         // Dateinamen kommen vom User - als Text, nie als Link oder Formatierung.
-        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${tooBig.map((name) => escapeMarkdown(name, { maskedLink: true })).join(", ")}` : "";
+        const names = (list: string[]): string => list.map((name) => escapeMarkdown(name, { maskedLink: true })).join(", ");
+        const note = tooBig.length ? `-# Zu groß zum Hochladen: ${names(tooBig)}` : "";
 
-        await channel
-            .send({ content: ["📎 Aus den Fragen beim Öffnen", note].filter(Boolean).join("\n"), files: upload.map((file) => ({ attachment: file.url, name: file.name })), allowedMentions: { parse: [] } })
-            .catch((error) => logger.warn(`🎫 Dateien aus dem Modal nicht hochgeladen: ${String(error)}`));
+        try {
+            await channel.send({ content: ["📎 Aus den Fragen beim Öffnen", note].filter(Boolean).join("\n"), files: upload.map((file) => ({ attachment: file.url, name: file.name })), allowedMentions: { parse: [] } });
+        } catch (error) {
+            logger.warn(`🎫 Dateien aus dem Modal nicht hochgeladen: ${String(error)}`);
+
+            // W-0157: Das Team soll wissen, dass etwas fehlt - der User hat es ja mitgeschickt.
+            const all = files.map((file) => file.name);
+
+            await channel
+                .send({ content: `📎 Aus den Fragen beim Öffnen\n-# Ließ sich nicht hochladen: ${names(all)}. Frag den User, ob er die Datei${all.length === 1 ? "" : "en"} hier nochmal schickt.`, allowedMentions: { parse: [] } })
+                .catch(() => undefined);
+        }
     }
 
     private Overwrites(guild: Guild, config: ITicketConfig, option: ITicketOption, ticket: ITicket): OverwriteResolvable[] {

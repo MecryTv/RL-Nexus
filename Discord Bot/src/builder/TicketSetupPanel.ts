@@ -2,6 +2,7 @@ import { ChannelType, Guild } from "discord.js";
 import { LRUCache } from "lru-cache";
 import BotClient from "../client/BotClient";
 import { ModuleValue } from "../utils/moduleFlags";
+import { LimitSentence } from "./LimitReply";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { ActionEntries, ITicketView } from "./TicketPanel";
 import {
@@ -334,6 +335,9 @@ async function SystemsView(client: BotClient, guild: Guild, state: ISetupState):
         })
         .buttons({ customId: `${SETUP_PREFIX}:sysnew`, label: "Neues System", emoji: "➕", tone: "success", disabled: systems.length >= max });
 
+    // W-0157: ein grauer Knopf sagt sonst nicht, warum.
+    if (systems.length >= max) builder.subtext(`Grenze erreicht: höchstens ${max} Ticket-Systeme. ${LimitSentence("tickets", "maxSystems", guild.id)}`);
+
     return { components: [builder.build()], files: [] };
 }
 
@@ -375,12 +379,18 @@ export async function SetupView(client: BotClient, guild: Guild, state: ISetupSt
 
     // W-0156: zurück zu allen Systemen, dieses duplizieren oder löschen.
     const count = (await client.ticketSystems.List(guild.id)).length;
+    const max = ModuleValue("tickets", "maxSystems", guild.id);
 
     builder.separator().buttons(
         { customId: `${SETUP_PREFIX}:sysback`, label: "Systeme", emoji: "⬅️" },
-        { customId: `${SETUP_PREFIX}:sysdup`, label: "Duplizieren", emoji: "📑", disabled: count >= ModuleValue("tickets", "maxSystems", guild.id) },
+        { customId: `${SETUP_PREFIX}:sysdup`, label: "Duplizieren", emoji: "📑", disabled: count >= max },
         { customId: `${SETUP_PREFIX}:sysdel`, label: state.confirmDelete ? "Wirklich löschen?" : "Löschen", emoji: "🗑️", tone: "danger", disabled: count <= 1 }
     );
+
+    // W-0157: warum Duplizieren oder Löschen aus sind.
+    const why = [count >= max ? `Duplizieren geht nicht: höchstens ${max} Ticket-Systeme.` : "", count <= 1 ? "Das letzte System lässt sich nicht löschen." : ""].filter(Boolean);
+
+    if (why.length) builder.subtext(why.join(" "));
 
     return { components: [builder.build()], files: [] };
 }
