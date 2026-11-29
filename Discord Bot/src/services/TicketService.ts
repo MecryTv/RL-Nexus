@@ -63,7 +63,7 @@ import {
     TicketPriority,
 } from "../constants/Tickets";
 import { SNOWFLAKE } from "../constants/Discord";
-import { ITicket, ITicketConfig, ITicketModerators, ITicketOption } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketConfig, ITicketModerators, ITicketOption, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { TicketPatch } from "../models/Tickets";
 import { LimitSentence } from "../builder/LimitReply";
 import { settingDef } from "../constants/ModuleSettings";
@@ -90,7 +90,8 @@ export type TicketChannel = TextChannel | AnyThreadChannel;
 export interface ITicketContext {
     ticket: ITicket;
     guild: Guild;
-    config: ITicketConfig;
+    /** W-0156: das System des Tickets. */
+    config: ITicketSystem;
     option: ITicketOption | null;
     channel: TicketChannel | null;
 }
@@ -195,8 +196,8 @@ export default class TicketService {
     // Wer gerade ein Ticket öffnet - ein Doppelklick legt kein zweites an.
     private opening = new Set<string>();
 
-    // Server, deren Panel gerade rausgeht - zwei Klicks, ein Panel.
-    private sending = new Set<string>();
+    // Systeme, deren Panel gerade rausgeht - zwei Klicks, ein Panel.
+    private sending = new Set<number>();
 
     private lastRelay = new LRUCache<number, number>({ max: 1000, ttl: HOUR_MS });
     private hooks = new LRUCache<string, Webhook>({ max: 200, ttl: HOUR_MS });
@@ -243,7 +244,8 @@ export default class TicketService {
 
         if (!guild) throw new TicketError("Der Server dieses Tickets ist gerade nicht erreichbar.");
 
-        const config = await this.client.ticketSettings.Of(guild.id);
+        // Ein gelöschtes System liefert Get weiter - offene Tickets laufen damit zu Ende.
+        const config = (await this.client.ticketSystems.Get(ticket.systemId)) ?? (await this.client.ticketSystems.First(guild.id));
         const fetched = ticket.channelId ? await this.client.channels.fetch(ticket.channelId).catch(() => null) : null;
         const channel =
             fetched && (fetched.type === ChannelType.GuildText || fetched.isThread()) ? (fetched as TicketChannel) : null;
@@ -282,7 +284,7 @@ export default class TicketService {
      * die fehlen, behalten ihren bisherigen Wert - der Assistent schickt nur,
      * was sich geändert hat.
      */
-    Clean(guild: Guild, input: unknown, previous: ITicketConfig): ITicketConfig {
+    Clean<T extends ITicketConfig>(guild: Guild, input: unknown, previous: T): T {
         if (!IsRecord(input)) throw new TicketError("Das sind keine gültigen Einstellungen.");
 
         const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -369,6 +371,8 @@ export default class TicketService {
         };
 
         return {
+            // W-0156: ein System behält ID, Name und Platz; die prüft CreateSystem bzw. Save.
+            ...previous,
             contact: pick(input.contact, CONTACTS, previous.contact),
             surface: pick(input.surface, SURFACES, previous.surface),
             style: pick(input.style, PANEL_STYLES, previous.style),
@@ -384,7 +388,7 @@ export default class TicketService {
             transcripts,
             // Die Moderatoren stellt der Server ein (CleanModerators), nicht die Tickets.
             moderators: previous.moderators,
-        };
+        } as T;
     }
 
     /**
@@ -432,8 +436,20 @@ export default class TicketService {
         return unicode && single && /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u.test(text) ? text : null;
     }
 
-    async Save(guild: Guild, input: unknown): Promise<ITicketConfig> {
-        const previous = await this.client.ticketSettings.Of(guild.id);
+    /**
+     * W-0156: ein System dieses Servers, nicht gelöscht - sonst eine Absage. Für
+     * alles, was ein System ändert oder sein Panel sendet.
+     */
+    async Own(guildId: string, systemId: number): Promise<ITicketSystem> {
+        const system = await this.client.ticketSystems.Get(systemId);
+
+        if (!system || system.guildId !== guildId || system.deletedAt) throw new TicketError("Dieses Ticket-System gibt es nicht mehr.");
+
+        return system;
+    }
+
+    async Save(guild: Guild, systemId: number, input: unknown): Promise<ITicketSystem> {
+        const previous = await this.Own(guild.id, systemId);
 
         // Ein archivierter Forum-Beitrag steht nicht im Cache - Clean() sucht nur dort.
         if (IsRecord(input) && IsRecord(input.transcripts)) await WarmLogTarget(guild, input.transcripts.channelId);
@@ -442,7 +458,7 @@ export default class TicketService {
 
         if (config.surface === "forum" && config.forumId) await this.SyncTags(guild, config);
 
-        await this.client.ticketSettings.Save(guild.id, config);
+        await this.client.ticketSystems.Save(config);
 
         // Ein schon gesendetes Panel zeigt sofort den neuen Stand - etwa den
         // DM-Hinweis, sobald ModMail an ist. Die Antwort wartet nicht darauf.
@@ -469,12 +485,16 @@ export default class TicketService {
         if (added.length === 0 && removed.length === 0) return;
 
         const allow = Grant(Allowed(guild, MEMBER_ALLOW));
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const systems = await this.client.ticketSystems.List(guild.id);
 
         for (const ticket of await this.client.tickets.OpenOfGuild(guild.id)) {
             const channel = ticket.channelId ? guild.channels.cache.get(ticket.channelId) : null;
 
             if (channel?.type !== ChannelType.GuildText) continue;
+
+            const config = systems.find((system) => system.id === ticket.systemId) ?? (await this.client.ticketSystems.Get(ticket.systemId));
+
+            if (!config) continue;
 
             // Wer das Ticket aus anderem Grund sieht, behält es.
             const keep = new Set([SupportRoleOf(config, OptionOf(config, ticket)), ticket.openerId, ...ticket.members]);
@@ -585,21 +605,19 @@ export default class TicketService {
      * bearbeitet und jedes weitere gelöscht. Stand das Panel in einem anderen
      * Kanal, zieht es um: das alte verschwindet dort.
      */
-    async SendPanel(guild: Guild, channelId: string): Promise<{ url: string; state: PanelState }> {
-        if (this.sending.has(guild.id)) throw new TicketError("Das Panel wird gerade schon gesendet.");
+    async SendPanel(guild: Guild, systemId: number, channelId: string): Promise<{ url: string; state: PanelState }> {
+        if (this.sending.has(systemId)) throw new TicketError("Das Panel wird gerade schon gesendet.");
 
-        this.sending.add(guild.id);
+        this.sending.add(systemId);
 
         try {
-            return await this.PlacePanel(guild, channelId);
+            return await this.PlacePanel(guild, await this.Own(guild.id, systemId), channelId);
         } finally {
-            this.sending.delete(guild.id);
+            this.sending.delete(systemId);
         }
     }
 
-    private async PlacePanel(guild: Guild, channelId: string): Promise<{ url: string; state: PanelState }> {
-        const config = await this.client.ticketSettings.Of(guild.id);
-
+    private async PlacePanel(guild: Guild, config: ITicketSystem, channelId: string): Promise<{ url: string; state: PanelState }> {
         if (config.options.length === 0) throw new TicketError("Lege zuerst mindestens eine Öffnungs-Option an.");
 
         const channel = guild.channels.cache.get(channelId);
@@ -648,7 +666,7 @@ export default class TicketService {
         }
 
         config.panel = { channelId, messageId: message.id };
-        await this.client.ticketSettings.Save(guild.id, config);
+        await this.client.ticketSystems.Save(config);
 
         const state: PanelState = moved ? "moved" : message.id === target?.id ? "updated" : "sent";
 
@@ -658,8 +676,8 @@ export default class TicketService {
     }
 
     /** Nimmt das Panel aus dem Kanal. false: es stand keins mehr da. */
-    async RemovePanel(guild: Guild): Promise<boolean> {
-        const config = await this.client.ticketSettings.Of(guild.id);
+    async RemovePanel(guild: Guild, systemId: number): Promise<boolean> {
+        const config = await this.Own(guild.id, systemId);
         const { channelId, messageId } = config.panel;
 
         if (!channelId || !messageId) return false;
@@ -673,7 +691,7 @@ export default class TicketService {
             : false;
 
         config.panel = { channelId: null, messageId: null };
-        await this.client.ticketSettings.Save(guild.id, config);
+        await this.client.ticketSystems.Save(config);
 
         logger.user(`🎫 Ticket-Panel auf ${guild.id} entfernt`);
 
@@ -695,7 +713,7 @@ export default class TicketService {
     /* ----------------------------------------------------------
        Öffnen
        ---------------------------------------------------------- */
-    async Open(guild: Guild, user: User, optionId: string): Promise<ITicket> {
+    async Open(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[] = []): Promise<ITicket> {
         const lock = `${guild.id}:${user.id}`;
 
         if (this.opening.has(lock)) throw new TicketError("Dein Ticket wird gerade schon angelegt.");
@@ -703,7 +721,7 @@ export default class TicketService {
         this.opening.add(lock);
 
         try {
-            return await this.Create(guild, user, optionId);
+            return await this.Create(guild, user, systemId, optionId, answers);
         } finally {
             this.opening.delete(lock);
         }
@@ -728,12 +746,13 @@ export default class TicketService {
     async TopicPicker(guild: Guild, user: User): Promise<ITicketView> {
         if (!this.client.databaseService.Ready) throw new TicketError(NO_DATABASE);
 
-        const config = await this.client.ticketSettings.Of(guild.id);
+        // W-0156: höchstens ein System je Server läuft per ModMail.
+        const config = await this.client.ticketSystems.ModMailOf(guild.id);
 
-        if (config.contact !== "modmail") throw new TicketError("Auf diesem Server laufen Tickets nicht per DM.");
+        if (!config) throw new TicketError("Auf diesem Server laufen Tickets nicht per DM.");
         if (config.options.length === 0) throw new TicketError("Hier ist noch kein Thema eingerichtet.");
 
-        await this.Gate(guild, user, config, null);
+        await this.Check(guild, user, config, null);
 
         return OptionPickerView(guild, config);
     }
@@ -751,7 +770,7 @@ export default class TicketService {
      * Was vor jedem Ticket gilt - bei ModMail schon vor der Themenwahl per DM.
      * Mit Option prüft es auch, ob dazu schon ein Ticket offen ist.
      */
-    private async Gate(guild: Guild, user: User, config: ITicketConfig, option: ITicketOption | null): Promise<void> {
+    async Check(guild: Guild, user: User, config: ITicketSystem | ITicketConfig, option: ITicketOption | null): Promise<void> {
         // W-0108: Die alte Themenwahl in der DM öffnet nichts mehr für Ausgetretene und Gebannte.
         // Frisch geholt: ohne Members-Intent bliebe ein Ausgetretener sonst im Speicher.
         if (!(await guild.members.fetch({ user: user.id, force: true }).catch(() => null))) throw new TicketError("Du bist auf diesem Server nicht (mehr) Mitglied.");
@@ -764,7 +783,9 @@ export default class TicketService {
             throw new TicketError("Du bist für Tickets auf diesem Server gesperrt.", "blacklisted");
         }
 
-        const open = await this.client.tickets.OpenOf(guild.id, user.id);
+        // W-0156: Grenze und „schon offen“ zählen nur im eigenen System.
+        const systemId = "id" in config ? config.id : null;
+        const open = (await this.client.tickets.OpenOf(guild.id, user.id)).filter((ticket) => systemId === null || ticket.systemId === systemId);
         const same = option ? open.find((ticket) => ticket.optionId === option.id) : undefined;
 
         if (same) {
@@ -790,13 +811,13 @@ export default class TicketService {
         }
     }
 
-    private async Create(guild: Guild, user: User, optionId: string): Promise<ITicket> {
+    private async Create(guild: Guild, user: User, systemId: number, optionId: string, answers: ITicketAnswer[]): Promise<ITicket> {
         if (!this.client.databaseService.Ready) throw new TicketError(NO_DATABASE);
 
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const config = await this.Own(guild.id, systemId);
         const option = config.options.find((entry) => entry.id === optionId) ?? null;
 
-        await this.Gate(guild, user, config, option);
+        await this.Check(guild, user, config, option);
 
         if (!option) throw new TicketError("Diese Option gibt es nicht mehr, das Panel ist wohl veraltet.");
 
@@ -808,8 +829,7 @@ export default class TicketService {
 
         // Die feste User-ID steht gleich am Ticket - ohne Datenbank-Hänger bleibt sie leer.
         const openerCode = await this.client.userCodes.Of(user.id).catch(() => null);
-        const systemId = (await this.client.ticketSystems.First(guild.id)).id;
-        let ticket = await this.client.tickets.Create(guild.id, systemId, option.id, option.code, user.id, openerCode, config.contact);
+        let ticket = await this.client.tickets.Create(guild.id, config.id, option.id, option.code, user.id, openerCode, config.contact, answers);
         let channel: TicketChannel | null = null;
         let sentDirect = false;
 
@@ -1578,7 +1598,7 @@ export default class TicketService {
     async ModMailGuildsFor(user: User): Promise<Guild[]> {
         const found: Guild[] = [];
 
-        for (const id of await this.client.ticketSettings.ModMailGuilds()) {
+        for (const id of await this.client.ticketSystems.ModMailGuilds()) {
             const guild = this.client.guilds.cache.get(id);
 
             if (!guild) continue;

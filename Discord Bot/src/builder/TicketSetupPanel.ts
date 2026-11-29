@@ -291,7 +291,7 @@ async function Panel(
 
 /** Der Assistent von /ticket setup - eine Seite nach der anderen. */
 export async function SetupView(client: BotClient, guild: Guild, state: ISetupState): Promise<ITicketView> {
-    const config = await client.ticketSettings.Of(guild.id);
+    const config = await client.ticketSystems.First(guild.id);
     const builder = new ComponentV2Builder({ accentColor: "#ff1e2d" }).title("🎫 | Ticket-System einrichten", Summary(config));
 
     if (state.notice) builder.subtext(state.notice);

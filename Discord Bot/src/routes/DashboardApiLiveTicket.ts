@@ -102,7 +102,7 @@ export default class DashboardApiLiveTicket extends Route {
         // Wie das Menü unter dem Ticket: Schließen, Übernehmen, Zurückgeben, Hinzufügen
         // und Entfernen gehören fest dazu, der Rest nur, wenn der Server ihn eingeschaltet hat.
         const allowed = (key: TicketAction): void => {
-            if (!CORE_ACTIONS.includes(key) && !access.config.actions.includes(key)) {
+            if (!CORE_ACTIONS.includes(key) && !context.config.actions.includes(key)) {
                 throw new TicketError("Diese Aktion ist auf diesem Server nicht eingeschaltet.");
             }
         };

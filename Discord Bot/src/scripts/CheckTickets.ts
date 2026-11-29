@@ -40,7 +40,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import TicketHandler from "../events/tickets/TicketHandler";
 import { AttachmentKey } from "../constants/Transcripts";
-import { ITicket, ITicketConfig } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketConfig, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import { ITicketContext, SlowmodeLabel, TicketError } from "../services/TicketService";
 import { ILiveAccess, Preview } from "../services/LiveService";
@@ -585,7 +585,7 @@ async function checkLive(client: BotClient): Promise<void> {
     check("Transcripts: eine Themen-Rolle sieht nur ihr Thema", visible([RECRUIT]) === JSON.stringify({ include: ["bewerbung"] }));
     check("Transcripts: ohne Rolle nichts", visible([]) === JSON.stringify({ include: [] }));
 
-    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), config, manage: false, actor: { id: "check", name: "Check", staff: false } });
+    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), systems: [{ ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null }], manage: false, actor: { id: "check", name: "Check", staff: false } });
 
     check("Live: die Support-Rolle sieht Support-Tickets", client.liveService.CanSee(access([ROLE]), FakeTicket()));
     check("Live: aber keine Bewerbungen mit eigener Rolle", !client.liveService.CanSee(access([ROLE]), FakeTicket({ optionId: "bewerbung" })));
@@ -760,10 +760,41 @@ async function checkBinding(client: BotClient): Promise<void> {
         tickets.Get = saved;
     }
 
-    const gate = (service as unknown as { Gate: (guild: Guild, user: User, config: ITicketConfig, option: null) => Promise<void> }).Gate.bind(service);
+    const gate = service.Check.bind(service);
     const left = { id: GUILD, members: { fetch: async () => Promise.reject(new Error("Unknown Member")) } } as unknown as Guild;
 
     check("DM-Themenwahl: Ausgetretene und Gebannte bekommen kein Ticket", (await refusal(() => gate(left, { id: USER } as User, DefaultConfig(), null))) === "Du bist auf diesem Server nicht (mehr) Mitglied.");
+
+    // W-0156: Grenze und „schon offen“ gelten je System.
+    const systemA: ITicketSystem = { ...DefaultConfig(), id: 1, guildId: GUILD, name: "A", emoji: null, position: 0, deletedAt: null, limit: 1 };
+    const systemB: ITicketSystem = { ...DefaultConfig(), id: 2, guildId: GUILD, name: "B", emoji: null, position: 1, deletedAt: null, limit: 1 };
+    const home = { id: GUILD, members: { fetch: async () => ({ id: USER }) } } as unknown as Guild;
+    const fakes = client as unknown as {
+        settings: { Of: unknown };
+        ticketBlacklist: { Has: unknown };
+        tickets: { OpenOf: unknown; OpenModMail: unknown };
+    };
+    const kept = { of: fakes.settings.Of, has: fakes.ticketBlacklist.Has, open: fakes.tickets.OpenOf, modmail: fakes.tickets.OpenModMail };
+
+    fakes.settings.Of = async () => ({ modules: ["tickets"], moderators: { users: [], roles: [] } });
+    fakes.ticketBlacklist.Has = async () => false;
+    fakes.tickets.OpenOf = async () => [FakeTicket({ systemId: systemA.id, optionId: "support" })];
+    fakes.tickets.OpenModMail = async () => null;
+
+    try {
+        const user = { id: USER } as User;
+        const other = { ...systemA.options[0], id: "andere" };
+
+        check("Grenze je System: im anderen System frei", (await refusal(() => service.Check(home, user, systemB, { ...systemB.options[0], id: "andere" }))) === "");
+        check("Grenze je System: im vollen System abgelehnt", (await refusal(() => service.Check(home, user, systemA, other))).startsWith("Du hast schon 1 offene(s) Ticket(s)"));
+        check("Gleiches Thema in einem anderen System zählt nicht als offen", (await refusal(() => service.Check(home, user, { ...systemB, limit: 0 }, systemB.options[0]))) === "");
+        check("Gleiches Thema im selben System ist schon offen", (await refusal(() => service.Check(home, user, { ...systemA, limit: 0 }, systemA.options[0]))).startsWith("Du hast dazu schon ein offenes Ticket"));
+    } finally {
+        fakes.settings.Of = kept.of;
+        fakes.ticketBlacklist.Has = kept.has;
+        fakes.tickets.OpenOf = kept.open;
+        fakes.tickets.OpenModMail = kept.modmail;
+    }
 }
 
 async function checkDatabase(client: BotClient): Promise<void> {
@@ -814,29 +845,29 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Eine fällige Löschung wird gefunden", (await tickets.DueDeletions(Date.now())).some((ticket) => ticket.id === first.id));
     check("Offene Kanäle zählen den geschlossenen nicht mehr", !(await tickets.OpenChannels()).includes("111111111111111111"));
 
-    // Einstellungen
-    const config = DefaultConfig();
+    // Einstellungen (W-0156: die eines Systems)
+    const system = await client.ticketSystems.First(GUILD);
 
-    config.contact = "modmail";
+    system.contact = "modmail";
 
-    await client.ticketSettings.Save(GUILD, config);
+    await client.ticketSystems.Save(system);
 
-    const stored = await client.ticketSettings.Of(GUILD);
+    const stored = (await client.ticketSystems.Get(system.id))!;
 
     check("Die Einstellungen kommen zurück", stored.contact === "modmail" && stored.options.length === 1);
-    check("ModMail-Server werden gefunden", (await client.ticketSettings.ModMailGuilds()).includes(GUILD));
+    check("ModMail-Server werden gefunden", (await client.ticketSystems.ModMailGuilds()).includes(GUILD));
 
     stored.options[0].name = "Geändert";
 
-    check("Eine Kopie verändert den Cache nicht", (await client.ticketSettings.Of(GUILD)).options[0].name === "Support");
+    check("Eine Kopie verändert den Cache nicht", (await client.ticketSystems.Get(system.id))?.options[0].name === "Support");
 
     // Der alte Standardtext des ModMail-Panels versprach Themen, die es dort nicht mehr gibt.
-    const legacy = DefaultConfig();
+    const legacy = { ...system, ...DefaultConfig() };
 
     legacy.messages.modmailPanel = { accent: "#ff1e2d", blocks: [{ type: "text", body: LEGACY_MODMAIL_PANEL }] };
-    await client.ticketSettings.Save(GUILD, legacy);
+    await client.ticketSystems.Save(legacy);
 
-    const migrated = (await client.ticketSettings.Of(GUILD)).messages.modmailPanel.blocks[0];
+    const migrated = (await client.ticketSystems.Get(system.id))?.messages.modmailPanel.blocks[0];
 
     check(
         "Der alte ModMail-Standardtext wird durch den neuen ersetzt",
@@ -844,18 +875,18 @@ async function checkDatabase(client: BotClient): Promise<void> {
     );
 
     legacy.messages.modmailPanel = { blocks: [{ type: "text", body: "Eigener Text" }] };
-    await client.ticketSettings.Save(GUILD, legacy);
+    await client.ticketSystems.Save(legacy);
 
-    const own = (await client.ticketSettings.Of(GUILD)).messages.modmailPanel.blocks[0];
+    const own = (await client.ticketSystems.Get(system.id))?.messages.modmailPanel.blocks[0];
 
     check("Ein eigener Text bleibt, wie er ist", own?.type === "text" && own.body === "Eigener Text");
 
-    const older = DefaultConfig() as Partial<ITicketConfig>;
+    const older = { ...system } as Partial<ITicketSystem>;
 
     delete older.transcripts;
-    await client.ticketSettings.Save(GUILD, older as ITicketConfig);
+    await client.ticketSystems.Save(older as ITicketSystem);
 
-    check("Ältere Einstellungen bekommen die Transcript-Standards", (await client.ticketSettings.Of(GUILD)).transcripts.enabled === true);
+    check("Ältere Einstellungen bekommen die Transcript-Standards", (await client.ticketSystems.Get(system.id))?.transcripts.enabled === true);
 
     // W-0156: mehrere Ticket-Systeme je Server.
     await checkSystems(client);
@@ -970,7 +1001,6 @@ async function cleanup(client: BotClient): Promise<void> {
 
     client.tickets.Forget();
     client.ticketTranscripts.Forget();
-    client.ticketSettings.Forget();
     client.ticketSystems.Forget();
     client.ticketBlacklist.Forget();
 
@@ -986,7 +1016,7 @@ async function checkLimits(client: BotClient): Promise<void> {
     const over = (values: Record<string, number>) => SetFlags([], [], [], [{ module: "tickets", guildId: guild.id, status: null, notice: null, linkMode: null, values, updatedAt: null }]);
 
     over({ maxOpenPerUser: 24 });
-    const view = await SetupView({ ...client, ticketSettings: { Of: async () => config } } as unknown as BotClient, guild, NewSetupState(guild.id));
+    const view = await SetupView({ ...client, ticketSystems: { First: async () => config } } as unknown as BotClient, guild, NewSetupState(guild.id));
     const json = JSON.stringify(view.components);
     const select = JSON.parse(json).flatMap(function walk(node: { components?: unknown[]; custom_id?: string; options?: unknown[] }): { custom_id?: string; options?: unknown[] }[] {
         return [node, ...(node.components ?? []).flatMap((child) => walk(child as never))];

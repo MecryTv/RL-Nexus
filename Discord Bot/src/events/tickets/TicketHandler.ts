@@ -146,7 +146,7 @@ export default class TicketHandler extends Event {
         if (interaction.isStringSelectMenu()) void this.ResetPanel(interaction);
 
         try {
-            const ticket = await this.client.ticketService.Open(guild, interaction.user, optionId);
+            const ticket = await this.client.ticketService.Open(guild, interaction.user, (await this.client.ticketSystems.First(guild.id)).id, optionId);
 
             await interaction.editReply(
                 Edit(
@@ -190,7 +190,7 @@ export default class TicketHandler extends Event {
         if (!(error instanceof TicketError) || !guild) throw error;
 
         if (error.doc) {
-            const config = await this.client.ticketSettings.Of(guild.id);
+            const config = await this.client.ticketSystems.First(guild.id);
             const values = TicketValues(guild, config, { user: interaction.user });
 
             await interaction.editReply(Edit(await MessageView(this.client, guild, config, error.doc, values)));
@@ -206,7 +206,7 @@ export default class TicketHandler extends Event {
 
         if (!guild) return;
 
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const config = await this.client.ticketSystems.First(guild.id);
 
         if (config.style !== "select") return;
 
@@ -585,7 +585,11 @@ export default class TicketHandler extends Event {
         await interaction.deferUpdate();
 
         try {
-            const ticket = await this.client.ticketService.Open(guild, interaction.user, optionId);
+            const system = await this.client.ticketSystems.ModMailOf(guild.id);
+
+            if (!system) throw new TicketError("Auf diesem Server laufen Tickets nicht per DM.");
+
+            const ticket = await this.client.ticketService.Open(guild, interaction.user, system.id, optionId);
 
             await interaction.message.edit(
                 Edit(InfoView(`✅ Ticket ${TicketNumber(ticket.number, ticket.code)} auf **${guild.name}** ist offen.`, "#35e07f"))

@@ -198,12 +198,12 @@ export default class SettingsService {
     async SendPanel(guild: Guild, member: GuildMember): Promise<string> {
         this.Gate(member);
 
-        const { panel } = await this.client.ticketSettings.Of(guild.id);
+        const { id, panel } = await this.client.ticketSystems.First(guild.id);
 
         if (!panel.channelId) throw new PanelError("Wähle zuerst den Panel-Kanal.");
 
         try {
-            return (await this.client.ticketService.SendPanel(guild, panel.channelId)).url;
+            return (await this.client.ticketService.SendPanel(guild, id, panel.channelId)).url;
         } catch (error) {
             if (error instanceof TicketError) throw new PanelError(error.message);
 

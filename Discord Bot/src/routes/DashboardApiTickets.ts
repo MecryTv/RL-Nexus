@@ -123,7 +123,7 @@ export default class DashboardApiTickets extends Route {
 
     private async Read(guild: Guild): Promise<unknown> {
         // W-0141: beides unabhängig, gleichzeitig.
-        const [config, blacklist] = await Promise.all([this.client.ticketSettings.Of(guild.id), this.client.ticketBlacklist.Of(guild.id)]);
+        const [config, blacklist] = await Promise.all([this.client.ticketSystems.First(guild.id), this.client.ticketBlacklist.Of(guild.id)]);
 
         return {
             config,
@@ -152,7 +152,7 @@ export default class DashboardApiTickets extends Route {
 
     private async Write(guild: Guild, body: IBody, userId: string): Promise<unknown> {
         if (body.action === "save") {
-            const config = await this.client.ticketService.Save(guild, body.config);
+            const config = await this.client.ticketService.Save(guild, (await this.client.ticketSystems.First(guild.id)).id, body.config);
 
             logger.user(`🎫 Ticket-Einstellungen auf ${guild.id} gespeichert (von ${userId})`);
 
@@ -164,7 +164,7 @@ export default class DashboardApiTickets extends Route {
                 throw new TicketError("Wähle zuerst einen Kanal für das Panel.");
             }
 
-            const { url, state } = await this.client.ticketService.SendPanel(guild, body.channelId);
+            const { url, state } = await this.client.ticketService.SendPanel(guild, (await this.client.ticketSystems.First(guild.id)).id, body.channelId);
 
             logger.user(`🎫 Ticket-Panel auf ${guild.id}: ${state} (von ${userId})`);
 
@@ -172,7 +172,7 @@ export default class DashboardApiTickets extends Route {
         }
 
         if (body.action === "unpanel") {
-            const removed = await this.client.ticketService.RemovePanel(guild);
+            const removed = await this.client.ticketService.RemovePanel(guild, (await this.client.ticketSystems.First(guild.id)).id);
 
             logger.user(`🎫 Ticket-Panel auf ${guild.id} entfernt (von ${userId})`);
 

@@ -58,12 +58,12 @@ export const TicketsPanel: IPanelModule<S> = {
         },
     ],
     async load(client, guild) {
-        return { ...(await client.ticketSettings.Of(guild.id)), teamRoles: await TeamRoles(client, guild.id) };
+        return { ...(await client.ticketSystems.First(guild.id)), teamRoles: await TeamRoles(client, guild.id) };
     },
     async save(client, guild, patch) {
         if (MODERATORS in patch) await SaveModerators(client, guild, patch[MODERATORS]);
-        else if (PANEL in patch) await client.ticketService.SendPanel(guild, String(patch[PANEL] ?? ""));
-        else await client.ticketService.Save(guild, patch);
+        else if (PANEL in patch) await client.ticketService.SendPanel(guild, (await client.ticketSystems.First(guild.id)).id, String(patch[PANEL] ?? ""));
+        else await client.ticketService.Save(guild, (await client.ticketSystems.First(guild.id)).id, patch);
 
         return null;
     },

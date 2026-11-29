@@ -1400,10 +1400,11 @@ export default class DashboardService implements IDashboardService {
                 if (!tickets && !apply && !rocket && !on.includes("moderation")) continue;
 
                 const { moderators } = await this.client.settings.Of(raw.id);
-                const config = tickets ? await this.client.ticketSettings.Of(raw.id) : null;
+                // W-0156: die Support-Rollen aller Ticket-Systeme.
+                const systems = tickets ? await this.client.ticketSystems.List(raw.id) : [];
                 const roles = [
                     ...moderators.roles,
-                    ...(config ? [config.supportRoleId, ...config.options.map((option) => option.supportRoleId)] : []),
+                    ...systems.flatMap((config) => [config.supportRoleId, ...config.options.map((option) => option.supportRoleId)]),
                 ].filter((role): role is string => Boolean(role));
 
                 const review = apply ? await this.client.applyService.Settings(raw.id) : null;

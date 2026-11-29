@@ -863,7 +863,7 @@ async function checkPanels(): Promise<void> {
     loose.databaseService.Bump = () => undefined;
     loose.roleListService.Forget = () => undefined;
     loose.selfRolePanels.OfGuild = async () => selfRoles;
-    loose.ticketSettings.Of = async () => ({ panel: { channelId: TEXT, messageId: "m-ticket" } });
+    loose.ticketSystems.List = async () => [{ id: 7, name: "Support", panel: { channelId: TEXT, messageId: "m-ticket" } }];
     loose.applyService.Settings = async () => ({ panel: { channelId: null, messageId: null } });
     loose.voiceService.Settings = async () => ({ panel: "channel", panelChannelId: TEXT, panelMessageId: "m-voice", hubRoleId: NEW_ROLE });
     loose.teamService.Settings = async () => ({ channelId: null });
@@ -885,7 +885,7 @@ async function checkPanels(): Promise<void> {
 
         void (panel.channelId === TEXT && standing.has(panel.messageId) ? edited.push("selfrole") : sent.push(`selfrole@${panel.channelId}`));
     };
-    loose.ticketService.SendPanel = async (_guild: Guild, channelId: string) => void sent.push(`ticket@${channelId}`);
+    loose.ticketService.SendPanel = async (_guild: Guild, _systemId: number, channelId: string) => void sent.push(`ticket@${channelId}`);
     loose.voiceService.SendPanel = async () => void sent.push(standing.has("m-voice") ? "voice doppelt" : "voice");
 
     const report = await AfterServerRestore(client, guild, new Map([[OLD_ROLE, NEW_ROLE]]), null);

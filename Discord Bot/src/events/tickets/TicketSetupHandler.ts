@@ -109,7 +109,7 @@ export default class TicketSetupHandler extends Event {
     private async Component(interaction: MessageComponentInteraction, action: string): Promise<void> {
         const state = this.State(interaction.message.id);
         const guild = interaction.guild!;
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const config = await this.client.ticketSystems.First(guild.id);
 
         state.notice = null;
 
@@ -247,7 +247,7 @@ export default class TicketSetupHandler extends Event {
 
             if (!channelId) throw new TicketError("Wähle zuerst einen Kanal.");
 
-            const { url, state: placed } = await this.client.ticketService.SendPanel(guild, channelId);
+            const { url, state: placed } = await this.client.ticketService.SendPanel(guild, config.id, channelId);
 
             state.notice = `📮 ${PANEL_STATES[placed].text.replace("{channel}", `<#${channelId}>`)} [Ansehen](${url})`;
 
@@ -255,7 +255,7 @@ export default class TicketSetupHandler extends Event {
         }
 
         if (action === "unpanel") {
-            const removed = await this.client.ticketService.RemovePanel(guild);
+            const removed = await this.client.ticketService.RemovePanel(guild, config.id);
 
             state.notice = removed ? "🗑️ Panel entfernt." : "Es stand kein Panel mehr da, jetzt ist es auch vergessen.";
 
@@ -286,7 +286,7 @@ export default class TicketSetupHandler extends Event {
        ---------------------------------------------------------- */
     private async Modal(interaction: ModalSubmitInteraction, action: string, argument: string): Promise<void> {
         const guild = interaction.guild!;
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const config = await this.client.ticketSystems.First(guild.id);
         const state = this.State(interaction.message?.id ?? "");
 
         state.notice = null;
@@ -454,7 +454,7 @@ export default class TicketSetupHandler extends Event {
         notice?: string
     ): Promise<ITicketConfig> {
         const guild = this.client.guilds.cache.get(guildId)!;
-        const config = await this.client.ticketService.Save(guild, patch);
+        const config = await this.client.ticketService.Save(guild, (await this.client.ticketSystems.First(guildId)).id, patch);
 
         if (notice) state.notice = notice;
 

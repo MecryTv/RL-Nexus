@@ -95,7 +95,7 @@ export default class DashboardApiTranscripts extends Route {
         if (!manage) {
             const access = await this.client.liveService.Access(session.userId, id);
 
-            visible = access ? this.client.transcriptService.Visible(access.member, access.config) : { include: [] };
+            visible = access ? this.client.transcriptService.Visible(access.member, access.systems[0] ?? (await this.client.ticketSystems.First(id))) : { include: [] };
         }
 
         const rows = await this.client.ticketTranscripts.List(id, search, before, PAGE_SIZE + 1, visible);
@@ -118,7 +118,7 @@ export default class DashboardApiTranscripts extends Route {
             })),
             more: rows.length > PAGE_SIZE,
             // Damit die leere Liste sagen kann, warum sie leer ist.
-            enabled: (await this.client.ticketSettings.Of(id)).transcripts.enabled,
+            enabled: (await this.client.ticketSystems.First(id)).transcripts.enabled,
             canDelete: manage,
         });
     }

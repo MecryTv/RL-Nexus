@@ -99,7 +99,7 @@ export default class Ticket extends Command {
 
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-        const { url, state } = await this.client.ticketService.SendPanel(interaction.guild!, channel.id);
+        const { url, state } = await this.client.ticketService.SendPanel(interaction.guild!, (await this.client.ticketSystems.First(interaction.guild!.id)).id, channel.id);
         const told = PANEL_STATES[state];
 
         await interaction.editReply({

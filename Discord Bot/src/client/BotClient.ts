@@ -60,7 +60,6 @@ import Team from "../models/Team";
 import PlayerAccount from "../models/PlayerAccount";
 import Match from "../models/Match";
 import Activity from "../models/Activity";
-import TicketSettings from "../models/TicketSettings";
 import TicketSystems from "../models/TicketSystems";
 import Tickets from "../models/Tickets";
 import TicketBlacklist from "../models/TicketBlacklist";
@@ -180,7 +179,6 @@ export default class BotClient extends Client implements IBotClient {
     accounts: PlayerAccount;
     matches: Match;
     activity: Activity;
-    ticketSettings: TicketSettings;
     ticketSystems: TicketSystems;
     tickets: Tickets;
     ticketBlacklist: TicketBlacklist;
@@ -345,7 +343,6 @@ export default class BotClient extends Client implements IBotClient {
         this.accounts = new PlayerAccount(this);
         this.matches = new Match(this);
         this.activity = new Activity(this);
-        this.ticketSettings = new TicketSettings(this);
         this.ticketSystems = new TicketSystems(this);
         this.tickets = new Tickets(this);
         this.ticketBlacklist = new TicketBlacklist(this);

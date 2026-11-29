@@ -112,7 +112,7 @@ export default class TranscriptService {
     }
 
     private async Build(ticket: ITicket): Promise<void> {
-        const config = await this.client.ticketSettings.Of(ticket.guildId);
+        const config = await this.client.ticketSystems.First(ticket.guildId);
 
         if (!config.transcripts.enabled) return;
         if (await this.client.ticketTranscripts.Has(ticket.id)) return;
@@ -315,7 +315,7 @@ export default class TranscriptService {
 
     /** Wer im Ticket zum Team zählt - dieselbe Regel wie für das Aktions-Menü. */
     async TeamOf(ticket: ITicket): Promise<(member: GuildMember) => boolean> {
-        const config = await this.client.ticketSettings.Of(ticket.guildId);
+        const config = await this.client.ticketSystems.First(ticket.guildId);
         const scope = { config, option: OptionOf(config, ticket) };
 
         return (member) => this.client.ticketService.IsStaff(member, scope);
@@ -695,7 +695,7 @@ export default class TranscriptService {
         if (!member) return false;
 
         // Dieselbe Regel wie im Ticket: "Server verwalten", Moderatoren, die Support-Rolle des Themas.
-        const config = await this.client.ticketSettings.Of(entry.guildId);
+        const config = await this.client.ticketSystems.First(entry.guildId);
 
         return this.client.ticketService.IsStaff(member, { config, option: config.options.find((option) => option.id === meta.optionId) ?? null });
     }
