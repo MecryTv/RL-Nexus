@@ -9,7 +9,9 @@ import { TicketError } from "../services/TicketService";
 import { ActionEntries } from "../builder/TicketPanel";
 import { ClearCookie, DASHBOARD_PATH, SESSION_COOKIE } from "../constants/Dashboard";
 import { SNOWFLAKE } from "../constants/Discord";
-import { CORE_ACTIONS } from "../constants/Tickets";
+import { CORE_ACTIONS, TicketContact, TicketSurface } from "../constants/Tickets";
+import { TEMPLATE_IDS, TEMPLATE_LABELS, TicketTemplate } from "../constants/TicketTemplates";
+import { ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { WantsJSON } from "../utils/admin";
 import { SessionOf } from "../utils/dashboard";
 import logger from "../utils/logger";
@@ -21,6 +23,51 @@ interface IBody {
     channelId?: unknown;
     userId?: unknown;
     forumId?: unknown;
+    /** W-0156: welches Ticket-System. */
+    systemId?: unknown;
+    /** W-0156: ein neues System - Name, Emoji, Vorlage oder Kopie. */
+    name?: unknown;
+    emoji?: unknown;
+    template?: unknown;
+    copyOf?: unknown;
+}
+
+/** W-0156: ein System auf der Übersicht - eine Karte. */
+export interface ISystemCard {
+    id: number;
+    name: string;
+    emoji: string | null;
+    contact: TicketContact;
+    surface: TicketSurface;
+    panel: { channelId: string; url: string } | null;
+    supportRoleId: string | null;
+    logChannelId: string | null;
+    options: { name: string; emoji: string | null; questions: number }[];
+    open: number;
+    total: number;
+}
+
+/** W-0156: die System-ID aus dem Body - eine ganze Zahl über 0, sonst eine Absage. */
+export function SystemIdOf(value: unknown): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) throw new TicketError("Wähle zuerst ein Ticket-System.");
+
+    return value;
+}
+
+export function SystemCard(system: ITicketSystem, panel: { channelId: string; url: string } | null, counts?: { open: number; total: number }): ISystemCard {
+    return {
+        id: system.id,
+        name: system.name,
+        emoji: system.emoji,
+        contact: system.contact,
+        surface: system.surface,
+        panel,
+        supportRoleId: system.supportRoleId,
+        logChannelId: system.transcripts.enabled ? system.transcripts.channelId : null,
+        options: system.options.map((option) => ({ name: option.name, emoji: option.emoji, questions: option.questions.length })),
+        open: counts?.open ?? 0,
+        total: counts?.total ?? 0,
+    };
 }
 
 /** Was die Seite zum Einstellen braucht: Rollen, Kanäle, Kategorien, Emojis. */
@@ -107,7 +154,13 @@ export default class DashboardApiTickets extends Route {
         if (!guild) return reply.code(404).send({ error: "Der Bot ist auf diesem Server nicht (mehr) dabei." });
 
         try {
-            if (!writing) return reply.header("Cache-Control", "no-store").send(await this.Read(guild));
+            if (!writing) {
+                // W-0156: ohne ?system= die Übersicht aller Systeme, mit das eine zum Bearbeiten.
+                const query = request.query as { system?: string };
+                const systemId = query.system && /^\d{1,10}$/.test(query.system) ? Number(query.system) : null;
+
+                return reply.header("Cache-Control", "no-store").send(systemId === null ? await this.Overview(guild) : await this.Read(guild, systemId));
+            }
 
             const body = (request.body ?? {}) as IBody;
 
@@ -121,14 +174,57 @@ export default class DashboardApiTickets extends Route {
         }
     }
 
-    private async Read(guild: Guild): Promise<unknown> {
-        // W-0141: beides unabhängig, gleichzeitig.
-        const [config, blacklist] = await Promise.all([this.client.ticketSystems.First(guild.id), this.client.ticketBlacklist.Of(guild.id)]);
+    private Limits(guild: Guild) {
+        return {
+            // W-0133: offene Tickets je Person höchstens so viele, wie RL Nexus diesem Server erlaubt.
+            open: ModuleValue("tickets", "maxOpenPerUser", guild.id),
+            // W-0156: so viele Systeme darf der Server haben.
+            systems: ModuleValue("tickets", "maxSystems", guild.id),
+        };
+    }
+
+    /** W-0156: die Übersicht - alle Systeme als Karten, dazu, was für alle gilt. */
+    private async Overview(guild: Guild): Promise<unknown> {
+        const systems = this.client.ticketSystems;
+        const [list, counts, blacklist, settings] = await Promise.all([
+            // Ein Server ohne System bekommt hier sein erstes - so wie beim Einrichten in Discord.
+            systems.List(guild.id).then(async (found) => (found.length ? found : [await systems.First(guild.id)])),
+            this.client.tickets.CountsBySystem(guild.id),
+            this.client.ticketBlacklist.Of(guild.id),
+            this.client.settings.Of(guild.id),
+        ]);
+        const cards = await Promise.all(list.map(async (system) => SystemCard(system, await this.client.ticketService.PanelStatus(guild, system), counts.get(system.id))));
+
+        return {
+            systems: cards,
+            limits: this.Limits(guild),
+            templates: TEMPLATE_IDS.map((id) => ({ id, ...TEMPLATE_LABELS[id] })),
+            moderators: settings.moderators.users.length + settings.moderators.roles.length,
+            guild: { name: guild.name, roles: Resources(guild).roles, channels: Resources(guild).channels },
+            blacklist: this.Blacklist(blacklist),
+        };
+    }
+
+    private Blacklist(rows: Awaited<ReturnType<BotClient["ticketBlacklist"]["Of"]>>) {
+        return rows.map((row) => ({
+            userId: row.user_id,
+            name: this.client.users.cache.get(row.user_id)?.displayName ?? null,
+            reason: row.reason,
+            by: row.created_by,
+            at: new Date(row.created_at).toISOString(),
+        }));
+    }
+
+    private async Read(guild: Guild, systemId: number): Promise<unknown> {
+        // W-0141: unabhängig, gleichzeitig.
+        const [config, list, counts] = await Promise.all([this.client.ticketService.Own(guild.id, systemId), this.client.ticketSystems.List(guild.id), this.client.tickets.CountsBySystem(guild.id)]);
 
         return {
             config,
-            // W-0133: offene Tickets je Person höchstens so viele, wie RL Nexus diesem Server erlaubt.
-            limits: { open: ModuleValue("tickets", "maxOpenPerUser", guild.id) },
+            system: { id: config.id, name: config.name, emoji: config.emoji },
+            // Für den Umschalter oben im Editor.
+            systems: list.map((entry) => ({ id: entry.id, name: entry.name, emoji: entry.emoji, open: counts.get(entry.id)?.open ?? 0, panel: Boolean(entry.panel.messageId) })),
+            limits: this.Limits(guild),
             // Wo das Panel wirklich steht - null, wenn die Nachricht weg ist.
             panel: await this.client.ticketService.PanelStatus(guild, config),
             // Dazu die Forum-Beiträge: der Log-Kanal darf auch einer davon sein.
@@ -140,23 +236,36 @@ export default class DashboardApiTickets extends Route {
                 emoji: entry.emoji,
                 core: (CORE_ACTIONS as readonly string[]).includes(entry.value),
             })),
-            blacklist: blacklist.map((row) => ({
-                userId: row.user_id,
-                name: this.client.users.cache.get(row.user_id)?.displayName ?? null,
-                reason: row.reason,
-                by: row.created_by,
-                at: new Date(row.created_at).toISOString(),
-            })),
         };
     }
 
     private async Write(guild: Guild, body: IBody, userId: string): Promise<unknown> {
         if (body.action === "save") {
-            const config = await this.client.ticketService.Save(guild, (await this.client.ticketSystems.First(guild.id)).id, body.config);
+            const config = await this.client.ticketService.Save(guild, SystemIdOf(body.systemId), body.config);
 
-            logger.user(`🎫 Ticket-Einstellungen auf ${guild.id} gespeichert (von ${userId})`);
+            logger.user(`🎫 Ticket-System ${config.id} auf ${guild.id} gespeichert (von ${userId})`);
 
             return { ok: true, config };
+        }
+
+        // W-0156: ein neues System - leer, aus einer Vorlage oder als Kopie.
+        if (body.action === "create") {
+            const template = (TEMPLATE_IDS as readonly unknown[]).includes(body.template) ? (body.template as TicketTemplate) : null;
+            const copyOf = body.copyOf === null || body.copyOf === undefined ? null : SystemIdOf(body.copyOf);
+            const system = await this.client.ticketService.CreateSystem(guild, {
+                name: typeof body.name === "string" ? body.name : "",
+                emoji: typeof body.emoji === "string" ? body.emoji : null,
+                template,
+                copyOf,
+            });
+
+            return { ok: true, system: { id: system.id, name: system.name, emoji: system.emoji } };
+        }
+
+        if (body.action === "delete") {
+            await this.client.ticketService.DeleteSystem(guild, SystemIdOf(body.systemId));
+
+            return { ok: true };
         }
 
         if (body.action === "panel") {
@@ -164,7 +273,7 @@ export default class DashboardApiTickets extends Route {
                 throw new TicketError("Wähle zuerst einen Kanal für das Panel.");
             }
 
-            const { url, state } = await this.client.ticketService.SendPanel(guild, (await this.client.ticketSystems.First(guild.id)).id, body.channelId);
+            const { url, state } = await this.client.ticketService.SendPanel(guild, SystemIdOf(body.systemId), body.channelId);
 
             logger.user(`🎫 Ticket-Panel auf ${guild.id}: ${state} (von ${userId})`);
 
@@ -172,7 +281,7 @@ export default class DashboardApiTickets extends Route {
         }
 
         if (body.action === "unpanel") {
-            const removed = await this.client.ticketService.RemovePanel(guild, (await this.client.ticketSystems.First(guild.id)).id);
+            const removed = await this.client.ticketService.RemovePanel(guild, SystemIdOf(body.systemId));
 
             logger.user(`🎫 Ticket-Panel auf ${guild.id} entfernt (von ${userId})`);
 

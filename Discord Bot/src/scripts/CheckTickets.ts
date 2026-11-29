@@ -47,6 +47,7 @@ import TicketHandler from "../events/tickets/TicketHandler";
 import { AttachmentKey } from "../constants/Transcripts";
 import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
+import { SystemCard, SystemIdOf } from "../routes/DashboardApiTickets";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import { ITranscriptEntry } from "../models/TicketTranscripts";
@@ -1349,6 +1350,38 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     check("ModMail-Bestätigung zeigt die Antworten", asJson(await DirectView(client, guild, system, withAnswers, opener)).includes("MecryTv"));
 }
 
+/** W-0156: was die Dashboard-API aus einem System macht und wie sie die System-ID liest. */
+function checkApi(): void {
+    console.log("\n  — Dashboard-API (W-0156) —");
+
+    const refused = (value: unknown): string => {
+        try {
+            SystemIdOf(value);
+
+            return "";
+        } catch (error) {
+            return error instanceof TicketError ? error.message : String(error);
+        }
+    };
+
+    check("System-ID fehlt: abgelehnt", refused(undefined) === "Wähle zuerst ein Ticket-System.");
+    check("System-ID als Text, negativ oder krumm: abgelehnt", refused("5") !== "" && refused(-1) !== "" && refused(1.5) !== "");
+    check("System-ID als Zahl: angenommen", SystemIdOf(5) === 5);
+
+    const system: ITicketSystem = { ...DefaultConfig(), id: 9, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 1, deletedAt: null };
+
+    system.options = [{ ...system.options[0]!, name: "Spieler", emoji: "🎮", questions: SAMPLE }];
+    system.transcripts = { enabled: true, channelId: "123456789012345678", dm: false };
+
+    const card = SystemCard(system, { channelId: "223456789012345678", url: "https://discord.com/channels/1/2/3" }, { open: 7, total: 46 });
+
+    check("Karte: Name, Emoji, Weg", card.id === 9 && card.name === "Bewerbungen" && card.emoji === "📝" && card.contact === "direct" && card.surface === "channel");
+    check("Karte: Themen mit Zahl der Fragen", card.options.length === 1 && card.options[0]?.questions === 4 && card.options[0]?.name === "Spieler");
+    check("Karte: Panel, Log-Kanal und Zahlen", card.panel?.channelId === "223456789012345678" && card.logChannelId === "123456789012345678" && card.open === 7 && card.total === 46);
+    check("Karte: Transcripts aus heißt kein Log-Kanal", SystemCard({ ...system, transcripts: { ...system.transcripts, enabled: false } }, null).logChannelId === null);
+    check("Karte: ohne Zahlen 0", SystemCard(system, null).open === 0 && SystemCard(system, null).total === 0);
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1542,6 +1575,7 @@ async function main(): Promise<void> {
     checkClean(client);
     checkQuestions(client);
     checkSystemRules(client);
+    checkApi();
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);
