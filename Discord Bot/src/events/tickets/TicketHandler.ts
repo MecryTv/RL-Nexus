@@ -1,6 +1,7 @@
 import {
     ButtonInteraction,
     Events,
+    Guild,
     GuildMember,
     Interaction,
     LabelBuilder,
@@ -29,6 +30,8 @@ import {
 import { ITicketContext, SlowmodeLabel, TicketError } from "../../services/TicketService";
 import { ParseDate, ParseTime, ZonedDate } from "../../services/RunnableService";
 import {
+    AskId,
+    ParseTicketId,
     PRIORITIES,
     PRIORITY_LABELS,
     SLOWMODE_STEPS,
@@ -36,7 +39,9 @@ import {
     TicketNumber,
     TicketPriority,
 } from "../../constants/Tickets";
+import { ITicketSystem } from "../../interfaces/services/tickets/ITicket";
 import logger from "../../utils/logger";
+import { AnswerSource, QuestionModal, ReadAnswers } from "../../services/tickets/TicketQuestions";
 
 /** Eine Antwort, die nur der Klickende sieht. */
 function Reply(view: ITicketView) {
@@ -71,7 +76,9 @@ export default class TicketHandler extends Event {
         const [, action, argument] = interaction.customId.split(":");
 
         try {
-            if (interaction.isModalSubmit()) await this.Modal(interaction, action, argument);
+            // W-0156: die Fragen vor dem Öffnen - kein Ticket-Bezug, eigener Weg.
+            if (interaction.isModalSubmit() && action === "ask") await this.Submit(interaction);
+            else if (interaction.isModalSubmit()) await this.Modal(interaction, action, argument);
             else await this.Component(interaction, action, argument);
         } catch (error) {
             if (error instanceof TicketError) {
@@ -91,7 +98,7 @@ export default class TicketHandler extends Event {
        Knöpfe und Menüs
        ---------------------------------------------------------- */
     private async Component(interaction: MessageComponentInteraction, action: string, argument: string): Promise<void> {
-        if (action === "open") return this.Open(interaction, argument);
+        if (action === "open") return this.Open(interaction);
         if (action === "dm" && interaction.isButton()) return this.StartDirect(interaction);
         if (action === "act" && interaction.isStringSelectMenu()) return this.Action(interaction, Number(argument));
         if (action === "dmclose" && interaction.isButton()) return this.CloseFromDirect(interaction);
@@ -132,21 +139,30 @@ export default class TicketHandler extends Event {
         }
     }
 
-    /** Panel-Klick: Knopf mit der Option in der customId oder Auswahlmenü. */
-    private async Open(interaction: MessageComponentInteraction, argument: string): Promise<void> {
-        const optionId = interaction.isStringSelectMenu() ? interaction.values[0] : argument;
+    /** Panel-Klick: Knopf mit System und Option in der customId oder Auswahlmenü. */
+    private async Open(interaction: MessageComponentInteraction): Promise<void> {
+        const select = interaction.isStringSelectMenu();
+        const { systemId, argument } = ParseTicketId(interaction.customId, select);
+        const optionId = select ? interaction.values[0] : (argument ?? "");
         const guild = interaction.guild;
 
         if (!guild) return;
 
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
         // Discord merkt sich die Auswahl im Menü, bis die Nachricht neu kommt -
         // sonst ließe sich dieselbe Option kein zweites Mal wählen.
+        if (await this.Ask(interaction, guild, systemId, optionId)) {
+            if (interaction.isStringSelectMenu()) void this.ResetPanel(interaction);
+
+            return;
+        }
+
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
         if (interaction.isStringSelectMenu()) void this.ResetPanel(interaction);
 
         try {
-            const ticket = await this.client.ticketService.Open(guild, interaction.user, optionId);
+            const system = await this.client.ticketService.ResolveSystem(guild.id, systemId);
+            const ticket = await this.client.ticketService.Open(guild, interaction.user, system.id, optionId);
 
             await interaction.editReply(
                 Edit(
@@ -184,21 +200,100 @@ export default class TicketHandler extends Event {
     }
 
     /** Warum ein Ticket nicht aufgeht - Gesperrte sehen die Absage des Servers statt eines Fehlers. */
-    private async Refuse(interaction: MessageComponentInteraction, error: unknown): Promise<void> {
-        const guild = interaction.guild;
-
+    private async Refuse(interaction: MessageComponentInteraction | ModalSubmitInteraction, error: unknown, guild: Guild | null = interaction.guild): Promise<void> {
         if (!(error instanceof TicketError) || !guild) throw error;
 
         if (error.doc) {
-            const config = await this.client.ticketSettings.Of(guild.id);
+            const config = await this.PanelSystem(interaction, guild);
             const values = TicketValues(guild, config, { user: interaction.user });
 
-            await interaction.editReply(Edit(await MessageView(this.client, guild, config, error.doc, values)));
+            await this.Answer(interaction, await MessageView(this.client, guild, config, error.doc, values));
 
             return;
         }
 
-        await interaction.editReply(Edit(ErrorView(error.message)));
+        await this.Answer(interaction, ErrorView(error.message));
+    }
+
+    /**
+     * W-0156: Hat das Thema Fragen, kommt zuerst das Modal. Es muss die erste
+     * Antwort auf den Klick sein (vor jedem defer) - deshalb laufen die schnellen
+     * Prüfungen vorher, und eine Absage kommt statt des Modals.
+     * true: Modal oder Absage sind raus, sonst geht es normal weiter.
+     */
+    private async Ask(interaction: MessageComponentInteraction, guild: Guild, systemId: number | null, optionId: string): Promise<boolean> {
+        const service = this.client.ticketService;
+        const system = await service.ResolveSystem(guild.id, systemId).catch(() => null);
+        const option = system?.options.find((entry) => entry.id === optionId);
+
+        if (!system || !option?.questions.length) return false;
+
+        try {
+            await service.Check(guild, interaction.user, system, option, true);
+        } catch (error) {
+            // Kein Modal mehr - also erst quittieren, die Absage braucht ihre Zeit.
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            await this.Refuse(interaction, error, guild);
+
+            return true;
+        }
+
+        await interaction.showModal(QuestionModal(AskId(system.id, option.id), option.modalTitle ?? option.name, option.questions));
+
+        return true;
+    }
+
+    /**
+     * W-0156: Das Modal ist abgeschickt. Seit dem Öffnen kann sich alles
+     * geändert haben - gesperrt, Grenze erreicht, Thema gelöscht -, deshalb
+     * prüft es alles noch einmal, bevor das Ticket entsteht.
+     */
+    private async Submit(interaction: ModalSubmitInteraction): Promise<void> {
+        const { systemId, argument } = ParseTicketId(interaction.customId);
+
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+        const service = this.client.ticketService;
+        // Im Server steht der Server fest; per DM (ModMail) sagt ihn das System.
+        const stored = systemId === null ? null : await this.client.ticketSystems.Get(systemId);
+        const guild = interaction.guild ?? (stored ? this.client.guilds.cache.get(stored.guildId) : undefined) ?? null;
+
+        if (!guild) throw new TicketError("Diesen Server erreiche ich gerade nicht.");
+
+        const system = await service.ResolveSystem(guild.id, systemId);
+        const option = system.options.find((entry) => entry.id === argument);
+
+        if (!option) throw new TicketError("Diese Option gibt es nicht mehr, das Panel ist wohl veraltet.");
+
+        try {
+            await service.Check(guild, interaction.user, system, option);
+        } catch (error) {
+            await this.Refuse(interaction, error, guild);
+
+            return;
+        }
+
+        const { answers, files } = ReadAnswers(AnswerSource(interaction), option.questions);
+        const ticket = await service.Open(guild, interaction.user, system.id, option.id, answers, files);
+        const text =
+            ticket.contact === "modmail"
+                ? `📬 Dein Ticket ${TicketNumber(ticket.number, ticket.code)} ist offen. Schreib mir einfach hier per DM weiter.`
+                : `🎫 Dein Ticket ${TicketNumber(ticket.number, ticket.code)} steht bereit: <#${ticket.channelId}>`;
+
+        await interaction.editReply(Edit(InfoView(text, "#35e07f")));
+
+        if (ticket.contact === "modmail") {
+            // Die Themenwahl in der DM zeigt jetzt, dass es geklappt hat.
+            await interaction.message?.edit(Edit(InfoView(`✅ Ticket ${TicketNumber(ticket.number, ticket.code)} auf **${guild.name}** ist offen.`, "#35e07f"))).catch(() => undefined);
+            await service.FlushPending(interaction.user, ticket);
+        }
+    }
+
+    /** W-0156: das System des geklickten Panels; ohne passendes das erste des Servers. */
+    private async PanelSystem(interaction: MessageComponentInteraction | ModalSubmitInteraction, guild: Guild): Promise<ITicketSystem> {
+        const { systemId } = ParseTicketId(interaction.customId, interaction.isStringSelectMenu());
+
+        return this.client.ticketService.ResolveSystem(guild.id, systemId).catch(() => this.client.ticketSystems.First(guild.id));
     }
 
     private async ResetPanel(interaction: StringSelectMenuInteraction): Promise<void> {
@@ -206,7 +301,7 @@ export default class TicketHandler extends Event {
 
         if (!guild) return;
 
-        const config = await this.client.ticketSettings.Of(guild.id);
+        const config = await this.PanelSystem(interaction, guild);
 
         if (config.style !== "select") return;
 
@@ -582,10 +677,19 @@ export default class TicketHandler extends Event {
 
         if (!guild) throw new TicketError("Diesen Server erreiche ich gerade nicht.");
 
+        const modmail = await this.client.ticketSystems.ModMailOf(guild.id);
+
+        // W-0156: Fragen? Dann das Modal - auch in der DM vor jedem defer.
+        if (modmail && (await this.Ask(interaction, guild, modmail.id, optionId))) return;
+
         await interaction.deferUpdate();
 
         try {
-            const ticket = await this.client.ticketService.Open(guild, interaction.user, optionId);
+            const system = modmail;
+
+            if (!system) throw new TicketError("Auf diesem Server laufen Tickets nicht per DM.");
+
+            const ticket = await this.client.ticketService.Open(guild, interaction.user, system.id, optionId);
 
             await interaction.message.edit(
                 Edit(InfoView(`✅ Ticket ${TicketNumber(ticket.number, ticket.code)} auf **${guild.name}** ist offen.`, "#35e07f"))

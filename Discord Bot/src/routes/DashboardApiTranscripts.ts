@@ -7,6 +7,7 @@ import { ClearCookie, DASHBOARD_PATH, SESSION_COOKIE } from "../constants/Dashbo
 import { SNOWFLAKE } from "../constants/Discord";
 import { WantsJSON } from "../utils/admin";
 import { SessionOf } from "../utils/dashboard";
+import { ITranscriptFilter } from "../models/TicketTranscripts";
 
 const PAGE_SIZE = 25;
 
@@ -83,22 +84,24 @@ export default class DashboardApiTranscripts extends Route {
             return reply.header("Cache-Control", "no-store").send({ ok: true });
         }
 
-        const query = request.query as { q?: string; before?: string };
+        const query = request.query as { q?: string; before?: string; system?: string };
         const before = query.before && /^\d{1,10}$/.test(query.before) ? Number(query.before) : null;
         let search = typeof query.q === "string" ? query.q.slice(0, 100) : "";
 
         // U-7K3F: die feste ID wird zur Discord-ID - gibt es sie nicht, bleibt die Liste leer.
         if (/^\s*U-[0-9A-Z]{4,6}\s*$/i.test(search)) search = (await this.client.userCodes.UserOf(search)) ?? "0".repeat(17);
         // Supporter: nur die Themen ihrer Rolle. Ohne Mitglied gibt es für sie nichts.
-        let visible: { include?: string[]; exclude?: string[] } = {};
+        let visible: ITranscriptFilter = { all: true };
 
         if (!manage) {
             const access = await this.client.liveService.Access(session.userId, id);
 
-            visible = access ? this.client.transcriptService.Visible(access.member, access.config) : { include: [] };
+            visible = access ? this.client.transcriptService.Visible(access.member, access.systems) : { all: false, systems: [] };
         }
 
-        const rows = await this.client.ticketTranscripts.List(id, search, before, PAGE_SIZE + 1, visible);
+        // W-0156: nur ein System - die Auswahl über der Liste.
+        const system = query.system && /^\d{1,10}$/.test(query.system) ? Number(query.system) : null;
+        const rows = await this.client.ticketTranscripts.List(id, search, before, PAGE_SIZE + 1, visible, system);
         const page = rows.slice(0, PAGE_SIZE);
         const openers = page.map((row) => row.meta.opener?.id).filter((opener): opener is string => Boolean(opener));
         // Ältere Transcripts kennen die feste ID nicht - dann steht sie in user_codes (oder fehlt).
@@ -107,18 +110,24 @@ export default class DashboardApiTranscripts extends Route {
             this.client.tickets.CountsByOpener(id, openers),
         ]);
 
+        const systems = await this.client.ticketSystems.List(id);
+
         return reply.header("Cache-Control", "no-store").send({
             transcripts: page.map((row) => ({
                 id: row.ticketId,
                 number: row.number,
                 code: row.code,
                 ...row.meta,
+                // W-0156: der aktuelle Name, bei gelöschten Systemen der gemerkte.
+                systemName: systems.find((entry) => entry.id === row.meta.systemId)?.name ?? row.meta.systemName ?? null,
                 userCode: row.meta.openerCode ?? codes.get(row.meta.opener?.id) ?? null,
                 openerTickets: counts.get(row.meta.opener?.id) ?? 1,
             })),
             more: rows.length > PAGE_SIZE,
             // Damit die leere Liste sagen kann, warum sie leer ist.
-            enabled: (await this.client.ticketSettings.Of(id)).transcripts.enabled,
+            enabled: systems.some((entry) => entry.transcripts.enabled),
+            // Für die Auswahl über der Liste - erst ab zwei Systemen sinnvoll.
+            systems: systems.map((entry) => ({ id: entry.id, name: entry.name, emoji: entry.emoji })),
             canDelete: manage,
         });
     }

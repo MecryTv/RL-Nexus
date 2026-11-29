@@ -12,6 +12,7 @@ import { TIME_ZONE } from "../services/RunnableService";
 import { TicketNumber } from "../constants/Tickets";
 import { AttachmentKey } from "../constants/Transcripts";
 import { ITranscript, ITranscriptFile, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
+import { ITicketAnswer } from "../interfaces/services/tickets/ITicket";
 
 export interface ITranscriptRenderOptions {
     /** Adresse eines gesicherten Anhangs - ein Pfad der Online-Ansicht oder eine data:-URI. */
@@ -719,6 +720,14 @@ export function RenderLive(
     });
 }
 
+/** W-0156: die Antworten aus dem Modal vor dem Öffnen, oben im Verlauf. */
+function Answers(answers: ITicketAnswer[]): string {
+    const value = (answer: ITicketAnswer): string =>
+        typeof answer.value === "boolean" ? (answer.value ? "Ja" : "Nein") : Escape(Array.isArray(answer.value) ? answer.value.join(", ") : answer.value);
+
+    return `<section class="answers"><b>Fragen beim Öffnen</b><dl>${answers.map((answer) => `<dt>${Escape(answer.label)}</dt><dd>${value(answer)}</dd>`).join("")}</dl></section>`;
+}
+
 export function RenderTranscript(transcript: ITranscript, options: ITranscriptRenderOptions): string {
     const context: IContext = { transcript, options, message: null };
     const { meta, guild } = transcript;
@@ -786,6 +795,7 @@ ${participants ? `<div class="people"><b>Beteiligt</b><span>${participants}</spa
 </div>
 </header>`}
 <main class="log">
+${meta.answers?.length ? Answers(meta.answers) : ""}
 ${transcript.truncated ? `<p class="note">${apply ? "Der Kanal" : "Das Ticket"} hatte mehr Nachrichten, als ein Transcript fasst. Die ältesten fehlen.</p>` : ""}
 ${messages.join("\n")}
 </main>
@@ -819,6 +829,11 @@ a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 .av--small{width:22px;height:22px;font-size:10px}.av--tiny{width:16px;height:16px;font-size:8px}
 .log{max-width:1100px;margin:0 auto;padding:12px 0 40px}
 .note{margin:8px 16px;padding:10px 12px;border-radius:8px;background:rgba(240,178,50,.12);color:#f0b232;font-size:14px}
+.answers{margin:8px 16px 12px;padding:12px 14px;border-radius:8px;background:#2b2d31;border-left:4px solid #00afff;font-size:14px}
+.answers b{display:block;margin-bottom:6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#949ba4}
+.answers dl{display:grid;gap:6px;margin:0}
+.answers dt{font-weight:600;color:#f2f3f5}
+.answers dd{margin:0;color:#dbdee1;white-space:pre-wrap;word-break:break-word}
 .msg{display:grid;grid-template-columns:72px minmax(0,1fr);padding:2px 16px 2px 0}
 .msg:hover{background:rgba(0,0,0,.08)}
 .msg--head{margin-top:16px}

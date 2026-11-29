@@ -1,6 +1,6 @@
 # Tickets
 
-Support-Anfragen als eigener Kanal, als Forum-Post oder ganz per DM (ModMail). Eingerichtet wird im Dashboard (`/guild/<id>/tickets`) oder in Discord mit `/ticket setup` — beide schreiben über denselben `TicketService` in dieselbe Zeile.
+Support-Anfragen als eigener Kanal, als Forum-Post oder ganz per DM (ModMail). Eingerichtet wird im Dashboard (`/guild/<id>/tickets`) oder in Discord mit `/ticket setup` — beide schreiben über denselben `TicketService` in dieselbe Zeile von `ticket_systems`.
 
 Beim Schließen entsteht ein **Transcript** — der ganze Verlauf im Discord-Look, auch mit Components V2 (Abschnitt „Transcripts“ unten). Live Chat gehört nicht hierher, er bekommt ein eigenes Spec. Der Plan dahinter steht in `docs/superpowers/specs/2026-09-12-tickets-und-bilder-design.md`.
 
@@ -48,11 +48,31 @@ Welche Kombination gilt, steht am Ticket selbst (`tickets.contact`): ein Umstell
 
 ## Einrichten
 
-**Dashboard:** Modul „Ticket System“ einschalten, dann unter *Ticket System*. Oben vier Kacheln mit dem Stand (Modus, Panel, Themen, Transcripts) — jede springt in ihren Tab. Darunter die Tabs **Einrichtung · Themen · Aktionen · Nachrichten · Panel · Sperrliste**, daneben die **Live-Vorschau** dessen, was man gerade ändert (unter 1180 px darunter). Im Tab *Nachrichten* zeigt das Studio die Vorschau selbst, dort nimmt es die ganze Breite. Der Tab steht in der Adresse (`#themen`), Pfeiltasten wechseln ihn. Gespeichert wird mit der Leiste unten; das Panel geht erst raus, wenn nichts mehr ungespeichert ist.
+## Mehrere Ticket-Systeme (W-0156)
+
+Ein Server kann mehrere Systeme haben, etwa Support, Bewerbungen und Partner (Grenze `tickets.maxSystems`, Standard 3, höchstens 10). Jedes hat alles, was früher die eine Einstellung hatte: Weg, Ort, Rolle, Themen, Aktionen, Nachrichten, Panel, Transcripts. Für den ganzen Server gelten Sperrliste, Moderatoren und die fortlaufenden Ticket-Nummern.
+
+- **Speicher:** eine Zeile je System in `ticket_systems` (Migration 063 hat die alte `ticket_settings` als System „Support“ übernommen). `tickets.system_id` sagt, wohin ein Ticket gehört.
+- **customIds:** `ticket:open:<system>:<thema>`, `ticket:open:<system>` (Menü), `ticket:dm:<system>`, `ticket:ask:<system>:<thema>` (Modal). Alte Panels ohne System-ID gehören zum ersten System, sie funktionieren weiter.
+- **Regeln:** höchstens ein System per ModMail, ein Forum gehört höchstens einem System, das letzte System lässt sich nicht löschen. Ein gelöschtes System bleibt als Zeile, bis sein letztes Ticket zu ist; seine Transcripts sehen danach nur „Server verwalten“ und Moderatoren.
+- **Dashboard:** zuerst alle Systeme als Karten, „Bearbeiten“ öffnet den Editor eines Systems (Adresse `#system-12/themen`). Neue Systeme leer, aus einer Vorlage (Support, Bewerbung, Meldung, Partner) oder als Kopie.
+- **Discord:** `/ticket setup` startet mit allen Systemen; `/ticket panel` hat das Feld `system` (Pflicht ab zwei Systemen). `/einstellungen tickets` zeigt nur noch die Moderatoren.
+
+## Fragen vor dem Öffnen (W-0156)
+
+Jedes Thema kann bis zu 5 Fragen haben (mehr nimmt Discord in einem Modal nicht). Sind welche da, zeigt ein Klick im Panel zuerst das Modal; erst nach dem Absenden prüft der Bot alles noch einmal und öffnet das Ticket. Feldarten: kurzer und langer Text, Auswahlliste, Einfach- und Mehrfachauswahl, Ja/Nein, Datei, Hinweistext.
+
+- Die Antworten stehen in `tickets.answers`, in der Eröffnung (zwischen Text und Statuszeile), in Live Tickets und oben im Transcript. Dateien lädt der Bot selbst ins Ticket hoch, zu große stehen mit Namen da.
+- Bearbeitet werden die Fragen im Dashboard im Fragen-Studio (Themen → „Fragen bearbeiten“) oder in `/ticket setup` beim Thema über „❓ Fragen“. „👁 Testen“ zeigt dort das echte Modal, ohne etwas zu speichern.
+- Fragen nach Passwort, Token oder Zahlungsdaten lehnt der Bot ab (`constants/Sensitive.ts`).
+
+---
+
+**Dashboard:** Modul „Ticket System“ einschalten, dann unter *Ticket System*. Oben vier Kacheln mit dem Stand (Modus, Panel, Themen, Transcripts) — jede springt in ihren Tab. Darunter die Tabs **Einrichtung · Themen · Aktionen · Nachrichten · Panel** (die Sperrliste steht seit W-0156 auf der Übersicht), daneben die **Live-Vorschau** dessen, was man gerade ändert (unter 1180 px darunter). Im Tab *Nachrichten* zeigt das Studio die Vorschau selbst, dort nimmt es die ganze Breite. Der Tab steht in der Adresse (`#themen`), Pfeiltasten wechseln ihn. Gespeichert wird mit der Leiste unten; das Panel geht erst raus, wenn nichts mehr ungespeichert ist.
 
 **Emojis der Themen** wählt man im Emoji-Picker: die Server-Emojis als Bild (wie in Discord), gängige Standard-Emojis, eine Suche und ein Feld für jedes andere Emoji. Gespeichert wird, was der Bot erwartet: `🎫` oder `<:name:id>`.
 
-**Ein Panel je Server.** „Panel senden“ im Dashboard wie `/ticket panel` legt nie ein zweites daneben:
+**Ein Panel je System.** „Panel senden“ im Dashboard wie `/ticket panel` legt nie ein zweites daneben:
 
 - Steht es schon im gewählten Kanal, **bearbeitet** der Bot die Nachricht („Panel aktualisieren“).
 - Er sucht dazu auch in den letzten 50 Nachrichten des Kanals nach eigenen Panels, die er vergessen hat, übernimmt das neueste und löscht die übrigen (`IsPanelMessage()`).

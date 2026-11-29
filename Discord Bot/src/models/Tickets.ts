@@ -1,11 +1,12 @@
 import Model from "../structures/Model";
 import { TABLES, TableName, Unpack } from "../constants/Database";
 import { TicketContact, TicketPriority, TicketStatus } from "../constants/Tickets";
-import { ITicket, ITicketNote } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketNote } from "../interfaces/services/tickets/ITicket";
 
 export interface ITicketRow {
     id: number;
     guild_id: string;
+    system_id: number | null;
     number: number;
     code: string | null;
     option_id: string;
@@ -20,6 +21,7 @@ export interface ITicketRow {
     slowmode: number;
     members: string[] | string;
     notes: ITicketNote[] | string;
+    answers: ITicketAnswer[] | string | null;
     anonymous: string[] | string;
     messages: number;
     reminder_at: number | null;
@@ -74,6 +76,8 @@ function ToTicket(row: ITicketRow): ITicket {
     return {
         id: row.id,
         guildId: row.guild_id,
+        // Nur Zeilen von vor Migration 063 hätten keins - die setzt sie selbst.
+        systemId: Number(row.system_id ?? 0),
         number: row.number,
         code: row.code ?? null,
         optionId: row.option_id,
@@ -88,6 +92,7 @@ function ToTicket(row: ITicketRow): ITicket {
         slowmode: Number(row.slowmode),
         members: Unpack<string[]>(row.members, []),
         notes: Unpack<ITicketNote[]>(row.notes, []),
+        answers: Unpack<ITicketAnswer[]>(row.answers, []),
         anonymous: Unpack<string[]>(row.anonymous, []),
         messages: Number(row.messages),
         reminderAt: row.reminder_at === null ? null : Number(row.reminder_at),
@@ -111,11 +116,13 @@ export default class Tickets extends Model<ITicketRow> {
      */
     async Create(
         guildId: string,
+        systemId: number,
         optionId: string,
         code: string | null,
         openerId: string,
         openerCode: string | null,
-        contact: TicketContact
+        contact: TicketContact,
+        answers: ITicketAnswer[] = []
     ): Promise<ITicket> {
         for (let attempt = 1; ; attempt++) {
             try {
@@ -126,9 +133,9 @@ export default class Tickets extends Model<ITicketRow> {
                     )) as { next: number }[];
 
                     const result = (await query(
-                        `INSERT INTO \`${this.Table}\` (guild_id, number, code, option_id, opener_id, opener_code, contact, members, notes, anonymous)` +
-                            ` VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', '[]')`,
-                        [guildId, Number(rows[0]?.next ?? 1), code, optionId, openerId, openerCode, contact]
+                        `INSERT INTO \`${this.Table}\` (guild_id, system_id, number, code, option_id, opener_id, opener_code, contact, members, notes, answers, anonymous)` +
+                            ` VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, '[]')`,
+                        [guildId, systemId, Number(rows[0]?.next ?? 1), code, optionId, openerId, openerCode, contact, JSON.stringify(answers)]
                     )) as { insertId: number };
 
                     return Number(result.insertId);
@@ -189,6 +196,16 @@ export default class Tickets extends Model<ITicketRow> {
         );
 
         return new Map(rows.map((row) => [row.guild_id, Number(row.total)]));
+    }
+
+    /** W-0156: offene und alle Tickets je System eines Servers - für die Karten im Dashboard. */
+    async CountsBySystem(guildId: string): Promise<Map<number, { open: number; total: number }>> {
+        const rows = await this.db.Query<{ system_id: number; open: number; total: number }>(
+            `SELECT system_id, SUM(status <> 'closed') AS open, COUNT(*) AS total FROM \`${this.Table}\` WHERE guild_id = ? AND system_id IS NOT NULL GROUP BY system_id`,
+            [guildId]
+        );
+
+        return new Map(rows.map((row) => [Number(row.system_id), { open: Number(row.open), total: Number(row.total) }]));
     }
 
     /** Wie viele Tickets die User auf einem Server schon hatten - offen und geschlossen. */

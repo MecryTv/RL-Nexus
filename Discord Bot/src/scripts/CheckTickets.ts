@@ -14,12 +14,12 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { ChannelType, Collection, Guild, GuildMember, Interaction, Message, User } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, Guild, GuildMember, Interaction, Message, User } from "discord.js";
 import { SetFlags } from "../utils/moduleFlags";
 import { NewSetupState, SetupView } from "../builder/TicketSetupPanel";
 import BotClient from "../client/BotClient";
 import { CleanDoc, IsImageSource } from "../builder/MessageDoc";
-import { InfoView, IsImageFile, IsPanelMessage, ITicketView, MenuOptions, PanelView, RELAY_MARK, RelayView } from "../builder/TicketPanel";
+import { DirectView, InfoView, IsImageFile, IsPanelMessage, ITicketView, MenuOptions, OpenedView, PanelView, RELAY_MARK, RelayView } from "../builder/TicketPanel";
 import { Duration, LIVE_CSS, RenderLive, RenderTranscript } from "../builder/TranscriptHtml";
 import { Fill, PLACEHOLDER_KEYS } from "../constants/Placeholders";
 import {
@@ -33,6 +33,11 @@ import {
     MESSAGE_KEYS,
     TicketNumber,
     AssignCodes,
+    AskId,
+    CHOICE_GROUP_MAX,
+    DmId,
+    OpenId,
+    ParseTicketId,
     TICKET_PREFIX,
     TRANSCRIPT_MAX_MB,
 } from "../constants/Tickets";
@@ -40,8 +45,15 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import TicketHandler from "../events/tickets/TicketHandler";
 import { AttachmentKey } from "../constants/Transcripts";
-import { ITicket, ITicketConfig } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
+import { SystemCard, SystemIdOf } from "../routes/DashboardApiTickets";
+import { TicketsPanel } from "../services/settings/registers/Tickets";
+import { FormatChoices, ParseChoices, ParseLength, QuestionTextModal } from "../builder/TicketSetupQuestions";
+import { parseTicketHash, ticketHash } from "../dashboard/client/pages/TicketHash";
+import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
+import { ITranscriptEntry } from "../models/TicketTranscripts";
 import { ITicketContext, SlowmodeLabel, TicketError } from "../services/TicketService";
 import { ILiveAccess, Preview } from "../services/LiveService";
 
@@ -55,6 +67,9 @@ const FORUM = "90071992547409996";
 const BOT = "90071992547409997";
 const TEXT = "90071992547409998";
 const RECRUIT = "90071992547409999";
+/** W-0156: ein Server von vor den Ticket-Systemen, für den Umzug in ticket_systems. */
+const LEGACY = "90071992547409990";
+const MIGRATION_063 = path.join(process.cwd(), "src", "database", "migrations", "063_ticket_systems.sql");
 
 let failures = 0;
 
@@ -83,6 +98,7 @@ function FakeTicket(patch: Partial<ITicket> = {}): ITicket {
     return {
         id: 1,
         guildId: GUILD,
+        systemId: 1,
         number: 42,
         code: "SUP",
         optionId: "support",
@@ -97,6 +113,7 @@ function FakeTicket(patch: Partial<ITicket> = {}): ITicket {
         slowmode: 0,
         members: [],
         notes: [],
+        answers: [],
         anonymous: [],
         messages: 0,
         reminderAt: null,
@@ -323,28 +340,47 @@ async function checkPanel(client: BotClient): Promise<void> {
     const text = (view: Awaited<ReturnType<typeof PanelView>>) =>
         JSON.stringify(view.components.map((component) => component.toJSON()));
 
-    const config = DefaultConfig();
-    const directView = await PanelView(client, guild, config);
+    // W-0156: zwei Systeme, A ist das erste des Servers.
+    const systemA: ITicketSystem = { ...DefaultConfig(), id: 3, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null };
+    const systemB: ITicketSystem = { ...systemA, id: 4, name: "Bewerbungen", position: 1 };
+    const directView = await PanelView(client, guild, systemA);
     const direct = text(directView);
-
-    config.contact = "modmail";
-
-    const modmailView = await PanelView(client, guild, config);
+    const modmailView = await PanelView(client, guild, { ...systemA, contact: "modmail" });
     const modmail = text(modmailView);
+    const selectView = await PanelView(client, guild, { ...systemB, style: "select" });
+    const panelOfB = await PanelView(client, guild, systemB);
 
-    check("Klassisch: Text und Themen", direct.includes("Support") && direct.includes("ticket:open:support"));
+    check("Klassisch: Text und Themen", direct.includes("Support") && direct.includes("ticket:open:"));
+    check("Knopf trägt System und Thema", direct.includes(`ticket:open:${systemA.id}:support`), direct.slice(0, 300));
+    check("Auswahlmenü trägt das System", text(selectView).includes(`"custom_id":"ticket:open:${systemB.id}"`));
     check("ModMail: der DM-Hinweis steht im Panel", modmail.includes("Support per DM"), modmail.slice(0, 160));
     check("ModMail: {bot} wird zur Erwähnung des Bots", modmail.includes(`<@${BOT}>`));
-    check("ModMail: ein Knopf startet das Ticket per DM", modmail.includes('"custom_id":"ticket:dm"'));
+    check("ModMail-Knopf trägt das System", modmail.includes(`"custom_id":"ticket:dm:${systemA.id}"`));
     check("ModMail: keine Themen im Kanal", !modmail.includes("ticket:open"), modmail.slice(0, 200));
     check("ModMail: kein Link aufs Profil mehr", !modmail.includes("discord.com/users/"));
 
     const message = (author: string, components: unknown[]) => ({ author: { id: author }, components }) as unknown as Message;
+    const LegacyRow = (customId: string) => new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(customId).setLabel("Alt").setStyle(ButtonStyle.Primary));
 
-    check("Ein Panel des Bots wird erkannt (Klassisch)", IsPanelMessage(message(BOT, directView.components), BOT));
-    check("Ein Panel des Bots wird erkannt (ModMail)", IsPanelMessage(message(BOT, modmailView.components), BOT));
-    check("Fremde Nachrichten sind kein Panel", !IsPanelMessage(message(USER, directView.components), BOT));
-    check("Eine Bot-Nachricht ohne Panel-Knöpfe ist keins", !IsPanelMessage(message(BOT, []), BOT));
+    check("Ein Panel des Bots wird erkannt (Klassisch)", IsPanelMessage(message(BOT, directView.components), BOT, systemA.id, true));
+    check("Ein Panel des Bots wird erkannt (ModMail)", IsPanelMessage(message(BOT, modmailView.components), BOT, systemA.id, true));
+    check("Ein Panel des Bots wird erkannt (Auswahlmenü)", IsPanelMessage(message(BOT, selectView.components), BOT, systemB.id, false));
+    check("Fremde Nachrichten sind kein Panel", !IsPanelMessage(message(USER, directView.components), BOT, systemA.id, true));
+    check("Eine Bot-Nachricht ohne Panel-Knöpfe ist keins", !IsPanelMessage(message(BOT, []), BOT, systemA.id, true));
+    check("Panel eines anderen Systems wird nicht weggeräumt", !IsPanelMessage(message(BOT, panelOfB.components), BOT, systemA.id, true));
+    check("Altes Panel zählt zum ersten System", IsPanelMessage(message(BOT, [LegacyRow("ticket:open:support")]), BOT, systemA.id, true));
+    check("Altes ModMail-Panel zählt zum ersten System", IsPanelMessage(message(BOT, [LegacyRow("ticket:dm")]), BOT, systemA.id, true));
+    check("Altes Panel zählt nicht zu weiteren Systemen", !IsPanelMessage(message(BOT, [LegacyRow("ticket:open:support")]), BOT, systemB.id, false));
+
+    check("Parsen neu", JSON.stringify(ParseTicketId("ticket:open:7:support")) === JSON.stringify({ action: "open", systemId: 7, argument: "support" }));
+    check("Parsen alt", JSON.stringify(ParseTicketId("ticket:open:support")) === JSON.stringify({ action: "open", systemId: null, argument: "support" }));
+    check("Parsen alter Knopf mit Zahl als Thema", JSON.stringify(ParseTicketId("ticket:open:123")) === JSON.stringify({ action: "open", systemId: null, argument: "123" }));
+    check("Parsen Auswahlmenü neu", JSON.stringify(ParseTicketId("ticket:open:7", true)) === JSON.stringify({ action: "open", systemId: 7, argument: null }));
+    check("Parsen Auswahlmenü alt", JSON.stringify(ParseTicketId("ticket:open", true)) === JSON.stringify({ action: "open", systemId: null, argument: null }));
+    check("Parsen ModMail neu und alt", ParseTicketId("ticket:dm:7").systemId === 7 && ParseTicketId("ticket:dm").systemId === null);
+    check("Parsen Modal", JSON.stringify(ParseTicketId("ticket:ask:7:spieler")) === JSON.stringify({ action: "ask", systemId: 7, argument: "spieler" }));
+    check("Parsen Aktion bleibt", ParseTicketId("ticket:act:12").argument === "12" && ParseTicketId("ticket:act:12").systemId === null);
+    check("Ids bauen", OpenId(3, "support") === "ticket:open:3:support" && OpenId(3) === "ticket:open:3" && DmId(3) === "ticket:dm:3" && AskId(3, "spieler") === "ticket:ask:3:spieler");
 }
 
 /* ----------------------------------------------------------
@@ -567,18 +603,26 @@ async function checkLive(client: BotClient): Promise<void> {
         tagId: null,
         supportRoleId: RECRUIT,
         opened: null,
+        questions: [],
+        modalTitle: null,
     });
 
     const member = (roles: string[], manage = false) =>
         ({ id: STAFF, permissions: { has: () => manage }, roles: { cache: new Map(roles.map((role) => [role, {}])) } }) as unknown as GuildMember;
-    const visible = (roles: string[], manage = false) => JSON.stringify(client.transcriptService.Visible(member(roles, manage), config));
+    // W-0156: was jemand sieht, gilt je System.
+    const PARTNER_ROLE = "90071992547400003";
+    const one: ITicketSystem = { ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null };
+    const two: ITicketSystem = { ...DefaultConfig(), id: 2, guildId: GUILD, name: "Partner", emoji: null, position: 1, deletedAt: null, supportRoleId: PARTNER_ROLE };
+    const visible = (roles: string[], manage = false, systems = [one]) => JSON.stringify(client.transcriptService.Visible(member(roles, manage), systems));
 
-    check("Transcripts: „Server verwalten“ sieht alles", visible([], true) === "{}");
-    check("Transcripts: die allgemeine Rolle sieht alles außer Themen mit eigener Rolle", visible([ROLE]) === JSON.stringify({ exclude: ["bewerbung"] }));
-    check("Transcripts: eine Themen-Rolle sieht nur ihr Thema", visible([RECRUIT]) === JSON.stringify({ include: ["bewerbung"] }));
-    check("Transcripts: ohne Rolle nichts", visible([]) === JSON.stringify({ include: [] }));
+    check("Transcripts: „Server verwalten“ sieht alles", visible([], true) === JSON.stringify({ all: true }));
+    check("Transcripts: die allgemeine Rolle sieht alles außer Themen mit eigener Rolle", visible([ROLE]) === JSON.stringify({ all: false, systems: [{ systemId: 1, exclude: ["bewerbung"] }] }));
+    check("Transcripts: eine Themen-Rolle sieht nur ihr Thema", visible([RECRUIT]) === JSON.stringify({ all: false, systems: [{ systemId: 1, include: ["bewerbung"] }] }));
+    check("Transcripts: ohne Rolle nichts", visible([]) === JSON.stringify({ all: false, systems: [] }));
+    check("Transcripts: die Rolle von System A sieht A, nicht B", visible([ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 1, exclude: ["bewerbung"] }] }));
+    check("Transcripts: die Rolle von B sieht nur B", visible([PARTNER_ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 2, exclude: [] }] }));
 
-    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), config, manage: false, actor: { id: "check", name: "Check", staff: false } });
+    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), systems: [{ ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null }], manage: false, actor: { id: "check", name: "Check", staff: false } });
 
     check("Live: die Support-Rolle sieht Support-Tickets", client.liveService.CanSee(access([ROLE]), FakeTicket()));
     check("Live: aber keine Bewerbungen mit eigener Rolle", !client.liveService.CanSee(access([ROLE]), FakeTicket({ optionId: "bewerbung" })));
@@ -595,7 +639,60 @@ async function checkLive(client: BotClient): Promise<void> {
     check("Moderator (User) zählt bei jedem Thema zum Team", client.ticketService.IsStaff(mod([]), { config: moderated, option: bewerbung }));
     check("Moderator (Rolle) zählt bei jedem Thema zum Team", client.ticketService.IsStaff(mod([MOD_ROLE], USER), { config: moderated, option: bewerbung }));
     check("Ohne Eintrag und Rolle: kein Team", !client.ticketService.IsStaff(mod([], USER), { config: moderated, option: bewerbung }));
-    check("Transcripts: Moderatoren sehen alle", JSON.stringify(client.transcriptService.Visible(mod([MOD_ROLE], USER), moderated)) === "{}");
+    check("Transcripts: Moderatoren sehen alle", JSON.stringify(client.transcriptService.Visible(mod([MOD_ROLE], USER), [{ ...one, moderators: moderated.moderators }])) === JSON.stringify({ all: true }));
+
+    // W-0156: ein gelöschtes System - nur noch Verwalter und Moderatoren.
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const kept = { get: loose.ticketSystems.Get, first: loose.ticketSystems.First, of: loose.settings.Of };
+    const people = new Map<string, GuildMember>([
+        ["supporter", { ...member([ROLE]), id: "supporter" } as unknown as GuildMember],
+        ["admin", { ...member([], true), id: "admin" } as unknown as GuildMember],
+        ["moderator", { ...mod([MOD_ROLE], "moderator") } as unknown as GuildMember],
+    ]);
+    const fakeGuild = { id: GUILD, members: { fetch: async (id: string) => people.get(id) ?? null } } as unknown as Guild;
+    const entry = { ticketId: 1, guildId: GUILD, number: 1, code: "SUP", meta: { ...SampleTranscript().meta, systemId: 1, contact: "modmail" } } as ITranscriptEntry;
+
+    client.guilds.cache.set(GUILD, fakeGuild);
+    loose.ticketSystems.Get = async () => ({ ...one, deletedAt: new Date() });
+    loose.ticketSystems.First = async () => one;
+    loose.settings.Of = async () => ({ modules: ["tickets"], moderators: moderated.moderators });
+
+    try {
+        check("Gelöschtes System: die frühere Support-Rolle liest nicht mehr", !(await client.transcriptService.CanRead("supporter", entry)));
+        check("Gelöschtes System: „Server verwalten“ liest weiter", await client.transcriptService.CanRead("admin", entry));
+        check("Gelöschtes System: Moderatoren lesen weiter", await client.transcriptService.CanRead("moderator", entry));
+
+        loose.ticketSystems.Get = async () => one;
+
+        check("Bestehendes System: die Support-Rolle liest", await client.transcriptService.CanRead("supporter", entry));
+    } finally {
+        client.guilds.cache.delete(GUILD);
+        loose.ticketSystems.Get = kept.get;
+        loose.ticketSystems.First = kept.first;
+        loose.settings.Of = kept.of;
+    }
+
+    // Verschieben bleibt im System des Tickets.
+    const context = { ticket: FakeTicket({ systemId: 1 }), guild: { id: GUILD } as Guild, config: one, option: one.options[0]!, channel: null };
+    const moved = await client.ticketService.Transfer(context, member([], true), "partnerschaft").then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+    check("Verschieben in ein Thema eines anderen Systems geht nicht", moved === "Diese Option gibt es nicht mehr.");
+
+    // Live: System und Antworten am Ticket.
+    const summaryGuild = { id: GUILD, members: { cache: new Map() } } as unknown as Guild;
+    const summary = await client.liveService.Summary(summaryGuild, one, FakeTicket({ systemId: 1, openerCode: "7K3F", answers: [{ id: "epic", label: "Epic-Name", value: "MecryTv" }] }), new Map([[USER, 2]]));
+
+    check("Live: System am Ticket", summary.system.name === "Support" && summary.system.id === 1);
+    check("Live: Antworten am Ticket", summary.answers[0]?.value === "MecryTv");
+
+    // Transcript: Antworten oben im Verlauf.
+    const answered = SampleTranscript();
+
+    answered.meta.answers = [{ id: "epic", label: "Epic-Name", value: "MecryTv" }];
+
+    const page = RenderTranscript(answered, { file: () => null });
+
+    check("Transcript: Antworten vor der ersten Nachricht", page.includes("Epic-Name") && page.includes("MecryTv") && page.indexOf("MecryTv") < page.indexOf(`id="m-${answered.messages[0]!.id}"`));
 }
 
 /* ----------------------------------------------------------
@@ -753,10 +850,41 @@ async function checkBinding(client: BotClient): Promise<void> {
         tickets.Get = saved;
     }
 
-    const gate = (service as unknown as { Gate: (guild: Guild, user: User, config: ITicketConfig, option: null) => Promise<void> }).Gate.bind(service);
+    const gate = service.Check.bind(service);
     const left = { id: GUILD, members: { fetch: async () => Promise.reject(new Error("Unknown Member")) } } as unknown as Guild;
 
     check("DM-Themenwahl: Ausgetretene und Gebannte bekommen kein Ticket", (await refusal(() => gate(left, { id: USER } as User, DefaultConfig(), null))) === "Du bist auf diesem Server nicht (mehr) Mitglied.");
+
+    // W-0156: Grenze und „schon offen“ gelten je System.
+    const systemA: ITicketSystem = { ...DefaultConfig(), id: 1, guildId: GUILD, name: "A", emoji: null, position: 0, deletedAt: null, limit: 1 };
+    const systemB: ITicketSystem = { ...DefaultConfig(), id: 2, guildId: GUILD, name: "B", emoji: null, position: 1, deletedAt: null, limit: 1 };
+    const home = { id: GUILD, members: { fetch: async () => ({ id: USER }) } } as unknown as Guild;
+    const fakes = client as unknown as {
+        settings: { Of: unknown };
+        ticketBlacklist: { Has: unknown };
+        tickets: { OpenOf: unknown; OpenModMail: unknown };
+    };
+    const kept = { of: fakes.settings.Of, has: fakes.ticketBlacklist.Has, open: fakes.tickets.OpenOf, modmail: fakes.tickets.OpenModMail };
+
+    fakes.settings.Of = async () => ({ modules: ["tickets"], moderators: { users: [], roles: [] } });
+    fakes.ticketBlacklist.Has = async () => false;
+    fakes.tickets.OpenOf = async () => [FakeTicket({ systemId: systemA.id, optionId: "support" })];
+    fakes.tickets.OpenModMail = async () => null;
+
+    try {
+        const user = { id: USER } as User;
+        const other = { ...systemA.options[0], id: "andere" };
+
+        check("Grenze je System: im anderen System frei", (await refusal(() => service.Check(home, user, systemB, { ...systemB.options[0], id: "andere" }))) === "");
+        check("Grenze je System: im vollen System abgelehnt", (await refusal(() => service.Check(home, user, systemA, other))).startsWith("Du hast schon 1 offene(s) Ticket(s)"));
+        check("Gleiches Thema in einem anderen System zählt nicht als offen", (await refusal(() => service.Check(home, user, { ...systemB, limit: 0 }, systemB.options[0]))) === "");
+        check("Gleiches Thema im selben System ist schon offen", (await refusal(() => service.Check(home, user, { ...systemA, limit: 0 }, systemA.options[0]))).startsWith("Du hast dazu schon ein offenes Ticket"));
+    } finally {
+        fakes.settings.Of = kept.of;
+        fakes.ticketBlacklist.Has = kept.has;
+        fakes.tickets.OpenOf = kept.open;
+        fakes.tickets.OpenModMail = kept.modmail;
+    }
 }
 
 async function checkDatabase(client: BotClient): Promise<void> {
@@ -766,8 +894,8 @@ async function checkDatabase(client: BotClient): Promise<void> {
 
     // Zwei Tickets im selben Augenblick: die Nummern müssen verschieden sein.
     const [first, second] = await Promise.all([
-        tickets.Create(GUILD, "support", "SUP", USER, "7K3F", "direct"),
-        tickets.Create(GUILD, "support", "SUP", STAFF, null, "direct"),
+        tickets.Create(GUILD, 0, "support", "SUP", USER, "7K3F", "direct"),
+        tickets.Create(GUILD, 0, "support", "SUP", STAFF, null, "direct"),
     ]);
 
     check("Zwei gleichzeitige Tickets bekommen verschiedene Nummern", first.number !== second.number, `${first.number} / ${second.number}`);
@@ -807,29 +935,29 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Eine fällige Löschung wird gefunden", (await tickets.DueDeletions(Date.now())).some((ticket) => ticket.id === first.id));
     check("Offene Kanäle zählen den geschlossenen nicht mehr", !(await tickets.OpenChannels()).includes("111111111111111111"));
 
-    // Einstellungen
-    const config = DefaultConfig();
+    // Einstellungen (W-0156: die eines Systems)
+    const system = await client.ticketSystems.First(GUILD);
 
-    config.contact = "modmail";
+    system.contact = "modmail";
 
-    await client.ticketSettings.Save(GUILD, config);
+    await client.ticketSystems.Save(system);
 
-    const stored = await client.ticketSettings.Of(GUILD);
+    const stored = (await client.ticketSystems.Get(system.id))!;
 
     check("Die Einstellungen kommen zurück", stored.contact === "modmail" && stored.options.length === 1);
-    check("ModMail-Server werden gefunden", (await client.ticketSettings.ModMailGuilds()).includes(GUILD));
+    check("ModMail-Server werden gefunden", (await client.ticketSystems.ModMailGuilds()).includes(GUILD));
 
     stored.options[0].name = "Geändert";
 
-    check("Eine Kopie verändert den Cache nicht", (await client.ticketSettings.Of(GUILD)).options[0].name === "Support");
+    check("Eine Kopie verändert den Cache nicht", (await client.ticketSystems.Get(system.id))?.options[0].name === "Support");
 
     // Der alte Standardtext des ModMail-Panels versprach Themen, die es dort nicht mehr gibt.
-    const legacy = DefaultConfig();
+    const legacy = { ...system, ...DefaultConfig() };
 
     legacy.messages.modmailPanel = { accent: "#ff1e2d", blocks: [{ type: "text", body: LEGACY_MODMAIL_PANEL }] };
-    await client.ticketSettings.Save(GUILD, legacy);
+    await client.ticketSystems.Save(legacy);
 
-    const migrated = (await client.ticketSettings.Of(GUILD)).messages.modmailPanel.blocks[0];
+    const migrated = (await client.ticketSystems.Get(system.id))?.messages.modmailPanel.blocks[0];
 
     check(
         "Der alte ModMail-Standardtext wird durch den neuen ersetzt",
@@ -837,24 +965,28 @@ async function checkDatabase(client: BotClient): Promise<void> {
     );
 
     legacy.messages.modmailPanel = { blocks: [{ type: "text", body: "Eigener Text" }] };
-    await client.ticketSettings.Save(GUILD, legacy);
+    await client.ticketSystems.Save(legacy);
 
-    const own = (await client.ticketSettings.Of(GUILD)).messages.modmailPanel.blocks[0];
+    const own = (await client.ticketSystems.Get(system.id))?.messages.modmailPanel.blocks[0];
 
     check("Ein eigener Text bleibt, wie er ist", own?.type === "text" && own.body === "Eigener Text");
 
-    const older = DefaultConfig() as Partial<ITicketConfig>;
+    const older = { ...system } as Partial<ITicketSystem>;
 
     delete older.transcripts;
-    await client.ticketSettings.Save(GUILD, older as ITicketConfig);
+    await client.ticketSystems.Save(older as ITicketSystem);
 
-    check("Ältere Einstellungen bekommen die Transcript-Standards", (await client.ticketSettings.Of(GUILD)).transcripts.enabled === true);
+    check("Ältere Einstellungen bekommen die Transcript-Standards", (await client.ticketSystems.Get(system.id))?.transcripts.enabled === true);
+
+    // W-0156: mehrere Ticket-Systeme je Server.
+    await checkSystems(client);
 
     // Transcripts
     const transcript = SampleTranscript();
 
     transcript.ticketId = first.id;
     transcript.number = first.number;
+    transcript.meta.systemId = 7;
     await client.ticketTranscripts.Save(transcript);
 
     const entry = await client.ticketTranscripts.Entry(first.id);
@@ -874,10 +1006,10 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Suche nach Name", (await client.ticketTranscripts.List(GUILD, "kund", null, 10)).length === 1);
     check("Suche ohne Treffer, auch mit % und _", (await client.ticketTranscripts.List(GUILD, "niemand_%", null, 10)).length === 0);
     check("Seitenweise über before", (await client.ticketTranscripts.List(GUILD, "", first.id, 10)).length === 0);
-    check("Nur die eigenen Themen: include", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: ["support"] })).length === 1);
-    check("Nur die eigenen Themen: ein fremdes Thema", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: ["bewerbung"] })).length === 0);
-    check("Nur die eigenen Themen: exclude", (await client.ticketTranscripts.List(GUILD, "", null, 10, { exclude: ["support"] })).length === 0);
-    check("Ohne eine einzige Rolle: nichts", (await client.ticketTranscripts.List(GUILD, "", null, 10, { include: [] })).length === 0);
+    check("Nur die eigenen Themen: include", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, include: ["support"] }] })).length === 1);
+    check("Nur die eigenen Themen: ein fremdes Thema", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, include: ["bewerbung"] }] })).length === 0);
+    check("Nur die eigenen Themen: exclude", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 7, exclude: ["support"] }] })).length === 0);
+    check("Ohne eine einzige Rolle: nichts", (await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [] })).length === 0);
 
     await tickets.Patch(first.id, { closedBy: STAFF, closeReason: "Erledigt" });
 
@@ -894,17 +1026,715 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Danach ist niemand mehr gesperrt", !(await client.ticketBlacklist.Has(GUILD, USER)));
 }
 
+/** W-0156: Tabelle ticket_systems, Umzug aus ticket_settings, Antworten am Ticket. */
+/* ----------------------------------------------------------
+   W-0156: Fragen vor dem Öffnen
+   ---------------------------------------------------------- */
+const SAMPLE: ITicketQuestion[] = [
+    { id: "epic", kind: "short", label: "Epic-Name", description: "", placeholder: "Dein Name in Rocket League", required: true, min: 3, max: 32, multiple: false, choices: [], short: "" },
+    {
+        id: "rang",
+        kind: "select",
+        label: "Höchster Rang",
+        description: "Dein Rang in 3v3 aus dieser Season",
+        placeholder: "Wähle eine Option",
+        required: true,
+        min: 1,
+        max: 1,
+        multiple: false,
+        choices: [
+            { label: "Champion", emoji: "💠", description: "Champion I bis III" },
+            { label: "Grand Champion", emoji: "💎", description: "GC I bis III" },
+            { label: "Supersonic Legend", emoji: "🏆", description: "" },
+        ],
+        short: "Rang",
+    },
+    { id: "warum", kind: "long", label: "Warum willst du zu uns?", description: "", placeholder: "Erzähl kurz von dir …", required: true, min: 30, max: 1000, multiple: false, choices: [], short: "Warum zu uns?" },
+    { id: "tracker", kind: "file", label: "Tracker-Screenshot", description: "Optional, hilft uns bei der Einschätzung", placeholder: "", required: false, min: 0, max: 1, multiple: false, choices: [], short: "Tracker" },
+];
+
+/** Antworten wie aus einem Modal: Texte, Auswahlen, Haken und Dateien aus einem Objekt. */
+function FakeSource(values: Record<string, string | string[] | boolean | IAnswerFile[]>): IAnswerSource {
+    const at = (id: string) => values[id];
+    const list = (id: string) => (Array.isArray(at(id)) ? (at(id) as unknown[]) : []);
+
+    return {
+        text: (id) => (typeof at(id) === "string" ? (at(id) as string) : null),
+        values: (id) => (typeof list(id)[0] === "string" ? (list(id) as string[]) : []),
+        checked: (id) => at(id) === true,
+        files: (id) => (typeof list(id)[0] === "object" ? (list(id) as IAnswerFile[]) : []),
+    };
+}
+
+function throwsTicketError(run: () => unknown): boolean {
+    try {
+        run();
+
+        return false;
+    } catch (error) {
+        return error instanceof TicketError;
+    }
+}
+
+function checkQuestions(client: BotClient): void {
+    console.log("\n  — Fragen vor dem Öffnen (W-0156) —");
+
+    check("Höchstens 5 Felder", CleanQuestions(Array.from({ length: 6 }, (_, i) => ({ label: `Frage ${i}`, kind: "short" }))).length === 5);
+    check("Frage auf 45 Zeichen gekürzt", CleanQuestions([{ label: "x".repeat(60), kind: "short" }])[0]?.label.length === 45);
+    check("Unbekannte Feldart fällt weg", CleanQuestions([{ label: "A", kind: "video" }]).length === 0);
+    check("Auswahl ohne Einträge fällt weg", CleanQuestions([{ label: "Rang", kind: "select", choices: [] }]).length === 0);
+    check("Einfachauswahl braucht zwei Einträge", CleanQuestions([{ label: "Team", kind: "radio", choices: [{ label: "A" }] }]).length === 0);
+    check("IDs eindeutig", new Set(CleanQuestions([{ id: "a", label: "A" }, { id: "a", label: "B" }]).map((q) => q.id)).size === 2);
+    check("Passwort-Frage abgelehnt", throwsTicketError(() => CleanQuestions([{ label: "Dein Passwort", kind: "short" }])));
+    check("Passwort im Eintrag abgelehnt", throwsTicketError(() => CleanQuestions([{ label: "Zugang", kind: "select", choices: [{ label: "Passwort schicken" }] }])));
+    check("Die Beispiel-Fragen bleiben, wie sie sind", JSON.stringify(CleanQuestions(SAMPLE)) === JSON.stringify(SAMPLE), JSON.stringify(CleanQuestions(SAMPLE)).slice(0, 300));
+    check(
+        "Mehr Einträge bei Einfachauswahl als Discord kann: gekürzt",
+        CleanQuestions([{ label: "Team", kind: "radio", choices: Array.from({ length: 12 }, (_, i) => ({ label: `T${i}` })) }])[0]?.choices.length === CHOICE_GROUP_MAX
+    );
+
+    const modal = QuestionModal("ticket:ask:1:spieler", "Spieler-Bewerbung", SAMPLE).toJSON();
+    const json = JSON.stringify(modal);
+
+    check("Modal: Titel und 4 Felder", modal.title === "Spieler-Bewerbung" && modal.components.length === 4);
+    check("Modal: Datei-Feld vorhanden", json.includes(`"type":${ComponentType.FileUpload}`));
+    check("Modal: Auswahl mit Emoji und Name als Wert", json.includes(`"value":"Grand Champion"`) && json.includes(`"name":"💎"`));
+
+    let allKinds = "";
+
+    try {
+        QuestionModal(
+            "x",
+            "Alle",
+            CleanQuestions([
+                { label: "Info", kind: "info" },
+                { label: "Team", kind: "radio", choices: Array.from({ length: CHOICE_GROUP_MAX }, (_, i) => ({ label: `T${i}` })) },
+                { label: "Spiele", kind: "checkboxes", choices: [{ label: "RL" }, { label: "FN" }], required: false },
+                { label: "Regeln gelesen", kind: "checkbox" },
+                { label: "Plattform", kind: "select", multiple: true, choices: [{ label: "PC" }, { label: "PS" }], max: 2 },
+            ])
+        ).toJSON();
+    } catch (error) {
+        allKinds = String(error);
+    }
+
+    check("Modal: alle Feldarten bauen", allKinds === "", allKinds);
+
+    const read = ReadAnswers(
+        FakeSource({ epic: "MecryTv", rang: ["Grand Champion"], gone: "x", tracker: [{ name: "a.png", url: "https://cdn/a.png", size: 1000, contentType: "image/png" }] }),
+        SAMPLE
+    );
+
+    check("Antworten in Reihenfolge der Fragen, Kurzname als Beschriftung", read.answers[1]?.label === "Rang" && read.answers[0]?.value === "MecryTv" && read.answers[0]?.label === "Epic-Name");
+    check("Auswahl liefert Eintrag mit Emoji", read.answers[1]?.value === "💎 Grand Champion");
+    check("Antwort auf gelöschte Frage fällt weg", !read.answers.some((answer) => answer.id === "gone"));
+    check("Leere optionale Antwort fällt weg, Datei kommt mit", read.files.length === 1 && read.answers.some((answer) => answer.id === "tracker" && (answer.files ?? [])[0] === "a.png"));
+
+    const FIVE_LONG: ITicketAnswer[] = Array.from({ length: 5 }, (_, i) => ({ id: `q${i}`, label: `Frage ${i}`, value: "x".repeat(1024) }));
+    const lines = AnswerLines(FIVE_LONG, 3000);
+
+    check("Fünf lange Antworten bleiben im Rahmen", lines.length <= 3000 && lines.includes("…"), String(lines.length));
+    check(
+        "Antworten fett mit Wert darunter",
+        AnswerLines([{ id: "a", label: "Epic-Name", value: "MecryTv" }, { id: "b", label: "Regeln", value: true }], 500) === "**Epic-Name**\nMecryTv\n**Regeln**\nJa"
+    );
+
+    const plan = FilePlan([{ name: "a.png", size: 5e6 }, { name: "b.mp4", size: 30e6 }] as IAnswerFile[], 10e6);
+
+    check("Zu große Datei nur als Name", plan.upload.length === 1 && plan.tooBig[0] === "b.mp4");
+
+    const guild = FakeGuild();
+    const config = DefaultConfig();
+    const cleaned = client.ticketService.Clean(guild, { options: [{ id: "spieler", name: "Spieler", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }] }, config);
+
+    check("Clean übernimmt Fragen am Thema", cleaned.options[0]?.questions.length === 4 && cleaned.options[0]?.modalTitle === "Spieler-Bewerbung");
+    check("Modal-Titel mit Passwort abgelehnt", throwsTicketError(() => client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "Gib dein Passwort ein" }] }, config)));
+    check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
+}
+
+/** W-0156: Regeln zwischen den Systemen eines Servers und die Vorlagen. */
+function checkSystemRules(client: BotClient): void {
+    console.log("\n  — Regeln für mehrere Systeme (W-0156) —");
+
+    const guild = FakeGuild();
+    const service = client.ticketService;
+    const a: ITicketSystem = { ...DefaultConfig(), id: 11, guildId: GUILD, name: "Support", emoji: "🎫", position: 0, deletedAt: null, contact: "modmail" };
+    const b: ITicketSystem = { ...DefaultConfig(), id: 12, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 1, deletedAt: null };
+    const message = (run: () => unknown): string => {
+        try {
+            run();
+
+            return "";
+        } catch (error) {
+            return error instanceof TicketError ? error.message : String(error);
+        }
+    };
+
+    check("Zweites ModMail-System abgelehnt", message(() => service.Clean(guild, { contact: "modmail" }, b, [a])).startsWith("Auf diesem Server läuft schon „Support“ per DM."));
+    check("Das eigene ModMail-System darf ModMail bleiben", message(() => service.Clean(guild, { contact: "modmail" }, a, [b])) === "");
+    check("Zweites System im selben Forum abgelehnt", message(() => service.Clean(guild, { surface: "forum", forumId: FORUM }, b, [{ ...a, contact: "direct", forumId: FORUM }])).startsWith("Das Forum gehört schon zu „Support“."));
+    check("Ohne Namen abgelehnt", message(() => service.Clean(guild, { name: "  " }, b)) === "Das Ticket-System braucht einen Namen.");
+    check("Name auf 40 Zeichen gekürzt", service.Clean(guild, { name: "n".repeat(50) }, b).name.length === 40);
+    check("Name und Emoji werden übernommen", service.Clean(guild, { name: "Partner", emoji: "🤝" }, b).name === "Partner" && service.Clean(guild, { emoji: "🤝" }, b).emoji === "🤝");
+
+    const apply = FromTemplate("apply", "Bewerbungen", "📝", false);
+    const spieler = apply.options.find((option) => option.questions.length > 0);
+
+    check("Vorlage Bewerbung: Thema „Spieler“ mit 4 Fragen", spieler?.name === "Spieler" && spieler.questions.length === 4);
+    check("Vorlage Bewerbung: Fragen bestehen die Prüfung", JSON.stringify(CleanQuestions(spieler?.questions)) === JSON.stringify(spieler?.questions));
+    check("Vorlage Meldung hat Fragen mit Datei", FromTemplate("report", "Meldungen", "🚨", false).options.some((option) => option.questions.some((question) => question.kind === "file")));
+    check("Vorlage Partner: ModMail, solange frei", FromTemplate("partner", "Partner", "🤝", false).contact === "modmail");
+    check("Vorlage Partner: Klassisch, wenn ModMail vergeben ist", FromTemplate("partner", "Partner", "🤝", true).contact === "direct");
+    check("Vorlage Leer: ein Thema „Support“", FromTemplate("empty", "Neu", null, false).options.map((option) => option.name).join() === "Support");
+    check("Jede Vorlage besteht Clean", TEMPLATE_IDS.every((id) => message(() => service.Clean(guild, FromTemplate(id, "Test", null, false), b)) === ""));
+}
+
+/** W-0156: Klick auf ein Thema mit Fragen - zuerst das Modal, beim Absenden noch einmal alle Prüfungen. */
+async function checkAskFlow(client: BotClient): Promise<void> {
+    console.log("\n  — Öffnen mit Fragen (W-0156) —");
+
+    (client as unknown as { user: unknown }).user = { id: BOT, displayName: "RL Nexus" };
+
+    const system: ITicketSystem = { ...DefaultConfig(), id: 21, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 0, deletedAt: null };
+
+    system.options = [
+        { ...system.options[0]!, id: "spieler", name: "Spieler", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" },
+        { ...system.options[0]!, id: "staff", name: "Staff", code: "STF" },
+    ];
+
+    const guild = {
+        id: GUILD,
+        name: "Check-Server",
+        memberCount: 3,
+        iconURL: () => null,
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+        members: { fetch: async (options: unknown) => (fetches.push(options), { id: USER }) },
+        client,
+    } as unknown as Guild;
+    // Review W-0156: vor dem Modal keine Abfrage bei Discord - die 3 Sekunden gehören dem Modal.
+    const fetches: unknown[] = [];
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const kept = {
+        get: loose.ticketSystems.Get,
+        first: loose.ticketSystems.First,
+        of: loose.settings.Of,
+        has: loose.ticketBlacklist.Has,
+        open: loose.tickets.OpenOf,
+        modmail: loose.tickets.OpenModMail,
+        serviceOpen: loose.ticketService.Open,
+    };
+    let blocked = false;
+    const opened: unknown[][] = [];
+
+    loose.ticketSystems.Get = async (id: number) => (id === system.id ? system : null);
+    loose.ticketSystems.First = async () => system;
+    loose.settings.Of = async () => ({ modules: ["tickets"], moderators: { users: [], roles: [] } });
+    loose.ticketBlacklist.Has = async () => blocked;
+    loose.tickets.OpenOf = async () => [];
+    loose.tickets.OpenModMail = async () => null;
+    loose.ticketService.Open = async (...args: unknown[]) => {
+        opened.push(args);
+
+        return FakeTicket({ systemId: system.id, optionId: String(args[3]) });
+    };
+
+    const calls: string[] = [];
+    const replies: string[] = [];
+    const click = (customId: string, extra: Record<string, unknown> = {}) => ({
+        customId,
+        guild,
+        guildId: GUILD,
+        user: { id: USER, username: "kunde", displayName: "Kunde", displayAvatarURL: () => "https://cdn.discordapp.com/embed/avatars/0.png", toString: () => `<@${USER}>` },
+        deferred: false,
+        replied: false,
+        isRepliable: () => true,
+        isMessageComponent: () => true,
+        isModalSubmit: () => false,
+        isButton: () => true,
+        isStringSelectMenu: () => false,
+        isUserSelectMenu: () => false,
+        showModal: async (modal: { toJSON: () => unknown }) => void calls.push(`modal:${JSON.stringify(modal.toJSON()).slice(0, 2000)}`),
+        deferReply: async function (this: { deferred: boolean }) {
+            this.deferred = true;
+            calls.push("defer");
+        },
+        reply: async function (this: { replied: boolean }, payload: unknown) {
+            this.replied = true;
+            calls.push("reply");
+            replies.push(JSON.stringify(payload));
+        },
+        editReply: async (payload: unknown) => void replies.push(JSON.stringify(payload)),
+        followUp: async (payload: unknown) => void replies.push(JSON.stringify(payload)),
+        ...extra,
+    });
+    const submit = (customId: string, values: Record<string, string | string[]>) =>
+        click(customId, {
+            isMessageComponent: () => false,
+            isModalSubmit: () => true,
+            isButton: () => false,
+            fields: {
+                getTextInputValue: (id: string) => {
+                    if (typeof values[id] !== "string") throw new Error("kein Feld");
+
+                    return values[id];
+                },
+                getStringSelectValues: (id: string) => {
+                    if (!Array.isArray(values[id])) throw new Error("kein Feld");
+
+                    return values[id];
+                },
+                getRadioGroup: () => {
+                    throw new Error("kein Feld");
+                },
+                getCheckboxGroup: () => {
+                    throw new Error("kein Feld");
+                },
+                getCheckbox: () => {
+                    throw new Error("kein Feld");
+                },
+                getUploadedFiles: () => null,
+            },
+        });
+    const handler = new TicketHandler(client);
+
+    try {
+        await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
+
+        check("Thema mit Fragen: das Modal kommt", calls[0]?.startsWith("modal:") === true && calls[0].includes("Spieler-Bewerbung"), calls.join(" | ").slice(0, 200));
+        check("Thema mit Fragen: das Modal ist die erste Antwort, kein defer davor", !calls.includes("defer") && opened.length === 0);
+        check("Thema mit Fragen: vor dem Modal keine Abfrage bei Discord", fetches.length === 0, JSON.stringify(fetches));
+
+        calls.length = 0;
+        await handler.Execute(click(OpenId(system.id, "staff")) as unknown as Interaction);
+
+        check("Thema ohne Fragen: öffnet sofort wie bisher", calls[0] === "defer" && !calls.some((call) => call.startsWith("modal:")) && opened.length === 1);
+
+        calls.length = 0;
+        replies.length = 0;
+        blocked = true;
+        await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
+
+        check("Gesperrt: kein Modal, sondern die Absage", !calls.some((call) => call.startsWith("modal:")) && replies.join().includes("Gesperrt"), replies.join(" | ").slice(0, 300));
+        check("Gesperrt: erst quittiert, dann die Absage (keine 3-Sekunden-Falle)", calls[0] === "defer", calls.join(" | "));
+
+        opened.length = 0;
+        replies.length = 0;
+        await handler.Execute(submit(AskId(system.id, "spieler"), { epic: "MecryTv", rang: ["Grand Champion"], warum: "x".repeat(40) }) as unknown as Interaction);
+
+        check("Beim Absenden inzwischen gesperrt: kein Ticket", opened.length === 0 && replies.join().includes("Gesperrt"), replies.join(" | ").slice(0, 300));
+
+        blocked = false;
+        replies.length = 0;
+        await handler.Execute(submit(AskId(system.id, "weg"), { epic: "MecryTv" }) as unknown as Interaction);
+
+        check("Absenden für ein gelöschtes Thema: klare Absage", opened.length === 0 && replies.join().includes("Diese Option gibt es nicht mehr, das Panel ist wohl veraltet."), replies.join(" | ").slice(0, 300));
+
+        await handler.Execute(submit(AskId(system.id, "spieler"), { epic: "MecryTv", rang: ["Grand Champion"], warum: "x".repeat(40), weg: "alt" }) as unknown as Interaction);
+
+        const answers = (opened[0]?.[4] ?? []) as ITicketAnswer[];
+
+        check("Absenden: Ticket mit den Antworten", opened.length === 1 && answers.length === 3 && answers[1]?.value === "💎 Grand Champion", JSON.stringify(answers).slice(0, 300));
+    } finally {
+        loose.ticketSystems.Get = kept.get;
+        loose.ticketSystems.First = kept.first;
+        loose.settings.Of = kept.of;
+        loose.ticketBlacklist.Has = kept.has;
+        loose.tickets.OpenOf = kept.open;
+        loose.tickets.OpenModMail = kept.modmail;
+        loose.ticketService.Open = kept.serviceOpen;
+    }
+
+    // Die Antworten in der Eröffnung - zwischen Text und Statuszeile - und bei ModMail in der Bestätigung.
+    const opener = { id: USER, username: "kunde", displayName: "Kunde", displayAvatarURL: () => "https://cdn.discordapp.com/embed/avatars/0.png", toString: () => `<@${USER}>` } as unknown as User;
+    const asJson = (view: ITicketView) => JSON.stringify(view.components.map((component) => component.toJSON()));
+    const withAnswers = FakeTicket({ systemId: system.id, optionId: "spieler", answers: [{ id: "epic", label: "Epic-Name", value: "MecryTv" }, { id: "rang", label: "Rang", value: "💎 Grand Champion" }] });
+    const plain = asJson(await OpenedView(client, guild, system, FakeTicket({ systemId: system.id, optionId: "staff" }), opener));
+    const full = asJson(await OpenedView(client, guild, system, withAnswers, opener));
+
+    check("Eröffnung: Antworten stehen drin", full.includes("**Epic-Name**") && full.includes("MecryTv") && full.includes("💎 Grand Champion"));
+    check("Eröffnung: Antworten vor der Statuszeile", full.indexOf("MecryTv") < full.indexOf("ticket:act:"));
+    check("Eröffnung ohne Antworten: keine Antwort-Zeilen", !plain.includes("**Epic-Name**") && !plain.includes("MecryTv"));
+    check("ModMail-Bestätigung zeigt die Antworten", asJson(await DirectView(client, guild, system, withAnswers, opener)).includes("MecryTv"));
+
+    // Review W-0156: eine lange eigene Eröffnung plus fünf lange Antworten bleiben unter Discords 4000 Zeichen.
+    const textOf = (view: ITicketView): number => {
+        let total = 0;
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                const content = (node as { content?: unknown }).content;
+
+                if (typeof content === "string") total += content.length;
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(view.components.map((component) => component.toJSON()));
+
+        return total;
+    };
+    const long = { ...system, messages: { ...system.messages, opened: { blocks: [{ type: "text" as const, body: "x".repeat(3000) }] }, dm: { blocks: [{ type: "text" as const, body: "y".repeat(3000) }] } } };
+    const many = FakeTicket({ systemId: system.id, optionId: "staff", answers: Array.from({ length: 5 }, (_, index) => ({ id: `q${index}`, label: `Frage ${index}`, value: "z".repeat(1024) })) });
+
+    check("Lange Eröffnung + lange Antworten: unter 4000 Zeichen", textOf(await OpenedView(client, guild, long, many, opener)) <= 4000, String(textOf(await OpenedView(client, guild, long, many, opener))));
+    check("Lange ModMail-Bestätigung + lange Antworten: unter 4000 Zeichen", textOf(await DirectView(client, guild, long, many, opener)) <= 4000, String(textOf(await DirectView(client, guild, long, many, opener))));
+
+    // Review W-0156: Dateinamen aus dem Modal erscheinen nicht als Link.
+    const sent: string[] = [];
+    const channel = { send: async (payload: { content: string }) => void sent.push(payload.content) };
+
+    await (client.ticketService as unknown as { AnswerFiles: (channel: unknown, files: IAnswerFile[]) => Promise<void> }).AnswerFiles(channel, [
+        { name: "[klick](https://evil.example)", url: "https://cdn/x", size: 99e6, contentType: null },
+    ]);
+
+    check("Dateiname zu groß: maskiert, kein Link", sent.length === 1 && sent[0]!.includes("\\[klick]") && !/[^\\]\[klick\]\(/.test(sent[0]!), sent.join(" | "));
+}
+
+/** W-0156: was die Dashboard-API aus einem System macht und wie sie die System-ID liest. */
+function checkApi(): void {
+    console.log("\n  — Dashboard-API (W-0156) —");
+
+    const refused = (value: unknown): string => {
+        try {
+            SystemIdOf(value);
+
+            return "";
+        } catch (error) {
+            return error instanceof TicketError ? error.message : String(error);
+        }
+    };
+
+    check("System-ID fehlt: abgelehnt", refused(undefined) === "Wähle zuerst ein Ticket-System.");
+    check("System-ID als Text, negativ oder krumm: abgelehnt", refused("5") !== "" && refused(-1) !== "" && refused(1.5) !== "");
+    check("System-ID als Zahl: angenommen", SystemIdOf(5) === 5);
+
+    const system: ITicketSystem = { ...DefaultConfig(), id: 9, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 1, deletedAt: null };
+
+    system.options = [{ ...system.options[0]!, name: "Spieler", emoji: "🎮", questions: SAMPLE }];
+    system.transcripts = { enabled: true, channelId: "123456789012345678", dm: false };
+
+    const card = SystemCard(system, { channelId: "223456789012345678", url: "https://discord.com/channels/1/2/3" }, { open: 7, total: 46 });
+
+    check("Karte: Name, Emoji, Weg", card.id === 9 && card.name === "Bewerbungen" && card.emoji === "📝" && card.contact === "direct" && card.surface === "channel");
+    check("Karte: Themen mit Zahl der Fragen", card.options.length === 1 && card.options[0]?.questions === 4 && card.options[0]?.name === "Spieler");
+    check("Karte: Panel, Log-Kanal und Zahlen", card.panel?.channelId === "223456789012345678" && card.logChannelId === "123456789012345678" && card.open === 7 && card.total === 46);
+    check("Karte: Transcripts aus heißt kein Log-Kanal", SystemCard({ ...system, transcripts: { ...system.transcripts, enabled: false } }, null).logChannelId === null);
+    check("Karte: ohne Zahlen 0", SystemCard(system, null).open === 0 && SystemCard(system, null).total === 0);
+}
+
+/** W-0156: die Adresse im Dashboard - System und Reiter im Hash. */
+function checkHash(): void {
+    console.log("\n  — Adresse im Dashboard (W-0156) —");
+
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+    check("System und Reiter", same(parseTicketHash("#system-12/themen"), { systemId: 12, tab: "topics" }));
+    check("Nur das System", same(parseTicketHash("#system-12"), { systemId: 12, tab: null }));
+    check("Alter Hash öffnet das erste System", same(parseTicketHash("#themen"), { systemId: null, tab: "topics" }));
+    check("Leer ist die Übersicht", same(parseTicketHash(""), { systemId: null, tab: null }));
+    check("Unbekanntes bleibt Übersicht", same(parseTicketHash("#system-x/quatsch"), { systemId: null, tab: null }));
+    check("Bauen", ticketHash(12, "topics") === "#system-12/themen" && ticketHash(12) === "#system-12" && ticketHash(null) === "");
+    check("Hin und zurück", ticketHash(parseTicketHash("#system-7/panel").systemId, parseTicketHash("#system-7/panel").tab ?? undefined) === "#system-7/panel");
+}
+
+/** W-0156: /ticket setup - Startseite mit allen Systemen, Assistent je System, Fragen bearbeiten (S1 + D1). */
+async function checkSetup(client: BotClient): Promise<void> {
+    console.log("\n  — /ticket setup mit Systemen und Fragen (W-0156) —");
+
+    const guild = FakeGuild();
+    const system = (id: number, name: string, emoji: string, patch: Partial<ITicketSystem> = {}): ITicketSystem => ({
+        ...DefaultConfig(),
+        id,
+        guildId: GUILD,
+        name,
+        emoji,
+        position: id,
+        deletedAt: null,
+        ...patch,
+    });
+    const support = system(30, "Support", "🎫");
+    const apply = system(31, "Bewerbungen", "📝");
+
+    apply.options = [{ ...apply.options[0]!, id: "spieler", name: "Spieler", emoji: "🎮", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }];
+
+    const fake = (systems: ITicketSystem[]) =>
+        ({
+            ...client,
+            ticketSystems: { List: async () => systems, First: async () => systems[0], Get: async (id: number) => systems.find((entry) => entry.id === id) ?? null },
+            tickets: { CountsBySystem: async () => new Map([[31, { open: 7, total: 46 }]]) },
+            ticketService: { Own: async (_guild: string, id: number) => systems.find((entry) => entry.id === id), PanelStatus: async () => null },
+        }) as unknown as BotClient;
+    const json = (view: ITicketView) => JSON.stringify(view.components.map((component) => component.toJSON()));
+    const count = (view: ITicketView): number => {
+        let total = 0;
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                if (typeof (node as { type?: unknown }).type === "number") total++;
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(view.components.map((component) => component.toJSON()));
+
+        return total;
+    };
+    const button = (text: string, id: string): string => {
+        let found = "";
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                if ((node as { custom_id?: unknown }).custom_id === id) found = JSON.stringify(node);
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(JSON.parse(text));
+
+        return found;
+    };
+
+    const start = await SetupView(fake([support, apply]), guild, NewSetupState(GUILD));
+    const startText = json(start);
+
+    check("Start: alle Systeme und das Menü", startText.includes('"custom_id":"ticketsetup:sys"') && startText.includes("Support") && startText.includes("Bewerbungen"));
+    check("Start: Neues System", startText.includes('"custom_id":"ticketsetup:sysnew"') && !button(startText, "ticketsetup:sysnew").includes('"disabled":true'));
+
+    const full = json(await SetupView(fake([support, apply, system(32, "Partner", "🤝")]), guild, NewSetupState(GUILD)));
+
+    check("Start: bei erreichter Grenze ist Neues System aus", button(full, "ticketsetup:sysnew").includes('"disabled":true'), button(full, "ticketsetup:sysnew"));
+
+    const editor = json(await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "start", systemId: 31 }));
+
+    check("Assistent: Titel mit Emoji und Name", editor.includes("📝 | Bewerbungen einrichten"));
+    check("Assistent: Systeme, Duplizieren, Löschen", ["sysback", "sysdup", "sysdel"].every((id) => editor.includes(`"custom_id":"ticketsetup:${id}"`)));
+
+    const options = json(await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "options", systemId: 31, optionId: "spieler" }));
+
+    check("Öffnungs-Optionen: Knopf zu den Fragen", options.includes('"custom_id":"ticketsetup:q"') && options.includes("Fragen (4/5)"));
+
+    const questionsView = await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "questions", systemId: 31, optionId: "spieler", questionId: "rang" });
+    const questions = json(questionsView);
+
+    check("Fragen: alle vier in der Liste", ["Epic-Name", "Höchster Rang", "Warum willst du zu uns?", "Tracker-Screenshot"].every((label) => questions.includes(label)));
+    check(
+        "Fragen: Menüs und Knöpfe",
+        ["qpick", "qkind", "qtext", "qreq", "qmulti", "qup", "qdel", "qadd", "qtest", "qtitle", "qback"].every((id) => questions.includes(`"custom_id":"ticketsetup:${id}"`)),
+        ["qpick", "qkind", "qtext", "qreq", "qmulti", "qup", "qdel", "qadd", "qtest", "qtitle", "qback"].filter((id) => !questions.includes(`"custom_id":"ticketsetup:${id}"`)).join()
+    );
+
+    const five = structuredClone(apply);
+
+    five.options[0]!.questions = [...SAMPLE, { ...SAMPLE[0]!, id: "extra" }];
+
+    const fiveText = json(await SetupView(fake([support, five]), guild, { ...NewSetupState(GUILD), page: "questions", systemId: 31, optionId: "spieler", questionId: "rang" }));
+
+    check("Fragen: bei 5 ist Frage hinzufügen aus", button(fiveText, "ticketsetup:qadd").includes('"disabled":true'));
+    check("Jede Ansicht bleibt unter 40 Komponenten", [start, questionsView].every((view) => count(view) <= 40), `${count(start)} / ${count(questionsView)}`);
+
+    const choices = [
+        { label: "Grand Champion", emoji: "💎", description: "GC I bis III" },
+        { label: "Champion", emoji: null, description: "" },
+    ];
+
+    check("Einträge: hin und zurück", JSON.stringify(ParseChoices(FormatChoices(choices))) === JSON.stringify(choices), FormatChoices(choices));
+    check("Einträge: Emoji, Name, Beschreibung", JSON.stringify(ParseChoices("💎 Grand Champion | GC I bis III")) === JSON.stringify([choices[0]]));
+    check("Länge lesen", JSON.stringify(ParseLength("3-32")) === JSON.stringify({ min: 3, max: 32 }) && ParseLength("abc") === null);
+
+    const ids = (question: ITicketQuestion) =>
+        JSON.stringify(QuestionTextModal("x", question).toJSON())
+            .match(/"custom_id":"[a-z]+"/g)
+            ?.map((match) => match.slice(13, -1))
+            .filter((id) => id !== "x")
+            .join() ?? "";
+
+    check("Texte-Modal Auswahlliste: Frage, Beschreibung, Platzhalter, Einträge, Kurzname", ids(SAMPLE[1]!) === "label,description,placeholder,choices,short", ids(SAMPLE[1]!));
+    check("Texte-Modal kurzer Text: Frage, Beschreibung, Platzhalter, Länge, Kurzname", ids(SAMPLE[0]!) === "label,description,placeholder,length,short", ids(SAMPLE[0]!));
+    check("Texte-Modal Hinweistext: nur der Text", ids({ ...SAMPLE[0]!, kind: "info" }) === "label", ids({ ...SAMPLE[0]!, kind: "info" }));
+}
+
+/** W-0156: /einstellungen tickets zeigt nur noch, was für alle Systeme gilt; Hilfe und /ticket panel kennen Systeme. */
+function checkCommands(): void {
+    console.log("\n  — Befehle und Texte für mehrere Systeme (W-0156) —");
+
+    const keys = TicketsPanel.sections.flatMap((section) => section.fields.map((field) => field.key));
+    const view = readFileSync(path.join(process.cwd(), "src", "builder", "SettingsView.ts"), "utf8");
+    const help = readFileSync(path.join(process.cwd(), "src", "constants", "HelpCatalog.ts"), "utf8");
+    const command = readFileSync(path.join(process.cwd(), "src", "commands", "admin", "Ticket.ts"), "utf8");
+
+    check("/einstellungen tickets: nur noch die Moderatoren", keys.join() === "moderators", keys.join());
+    check("/einstellungen: kein Knopf „Panel senden“ mehr für Tickets", !view.includes('panel.id === "tickets"'));
+    check("Hilfe: kein „nur eins je Server“ mehr", !help.includes("Es gibt nur eins je Server"));
+    check("/ticket panel hat ein Feld system mit Vorschlägen", /setName\("system"\)[\s\S]{0,200}setAutocomplete\(true\)/.test(command));
+}
+
+async function checkSystems(client: BotClient): Promise<void> {
+    console.log("\n  — Ticket-Systeme (W-0156) —");
+
+    const db = client.databaseService;
+
+    // Reste eines abgebrochenen Laufs - sonst gäbe es den alten Server schon.
+    for (const table of ["tickets", "ticket_settings", "ticket_systems"]) await db.Write(`DELETE FROM ${table} WHERE guild_id = ?`, [LEGACY]);
+
+    // Ein Server von vorher: eine Zeile in ticket_settings, ein Ticket ohne System.
+    await db.Write("INSERT INTO ticket_settings (guild_id, config) VALUES (?, ?)", [LEGACY, JSON.stringify({ ...DefaultConfig(), contact: "modmail" })]);
+
+    const old = await client.tickets.Create(LEGACY, 0, "support", "SUP", USER, null, "direct");
+
+    await db.Write("UPDATE tickets SET system_id = NULL WHERE id = ?", [old.id]);
+    await db.RunScript(readFileSync(MIGRATION_063, "utf8"));
+
+    const moved = await client.ticketSystems.List(LEGACY);
+
+    check("Umzug: aus ticket_settings wird genau ein System „Support“", moved.length === 1 && moved[0].name === "Support" && moved[0].emoji === "🎫" && moved[0].contact === "modmail", JSON.stringify(moved.map((s) => [s.name, s.emoji, s.contact])));
+    check("Umzug: das alte Ticket zeigt auf das neue System", (await client.tickets.Get(old.id))?.systemId === moved[0]?.id);
+
+    await db.RunScript(readFileSync(MIGRATION_063, "utf8"));
+
+    check("Umzug darf doppelt laufen", (await client.ticketSystems.List(LEGACY)).length === 1);
+    check("Ein leerer Server bekommt beim ersten Lesen ein System", (await client.ticketSystems.First(GUILD)).name === "Support" && (await client.ticketSystems.List(GUILD)).length === 1);
+
+    const second = await client.ticketSystems.Add(GUILD, { ...DefaultConfig(), name: "Bewerbungen", emoji: "📝" });
+
+    check("Reihenfolge nach position", (await client.ticketSystems.List(GUILD)).map((system) => system.name).join() === "Support,Bewerbungen");
+
+    second.limit = 4;
+    await client.ticketSystems.Save(second);
+
+    check("Speichern eines Systems kommt zurück", (await client.ticketSystems.Get(second.id))?.limit === 4);
+    check("Themen haben Fragen und Modal-Titel", Array.isArray(second.options[0]?.questions) && second.options[0]?.modalTitle === null);
+
+    const withAnswers = await client.tickets.Create(GUILD, second.id, "support", "SUP", USER, null, "direct", [{ id: "q1", label: "Epic", value: "MecryTv" }]);
+
+    check("Ticket speichert System und Antworten", withAnswers.systemId === second.id && withAnswers.answers[0]?.value === "MecryTv");
+    check("Zählung je System", (await client.tickets.CountsBySystem(GUILD)).get(second.id)?.open === 1);
+
+    await client.ticketSystems.MarkDeleted(second.id);
+
+    check("Gelöschte fehlen in List, Get findet sie", (await client.ticketSystems.List(GUILD)).length === 1 && (await client.ticketSystems.Get(second.id))?.deletedAt instanceof Date);
+    check("ModMail-Server aus ticket_systems", (await client.ticketSystems.ModMailGuilds()).includes(LEGACY) && (await client.ticketSystems.ModMailOf(LEGACY))?.id === moved[0]?.id);
+
+    // W-0156: das System eines Panels - ohne ID das erste, fremde und gelöschte gehen nicht.
+    const STALE = "Dieses Panel gehört zu keinem Ticket-System mehr.";
+    const why = async (run: () => Promise<unknown>): Promise<string> => run().then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+    check("ResolveSystem ohne ID: das erste System", (await client.ticketService.ResolveSystem(GUILD, null)).id === (await client.ticketSystems.First(GUILD)).id);
+    check("ResolveSystem: System eines anderen Servers abgelehnt", (await why(() => client.ticketService.ResolveSystem(GUILD, moved[0]!.id))) === STALE);
+    check("ResolveSystem: gelöschtes System abgelehnt", (await why(() => client.ticketService.ResolveSystem(GUILD, second.id))) === STALE);
+
+    await client.ticketSystems.Purge(second.id);
+
+    check("Purge löscht die Zeile", (await client.ticketSystems.Get(second.id)) === null);
+
+    // W-0156: die Transcript-Liste nach System.
+    for (const [ticketId, systemId] of [[900001, 51], [900002, 52]] as const) {
+        const record = SampleTranscript();
+
+        record.ticketId = ticketId;
+        record.meta.systemId = systemId;
+        await client.ticketTranscripts.Save(record);
+    }
+
+    const onlyB = await client.ticketTranscripts.List(GUILD, "", null, 10, { all: false, systems: [{ systemId: 52 }] });
+    const filtered = await client.ticketTranscripts.List(GUILD, "", null, 10, { all: true }, 51);
+
+    check("Transcript-Liste: nur die Systeme, die jemand sieht", onlyB.length === 1 && onlyB[0]?.ticketId === 900002);
+    check("Transcript-Liste: Filter auf ein System", filtered.length === 1 && filtered[0]?.ticketId === 900001);
+
+    for (const ticketId of [900001, 900002]) await client.ticketTranscripts.Delete(ticketId);
+
+    // W-0156: anlegen, kopieren, löschen - mit Grenze.
+    const guild = FakeGuild();
+    const service = client.ticketService;
+    const firstSystem = await client.ticketSystems.First(GUILD);
+    const copy = await service.CreateSystem(guild, { name: "Kopie", emoji: null, template: null, copyOf: firstSystem.id });
+
+    check("Kopie: Themen übernommen, Panel und Forum leer", copy.options.length === firstSystem.options.length && copy.panel.channelId === null && copy.forumId === null && copy.name === "Kopie");
+    check("Kopie eines ModMail-Systems läuft klassisch", firstSystem.contact === "modmail" && copy.contact === "direct");
+
+    const applied = await service.CreateSystem(guild, { name: "Bewerbung", emoji: "📝", template: "apply", copyOf: null });
+
+    check("Aus Vorlage angelegt", applied.options.some((option) => option.questions.length === 4));
+    check(
+        "Über der Grenze von 3 Systemen abgelehnt",
+        await (async () => {
+            const why = await service.CreateSystem(guild, { name: "Zu viel", emoji: null, template: null, copyOf: null }).then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+            return why.includes("3") && why.includes("RL Nexus");
+        })()
+    );
+
+    const open = await client.tickets.Create(GUILD, applied.id, "spieler", "SPI", USER, null, "direct");
+    const record = SampleTranscript();
+
+    record.ticketId = open.id;
+    record.number = open.number;
+    await client.ticketTranscripts.Save(record);
+    await service.DeleteSystem(guild, applied.id);
+
+    check("Gelöscht mit offenem Ticket: Zeile bleibt", (await client.ticketSystems.Get(applied.id))?.deletedAt instanceof Date);
+    check("Gelöscht: Transcript behält den Namen", (await client.ticketTranscripts.Entry(open.id))?.meta.systemName === "Bewerbung");
+
+    await client.tickets.Patch(open.id, { status: "closed", closedAt: new Date() });
+    await service.PurgeIfDone(applied.id);
+
+    check("Nach dem letzten Ticket ist die Zeile weg", (await client.ticketSystems.Get(applied.id)) === null);
+
+    // Review W-0156: scheitert das Transcript, bleibt das gelöschte System - der Wiederholversuch braucht es noch.
+    const pending = await client.ticketSystems.Add(GUILD, { ...DefaultConfig(), name: "Weg", emoji: null });
+    const archive = client.transcriptService as unknown as { Archive: (ticket: ITicket) => Promise<void> };
+    const keptArchive = archive.Archive;
+
+    await client.ticketSystems.MarkDeleted(pending.id);
+
+    try {
+        archive.Archive = async () => Promise.reject(new Error("Discord nicht erreichbar"));
+        await service.ArchiveThenPurge(FakeTicket({ systemId: pending.id }), pending.id);
+
+        check("Transcript gescheitert: gelöschtes System bleibt", (await client.ticketSystems.Get(pending.id))?.deletedAt instanceof Date);
+
+        archive.Archive = async () => undefined;
+        await service.ArchiveThenPurge(FakeTicket({ systemId: pending.id }), pending.id);
+
+        check("Transcript da: gelöschtes System ist weg", (await client.ticketSystems.Get(pending.id)) === null);
+    } finally {
+        archive.Archive = keptArchive;
+        await client.ticketSystems.Purge(pending.id);
+    }
+
+    await service.DeleteSystem(guild, copy.id);
+
+    check(
+        "Das letzte System lässt sich nicht löschen",
+        (await service.DeleteSystem(guild, firstSystem.id).then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)))) === "Das letzte Ticket-System lässt sich nicht löschen."
+    );
+    check("Ohne offene Tickets ist ein gelöschtes System gleich weg", (await client.ticketSystems.Get(copy.id)) === null);
+
+    // Die Transcript-Prüfungen danach zählen Einträge - dieser hier gehört nicht dazu.
+    await client.ticketTranscripts.Delete(open.id);
+    await client.databaseService.Write("DELETE FROM tickets WHERE id = ?", [open.id]);
+    client.tickets.Forget();
+}
+
 async function cleanup(client: BotClient): Promise<void> {
     const service = client.databaseService;
 
-    await service.Write("DELETE FROM tickets WHERE guild_id = ?", [GUILD]);
-    await service.Write("DELETE FROM ticket_settings WHERE guild_id = ?", [GUILD]);
+    for (const id of [GUILD, LEGACY]) {
+        await service.Write("DELETE FROM tickets WHERE guild_id = ?", [id]);
+        await service.Write("DELETE FROM ticket_settings WHERE guild_id = ?", [id]);
+        await service.Write("DELETE FROM ticket_systems WHERE guild_id = ?", [id]);
+    }
+
     await service.Write("DELETE FROM ticket_blacklist WHERE guild_id = ?", [GUILD]);
     await service.Write("DELETE FROM ticket_transcripts WHERE guild_id = ?", [GUILD]);
 
     client.tickets.Forget();
     client.ticketTranscripts.Forget();
-    client.ticketSettings.Forget();
+    client.ticketSystems.Forget();
     client.ticketBlacklist.Forget();
 
     check("Aufgeräumt", (await client.tickets.OpenOf(GUILD, USER)).length === 0);
@@ -919,7 +1749,7 @@ async function checkLimits(client: BotClient): Promise<void> {
     const over = (values: Record<string, number>) => SetFlags([], [], [], [{ module: "tickets", guildId: guild.id, status: null, notice: null, linkMode: null, values, updatedAt: null }]);
 
     over({ maxOpenPerUser: 24 });
-    const view = await SetupView({ ...client, ticketSettings: { Of: async () => config } } as unknown as BotClient, guild, NewSetupState(guild.id));
+    const view = await SetupView({ ...client, ticketSystems: { First: async () => config, List: async () => [config] } } as unknown as BotClient, guild, { ...NewSetupState(guild.id), page: "start" });
     const json = JSON.stringify(view.components);
     const select = JSON.parse(json).flatMap(function walk(node: { components?: unknown[]; custom_id?: string; options?: unknown[] }): { custom_id?: string; options?: unknown[] }[] {
         return [node, ...(node.components ?? []).flatMap((child) => walk(child as never))];
@@ -955,6 +1785,11 @@ async function main(): Promise<void> {
     checkPlaceholders();
     checkDocs();
     checkClean(client);
+    checkQuestions(client);
+    checkSystemRules(client);
+    checkApi();
+    checkHash();
+    checkCommands();
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);
@@ -962,6 +1797,8 @@ async function main(): Promise<void> {
     await checkLive(client);
     await checkModMail(client);
     await checkBinding(client);
+    await checkAskFlow(client);
+    await checkSetup(client);
 
     if (await client.databaseService.Connect()) {
         try {

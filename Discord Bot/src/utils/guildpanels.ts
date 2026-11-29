@@ -57,8 +57,10 @@ export async function PanelsOf(client: BotClient, guildId: string, withData = fa
         if (panel.channelId && panel.messageId && !panel.attached) add({ kind: "selfrole", key: String(panel.id), channelId: panel.channelId, messageId: panel.messageId, label: `Rollen-Panel „${panel.name}“` }, panel);
     }
 
-    const tickets = await client.ticketSettings.Of(guildId);
-    if (tickets.panel.channelId && tickets.panel.messageId) add({ kind: "ticket", key: "ticket", channelId: tickets.panel.channelId, messageId: tickets.panel.messageId, label: "Ticket-Panel" }, tickets);
+    // W-0156: ein Panel je Ticket-System; der Schlüssel trägt die System-ID.
+    for (const tickets of await client.ticketSystems.List(guildId)) {
+        if (tickets.panel.channelId && tickets.panel.messageId) add({ kind: "ticket", key: `ticket:${tickets.id}`, channelId: tickets.panel.channelId, messageId: tickets.panel.messageId, label: `Ticket-Panel „${tickets.name}“` }, tickets);
+    }
 
     const applySettings = await client.applyService.Settings(guildId);
     const apply = ApplyPanelRef(applySettings.panel);
@@ -141,9 +143,13 @@ async function Repost(client: BotClient, guild: Guild, panel: IPanelRef): Promis
         case "selfrole":
             await client.selfRoleService.Send(guild, await client.selfRoleService.Panel(guild.id, Number(panel.key)));
             return;
-        case "ticket":
-            await client.ticketService.SendPanel(guild, panel.channelId);
+        case "ticket": {
+            // Ältere Backups kennen nur den Schlüssel "ticket" - das ist das erste System.
+            const systemId = Number(panel.key.split(":")[1]) || (await client.ticketSystems.First(guild.id)).id;
+
+            await client.ticketService.SendPanel(guild, systemId, panel.channelId);
             return;
+        }
         case "voice":
             await client.voiceService.SendPanel(guild);
             return;

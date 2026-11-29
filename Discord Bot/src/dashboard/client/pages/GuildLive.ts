@@ -37,6 +37,10 @@ interface ILiveTicket {
     /** Tickets des Erstellers auf diesem Server, dieses mitgezählt. */
     openerTickets: number;
     option: { id: string; name: string; emoji: string | null };
+    /** W-0156: das System des Tickets. */
+    system: { id: number; name: string; emoji: string | null };
+    /** W-0156: was im Modal vor dem Öffnen stand. */
+    answers: { id: string; label: string; value: string | string[] | boolean }[];
     contact: "direct" | "modmail";
     status: "open" | "frozen" | "closed";
     priority: "low" | "normal" | "high" | null;
@@ -77,7 +81,7 @@ interface IAction {
 interface IPayload {
     me: { id: string; manage: boolean };
     actions: IAction[];
-    options: { id: string; name: string; emoji: string | null }[];
+    options: { id: string; name: string; emoji: string | null; systemId?: number }[];
     slowmodes: { value: number; label: string }[];
     tickets: ILiveTicket[];
     emojis: IServerEmoji[];
@@ -526,7 +530,7 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
             el(
                 "span",
                 "",
-                `${openerLine(ticket)} · ${ticket.contact === "modmail" ? "ModMail" : "im Server"} · offen ${ago(ticket.createdAt)}${ticket.status === "frozen" ? " · ❄️ eingefroren" : ""}`
+                `${ticket.system.name} · ${openerLine(ticket)} · ${ticket.contact === "modmail" ? "ModMail" : "im Server"} · offen ${ago(ticket.createdAt)}${ticket.status === "frozen" ? " · ❄️ eingefroren" : ""}`
             )
         );
 
@@ -605,6 +609,20 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
         actions.append(action("Schließen", "btn btn--quiet is-danger", () => openPanel("close")));
 
         head.replaceChildren(back, title, actions);
+
+        // W-0156: die Antworten aus dem Modal - aufklappbar, damit der Verlauf Platz behält.
+        if (ticket.answers.length) {
+            const list = el("dl", "ltanswers__list");
+
+            for (const answer of ticket.answers) {
+                list.append(el("dt", "", answer.label), el("dd", "", typeof answer.value === "boolean" ? (answer.value ? "Ja" : "Nein") : Array.isArray(answer.value) ? answer.value.join(", ") : answer.value));
+            }
+
+            const box = el("details", "ltanswers", el("summary", "", `Fragen beim Öffnen (${ticket.answers.length})`), list);
+
+            box.open = true;
+            head.append(box);
+        }
     }
 
     function has(value: string): boolean {
@@ -719,7 +737,8 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
             case "transfer": {
                 const target = control("select", "Neues Thema");
 
-                for (const option of data.options.filter((entry) => entry.id !== ticket.option.id)) {
+                // W-0156: verschoben wird nur innerhalb des eigenen Systems.
+                for (const option of data.options.filter((entry) => entry.id !== ticket.option.id && (entry.systemId ?? ticket.system.id) === ticket.system.id)) {
                     const entry = el("option", "", `${option.emoji && !option.emoji.startsWith("<") ? `${option.emoji} ` : ""}${option.name}`);
 
                     entry.value = option.id;

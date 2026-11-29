@@ -9,6 +9,45 @@ import {
     TicketSurface,
 } from "../../../constants/Tickets";
 
+/** W-0156: Feldarten einer Frage im Modal vor dem Öffnen. */
+export type QuestionKind = "short" | "long" | "select" | "radio" | "checkboxes" | "checkbox" | "file" | "info";
+
+/** Ein Eintrag einer Auswahl. Der Name ist zugleich der Wert im Modal. */
+export interface ITicketChoice {
+    label: string;
+    emoji: string | null;
+    description: string;
+}
+
+/** W-0156: eine Frage, die der Bot vor dem Öffnen im Modal stellt. */
+export interface ITicketQuestion {
+    /** Stabil und eindeutig im Thema - steht als customId im Modal. */
+    id: string;
+    kind: QuestionKind;
+    /** Bis 45 Zeichen, bei "info" der ganze Hinweistext. */
+    label: string;
+    description: string;
+    placeholder: string;
+    required: boolean;
+    /** Länge bei Text, Anzahl bei Mehrfachwahl und Dateien. */
+    min: number;
+    max: number;
+    /** Nur "select": mehrere Einträge wählbar. */
+    multiple: boolean;
+    choices: ITicketChoice[];
+    /** Kurzname im Ticket statt der ganzen Frage. Leer: die Frage. */
+    short: string;
+}
+
+/** W-0156: eine Antwort am Ticket - Beschriftung und Wert zum Zeitpunkt des Öffnens. */
+export interface ITicketAnswer {
+    id: string;
+    label: string;
+    value: string | string[] | boolean;
+    /** Dateinamen, die der Bot ins Ticket hochgeladen hat. */
+    files?: string[];
+}
+
 /** Eine Öffnungs-Option: ein Knopf bzw. ein Eintrag im Auswahlmenü des Panels. */
 export interface ITicketOption {
     /** Stabil über Umbenennungen hinweg - steht in der customId und am Ticket. */
@@ -27,6 +66,10 @@ export interface ITicketOption {
     supportRoleId: string | null;
     /** Eigene Eröffnungs-Nachricht statt der allgemeinen. */
     opened: IMessageDoc | null;
+    /** W-0156: Fragen vor dem Öffnen, höchstens 5. Leer: das Ticket öffnet sofort. */
+    questions: ITicketQuestion[];
+    /** Titel des Modals, bis 45 Zeichen. null: der Name des Themas. */
+    modalTitle: string | null;
 }
 
 /** Die Forum-Tags, die der Bot selbst verwaltet. */
@@ -59,6 +102,21 @@ export interface ITicketConfig {
 }
 
 /**
+ * W-0156: ein Ticket-System eines Servers. Die Felder von ITicketConfig gelten
+ * nur für dieses System; die Moderatoren kommen wie bisher aus guild_settings.
+ */
+export interface ITicketSystem extends ITicketConfig {
+    id: number;
+    guildId: string;
+    /** Bis 40 Zeichen, nur im Dashboard und in /ticket setup zu sehen. */
+    name: string;
+    emoji: string | null;
+    position: number;
+    /** Gelöscht, aber noch mit offenen Tickets. */
+    deletedAt: Date | null;
+}
+
+/**
  * Moderatoren: einzelne User oder ganze Rollen. Sie zählen für jedes Ticket zum
  * Team - in Discord wie im Dashboard (Live Tickets, Transcriptions).
  */
@@ -87,6 +145,8 @@ export interface ITicketNote {
 export interface ITicket {
     id: number;
     guildId: string;
+    /** W-0156: das System des Tickets. */
+    systemId: number;
     number: number;
     /** Das Kürzel des Themas beim Öffnen - SUP-5 bleibt SUP-5. Ältere Tickets: null. */
     code: string | null;
@@ -103,6 +163,8 @@ export interface ITicket {
     slowmode: number;
     members: string[];
     notes: ITicketNote[];
+    /** W-0156: was im Modal vor dem Öffnen stand. */
+    answers: ITicketAnswer[];
     /** Wer vom Team gerade unter dem Team-Alias schreibt. */
     anonymous: string[];
     messages: number;

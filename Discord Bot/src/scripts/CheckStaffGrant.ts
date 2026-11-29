@@ -1187,7 +1187,7 @@ async function checkReviewFixes(): Promise<void> {
         const bot = { id: "bot" };
         const live = new LiveService({
             guilds: { cache: new Map([["100", { id: "100", members: { cache: new Map(), me: bot } }]]) },
-            ticketSettings: { Of: async () => ({ options: [] }) },
+            ticketSystems: { Get: async () => ({ options: [] }), First: async () => ({ options: [] }), List: async () => [] },
             ticketService: { IsStaff: (member: { id: string }) => member.id === "bot" },
             staffGrantService: { Active: (userId: string) => (userId === "900" ? Running({ private: open ? "on" : "none", endsAt: Date.now() + 60 * MIN }) : null) },
         } as unknown as BotClient);
@@ -1256,7 +1256,7 @@ async function checkReviewFixes(): Promise<void> {
         const live = new LiveService({
             guilds: { cache: new Map([["100", { id: "100", members: { cache: new Map([["900", human]]), me: bot } }]]) },
             databaseService: { Ready: true },
-            ticketSettings: { Of: async () => ({ options: [] }) },
+            ticketSystems: { Get: async () => ({ options: [] }), First: async () => ({ options: [] }), List: async () => [] },
             staffGrantService: { Active: () => grant },
             dashboardService: { IsStaff: async () => staff },
         } as unknown as BotClient);

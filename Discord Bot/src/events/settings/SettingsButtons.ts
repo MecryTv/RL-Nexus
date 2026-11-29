@@ -121,9 +121,6 @@ export default class SettingsButtons extends Event {
                         view = { note: `🔌 ${PANEL_MODULES[module].name} ist jetzt ${on ? "an" : "aus"}.` };
                         break;
                     }
-                    case "p":
-                        view = { note: `📨 Panel gesendet: ${await service.SendPanel(guild, member)}` };
-                        break;
                 }
             } catch (error) {
                 if (!(error instanceof PanelError)) throw error;

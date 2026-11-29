@@ -1,3 +1,4 @@
+import { ITicketAnswer } from "./ITicket";
 import { APIEmbed } from "discord.js";
 import { TicketContact } from "../../../constants/Tickets";
 
@@ -47,6 +48,12 @@ export interface ITranscriptMessage {
 export interface ITranscriptMeta {
     optionId: string;
     option: string;
+    /** W-0156: das Ticket-System. Ältere Transcripts bekommen es mit Migration 063. */
+    systemId?: number;
+    /** W-0156: der Name, falls das System gelöscht ist - danach steht er nur noch hier. */
+    systemName?: string;
+    /** W-0156: was im Modal vor dem Öffnen stand. */
+    answers?: ITicketAnswer[];
     contact: TicketContact;
     /** Die feste User-ID des Erstellers (ohne "U-") - fehlt in älteren Transcripts. */
     openerCode?: string | null;

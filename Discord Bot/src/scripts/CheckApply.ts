@@ -933,7 +933,7 @@ async function checkRestorePanel(client: BotClient): Promise<void> {
     loose.databaseService.Bump = () => undefined;
     loose.roleListService.Forget = () => undefined;
     loose.selfRolePanels.OfGuild = async () => [];
-    loose.ticketSettings.Of = async () => ({ panel: { channelId: null, messageId: null } });
+    loose.ticketSystems.List = async () => [];
     loose.applyService.Settings = async () => ({ ...DefaultApplySettings(), panel: { channelId: TEXT, messageId: "p1" } });
     loose.voiceService.Settings = async () => ({ panel: "off" });
     loose.teamService.Settings = async () => ({ channelId: null });

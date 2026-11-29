@@ -1,4 +1,4 @@
-import { ChannelType, ChatInputCommandInteraction, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { AutocompleteInteraction, ChannelType, ChatInputCommandInteraction, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import BotClient from "../../client/BotClient";
 import Command from "../../structures/Command";
 import Category from "../../enums/Category";
@@ -37,6 +37,8 @@ export default class Ticket extends Command {
                             .setDescription("Wohin? Ohne Angabe in diesen Kanal")
                             .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     )
+                    // W-0156: welches System - Pflicht erst ab zwei Systemen, das prüft Panel().
+                    .addStringOption((option) => option.setName("system").setDescription("Welches Ticket-System? Nur nötig bei mehreren").setAutocomplete(true))
             )
             .addSubcommand((sub) =>
                 sub
@@ -44,6 +46,21 @@ export default class Ticket extends Command {
                     .setDescription("Hebt die Ticket-Sperre eines Users auf")
                     .addUserOption((option) => option.setName("user").setDescription("Wer darf wieder?").setRequired(true))
             );
+    }
+
+    /** W-0156: Vorschläge für das Feld system von /ticket panel. */
+    async AutoComplete(interaction: AutocompleteInteraction): Promise<void> {
+        const typed = interaction.options.getFocused().toLowerCase();
+        const systems = interaction.guildId && this.client.databaseService.Ready ? await this.client.ticketSystems.List(interaction.guildId) : [];
+
+        await interaction
+            .respond(
+                systems
+                    .filter((system) => system.name.toLowerCase().includes(typed))
+                    .slice(0, 25)
+                    .map((system) => ({ name: `${system.emoji && !system.emoji.startsWith("<") ? `${system.emoji} ` : ""}${system.name}`.slice(0, 100), value: String(system.id) }))
+            )
+            .catch(() => undefined);
     }
 
     async Execute(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -97,9 +114,18 @@ export default class Ticket extends Command {
 
         if (!channel) return this.Say(interaction, "Red", "Kein Kanal", "Sag mir, in welchen Kanal das Panel soll.");
 
+        // W-0156: bei einem System dieses, sonst das gewählte.
+        const systems = await this.client.ticketSystems.List(interaction.guild!.id);
+        const wanted = interaction.options.getString("system");
+        const system = wanted ? systems.find((entry) => String(entry.id) === wanted || entry.name.toLowerCase() === wanted.toLowerCase()) : systems.length <= 1 ? (systems[0] ?? (await this.client.ticketSystems.First(interaction.guild!.id))) : null;
+
+        if (!system) {
+            return this.Say(interaction, "Red", "Welches System?", wanted ? "Dieses Ticket-System gibt es hier nicht." : "Auf diesem Server gibt es mehrere Ticket-Systeme. Wähle eins im Feld system.");
+        }
+
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-        const { url, state } = await this.client.ticketService.SendPanel(interaction.guild!, channel.id);
+        const { url, state } = await this.client.ticketService.SendPanel(interaction.guild!, system.id, channel.id);
         const told = PANEL_STATES[state];
 
         await interaction.editReply({

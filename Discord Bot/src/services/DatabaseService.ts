@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "path";
-import mariadb, { Pool, PoolConnection } from "mariadb";
+import mariadb, { Connection, Pool, PoolConnection } from "mariadb";
 import { LRUCache } from "lru-cache";
 import BotClient from "../client/BotClient";
 import IDatabaseService, { ICacheStats, IWriteResult } from "../interfaces/services/database/IDatabaseService";
@@ -149,10 +149,10 @@ export default class DatabaseService implements IDatabaseService {
     // Eigene Verbindung mit multipleStatements: eine Migrationsdatei enthält
     // mehrere Anweisungen. Der Pool im Betrieb bleibt bewusst ohne diese Option,
     // damit dort niemals zwei Anweisungen in einem Aufruf landen können.
-    private async Migrate(): Promise<void> {
+    private ScriptConnection(): Promise<Connection> {
         const { DATABASE_HOST, DATABASE_PORT, DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD } = this.client.config;
 
-        const connection = await mariadb.createConnection({
+        return mariadb.createConnection({
             host: DATABASE_HOST,
             port: DATABASE_PORT,
             database: DATABASE_NAME,
@@ -161,6 +161,26 @@ export default class DatabaseService implements IDatabaseService {
             connectTimeout: CONNECT_TIMEOUT,
             multipleStatements: true,
         });
+    }
+
+    /**
+     * W-0156: eine SQL-Datei mit mehreren Anweisungen ausführen - so, wie es die
+     * Migrationen tun. CheckTickets prüft damit, dass 063 doppelt laufen darf.
+     * Danach ist der Cache leer: das Skript kann jede Tabelle angefasst haben.
+     */
+    async RunScript(sql: string): Promise<void> {
+        const connection = await this.ScriptConnection();
+
+        try {
+            await connection.query(sql);
+        } finally {
+            await connection.end().catch(() => undefined);
+            this.cache.clear();
+        }
+    }
+
+    private async Migrate(): Promise<void> {
+        const connection = await this.ScriptConnection();
 
         try {
             await connection.query(

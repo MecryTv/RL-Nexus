@@ -17,6 +17,12 @@ export interface ITicketTranscriptRow {
 }
 
 /** Eine Zeile der Liste - ohne den Verlauf selbst. */
+/**
+ * W-0156: was jemand in der Liste sieht - alles, oder je System die Themen:
+ * include nur diese, exclude alle außer diesen.
+ */
+export type ITranscriptFilter = { all: true } | { all: false; systems: { systemId: number; include?: string[]; exclude?: string[] }[] };
+
 export interface ITranscriptEntry {
     ticketId: number;
     guildId: string;
@@ -81,24 +87,48 @@ export default class TicketTranscripts extends Model<ITicketTranscriptRow> {
         search: string,
         before: number | null,
         limit: number,
-        options: { include?: string[]; exclude?: string[] } = {}
+        filter: ITranscriptFilter = { all: true },
+        systemId: number | null = null
     ): Promise<ITranscriptEntry[]> {
         const where = ["guild_id = ?"];
         const values: unknown[] = [guildId];
         const text = search.trim();
         const option = "JSON_UNQUOTE(JSON_EXTRACT(meta, '$.optionId'))";
+        const system = "JSON_UNQUOTE(JSON_EXTRACT(meta, '$.systemId'))";
 
-        // Supporter sehen nur die Themen ihrer Rolle (TranscriptService.Visible).
-        if (options.include) {
-            if (options.include.length === 0) return [];
+        // Supporter sehen nur die Systeme und Themen ihrer Rollen (TranscriptService.Visible).
+        if (!filter.all) {
+            const parts: string[] = [];
 
-            where.push(`${option} IN (${options.include.map(() => "?").join(", ")})`);
-            values.push(...options.include);
+            for (const entry of filter.systems) {
+                if (entry.include?.length === 0) continue;
+
+                const part = [`${system} = ?`];
+
+                values.push(String(entry.systemId));
+
+                if (entry.include) {
+                    part.push(`${option} IN (${entry.include.map(() => "?").join(", ")})`);
+                    values.push(...entry.include);
+                }
+
+                if (entry.exclude?.length) {
+                    part.push(`${option} NOT IN (${entry.exclude.map(() => "?").join(", ")})`);
+                    values.push(...entry.exclude);
+                }
+
+                parts.push(`(${part.join(" AND ")})`);
+            }
+
+            if (parts.length === 0) return [];
+
+            where.push(`(${parts.join(" OR ")})`);
         }
 
-        if (options.exclude?.length) {
-            where.push(`${option} NOT IN (${options.exclude.map(() => "?").join(", ")})`);
-            values.push(...options.exclude);
+        // W-0156: die Auswahl „nur dieses System“ in der Liste.
+        if (systemId !== null) {
+            where.push(`${system} = ?`);
+            values.push(String(systemId));
         }
 
         if (before !== null) {
@@ -134,6 +164,18 @@ export default class TicketTranscripts extends Model<ITicketTranscriptRow> {
 
         return rows.map(ToEntry);
     }
+
+    /**
+     * W-0156: ein System wird gelöscht - seine Transcripts merken sich ID und
+     * Namen im meta, damit die Liste ihn weiter zeigen kann.
+     */
+    async MarkSystem(systemId: number, name: string): Promise<void> {
+        await this.db.Write(
+            `UPDATE \`${this.Table}\` tt JOIN \`${TABLES.tickets}\` t ON t.id = tt.ticket_id SET tt.meta = JSON_SET(tt.meta, '$.systemId', ?, '$.systemName', ?) WHERE t.system_id = ?`,
+            [systemId, name, systemId]
+        );
+        this.db.Bump(this.Table);
+    }
 }
 
 function ToEntry(row: Pick<ITicketTranscriptRow, "ticket_id" | "guild_id" | "number" | "code" | "meta">): ITranscriptEntry {
@@ -144,4 +186,5 @@ function ToEntry(row: Pick<ITicketTranscriptRow, "ticket_id" | "guild_id" | "num
         code: row.code ?? null,
         meta: Unpack<ITranscriptMeta>(row.meta, {} as ITranscriptMeta),
     };
+
 }

@@ -213,9 +213,9 @@ export const HELP_CATALOG: HelpCatalog = {
                 who: "verwalter",
                 whoText: MANAGE,
                 when: "Für alle sichtbar machen",
-                what: "Schickt das Panel, über das Leute ein Ticket öffnen. Es gibt nur eins je Server: Steht schon eins, zieht der Bot es nach oder um.",
-                examples: [{ code: "/ticket panel kanal:#support", text: "Das Panel steht in #support" }],
-                fields: { kanal: "Wohin. Ohne Angabe in diesen Kanal." },
+                what: "Schickt das Panel eines Ticket-Systems, über das Leute ein Ticket öffnen. Jedes System hat sein eigenes: Steht schon eins, zieht der Bot es nach oder um.",
+                examples: [{ code: "/ticket panel kanal:#bewerben system:Bewerbungen", text: "Das Panel der Bewerbungen steht in #bewerben" }],
+                fields: { kanal: "Wohin. Ohne Angabe in diesen Kanal.", system: "Welches Ticket-System. Nur nötig, wenn es mehr als eins gibt." },
                 after: ["Das Panel steht im Kanal", "Ein altes Panel an anderer Stelle wird ersetzt, nicht verdoppelt"],
             },
             entsperren: {

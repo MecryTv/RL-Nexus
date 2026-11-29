@@ -4,7 +4,7 @@ import BotClient from "../client/BotClient";
 import { OptionOf } from "../builder/TicketPanel";
 import { RenderLive } from "../builder/TranscriptHtml";
 import { TicketContact, TicketPriority, TicketStatus } from "../constants/Tickets";
-import { ITicket, ITicketConfig } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketAnswer, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import logger from "../utils/logger";
 
@@ -19,6 +19,10 @@ export interface ILiveTicket {
     /** Wie viele Tickets der Ersteller auf diesem Server schon hatte, dieses mitgezählt. */
     openerTickets: number;
     option: { id: string; name: string; emoji: string | null };
+    /** W-0156: das System des Tickets. */
+    system: { id: number; name: string; emoji: string | null };
+    /** W-0156: was im Modal vor dem Öffnen stand. */
+    answers: ITicketAnswer[];
     contact: TicketContact;
     status: TicketStatus;
     priority: TicketPriority | null;
@@ -59,7 +63,8 @@ export interface ILiveAccess {
     member: GuildMember;
     /** Wer schreibt - für den Namen im Ticket und „ich“ im Chat. */
     actor: IActor;
-    config: ITicketConfig;
+    /** W-0156: alle Ticket-Systeme des Servers (ohne gelöschte). */
+    systems: ITicketSystem[];
     /** "Server verwalten" - sieht jedes Ticket und darf Transcripts löschen. */
     manage: boolean;
 }
@@ -154,17 +159,23 @@ export default class LiveService {
             guild,
             member,
             actor: { id: member.id, name: member.displayName, staff: false },
-            config: await this.client.ticketSettings.Of(guildId),
+            systems: await this.client.ticketSystems.List(guildId),
             manage: member.permissions.has(PermissionFlagsBits.ManageGuild),
         };
     }
 
+    /** W-0156: das System eines Tickets. null: gelöscht - dann zählt nur noch "Server verwalten". */
+    SystemOf(access: ILiveAccess, ticket: ITicket): ITicketSystem | null {
+        return access.systems.find((system) => system.id === ticket.systemId) ?? null;
+    }
+
     /** Dieselbe Regel wie im Ticket selbst: "Server verwalten" oder die Support-Rolle des Themas. */
     CanSee(access: ILiveAccess, ticket: ITicket): boolean {
-        return (
-            ticket.guildId === access.guild.id &&
-            this.client.ticketService.IsStaff(access.member, { config: access.config, option: OptionOf(access.config, ticket) })
-        );
+        if (ticket.guildId !== access.guild.id) return false;
+
+        const system = this.SystemOf(access, ticket);
+
+        return system ? this.client.ticketService.IsStaff(access.member, { config: system, option: OptionOf(system, ticket) }) : access.manage;
     }
 
     /* ----------------------------------------------------------
@@ -179,10 +190,15 @@ export default class LiveService {
             visible.map((ticket) => ticket.openerId)
         );
 
-        return Promise.all(visible.map((ticket) => this.Summary(access.guild, access.config, ticket, counts)));
+        return Promise.all(visible.map(async (ticket) => this.Summary(access.guild, this.SystemOf(access, ticket) ?? (await this.SystemOfTicket(ticket)), ticket, counts)));
     }
 
-    async Summary(guild: Guild, config: ITicketConfig, ticket: ITicket, counts?: Map<string, number>): Promise<ILiveTicket> {
+    /** Das System eines Tickets, auch ein gelöschtes; ohne Zeile das erste des Servers. */
+    private async SystemOfTicket(ticket: ITicket): Promise<ITicketSystem> {
+        return (await this.client.ticketSystems.Get(ticket.systemId)) ?? (await this.client.ticketSystems.First(ticket.guildId));
+    }
+
+    async Summary(guild: Guild, config: ITicketSystem, ticket: ITicket, counts?: Map<string, number>): Promise<ILiveTicket> {
         const option = OptionOf(config, ticket);
         const channel = ticket.channelId ? this.client.channels.cache.get(ticket.channelId) : null;
         const last = channel && "lastMessageId" in channel ? channel.lastMessageId : null;
@@ -210,6 +226,8 @@ export default class LiveService {
             userCode: ticket.openerCode ?? (await this.client.userCodes.Of(ticket.openerId).catch(() => null)),
             openerTickets: total.get(ticket.openerId) ?? 1,
             option: { id: ticket.optionId, name: option?.name ?? ticket.optionId, emoji: option?.emoji ?? null },
+            system: { id: config.id, name: config.name, emoji: config.emoji },
+            answers: ticket.answers,
             contact: ticket.contact,
             status: ticket.status,
             priority: ticket.priority,
@@ -325,7 +343,7 @@ export default class LiveService {
 
         if (!subscribers?.size || !guild) return;
 
-        const config = await this.client.ticketSettings.Of(ticket.guildId);
+        const config = await this.SystemOfTicket(ticket);
         const option = OptionOf(config, ticket);
 
         for (const subscriber of subscribers) {
@@ -361,7 +379,7 @@ export default class LiveService {
                 return;
             }
 
-            const config = await this.client.ticketSettings.Of(ticket.guildId);
+            const config = await this.SystemOfTicket(ticket);
 
             await this.Broadcast(ticket, "ticket", await this.Summary(guild, config, ticket), gone);
         } catch (error) {
