@@ -46,6 +46,7 @@ import path from "node:path";
 import TicketHandler from "../events/tickets/TicketHandler";
 import { AttachmentKey } from "../constants/Transcripts";
 import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
 import { ITicketContext, SlowmodeLabel, TicketError } from "../services/TicketService";
@@ -1085,6 +1086,43 @@ function checkQuestions(client: BotClient): void {
     check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
 }
 
+/** W-0156: Regeln zwischen den Systemen eines Servers und die Vorlagen. */
+function checkSystemRules(client: BotClient): void {
+    console.log("\n  — Regeln für mehrere Systeme (W-0156) —");
+
+    const guild = FakeGuild();
+    const service = client.ticketService;
+    const a: ITicketSystem = { ...DefaultConfig(), id: 11, guildId: GUILD, name: "Support", emoji: "🎫", position: 0, deletedAt: null, contact: "modmail" };
+    const b: ITicketSystem = { ...DefaultConfig(), id: 12, guildId: GUILD, name: "Bewerbungen", emoji: "📝", position: 1, deletedAt: null };
+    const message = (run: () => unknown): string => {
+        try {
+            run();
+
+            return "";
+        } catch (error) {
+            return error instanceof TicketError ? error.message : String(error);
+        }
+    };
+
+    check("Zweites ModMail-System abgelehnt", message(() => service.Clean(guild, { contact: "modmail" }, b, [a])).startsWith("Auf diesem Server läuft schon „Support“ per DM."));
+    check("Das eigene ModMail-System darf ModMail bleiben", message(() => service.Clean(guild, { contact: "modmail" }, a, [b])) === "");
+    check("Zweites System im selben Forum abgelehnt", message(() => service.Clean(guild, { surface: "forum", forumId: FORUM }, b, [{ ...a, contact: "direct", forumId: FORUM }])).startsWith("Das Forum gehört schon zu „Support“."));
+    check("Ohne Namen abgelehnt", message(() => service.Clean(guild, { name: "  " }, b)) === "Das Ticket-System braucht einen Namen.");
+    check("Name auf 40 Zeichen gekürzt", service.Clean(guild, { name: "n".repeat(50) }, b).name.length === 40);
+    check("Name und Emoji werden übernommen", service.Clean(guild, { name: "Partner", emoji: "🤝" }, b).name === "Partner" && service.Clean(guild, { emoji: "🤝" }, b).emoji === "🤝");
+
+    const apply = FromTemplate("apply", "Bewerbungen", "📝", false);
+    const spieler = apply.options.find((option) => option.questions.length > 0);
+
+    check("Vorlage Bewerbung: Thema „Spieler“ mit 4 Fragen", spieler?.name === "Spieler" && spieler.questions.length === 4);
+    check("Vorlage Bewerbung: Fragen bestehen die Prüfung", JSON.stringify(CleanQuestions(spieler?.questions)) === JSON.stringify(spieler?.questions));
+    check("Vorlage Meldung hat Fragen mit Datei", FromTemplate("report", "Meldungen", "🚨", false).options.some((option) => option.questions.some((question) => question.kind === "file")));
+    check("Vorlage Partner: ModMail, solange frei", FromTemplate("partner", "Partner", "🤝", false).contact === "modmail");
+    check("Vorlage Partner: Klassisch, wenn ModMail vergeben ist", FromTemplate("partner", "Partner", "🤝", true).contact === "direct");
+    check("Vorlage Leer: ein Thema „Support“", FromTemplate("empty", "Neu", null, false).options.map((option) => option.name).join() === "Support");
+    check("Jede Vorlage besteht Clean", TEMPLATE_IDS.every((id) => message(() => service.Clean(guild, FromTemplate(id, "Test", null, false), b)) === ""));
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1142,6 +1180,56 @@ async function checkSystems(client: BotClient): Promise<void> {
     await client.ticketSystems.Purge(second.id);
 
     check("Purge löscht die Zeile", (await client.ticketSystems.Get(second.id)) === null);
+
+    // W-0156: anlegen, kopieren, löschen - mit Grenze.
+    const guild = FakeGuild();
+    const service = client.ticketService;
+    const firstSystem = await client.ticketSystems.First(GUILD);
+    const copy = await service.CreateSystem(guild, { name: "Kopie", emoji: null, template: null, copyOf: firstSystem.id });
+
+    check("Kopie: Themen übernommen, Panel und Forum leer", copy.options.length === firstSystem.options.length && copy.panel.channelId === null && copy.forumId === null && copy.name === "Kopie");
+    check("Kopie eines ModMail-Systems läuft klassisch", firstSystem.contact === "modmail" && copy.contact === "direct");
+
+    const applied = await service.CreateSystem(guild, { name: "Bewerbung", emoji: "📝", template: "apply", copyOf: null });
+
+    check("Aus Vorlage angelegt", applied.options.some((option) => option.questions.length === 4));
+    check(
+        "Über der Grenze von 3 Systemen abgelehnt",
+        await (async () => {
+            const why = await service.CreateSystem(guild, { name: "Zu viel", emoji: null, template: null, copyOf: null }).then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+            return why.includes("3") && why.includes("RL Nexus");
+        })()
+    );
+
+    const open = await client.tickets.Create(GUILD, applied.id, "spieler", "SPI", USER, null, "direct");
+    const record = SampleTranscript();
+
+    record.ticketId = open.id;
+    record.number = open.number;
+    await client.ticketTranscripts.Save(record);
+    await service.DeleteSystem(guild, applied.id);
+
+    check("Gelöscht mit offenem Ticket: Zeile bleibt", (await client.ticketSystems.Get(applied.id))?.deletedAt instanceof Date);
+    check("Gelöscht: Transcript behält den Namen", (await client.ticketTranscripts.Entry(open.id))?.meta.systemName === "Bewerbung");
+
+    await client.tickets.Patch(open.id, { status: "closed", closedAt: new Date() });
+    await service.PurgeIfDone(applied.id);
+
+    check("Nach dem letzten Ticket ist die Zeile weg", (await client.ticketSystems.Get(applied.id)) === null);
+
+    await service.DeleteSystem(guild, copy.id);
+
+    check(
+        "Das letzte System lässt sich nicht löschen",
+        (await service.DeleteSystem(guild, firstSystem.id).then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)))) === "Das letzte Ticket-System lässt sich nicht löschen."
+    );
+    check("Ohne offene Tickets ist ein gelöschtes System gleich weg", (await client.ticketSystems.Get(copy.id)) === null);
+
+    // Die Transcript-Prüfungen danach zählen Einträge - dieser hier gehört nicht dazu.
+    await client.ticketTranscripts.Delete(open.id);
+    await client.databaseService.Write("DELETE FROM tickets WHERE id = ?", [open.id]);
+    client.tickets.Forget();
 }
 
 async function cleanup(client: BotClient): Promise<void> {
@@ -1210,6 +1298,7 @@ async function main(): Promise<void> {
     checkDocs();
     checkClean(client);
     checkQuestions(client);
+    checkSystemRules(client);
     await checkLimits(client);
     checkMenu(client);
     await checkPanel(client);

@@ -134,6 +134,18 @@ export default class TicketTranscripts extends Model<ITicketTranscriptRow> {
 
         return rows.map(ToEntry);
     }
+
+    /**
+     * W-0156: ein System wird gelöscht - seine Transcripts merken sich ID und
+     * Namen im meta, damit die Liste ihn weiter zeigen kann.
+     */
+    async MarkSystem(systemId: number, name: string): Promise<void> {
+        await this.db.Write(
+            `UPDATE \`${this.Table}\` tt JOIN \`${TABLES.tickets}\` t ON t.id = tt.ticket_id SET tt.meta = JSON_SET(tt.meta, '$.systemId', ?, '$.systemName', ?) WHERE t.system_id = ?`,
+            [systemId, name, systemId]
+        );
+        this.db.Bump(this.Table);
+    }
 }
 
 function ToEntry(row: Pick<ITicketTranscriptRow, "ticket_id" | "guild_id" | "number" | "code" | "meta">): ITranscriptEntry {
@@ -144,4 +156,5 @@ function ToEntry(row: Pick<ITicketTranscriptRow, "ticket_id" | "guild_id" | "num
         code: row.code ?? null,
         meta: Unpack<ITranscriptMeta>(row.meta, {} as ITranscriptMeta),
     };
+
 }

@@ -75,6 +75,8 @@ import logger from "../utils/logger";
 const OPEN_CAP = settingDef("tickets", "maxOpenPerUser")?.max ?? 24;
 import { IsLogTarget, WarmLogTarget } from "../utils/logtarget";
 import { CleanQuestions } from "./tickets/TicketQuestions";
+import { FromTemplate, TicketTemplate } from "../constants/TicketTemplates";
+import { NewTicketSystem } from "../models/TicketSystems";
 
 /** Ein Grund, den der Nutzer lesen soll - kein Programmfehler. */
 export class TicketError extends Error {
@@ -286,7 +288,7 @@ export default class TicketService {
      * die fehlen, behalten ihren bisherigen Wert - der Assistent schickt nur,
      * was sich geändert hat.
      */
-    Clean<T extends ITicketConfig>(guild: Guild, input: unknown, previous: T): T {
+    Clean<T extends ITicketConfig>(guild: Guild, input: unknown, previous: T, others: ITicketSystem[] = []): T {
         if (!IsRecord(input)) throw new TicketError("Das sind keine gültigen Einstellungen.");
 
         const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -378,7 +380,7 @@ export default class TicketService {
             dm: typeof wanted.dm === "boolean" ? wanted.dm : previous.transcripts.dm,
         };
 
-        return {
+        const cleaned = {
             // W-0156: ein System behält ID, Name und Platz; die prüft CreateSystem bzw. Save.
             ...previous,
             contact: pick(input.contact, CONTACTS, previous.contact),
@@ -397,6 +399,39 @@ export default class TicketService {
             // Die Moderatoren stellt der Server ein (CleanModerators), nicht die Tickets.
             moderators: previous.moderators,
         } as T;
+
+        this.SystemRules(cleaned, input, others);
+
+        return cleaned;
+    }
+
+    /**
+     * W-0156: Name und Emoji eines Systems und was zwischen den Systemen eines
+     * Servers gilt: höchstens eins per ModMail, ein Forum gehört nur einem.
+     */
+    private SystemRules(cleaned: ITicketConfig, input: Record<string, unknown>, others: ITicketSystem[]): void {
+        const self = cleaned as Partial<ITicketSystem>;
+
+        if ("name" in cleaned && input.name !== undefined) {
+            const name = typeof input.name === "string" ? input.name.trim().slice(0, 40) : "";
+
+            if (!name) throw new TicketError("Das Ticket-System braucht einen Namen.");
+
+            self.name = name;
+        }
+
+        if ("name" in cleaned && input.emoji !== undefined) self.emoji = input.emoji === null || input.emoji === "" ? null : this.CleanEmoji(input.emoji);
+
+        const rivals = others.filter((other) => other.id !== self.id && !other.deletedAt);
+        const modmail = rivals.find((other) => other.contact === "modmail");
+
+        if (cleaned.contact === "modmail" && modmail) {
+            throw new TicketError(`Auf diesem Server läuft schon „${modmail.name}“ per DM. Ein System per DM reicht, stell dieses auf Klassisch.`);
+        }
+
+        const forum = cleaned.surface === "forum" && cleaned.forumId ? rivals.find((other) => other.forumId === cleaned.forumId) : undefined;
+
+        if (forum) throw new TicketError(`Das Forum gehört schon zu „${forum.name}“. Nimm für jedes System ein eigenes Forum.`);
     }
 
     /**
@@ -476,7 +511,8 @@ export default class TicketService {
         // Ein archivierter Forum-Beitrag steht nicht im Cache - Clean() sucht nur dort.
         if (IsRecord(input) && IsRecord(input.transcripts)) await WarmLogTarget(guild, input.transcripts.channelId);
 
-        const config = this.Clean(guild, input, previous);
+        const others = await this.client.ticketSystems.List(guild.id);
+        const config = this.Clean(guild, input, previous, others);
 
         if (config.surface === "forum" && config.forumId) await this.SyncTags(guild, config);
 
@@ -487,6 +523,78 @@ export default class TicketService {
         void this.RefreshPanel(guild, config);
 
         return config;
+    }
+
+    /**
+     * W-0156: ein neues System - leer, aus einer Vorlage oder als Kopie eines
+     * bestehenden. Eine Kopie bekommt kein Panel, kein Forum und läuft
+     * klassisch, falls die Quelle per ModMail lief (höchstens eins per DM).
+     */
+    async CreateSystem(guild: Guild, input: { name: string; emoji: string | null; template: TicketTemplate | null; copyOf: number | null }): Promise<ITicketSystem> {
+        const systems = await this.client.ticketSystems.List(guild.id);
+        const max = ModuleValue("tickets", "maxSystems", guild.id);
+
+        if (systems.length >= max) throw new TicketError(`Höchstens ${max} Ticket-Systeme je Server. ${LimitSentence("tickets", "maxSystems", guild.id)}`);
+
+        const name = typeof input.name === "string" ? input.name.trim().slice(0, 40) : "";
+
+        if (!name) throw new TicketError("Das Ticket-System braucht einen Namen.");
+
+        const emoji = input.emoji ? this.CleanEmoji(input.emoji) : null;
+        let base: NewTicketSystem;
+
+        if (input.copyOf !== null) {
+            const source = structuredClone(await this.Own(guild.id, input.copyOf));
+
+            base = {
+                ...source,
+                name,
+                emoji,
+                contact: source.contact === "modmail" ? "direct" : source.contact,
+                surface: "channel",
+                forumId: null,
+                panel: { channelId: null, messageId: null },
+                tags: { low: null, normal: null, high: null, claimed: null, closed: null },
+                options: source.options.map((option) => ({ ...option, tagId: null })),
+            };
+        } else {
+            base = FromTemplate(input.template ?? "empty", name, emoji, systems.some((system) => system.contact === "modmail"));
+        }
+
+        const cleaned = this.Clean(guild, base, base, systems);
+        const created = await this.client.ticketSystems.Add(guild.id, cleaned);
+
+        logger.user(`🎫 Ticket-System „${created.name}“ (${created.id}) auf ${guild.id} angelegt`);
+
+        return created;
+    }
+
+    /**
+     * W-0156: löscht ein System. Das Panel verschwindet sofort; die Zeile bleibt,
+     * bis das letzte offene Ticket des Systems zu ist (PurgeIfDone). Seine
+     * Transcripts behalten den Namen.
+     */
+    async DeleteSystem(guild: Guild, systemId: number): Promise<void> {
+        const system = await this.Own(guild.id, systemId);
+
+        if ((await this.client.ticketSystems.List(guild.id)).length <= 1) throw new TicketError("Das letzte Ticket-System lässt sich nicht löschen.");
+
+        await this.RemovePanel(guild, system.id).catch(() => false);
+        await this.client.ticketSystems.MarkDeleted(system.id);
+        await this.client.ticketTranscripts.MarkSystem(system.id, system.name);
+        await this.PurgeIfDone(system.id);
+
+        logger.user(`🎫 Ticket-System „${system.name}“ (${system.id}) auf ${guild.id} gelöscht`);
+    }
+
+    /** Ein gelöschtes System ohne offene Tickets verschwindet ganz. */
+    async PurgeIfDone(systemId: number): Promise<void> {
+        const system = await this.client.ticketSystems.Get(systemId);
+
+        if (!system?.deletedAt) return;
+        if (((await this.client.tickets.CountsBySystem(system.guildId)).get(systemId)?.open ?? 0) > 0) return;
+
+        await this.client.ticketSystems.Purge(systemId);
     }
 
     /**
@@ -1528,7 +1636,10 @@ export default class TicketService {
         // nicht darauf. Remove() wartet, bevor es den Kanal löscht.
         void this.client.transcriptService
             .Archive(context.ticket)
-            .catch((error) => logger.warn(`📄 Transcript für ${ticket.id} fehlgeschlagen: ${String(error)}`));
+            .catch((error) => logger.warn(`📄 Transcript für ${ticket.id} fehlgeschlagen: ${String(error)}`))
+            // W-0156: war es das letzte Ticket eines gelöschten Systems, geht dessen Zeile jetzt.
+            .then(() => this.PurgeIfDone(config.id))
+            .catch((error) => logger.warn(`🎫 Gelöschtes System ${config.id} nicht aufgeräumt: ${String(error)}`));
 
         if (now) {
             setTimeout(() => {

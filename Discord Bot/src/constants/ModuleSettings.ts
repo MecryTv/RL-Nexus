@@ -55,6 +55,8 @@ export const MODULE_SETTINGS: Readonly<Record<string, readonly IModuleSettingDef
     tickets: [
         def("maxOpenPerUser", "Offene Tickets je Person, höchste Wahl", null, 10, 1, 24, true, true),
         def("maxModerators", "Moderatoren höchstens", null, 25, 1, 25, true, false),
+        // W-0156: mehrere Ticket-Systeme je Server.
+        def("maxSystems", "Ticket-Systeme je Server", null, 3, 1, 10, true, true),
     ],
     levels: [
         def("maxXpPerAction", "XP je Aktion höchstens", null, 500, 1, 5000, true, true),
