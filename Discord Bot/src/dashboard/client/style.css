@@ -5885,6 +5885,7 @@ body.sg-locked{overflow:hidden}
 .tksysbar__emoji svg{width:18px;height:18px;color:var(--text-2)}
 .tksysbar__pick{width:auto;min-width:220px;max-width:100%}
 .tksysbar__grow{flex:1}
+.tksysbar__copy,.tksys-head .btn{flex:none}
 .tksysname{display:flex;align-items:center;gap:8px;min-width:0}
 .tksysname .text{flex:1;min-width:0;width:auto}
 /* Dialog „Neues Ticket-System“ */
