@@ -15,7 +15,8 @@ import {
     STYLE_LABELS,
     SURFACE_LABELS,
 } from "../constants/Tickets";
-import { ITicketConfig } from "../interfaces/services/tickets/ITicket";
+import { ITicketConfig, ITicketSystem } from "../interfaces/services/tickets/ITicket";
+import { QuestionsView } from "./TicketSetupQuestions";
 
 export const SETUP_PAGES = ["start", "options", "actions", "messages", "transcripts", "panel"] as const;
 export type SetupPage = (typeof SETUP_PAGES)[number];
@@ -31,7 +32,14 @@ const PAGE_LABELS: Record<SetupPage, { name: string; description: string; emoji:
 
 export interface ISetupState {
     guildId: string;
-    page: SetupPage;
+    /** W-0156: dazu die Startseite mit allen Systemen und die Fragen eines Themas. */
+    page: SetupPage | "systems" | "questions";
+    /** W-0156: welches System der Assistent gerade bearbeitet. null: das erste. */
+    systemId: number | null;
+    /** W-0156: die gewählte Frage in der Fragen-Ansicht. */
+    questionId: string | null;
+    /** W-0156: einmal auf Löschen geklickt - der zweite Klick löscht. */
+    confirmDelete: boolean;
     /** Welche Öffnungs-Option gerade bearbeitet wird. */
     optionId: string | null;
     /** Wohin das Panel gehen soll, bevor es abgeschickt ist. */
@@ -43,7 +51,7 @@ export interface ISetupState {
 export const SetupStates = new LRUCache<string, ISetupState>({ max: 200, ttl: 30 * 60_000 });
 
 export function NewSetupState(guildId: string): ISetupState {
-    return { guildId, page: "start", optionId: null, panelChannelId: null, notice: null };
+    return { guildId, page: "systems", systemId: null, questionId: null, confirmDelete: false, optionId: null, panelChannelId: null, notice: null };
 }
 
 function Mention(id: string | null, kind: "role" | "channel"): string {
@@ -153,7 +161,9 @@ function Options(builder: ComponentV2Builder, config: ITicketConfig, state: ISet
         { customId: `${SETUP_PREFIX}:add`, label: "Hinzufügen", emoji: "➕", tone: "success" },
         { customId: `${SETUP_PREFIX}:edit`, label: "Bearbeiten", emoji: "✏️", disabled: !chosen },
         { customId: `${SETUP_PREFIX}:up`, label: "Nach oben", emoji: "⬆️", disabled: !chosen },
-        { customId: `${SETUP_PREFIX}:del`, label: "Löschen", emoji: "🗑️", tone: "danger", disabled: !chosen }
+        { customId: `${SETUP_PREFIX}:del`, label: "Löschen", emoji: "🗑️", tone: "danger", disabled: !chosen },
+        // W-0156: die Fragen vor dem Öffnen dieses Themas.
+        { customId: `${SETUP_PREFIX}:q`, label: chosen ? `Fragen (${chosen.questions.length}/5)` : "Fragen", emoji: "❓", disabled: !chosen }
     );
 
     if (!chosen) return;
@@ -289,10 +299,55 @@ async function Panel(
         );
 }
 
-/** Der Assistent von /ticket setup - eine Seite nach der anderen. */
+/** W-0156: die Startseite - alle Systeme des Servers, eins wählen oder ein neues anlegen. */
+async function SystemsView(client: BotClient, guild: Guild, state: ISetupState): Promise<ITicketView> {
+    const listed = await client.ticketSystems.List(guild.id);
+    const systems = listed.length ? listed : [await client.ticketSystems.First(guild.id)];
+    const counts = await client.tickets.CountsBySystem(guild.id);
+    const max = ModuleValue("tickets", "maxSystems", guild.id);
+    const open = systems.reduce((sum, system) => sum + (counts.get(system.id)?.open ?? 0), 0);
+    const builder = new ComponentV2Builder({ accentColor: "#ff1e2d" }).title("🎫 | Ticket-Systeme", `${systems.length} von ${max} Systemen · ${open} offene Ticket${open === 1 ? "" : "s"}`);
+
+    if (state.notice) builder.subtext(state.notice);
+
+    builder
+        .separator()
+        .text(
+            systems
+                .map((system) => {
+                    const questions = system.options.filter((option) => option.questions.length > 0).length;
+                    const panel = system.panel.channelId && system.panel.messageId ? `Panel in <#${system.panel.channelId}>` : "⚠️ Panel noch nicht gesendet";
+
+                    return `**${system.emoji ?? "🎫"} ${system.name}** · ${CONTACT_LABELS[system.contact]} · ${SURFACE_LABELS[system.surface]}\n-# ${panel} · ${system.options.length} Themen${questions ? `, ${questions} mit Fragen` : ""} · ${counts.get(system.id)?.open ?? 0} offen`;
+                })
+                .join("\n")
+        )
+        .select({
+            customId: `${SETUP_PREFIX}:sys`,
+            placeholder: "System zum Bearbeiten wählen …",
+            options: systems.slice(0, 25).map((system) => ({
+                label: system.name,
+                value: String(system.id),
+                emoji: system.emoji ?? "🎫",
+                description: `${CONTACT_LABELS[system.contact]} · ${counts.get(system.id)?.open ?? 0} offen`,
+            })),
+        })
+        .buttons({ customId: `${SETUP_PREFIX}:sysnew`, label: "Neues System", emoji: "➕", tone: "success", disabled: systems.length >= max });
+
+    return { components: [builder.build()], files: [] };
+}
+
+/** Der Assistent von /ticket setup - erst die Systeme, dann eine Seite nach der anderen. */
 export async function SetupView(client: BotClient, guild: Guild, state: ISetupState): Promise<ITicketView> {
-    const config = await client.ticketSystems.First(guild.id);
-    const builder = new ComponentV2Builder({ accentColor: "#ff1e2d" }).title("🎫 | Ticket-System einrichten", Summary(config));
+    if (state.page === "systems") return SystemsView(client, guild, state);
+
+    const config: ITicketSystem = state.systemId === null ? await client.ticketSystems.First(guild.id) : await client.ticketService.Own(guild.id, state.systemId);
+
+    state.systemId = config.id;
+
+    if (state.page === "questions") return QuestionsView(config, state.optionId, state.questionId, state.notice);
+
+    const builder = new ComponentV2Builder({ accentColor: "#ff1e2d" }).title(`${config.emoji ?? "🎫"} | ${config.name} einrichten`, Summary(config));
 
     if (state.notice) builder.subtext(state.notice);
 
@@ -317,6 +372,15 @@ export async function SetupView(client: BotClient, guild: Guild, state: ISetupSt
     else if (state.page === "messages") Messages(builder, config);
     else if (state.page === "transcripts") Transcripts(builder, config);
     else await Panel(builder, client, guild, config, state);
+
+    // W-0156: zurück zu allen Systemen, dieses duplizieren oder löschen.
+    const count = (await client.ticketSystems.List(guild.id)).length;
+
+    builder.separator().buttons(
+        { customId: `${SETUP_PREFIX}:sysback`, label: "Systeme", emoji: "⬅️" },
+        { customId: `${SETUP_PREFIX}:sysdup`, label: "Duplizieren", emoji: "📑", disabled: count >= ModuleValue("tickets", "maxSystems", guild.id) },
+        { customId: `${SETUP_PREFIX}:sysdel`, label: state.confirmDelete ? "Wirklich löschen?" : "Löschen", emoji: "🗑️", tone: "danger", disabled: count <= 1 }
+    );
 
     return { components: [builder.build()], files: [] };
 }

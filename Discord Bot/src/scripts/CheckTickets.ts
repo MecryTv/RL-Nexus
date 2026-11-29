@@ -48,6 +48,7 @@ import { AttachmentKey } from "../constants/Transcripts";
 import { ITicket, ITicketAnswer, ITicketConfig, ITicketQuestion, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 import { FromTemplate, TEMPLATE_IDS } from "../constants/TicketTemplates";
 import { SystemCard, SystemIdOf } from "../routes/DashboardApiTickets";
+import { FormatChoices, ParseChoices, ParseLength, QuestionTextModal } from "../builder/TicketSetupQuestions";
 import { parseTicketHash, ticketHash } from "../dashboard/client/pages/TicketHash";
 import { AnswerLines, CleanQuestions, FilePlan, IAnswerFile, IAnswerSource, QuestionModal, ReadAnswers } from "../services/tickets/TicketQuestions";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
@@ -1398,6 +1399,124 @@ function checkHash(): void {
     check("Hin und zurück", ticketHash(parseTicketHash("#system-7/panel").systemId, parseTicketHash("#system-7/panel").tab ?? undefined) === "#system-7/panel");
 }
 
+/** W-0156: /ticket setup - Startseite mit allen Systemen, Assistent je System, Fragen bearbeiten (S1 + D1). */
+async function checkSetup(client: BotClient): Promise<void> {
+    console.log("\n  — /ticket setup mit Systemen und Fragen (W-0156) —");
+
+    const guild = FakeGuild();
+    const system = (id: number, name: string, emoji: string, patch: Partial<ITicketSystem> = {}): ITicketSystem => ({
+        ...DefaultConfig(),
+        id,
+        guildId: GUILD,
+        name,
+        emoji,
+        position: id,
+        deletedAt: null,
+        ...patch,
+    });
+    const support = system(30, "Support", "🎫");
+    const apply = system(31, "Bewerbungen", "📝");
+
+    apply.options = [{ ...apply.options[0]!, id: "spieler", name: "Spieler", emoji: "🎮", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }];
+
+    const fake = (systems: ITicketSystem[]) =>
+        ({
+            ...client,
+            ticketSystems: { List: async () => systems, First: async () => systems[0], Get: async (id: number) => systems.find((entry) => entry.id === id) ?? null },
+            tickets: { CountsBySystem: async () => new Map([[31, { open: 7, total: 46 }]]) },
+            ticketService: { Own: async (_guild: string, id: number) => systems.find((entry) => entry.id === id), PanelStatus: async () => null },
+        }) as unknown as BotClient;
+    const json = (view: ITicketView) => JSON.stringify(view.components.map((component) => component.toJSON()));
+    const count = (view: ITicketView): number => {
+        let total = 0;
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                if (typeof (node as { type?: unknown }).type === "number") total++;
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(view.components.map((component) => component.toJSON()));
+
+        return total;
+    };
+    const button = (text: string, id: string): string => {
+        let found = "";
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) node.forEach(walk);
+            else if (node && typeof node === "object") {
+                if ((node as { custom_id?: unknown }).custom_id === id) found = JSON.stringify(node);
+
+                Object.values(node).forEach(walk);
+            }
+        };
+
+        walk(JSON.parse(text));
+
+        return found;
+    };
+
+    const start = await SetupView(fake([support, apply]), guild, NewSetupState(GUILD));
+    const startText = json(start);
+
+    check("Start: alle Systeme und das Menü", startText.includes('"custom_id":"ticketsetup:sys"') && startText.includes("Support") && startText.includes("Bewerbungen"));
+    check("Start: Neues System", startText.includes('"custom_id":"ticketsetup:sysnew"') && !button(startText, "ticketsetup:sysnew").includes('"disabled":true'));
+
+    const full = json(await SetupView(fake([support, apply, system(32, "Partner", "🤝")]), guild, NewSetupState(GUILD)));
+
+    check("Start: bei erreichter Grenze ist Neues System aus", button(full, "ticketsetup:sysnew").includes('"disabled":true'), button(full, "ticketsetup:sysnew"));
+
+    const editor = json(await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "start", systemId: 31 }));
+
+    check("Assistent: Titel mit Emoji und Name", editor.includes("📝 | Bewerbungen einrichten"));
+    check("Assistent: Systeme, Duplizieren, Löschen", ["sysback", "sysdup", "sysdel"].every((id) => editor.includes(`"custom_id":"ticketsetup:${id}"`)));
+
+    const options = json(await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "options", systemId: 31, optionId: "spieler" }));
+
+    check("Öffnungs-Optionen: Knopf zu den Fragen", options.includes('"custom_id":"ticketsetup:q"') && options.includes("Fragen (4/5)"));
+
+    const questionsView = await SetupView(fake([support, apply]), guild, { ...NewSetupState(GUILD), page: "questions", systemId: 31, optionId: "spieler", questionId: "rang" });
+    const questions = json(questionsView);
+
+    check("Fragen: alle vier in der Liste", ["Epic-Name", "Höchster Rang", "Warum willst du zu uns?", "Tracker-Screenshot"].every((label) => questions.includes(label)));
+    check(
+        "Fragen: Menüs und Knöpfe",
+        ["qpick", "qkind", "qtext", "qreq", "qmulti", "qup", "qdel", "qadd", "qtest", "qtitle", "qback"].every((id) => questions.includes(`"custom_id":"ticketsetup:${id}"`)),
+        ["qpick", "qkind", "qtext", "qreq", "qmulti", "qup", "qdel", "qadd", "qtest", "qtitle", "qback"].filter((id) => !questions.includes(`"custom_id":"ticketsetup:${id}"`)).join()
+    );
+
+    const five = structuredClone(apply);
+
+    five.options[0]!.questions = [...SAMPLE, { ...SAMPLE[0]!, id: "extra" }];
+
+    const fiveText = json(await SetupView(fake([support, five]), guild, { ...NewSetupState(GUILD), page: "questions", systemId: 31, optionId: "spieler", questionId: "rang" }));
+
+    check("Fragen: bei 5 ist Frage hinzufügen aus", button(fiveText, "ticketsetup:qadd").includes('"disabled":true'));
+    check("Jede Ansicht bleibt unter 40 Komponenten", [start, questionsView].every((view) => count(view) <= 40), `${count(start)} / ${count(questionsView)}`);
+
+    const choices = [
+        { label: "Grand Champion", emoji: "💎", description: "GC I bis III" },
+        { label: "Champion", emoji: null, description: "" },
+    ];
+
+    check("Einträge: hin und zurück", JSON.stringify(ParseChoices(FormatChoices(choices))) === JSON.stringify(choices), FormatChoices(choices));
+    check("Einträge: Emoji, Name, Beschreibung", JSON.stringify(ParseChoices("💎 Grand Champion | GC I bis III")) === JSON.stringify([choices[0]]));
+    check("Länge lesen", JSON.stringify(ParseLength("3-32")) === JSON.stringify({ min: 3, max: 32 }) && ParseLength("abc") === null);
+
+    const ids = (question: ITicketQuestion) =>
+        JSON.stringify(QuestionTextModal("x", question).toJSON())
+            .match(/"custom_id":"[a-z]+"/g)
+            ?.map((match) => match.slice(13, -1))
+            .filter((id) => id !== "x")
+            .join() ?? "";
+
+    check("Texte-Modal Auswahlliste: Frage, Beschreibung, Platzhalter, Einträge, Kurzname", ids(SAMPLE[1]!) === "label,description,placeholder,choices,short", ids(SAMPLE[1]!));
+    check("Texte-Modal kurzer Text: Frage, Beschreibung, Platzhalter, Länge, Kurzname", ids(SAMPLE[0]!) === "label,description,placeholder,length,short", ids(SAMPLE[0]!));
+    check("Texte-Modal Hinweistext: nur der Text", ids({ ...SAMPLE[0]!, kind: "info" }) === "label", ids({ ...SAMPLE[0]!, kind: "info" }));
+}
+
 async function checkSystems(client: BotClient): Promise<void> {
     console.log("\n  — Ticket-Systeme (W-0156) —");
 
@@ -1553,7 +1672,7 @@ async function checkLimits(client: BotClient): Promise<void> {
     const over = (values: Record<string, number>) => SetFlags([], [], [], [{ module: "tickets", guildId: guild.id, status: null, notice: null, linkMode: null, values, updatedAt: null }]);
 
     over({ maxOpenPerUser: 24 });
-    const view = await SetupView({ ...client, ticketSystems: { First: async () => config } } as unknown as BotClient, guild, NewSetupState(guild.id));
+    const view = await SetupView({ ...client, ticketSystems: { First: async () => config, List: async () => [config] } } as unknown as BotClient, guild, { ...NewSetupState(guild.id), page: "start" });
     const json = JSON.stringify(view.components);
     const select = JSON.parse(json).flatMap(function walk(node: { components?: unknown[]; custom_id?: string; options?: unknown[] }): { custom_id?: string; options?: unknown[] }[] {
         return [node, ...(node.components ?? []).flatMap((child) => walk(child as never))];
@@ -1601,6 +1720,7 @@ async function main(): Promise<void> {
     await checkModMail(client);
     await checkBinding(client);
     await checkAskFlow(client);
+    await checkSetup(client);
 
     if (await client.databaseService.Connect()) {
         try {

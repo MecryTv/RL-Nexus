@@ -369,3 +369,24 @@ export function FilePlan(files: IAnswerFile[], limitBytes: number): { upload: IA
         tooBig: files.filter((file) => file.size > limitBytes).map((file) => file.name),
     };
 }
+
+/**
+ * Eine andere Feldart für dieselbe Frage (Discord-Assistent): Text,
+ * Beschreibung und Kurzname bleiben, Grenzen und Einträge passen sich an.
+ */
+export function SwitchKind(question: ITicketQuestion, kind: QuestionKind): ITicketQuestion {
+    const defaults = QuestionDefaults(kind);
+    const [cleaned] = CleanQuestions([
+        {
+            ...question,
+            kind,
+            choices: CHOICE_KINDS.includes(kind) ? (question.choices.length >= 2 ? question.choices : defaults.choices) : [],
+            min: defaults.min,
+            max: defaults.max,
+            multiple: false,
+            required: kind === "checkbox" || kind === "info" ? false : question.required,
+        },
+    ]);
+
+    return cleaned ?? { ...defaults, id: question.id };
+}

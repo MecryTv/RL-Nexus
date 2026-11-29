@@ -9,6 +9,7 @@ import {
     ModalSubmitInteraction,
     PermissionFlagsBits,
     RoleSelectMenuInteraction,
+    StringSelectMenuBuilder,
     TextInputBuilder,
     TextInputStyle,
 } from "discord.js";
@@ -26,7 +27,11 @@ import {
     TicketMessageKey,
 } from "../../constants/Tickets";
 import { IMessageBlock, IMessageDoc } from "../../interfaces/builder/IMessageDoc";
-import { ITicketConfig, ITicketOption } from "../../interfaces/services/tickets/ITicket";
+import { ITicketConfig, ITicketOption, ITicketQuestion, ITicketSystem, QuestionKind } from "../../interfaces/services/tickets/ITicket";
+import { QUESTION_KINDS } from "../../constants/Tickets";
+import { TEMPLATE_IDS, TEMPLATE_LABELS, TicketTemplate } from "../../constants/TicketTemplates";
+import { ChoiceMax, KIND_LABELS, ParseChoices, ParseLength, QuestionTextModal } from "../../builder/TicketSetupQuestions";
+import { AnswerLines, AnswerSource, QuestionDefaults, QuestionModal, ReadAnswers, SwitchKind } from "../../services/tickets/TicketQuestions";
 
 /** Der erste Textbaustein - das ist der Text, den die Kurzfassung bearbeitet. */
 function FirstText(doc: IMessageDoc): string {
@@ -109,14 +114,161 @@ export default class TicketSetupHandler extends Event {
     private async Component(interaction: MessageComponentInteraction, action: string): Promise<void> {
         const state = this.State(interaction.message.id);
         const guild = interaction.guild!;
-        const config = await this.client.ticketSystems.First(guild.id);
+        const service = this.client.ticketService;
 
         state.notice = null;
 
-        // Alles außer den drei Modals erst quittieren: Speichern legt im Forum
+        // Alles außer den Modals erst quittieren: Speichern legt im Forum
         // unter Umständen Tags an und zieht das Panel nach - das dauert länger als
         // die drei Sekunden, die Discord auf eine erste Antwort wartet.
-        if (!["add", "edit", "msg"].includes(action)) await interaction.deferUpdate();
+        if (!["add", "edit", "msg", "sysnew", "qtext", "qadd", "qtest", "qtitle"].includes(action)) await interaction.deferUpdate();
+
+        // W-0156: die Startseite mit allen Systemen.
+        if (action === "sys" && interaction.isStringSelectMenu()) {
+            Object.assign(state, { systemId: Number(interaction.values[0]), page: "start", optionId: null, questionId: null, confirmDelete: false });
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "sysnew" && interaction.isButton()) return this.AskSystem(interaction);
+
+        if (action === "sysback") {
+            Object.assign(state, { page: "systems", confirmDelete: false });
+
+            return this.Show(interaction, state);
+        }
+
+        const config = await this.System(guild.id, state);
+
+        if (action === "sysdup") {
+            const copy = await service.CreateSystem(guild, { name: `${config.name} (Kopie)`.slice(0, 40), emoji: config.emoji, template: null, copyOf: config.id });
+
+            Object.assign(state, { systemId: copy.id, page: "start", optionId: null, confirmDelete: false });
+            state.notice = `📑 „${copy.name}“ steht, mit allen Themen und Fragen. Ein Panel hat die Kopie noch nicht.`;
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "sysdel") {
+            if (!state.confirmDelete) {
+                state.confirmDelete = true;
+                state.notice = "Noch ein Klick auf „Wirklich löschen?“ löscht das System. Offene Tickets laufen zu Ende, das Panel verschwindet.";
+
+                return this.Show(interaction, state);
+            }
+
+            await service.DeleteSystem(guild, config.id);
+            Object.assign(state, { systemId: null, page: "systems", optionId: null, confirmDelete: false });
+            state.notice = `🗑️ „${config.name}“ ist gelöscht.`;
+
+            return this.Show(interaction, state);
+        }
+
+        // W-0156: die Fragen eines Themas.
+        const option = config.options.find((entry) => entry.id === state.optionId) ?? null;
+        const question = option?.questions.find((entry) => entry.id === state.questionId) ?? null;
+
+        if (action === "q") {
+            if (!option) throw new TicketError("Wähle zuerst eine Option aus.");
+
+            Object.assign(state, { page: "questions", questionId: option.questions[0]?.id ?? null });
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qback") {
+            state.page = "options";
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qpick" && interaction.isStringSelectMenu()) {
+            state.questionId = interaction.values[0];
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qkind" && interaction.isStringSelectMenu()) {
+            const kind = interaction.values[0] as QuestionKind;
+
+            if (!QUESTION_KINDS.includes(kind)) throw new TicketError("Diese Feldart kenne ich nicht.");
+
+            await this.Questions(state, config, (questions) => questions.map((entry) => (entry.id === state.questionId ? SwitchKind(entry, kind) : entry)), `Feldart: ${KIND_LABELS[kind].name}.`);
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qreq" || action === "qmulti") {
+            await this.Questions(state, config, (questions) =>
+                questions.map((entry) => {
+                    if (entry.id !== state.questionId) return entry;
+                    if (action === "qreq") return { ...entry, required: !entry.required, min: entry.kind === "file" || entry.kind === "checkboxes" || entry.multiple ? (entry.required ? 0 : Math.max(1, entry.min)) : entry.min };
+
+                    const multiple = !entry.multiple;
+
+                    return { ...entry, multiple, max: multiple ? entry.choices.length : 1, min: entry.required ? 1 : 0 };
+                })
+            );
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qup") {
+            await this.Questions(state, config, (questions) => {
+                const index = questions.findIndex((entry) => entry.id === state.questionId);
+
+                if (index > 0) [questions[index - 1], questions[index]] = [questions[index]!, questions[index - 1]!];
+
+                return questions;
+            });
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qdel") {
+            const index = option?.questions.findIndex((entry) => entry.id === state.questionId) ?? -1;
+
+            await this.Questions(state, config, (questions) => questions.filter((entry) => entry.id !== state.questionId), "🗑️ Frage gelöscht.");
+            state.questionId = option?.questions.filter((entry) => entry.id !== state.questionId)[Math.max(0, index - 1)]?.id ?? null;
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qtext" && interaction.isButton()) {
+            if (!question) throw new TicketError("Wähle zuerst eine Frage aus.");
+
+            return interaction.showModal(QuestionTextModal(`${SETUP_PREFIX}:qtextsubmit:${question.id}`, question));
+        }
+
+        if (action === "qadd" && interaction.isStringSelectMenu()) {
+            const kind = interaction.values[0] as QuestionKind;
+
+            if (!QUESTION_KINDS.includes(kind)) throw new TicketError("Diese Feldart kenne ich nicht.");
+
+            // Erst beim Absenden entsteht die Frage - Abbrechen lässt nichts zurück.
+            return interaction.showModal(QuestionTextModal(`${SETUP_PREFIX}:qnew:${kind}`, QuestionDefaults(kind)));
+        }
+
+        if (action === "qtest" && interaction.isButton()) {
+            if (!option?.questions.length) throw new TicketError("Dieses Thema hat noch keine Fragen.");
+
+            return interaction.showModal(QuestionModal(`${SETUP_PREFIX}:qtestsubmit`, option.modalTitle ?? option.name, option.questions));
+        }
+
+        if (action === "qtitle" && interaction.isButton()) {
+            if (!option) throw new TicketError("Wähle zuerst eine Option aus.");
+
+            const input = new TextInputBuilder().setCustomId("title").setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(45);
+
+            if (option.modalTitle) input.setValue(option.modalTitle);
+
+            return interaction.showModal(
+                new ModalBuilder()
+                    .setCustomId(`${SETUP_PREFIX}:qtitlesubmit`)
+                    .setTitle("Titel des Modals")
+                    .addLabelComponents(new LabelBuilder().setLabel("Titel").setDescription(`Leer: der Name des Themas („${option.name}“)`.slice(0, 100)).setTextInputComponent(input))
+            );
+        }
 
         if (action === "page" && interaction.isStringSelectMenu()) {
             state.page = interaction.values[0] as SetupPage;
@@ -286,12 +438,63 @@ export default class TicketSetupHandler extends Event {
        ---------------------------------------------------------- */
     private async Modal(interaction: ModalSubmitInteraction, action: string, argument: string): Promise<void> {
         const guild = interaction.guild!;
-        const config = await this.client.ticketSystems.First(guild.id);
         const state = this.State(interaction.message?.id ?? "");
 
         state.notice = null;
 
+        // W-0156: Testen antwortet nur dem Klickenden - die Ansicht bleibt, wie sie ist.
+        if (action === "qtestsubmit") return this.TestAnswer(interaction, await this.System(guild.id, state), state);
+
         if (interaction.isFromMessage()) await interaction.deferUpdate();
+
+        if (action === "sysnewsubmit") {
+            const template = interaction.fields.getStringSelectValues("template")[0] ?? "empty";
+            const copy = template.startsWith("copy:") ? Number(template.slice(5)) : null;
+            const created = await this.client.ticketService.CreateSystem(guild, {
+                name: interaction.fields.getTextInputValue("name"),
+                emoji: interaction.fields.getTextInputValue("emoji").trim() || null,
+                template: copy === null && (TEMPLATE_IDS as readonly string[]).includes(template) ? (template as TicketTemplate) : null,
+                copyOf: copy,
+            });
+
+            Object.assign(state, { systemId: created.id, page: "start", optionId: null, confirmDelete: false });
+            state.notice = `✅ „${created.name}“ steht. Richte es ein und schick dann das Panel.`;
+
+            return this.Show(interaction, state);
+        }
+
+        const config = await this.System(guild.id, state);
+
+        if (action === "qtextsubmit" || action === "qnew") {
+            const option = config.options.find((entry) => entry.id === state.optionId);
+
+            if (!option) throw new TicketError("Dieses Thema gibt es nicht mehr.");
+
+            const base = action === "qnew" ? QuestionDefaults(argument as QuestionKind) : option.questions.find((entry) => entry.id === argument);
+
+            if (!base) throw new TicketError("Diese Frage gibt es nicht mehr.");
+
+            const edited = this.ReadQuestion(interaction, base);
+
+            await this.Questions(
+                state,
+                config,
+                (questions) => (action === "qnew" ? [...questions, edited] : questions.map((entry) => (entry.id === edited.id ? edited : entry))),
+                action === "qnew" ? "➕ Frage hinzugefügt." : "✏️ Frage gespeichert."
+            );
+            state.questionId = edited.id;
+
+            return this.Show(interaction, state);
+        }
+
+        if (action === "qtitlesubmit") {
+            const title = interaction.fields.getTextInputValue("title").trim();
+            const options = config.options.map((entry) => (entry.id === state.optionId ? { ...entry, modalTitle: title || null } : entry));
+
+            await this.Patch(guild.id, { options }, state, "🏷️ Titel gespeichert.");
+
+            return this.Show(interaction, state);
+        }
 
         if (action === "opt") {
             const name = interaction.fields.getTextInputValue("name").trim();
@@ -426,6 +629,115 @@ export default class TicketSetupHandler extends Event {
     }
 
     /* ----------------------------------------------------------
+       W-0156: Systeme und Fragen
+       ---------------------------------------------------------- */
+    /** Das System, das der Assistent gerade bearbeitet - ohne Wahl das erste. */
+    private async System(guildId: string, state: ISetupState): Promise<ITicketSystem> {
+        const system = state.systemId === null ? await this.client.ticketSystems.First(guildId) : await this.client.ticketService.Own(guildId, state.systemId);
+
+        state.systemId = system.id;
+
+        return system;
+    }
+
+    /** Ändert die Fragen des gewählten Themas und speichert über den TicketService (der prüft sie). */
+    private async Questions(state: ISetupState, config: ITicketSystem, change: (questions: ITicketQuestion[]) => ITicketQuestion[], notice?: string): Promise<void> {
+        const option = config.options.find((entry) => entry.id === state.optionId);
+
+        if (!option) throw new TicketError("Dieses Thema gibt es nicht mehr.");
+
+        const options = config.options.map((entry) => (entry.id === option.id ? { ...entry, questions: change(structuredClone(option.questions)) } : entry));
+
+        await this.Patch(state.guildId, { options }, state, notice);
+    }
+
+    /** Die Felder des Texte-Modals in eine Frage. Was nicht passt, lehnt sie mit Grund ab statt still. */
+    private ReadQuestion(interaction: ModalSubmitInteraction, base: ITicketQuestion): ITicketQuestion {
+        const read = (id: string): string | null => {
+            try {
+                return interaction.fields.getTextInputValue(id);
+            } catch {
+                return null;
+            }
+        };
+        const next: ITicketQuestion = { ...structuredClone(base), label: (read("label") ?? base.label).trim() };
+
+        if (!next.label) throw new TicketError("Die Frage braucht einen Text.");
+
+        for (const key of ["description", "placeholder", "short"] as const) {
+            const value = read(key);
+
+            if (value !== null) next[key] = value.trim();
+        }
+
+        const length = read("length");
+
+        if (length !== null && length.trim()) {
+            const parsed = ParseLength(length);
+
+            if (!parsed || parsed.max < 1 || parsed.min > parsed.max) throw new TicketError("Die Länge passt nicht. Schreib sie als von-bis, etwa 3-32.");
+
+            Object.assign(next, parsed);
+        }
+
+        const choices = read("choices");
+
+        if (choices !== null) {
+            next.choices = ParseChoices(choices).slice(0, ChoiceMax(next.kind));
+
+            if (next.choices.length < (next.kind === "radio" ? 2 : 1)) throw new TicketError(next.kind === "radio" ? "Eine Einfachauswahl braucht mindestens zwei Einträge." : "Die Auswahl braucht mindestens einen Eintrag.");
+
+            next.max = next.multiple || next.kind === "checkboxes" ? Math.min(next.max || next.choices.length, next.choices.length) : 1;
+        }
+
+        const count = read("count");
+
+        if (count !== null && count.trim()) next.max = Math.min(10, Math.max(1, Number(count) || 1));
+
+        return next;
+    }
+
+    /** „👁 Testen“: die Antworten, wie sie im Ticket stünden - nur für den Klickenden, nichts wird gespeichert. */
+    private async TestAnswer(interaction: ModalSubmitInteraction, config: ITicketSystem, state: ISetupState): Promise<void> {
+        const option = config.options.find((entry) => entry.id === state.optionId);
+        const { answers } = ReadAnswers(AnswerSource(interaction), option?.questions ?? []);
+        const view = new ComponentV2Builder({ accentColor: "#00afff" })
+            .text("### 👁 So stünde es im Ticket")
+            .subtext("Testlauf, nichts gespeichert, kein Ticket geöffnet.")
+            .separator()
+            .text(answers.length ? AnswerLines(answers, 3000) : "Keine Antworten.");
+
+        await interaction.reply({ ...view.toMessage({ ephemeral: true }) });
+    }
+
+    /** „Neues System“: Name, Emoji und womit es startet. */
+    private async AskSystem(interaction: MessageComponentInteraction): Promise<void> {
+        const systems = await this.client.ticketSystems.List(interaction.guildId!);
+        const text = (id: string, label: string, hint: string, required: boolean, max: number) =>
+            new LabelBuilder().setLabel(label).setDescription(hint).setTextInputComponent(new TextInputBuilder().setCustomId(id).setStyle(TextInputStyle.Short).setRequired(required).setMaxLength(max));
+        const start = new StringSelectMenuBuilder()
+            .setCustomId("template")
+            .setRequired(true)
+            .setMinValues(1)
+            .setMaxValues(1)
+            .addOptions(
+                ...TEMPLATE_IDS.map((id) => ({ label: TEMPLATE_LABELS[id].name, value: id, description: TEMPLATE_LABELS[id].text, emoji: TEMPLATE_LABELS[id].emoji, default: id === "support" })),
+                ...systems.slice(0, 20).map((system) => ({ label: `Kopie von ${system.name}`.slice(0, 100), value: `copy:${system.id}`, description: "Alle Themen und Fragen, ohne Panel", emoji: "📑" }))
+            );
+
+        await interaction.showModal(
+            new ModalBuilder()
+                .setCustomId(`${SETUP_PREFIX}:sysnewsubmit`)
+                .setTitle("Neues Ticket-System")
+                .addLabelComponents(
+                    text("name", "Name", "Zum Auseinanderhalten, etwa Bewerbungen", true, 40),
+                    text("emoji", "Emoji", "Ein Standard-Emoji oder leer", false, 64),
+                    new LabelBuilder().setLabel("Start mit").setDescription("Vorlage oder Kopie, alles lässt sich danach ändern").setStringSelectMenuComponent(start)
+                )
+        );
+    }
+
+    /* ----------------------------------------------------------
        Kleinkram
        ---------------------------------------------------------- */
     private State(messageId: string): ISetupState {
@@ -454,7 +766,7 @@ export default class TicketSetupHandler extends Event {
         notice?: string
     ): Promise<ITicketConfig> {
         const guild = this.client.guilds.cache.get(guildId)!;
-        const config = await this.client.ticketService.Save(guild, (await this.client.ticketSystems.First(guildId)).id, patch);
+        const config = await this.client.ticketService.Save(guild, (await this.System(guildId, state)).id, patch);
 
         if (notice) state.notice = notice;
 
