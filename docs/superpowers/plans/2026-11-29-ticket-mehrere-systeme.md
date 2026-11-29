@@ -36,7 +36,7 @@ Pfade unten ohne Vorsilbe gelten in `Discord Bot/src/`. Prüfbefehle laufen in `
 
 ---
 
-### Aufgabe 1: Tabelle, Typen und Model der Systeme
+### Task 1: Tabelle, Typen und Model der Systeme
 
 **Dateien:**
 - Create: `database/migrations/063_ticket_systems.sql`
@@ -99,7 +99,7 @@ check("Zählung je System", (await client.tickets.CountsBySystem(GUILD)).get(sec
 
 ---
 
-### Aufgabe 2: Alles liest Systeme statt der einen Config
+### Task 2: Alles liest Systeme statt der einen Config
 
 Verhalten für Server mit einem System bleibt gleich. Danach gibt es `ticketSettings` im Code nicht mehr.
 
@@ -132,7 +132,7 @@ Verhalten für Server mit einem System bleibt gleich. Danach gibt es `ticketSett
 
 ---
 
-### Aufgabe 3: customIds und Panels je System
+### Task 3: customIds und Panels je System
 
 **Dateien:**
 - Modify: `constants/Tickets.ts`, `builder/TicketPanel.ts:145-246`, `events/tickets/TicketHandler.ts:65-170,204-216`, `services/TicketService.ts:199,586-679`
@@ -170,7 +170,7 @@ check("Parsen Aktion bleibt", ParseTicketId("ticket:act:12").argument === "12");
 
 ---
 
-### Aufgabe 4: Fragen, rein und geprüft
+### Task 4: Fragen, rein und geprüft
 
 **Dateien:**
 - Create: `services/tickets/TicketQuestions.ts`
@@ -223,7 +223,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 5: Systeme anlegen, kopieren, löschen; Vorlagen und Grenze
+### Task 5: Systeme anlegen, kopieren, löschen; Vorlagen und Grenze
 
 **Dateien:**
 - Create: `constants/TicketTemplates.ts`
@@ -259,7 +259,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 6: Öffnen mit Modal, Antworten im Ticket
+### Task 6: Öffnen mit Modal, Antworten im Ticket
 
 **Dateien:**
 - Modify: `events/tickets/TicketHandler.ts` (`Open`, `OpenFromDirect`, neuer Zweig `ask` in `Modal`), `services/TicketService.ts` (`Create` lädt Dateien hoch), `builder/TicketPanel.ts:249-310` (`OpenedView`, `DirectView`)
@@ -289,7 +289,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 7: Transcripts und Live Tickets kennen Systeme und Antworten
+### Task 7: Transcripts und Live Tickets kennen Systeme und Antworten
 
 **Dateien:**
 - Modify: `interfaces/services/tickets/ITranscript.ts:48-49` (`systemId`, `systemName?`, `answers?`), `services/TranscriptService.ts:160-161,611-620,686-705`, `models/TicketTranscripts.ts:80-110`, `builder/TranscriptHtml.ts` (Antworten oben im Verlauf), `routes/DashboardApiTranscripts.ts:95-121`, `services/LiveService.ts`, `routes/DashboardApiLive.ts`, `routes/DashboardApiLiveTicket.ts`, `dashboard/client/pages/GuildLive.ts` (System-Chip, Filter, Antworten oben), `dashboard/client/pages/GuildTranscripts.ts` (System-Name je Eintrag, Filter)
@@ -319,7 +319,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 8: Dashboard-API für Systeme
+### Task 8: Dashboard-API für Systeme
 
 **Dateien:**
 - Modify: `routes/DashboardApiTickets.ts`
@@ -340,7 +340,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 9: Dashboard, Übersicht und Editor (Variante B)
+### Task 9: Dashboard, Übersicht und Editor (Variante B)
 
 **Dateien:**
 - Create: `dashboard/client/pages/GuildTicketSystems.ts` (Übersicht, Dialog „Neues System“, Leiste „Für alle Systeme“, Sperrliste aus `GuildTickets.ts:1256-1305` hierher verschoben)
@@ -361,7 +361,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 10: Dashboard, Fragen-Studio (Variante F2)
+### Task 10: Dashboard, Fragen-Studio (Variante F2)
 
 **Dateien:**
 - Create: `dashboard/client/layout/TicketQuestionsCore.ts` (rein)
@@ -381,7 +381,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 11: `/ticket setup` mit Systemen und Fragen (S1 + D1)
+### Task 11: `/ticket setup` mit Systemen und Fragen (S1 + D1)
 
 **Dateien:**
 - Modify: `builder/TicketSetupPanel.ts`, `events/tickets/TicketSetupHandler.ts`
@@ -412,7 +412,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 12: Befehle, `/einstellungen`, Panel-Liste und Texte
+### Task 12: Befehle, `/einstellungen`, Panel-Liste und Texte
 
 **Dateien:**
 - Modify: `commands/admin/Ticket.ts:29-46,102` (`panel` bekommt Option `system` mit Autocomplete; Pflicht, wenn der Server mehr als ein System hat, sonst das einzige), `services/settings/registers/Tickets.ts` (nur Moderatoren plus Satz mit Verweis auf `/ticket setup` und das Dashboard), `builder/SettingsView.ts:194` und `events/settings/SettingsButtons.ts:125` und `services/settings/SettingsService.ts:197-210` (Knopf „Panel senden“ für Tickets entfällt), `constants/HelpCatalog.ts:216`, `Discord Bot/docs/Tickets.md:55-60`
@@ -426,7 +426,7 @@ check("Clean übernimmt Fragen am Thema", client.ticketService.Clean(guild, { op
 
 ---
 
-### Aufgabe 13: Gesamtprüfung und Abschluss
+### Task 13: Gesamtprüfung und Abschluss
 
 - [ ] **Schritt 1:** In `Discord Bot/` alle `check:*` aus `package.json` nacheinander, dazu `npm run typecheck` und `npm run build`. Erwartet: jede Zeile endet mit „Alle Prüfungen bestanden“ bzw. Exit 0.
 - [ ] **Schritt 2:** In `Admin Dashboard/`: `npm run check`, `npm run check:db`, `npm run typecheck`. Erwartet: grün.

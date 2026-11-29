@@ -98,7 +98,7 @@ export interface IArea {
 }
 
 export const AREAS: readonly IArea[] = [
-    { id: "einstellungen", label: "Module und Einstellungen", tables: ["guild_settings", "module_settings", "ticket_settings", "mod_settings"], children: [], members: false },
+    { id: "einstellungen", label: "Module und Einstellungen", tables: ["guild_settings", "module_settings", "ticket_settings", "ticket_systems", "mod_settings"], children: [], members: false },
     { id: "nachrichten", label: "Nachrichten und Panels", tables: ["custom_messages", "self_role_panels", "auto_responses", "role_lists"], children: [], members: false },
     { id: "bewerbungen", label: "Bewerbungen", tables: ["apply_forms", "apply_submissions"], children: [], members: true },
     { id: "voice", label: "Voice und Streams", tables: ["voice_hubs", "stream_notifiers"], children: [], members: false },

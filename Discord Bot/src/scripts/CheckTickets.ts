@@ -55,6 +55,9 @@ const FORUM = "90071992547409996";
 const BOT = "90071992547409997";
 const TEXT = "90071992547409998";
 const RECRUIT = "90071992547409999";
+/** W-0156: ein Server von vor den Ticket-Systemen, für den Umzug in ticket_systems. */
+const LEGACY = "90071992547409990";
+const MIGRATION_063 = path.join(process.cwd(), "src", "database", "migrations", "063_ticket_systems.sql");
 
 let failures = 0;
 
@@ -83,6 +86,7 @@ function FakeTicket(patch: Partial<ITicket> = {}): ITicket {
     return {
         id: 1,
         guildId: GUILD,
+        systemId: 1,
         number: 42,
         code: "SUP",
         optionId: "support",
@@ -97,6 +101,7 @@ function FakeTicket(patch: Partial<ITicket> = {}): ITicket {
         slowmode: 0,
         members: [],
         notes: [],
+        answers: [],
         anonymous: [],
         messages: 0,
         reminderAt: null,
@@ -567,6 +572,8 @@ async function checkLive(client: BotClient): Promise<void> {
         tagId: null,
         supportRoleId: RECRUIT,
         opened: null,
+        questions: [],
+        modalTitle: null,
     });
 
     const member = (roles: string[], manage = false) =>
@@ -766,8 +773,8 @@ async function checkDatabase(client: BotClient): Promise<void> {
 
     // Zwei Tickets im selben Augenblick: die Nummern müssen verschieden sein.
     const [first, second] = await Promise.all([
-        tickets.Create(GUILD, "support", "SUP", USER, "7K3F", "direct"),
-        tickets.Create(GUILD, "support", "SUP", STAFF, null, "direct"),
+        tickets.Create(GUILD, 0, "support", "SUP", USER, "7K3F", "direct"),
+        tickets.Create(GUILD, 0, "support", "SUP", STAFF, null, "direct"),
     ]);
 
     check("Zwei gleichzeitige Tickets bekommen verschiedene Nummern", first.number !== second.number, `${first.number} / ${second.number}`);
@@ -850,6 +857,9 @@ async function checkDatabase(client: BotClient): Promise<void> {
 
     check("Ältere Einstellungen bekommen die Transcript-Standards", (await client.ticketSettings.Of(GUILD)).transcripts.enabled === true);
 
+    // W-0156: mehrere Ticket-Systeme je Server.
+    await checkSystems(client);
+
     // Transcripts
     const transcript = SampleTranscript();
 
@@ -894,17 +904,74 @@ async function checkDatabase(client: BotClient): Promise<void> {
     check("Danach ist niemand mehr gesperrt", !(await client.ticketBlacklist.Has(GUILD, USER)));
 }
 
+/** W-0156: Tabelle ticket_systems, Umzug aus ticket_settings, Antworten am Ticket. */
+async function checkSystems(client: BotClient): Promise<void> {
+    console.log("\n  — Ticket-Systeme (W-0156) —");
+
+    const db = client.databaseService;
+
+    // Reste eines abgebrochenen Laufs - sonst gäbe es den alten Server schon.
+    for (const table of ["tickets", "ticket_settings", "ticket_systems"]) await db.Write(`DELETE FROM ${table} WHERE guild_id = ?`, [LEGACY]);
+
+    // Ein Server von vorher: eine Zeile in ticket_settings, ein Ticket ohne System.
+    await db.Write("INSERT INTO ticket_settings (guild_id, config) VALUES (?, ?)", [LEGACY, JSON.stringify({ ...DefaultConfig(), contact: "modmail" })]);
+
+    const old = await client.tickets.Create(LEGACY, 0, "support", "SUP", USER, null, "direct");
+
+    await db.Write("UPDATE tickets SET system_id = NULL WHERE id = ?", [old.id]);
+    await db.RunScript(readFileSync(MIGRATION_063, "utf8"));
+
+    const moved = await client.ticketSystems.List(LEGACY);
+
+    check("Umzug: aus ticket_settings wird genau ein System „Support“", moved.length === 1 && moved[0].name === "Support" && moved[0].emoji === "🎫" && moved[0].contact === "modmail", JSON.stringify(moved.map((s) => [s.name, s.emoji, s.contact])));
+    check("Umzug: das alte Ticket zeigt auf das neue System", (await client.tickets.Get(old.id))?.systemId === moved[0]?.id);
+
+    await db.RunScript(readFileSync(MIGRATION_063, "utf8"));
+
+    check("Umzug darf doppelt laufen", (await client.ticketSystems.List(LEGACY)).length === 1);
+    check("Ein leerer Server bekommt beim ersten Lesen ein System", (await client.ticketSystems.First(GUILD)).name === "Support" && (await client.ticketSystems.List(GUILD)).length === 1);
+
+    const second = await client.ticketSystems.Add(GUILD, { ...DefaultConfig(), name: "Bewerbungen", emoji: "📝" });
+
+    check("Reihenfolge nach position", (await client.ticketSystems.List(GUILD)).map((system) => system.name).join() === "Support,Bewerbungen");
+
+    second.limit = 4;
+    await client.ticketSystems.Save(second);
+
+    check("Speichern eines Systems kommt zurück", (await client.ticketSystems.Get(second.id))?.limit === 4);
+    check("Themen haben Fragen und Modal-Titel", Array.isArray(second.options[0]?.questions) && second.options[0]?.modalTitle === null);
+
+    const withAnswers = await client.tickets.Create(GUILD, second.id, "support", "SUP", USER, null, "direct", [{ id: "q1", label: "Epic", value: "MecryTv" }]);
+
+    check("Ticket speichert System und Antworten", withAnswers.systemId === second.id && withAnswers.answers[0]?.value === "MecryTv");
+    check("Zählung je System", (await client.tickets.CountsBySystem(GUILD)).get(second.id)?.open === 1);
+
+    await client.ticketSystems.MarkDeleted(second.id);
+
+    check("Gelöschte fehlen in List, Get findet sie", (await client.ticketSystems.List(GUILD)).length === 1 && (await client.ticketSystems.Get(second.id))?.deletedAt instanceof Date);
+    check("ModMail-Server aus ticket_systems", (await client.ticketSystems.ModMailGuilds()).includes(LEGACY) && (await client.ticketSystems.ModMailOf(LEGACY))?.id === moved[0]?.id);
+
+    await client.ticketSystems.Purge(second.id);
+
+    check("Purge löscht die Zeile", (await client.ticketSystems.Get(second.id)) === null);
+}
+
 async function cleanup(client: BotClient): Promise<void> {
     const service = client.databaseService;
 
-    await service.Write("DELETE FROM tickets WHERE guild_id = ?", [GUILD]);
-    await service.Write("DELETE FROM ticket_settings WHERE guild_id = ?", [GUILD]);
+    for (const id of [GUILD, LEGACY]) {
+        await service.Write("DELETE FROM tickets WHERE guild_id = ?", [id]);
+        await service.Write("DELETE FROM ticket_settings WHERE guild_id = ?", [id]);
+        await service.Write("DELETE FROM ticket_systems WHERE guild_id = ?", [id]);
+    }
+
     await service.Write("DELETE FROM ticket_blacklist WHERE guild_id = ?", [GUILD]);
     await service.Write("DELETE FROM ticket_transcripts WHERE guild_id = ?", [GUILD]);
 
     client.tickets.Forget();
     client.ticketTranscripts.Forget();
     client.ticketSettings.Forget();
+    client.ticketSystems.Forget();
     client.ticketBlacklist.Forget();
 
     check("Aufgeräumt", (await client.tickets.OpenOf(GUILD, USER)).length === 0);

@@ -324,6 +324,8 @@ export default class TicketService {
                     tagId: previous.options.find((option) => option.id === id)?.tagId ?? null,
                     supportRoleId: role(raw.supportRoleId),
                     opened: raw.opened ? CleanDoc(raw.opened, guild.id) : null,
+                    questions: previous.options.find((option) => option.id === id)?.questions ?? [],
+                    modalTitle: previous.options.find((option) => option.id === id)?.modalTitle ?? null,
                 });
             }
         }
@@ -806,7 +808,8 @@ export default class TicketService {
 
         // Die feste User-ID steht gleich am Ticket - ohne Datenbank-Hänger bleibt sie leer.
         const openerCode = await this.client.userCodes.Of(user.id).catch(() => null);
-        let ticket = await this.client.tickets.Create(guild.id, option.id, option.code, user.id, openerCode, config.contact);
+        const systemId = (await this.client.ticketSystems.First(guild.id)).id;
+        let ticket = await this.client.tickets.Create(guild.id, systemId, option.id, option.code, user.id, openerCode, config.contact);
         let channel: TicketChannel | null = null;
         let sentDirect = false;
 

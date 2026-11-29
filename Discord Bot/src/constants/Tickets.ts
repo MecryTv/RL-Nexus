@@ -185,6 +185,8 @@ export function DefaultConfig(): ITicketConfig {
                 tagId: null,
                 supportRoleId: null,
                 opened: null,
+                questions: [],
+                modalTitle: null,
             },
         ],
         messages: structuredClone(DEFAULT_MESSAGES),

@@ -317,6 +317,8 @@ export default class TicketSetupHandler extends Event {
                       tagId: null,
                       supportRoleId: null,
                       opened: null,
+                      questions: [],
+                      modalTitle: null,
                   };
 
             const options = existing

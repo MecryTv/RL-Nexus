@@ -355,6 +355,9 @@ export const USERDATA_IGNORED: Readonly<Record<string, string>> = {
     "module_settings.*": "Einstellungen eines Moduls",
     "mod_settings.*": "Einstellungen der Moderation",
     "ticket_settings.*": "Einstellungen der Tickets",
+    // W-0156: mehrere Ticket-Systeme je Server.
+    "ticket_systems.*": "Einstellungen eines Ticket-Systems",
+    "tickets.answers": "Antworten des Erstellers aus dem Modal; stehen in seiner Ticket-Zeile und kommen über tickets.opener_id in Auskunft und Löschung",
     "guild_settings.*": "Einstellungen des Servers; Moderatoren stehen als Quelle moderators",
     "polls.*": "Fragen, Einstellungen und Ergebnis als Zahlen; Stimmen stehen in poll_votes",
     "giveaways.*": "Bedingungen und Einstellungen; Gewinner stehen als Quelle results",

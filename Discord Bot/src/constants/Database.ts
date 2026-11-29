@@ -22,6 +22,7 @@ export const TABLES = {
     channelActivity: "channel_activity",
     memberActivity: "member_activity",
     ticketSettings: "ticket_settings",
+    ticketSystems: "ticket_systems",
     tickets: "tickets",
     ticketBlacklist: "ticket_blacklist",
     ticketTranscripts: "ticket_transcripts",
