@@ -54,15 +54,15 @@ Ein Server kann mehrere Systeme haben, etwa Support, Bewerbungen und Partner (Gr
 
 - **Speicher:** eine Zeile je System in `ticket_systems` (Migration 063 hat die alte `ticket_settings` als System „Support“ übernommen). `tickets.system_id` sagt, wohin ein Ticket gehört.
 - **customIds:** `ticket:open:<system>:<thema>`, `ticket:open:<system>` (Menü), `ticket:dm:<system>`, `ticket:ask:<system>:<thema>` (Modal). Alte Panels ohne System-ID gehören zum ersten System, sie funktionieren weiter.
-- **Regeln:** höchstens ein System per ModMail, ein Forum gehört höchstens einem System, das letzte System lässt sich nicht löschen. Ein gelöschtes System bleibt als Zeile, bis sein letztes Ticket zu ist; seine Transcripts sehen danach nur „Server verwalten“ und Moderatoren.
+- **Regeln:** höchstens ein System per ModMail, ein Forum gehört höchstens einem System, das letzte System lässt sich nicht löschen. Ein gelöschtes System bleibt als Zeile, bis sein letztes Ticket zu ist; seine offenen Tickets laufen mit seinen Einstellungen zu Ende (auch in Live Tickets), seine Transcripts sehen danach nur „Server verwalten“ und Moderatoren. Anlegen und Löschen laufen je Server nacheinander, ein zweiter gleichzeitiger Klick bekommt eine Absage. Ein Admin-Backup von vor den Systemen bringt die Ticket-Einstellungen ins erste System zurück.
 - **Dashboard:** zuerst alle Systeme als Karten, „Bearbeiten“ öffnet den Editor eines Systems (Adresse `#system-12/themen`). Neue Systeme leer, aus einer Vorlage (Support, Bewerbung, Meldung, Partner) oder als Kopie.
 - **Discord:** `/ticket setup` startet mit allen Systemen; `/ticket panel` hat das Feld `system` (Pflicht ab zwei Systemen). `/einstellungen tickets` zeigt nur noch die Moderatoren.
 
 ## Fragen vor dem Öffnen (W-0156)
 
-Jedes Thema kann bis zu 5 Fragen haben (mehr nimmt Discord in einem Modal nicht). Sind welche da, zeigt ein Klick im Panel zuerst das Modal; erst nach dem Absenden prüft der Bot alles noch einmal und öffnet das Ticket. Feldarten: kurzer und langer Text, Auswahlliste, Einfach- und Mehrfachauswahl, Ja/Nein, Datei, Hinweistext.
+Jedes Thema kann bis zu 5 Fragen haben (mehr nimmt Discord in einem Modal nicht). Sind welche da, zeigt ein Klick im Panel zuerst das Modal; erst nach dem Absenden prüft der Bot alles noch einmal und öffnet das Ticket. Feldarten: kurzer und langer Text, Auswahlliste, Einfach- und Mehrfachauswahl, Ja/Nein, Datei, Hinweistext. Nur Hinweistexte gehen nicht: Ein Modal braucht mindestens ein Feld zum Ausfüllen.
 
-- Die Antworten stehen in `tickets.answers`, in der Eröffnung (zwischen Text und Statuszeile), in Live Tickets und oben im Transcript. Dateien lädt der Bot selbst ins Ticket hoch, zu große stehen mit Namen da.
+- Die Antworten stehen in `tickets.answers`, in der Eröffnung (zwischen Text und Statuszeile), in Live Tickets und oben im Transcript. Dateien lädt der Bot selbst ins Ticket hoch (bis 10 MB, mit Boost-Stufe 2 bis 50 MB, Stufe 3 bis 100 MB), zu große stehen mit Namen da. Scheitert das Hochladen, steht im Ticket, welche Dateien fehlen.
 - Bearbeitet werden die Fragen im Dashboard im Fragen-Studio (Themen → „Fragen bearbeiten“) oder in `/ticket setup` beim Thema über „❓ Fragen“. „👁 Testen“ zeigt dort das echte Modal, ohne etwas zu speichern.
 - Fragen nach Passwort, Token oder Zahlungsdaten lehnt der Bot ab (`constants/Sensitive.ts`).
 
@@ -217,7 +217,7 @@ Beim Schließen liest der Bot den ganzen Verlauf des Tickets und legt ihn ab —
 
 ## Live Tickets
 
-Im Dashboard unter **Live Tickets**: links alle offenen Tickets des Servers, rechts der Verlauf — so, wie ihn auch das Transcript zeigt (Components V2 inklusive), nur live. Neue Tickets, Nachrichten, Bearbeitungen und Löschungen kommen ohne Neuladen an.
+Im Dashboard unter **Live Tickets**: links alle offenen Tickets des Servers (ab zwei Systemen mit Filter nach System), rechts der Verlauf — so, wie ihn auch das Transcript zeigt (Components V2 inklusive), nur live. Neue Tickets, Nachrichten, Bearbeitungen und Löschungen kommen ohne Neuladen an.
 
 **Wer es sieht:** „Server verwalten“ alle Tickets. Im Verlauf steht an jedem Namen **TEAM** oder **USER** (wie Discords BOT-Marke); weitergeleitete ModMail-Nachrichten erscheinen unter dem Ersteller selbst. Transcripts tragen die Marke ab jetzt ebenfalls, ältere bleiben ohne. Dazu [Moderatoren](#moderatoren) und die **Support-Rollen** — sie bekommen den Server in ihrer Liste (Marke „Moderator“), obwohl sie ihn nicht verwalten dürfen, sehen dort aber nur **Live Tickets** und **Transcriptions**. Moderatoren sehen darin jedes Ticket, Support-Rollen nur die ihrer Rolle. Das ist dieselbe Regel wie im Ticket selbst (`IsStaff()`): die allgemeine Support-Rolle sieht alles außer Themen mit eigener Rolle, eine Themen-Rolle nur ihr Thema. Einstellungen, Panel und Löschen bleiben bei „Server verwalten“.
 

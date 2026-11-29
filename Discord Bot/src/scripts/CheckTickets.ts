@@ -69,6 +69,8 @@ const TEXT = "90071992547409998";
 const RECRUIT = "90071992547409999";
 /** W-0156: ein Server von vor den Ticket-Systemen, für den Umzug in ticket_systems. */
 const LEGACY = "90071992547409990";
+// W-0157: ein leerer Server für den Wettlauf beim ersten Lesen.
+const RACE = "90071992547409989";
 const MIGRATION_063 = path.join(process.cwd(), "src", "database", "migrations", "063_ticket_systems.sql");
 
 let failures = 0;
@@ -92,6 +94,15 @@ function FakeGuild(): Guild {
             ]),
         },
     } as unknown as Guild;
+}
+
+/**
+ * W-0157: Der Handler sagt ohne Datenbank sofort ab. Seine Prüfungen laufen mit
+ * Attrappen statt Datenbank - für ihn gilt sie dabei als bereit. null: wieder echt.
+ */
+function SetReady(client: BotClient, ready: boolean | null): void {
+    if (ready === null) delete (client.databaseService as unknown as Record<string, unknown>).Ready;
+    else Object.defineProperty(client.databaseService, "Ready", { get: () => ready, configurable: true });
 }
 
 function FakeTicket(patch: Partial<ITicket> = {}): ITicket {
@@ -622,7 +633,7 @@ async function checkLive(client: BotClient): Promise<void> {
     check("Transcripts: die Rolle von System A sieht A, nicht B", visible([ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 1, exclude: ["bewerbung"] }] }));
     check("Transcripts: die Rolle von B sieht nur B", visible([PARTNER_ROLE], false, [one, two]) === JSON.stringify({ all: false, systems: [{ systemId: 2, exclude: [] }] }));
 
-    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), systems: [{ ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null }], manage: false, actor: { id: "check", name: "Check", staff: false } });
+    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: member(roles), systems: [{ ...config, id: 1, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null }], deleted: [], manage: false, actor: { id: "check", name: "Check", staff: false } });
 
     check("Live: die Support-Rolle sieht Support-Tickets", client.liveService.CanSee(access([ROLE]), FakeTicket()));
     check("Live: aber keine Bewerbungen mit eigener Rolle", !client.liveService.CanSee(access([ROLE]), FakeTicket({ optionId: "bewerbung" })));
@@ -693,6 +704,52 @@ async function checkLive(client: BotClient): Promise<void> {
     const page = RenderTranscript(answered, { file: () => null });
 
     check("Transcript: Antworten vor der ersten Nachricht", page.includes("Epic-Name") && page.includes("MecryTv") && page.indexOf("MecryTv") < page.indexOf(`id="m-${answered.messages[0]!.id}"`));
+}
+
+/** W-0157: Live Tickets und offene Tickets gelöschter Systeme. */
+async function checkDeletedLive(client: BotClient): Promise<void> {
+    console.log("\n  — Offene Tickets gelöschter Systeme (W-0157) —");
+
+    const MOD_ROLE = "90071992547400002";
+    const PARTNER_ROLE = "90071992547400003";
+    const moderators = { users: [], roles: [MOD_ROLE] };
+    const support: ITicketSystem = { ...DefaultConfig(), id: 1, guildId: GUILD, name: "Support", emoji: "🎫", position: 0, deletedAt: null, supportRoleId: ROLE, moderators };
+    const partner: ITicketSystem = { ...DefaultConfig(), id: 2, guildId: GUILD, name: "Partner", emoji: null, position: 1, deletedAt: new Date(), supportRoleId: PARTNER_ROLE, moderators };
+    const person = (roles: string[]) => ({ id: STAFF, permissions: { has: () => false }, roles: { cache: new Map(roles.map((role) => [role, {}])) } }) as unknown as GuildMember;
+    const access = (roles: string[]): ILiveAccess => ({ guild: { id: GUILD } as Guild, member: person(roles), actor: { id: STAFF, name: "Staff", staff: false }, systems: [support], deleted: [partner], manage: false });
+    const ofPartner = FakeTicket({ systemId: partner.id });
+
+    // Punkt 1: Offene Tickets behalten die Einstellungen ihres Systems bis zum Schließen - wie der Kanal in Discord.
+    check("Live: Ticket eines gelöschten Systems - Moderatoren sehen es", client.liveService.CanSee(access([MOD_ROLE]), ofPartner));
+    check("Live: Ticket eines gelöschten Systems - seine Support-Rolle sieht es bis zum Schließen", client.liveService.CanSee(access([PARTNER_ROLE]), ofPartner));
+    check("Live: Ticket eines gelöschten Systems - die Rolle eines anderen Systems nicht", !client.liveService.CanSee(access([ROLE]), ofPartner));
+
+    // Punkt 2: der Filter nach System kennt auch gelöschte mit offenen Tickets.
+    check(
+        "Live: Systeme für den Filter, gelöschte mit Hinweis",
+        JSON.stringify(client.liveService.FilterSystems(access([]))) === JSON.stringify([{ id: 1, name: "Support", emoji: "🎫" }, { id: 2, name: "Partner (gelöscht)", emoji: null }]),
+        JSON.stringify(client.liveService.FilterSystems(access([])))
+    );
+
+    // Punkt 12: Der Kontext eines Tickets aus einem gelöschten System nimmt dessen Einstellungen.
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const kept = { ticket: loose.tickets.Get, system: loose.ticketSystems.Get, first: loose.ticketSystems.First };
+
+    loose.tickets.Get = async () => FakeTicket({ systemId: partner.id, channelId: null });
+    loose.ticketSystems.Get = async (id: number) => (id === partner.id ? partner : null);
+    loose.ticketSystems.First = async () => support;
+    client.guilds.cache.set(GUILD, { id: GUILD } as unknown as Guild);
+
+    try {
+        const context = await client.ticketService.Context(1);
+
+        check("Ticket eines gelöschten Systems: läuft mit dessen Einstellungen zu Ende", context.config.id === partner.id && context.config.supportRoleId === PARTNER_ROLE);
+    } finally {
+        loose.tickets.Get = kept.ticket;
+        loose.ticketSystems.Get = kept.system;
+        loose.ticketSystems.First = kept.first;
+        client.guilds.cache.delete(GUILD);
+    }
 }
 
 /* ----------------------------------------------------------
@@ -844,10 +901,12 @@ async function checkBinding(client: BotClient): Promise<void> {
             reply: async (payload: unknown) => void replies.push(JSON.stringify(payload)),
         };
 
+        SetReady(client, true);
         await new TicketHandler(client).Execute(interaction as unknown as Interaction);
         check("Aktions-Menü mit fremder Ticket-ID: abgebrochen", replies.some((reply) => reply.includes(OTHER_SERVER)), replies.join(" | ").slice(0, 300));
     } finally {
         tickets.Get = saved;
+        SetReady(client, null);
     }
 
     const gate = service.Check.bind(service);
@@ -1143,12 +1202,31 @@ function checkQuestions(client: BotClient): void {
 
     check("Zu große Datei nur als Name", plan.upload.length === 1 && plan.tooBig[0] === "b.mp4");
 
+    // W-0157 (Review): zusammen höchstens die Grenze - der Bot lädt jede Datei erst in den Speicher - und höchstens 10 je Nachricht.
+    const budget = FilePlan([{ name: "a.mp4", size: 40e6 }, { name: "b.mp4", size: 40e6 }, { name: "c.png", size: 5e6 }] as IAnswerFile[], 50e6);
+    const many = FilePlan(Array.from({ length: 12 }, (_, index) => ({ name: `${index}.png`, size: 1000 })) as IAnswerFile[], 50e6);
+
+    check("Dateien zusammen höchstens die Grenze", budget.upload.map((file) => file.name).join() === "a.mp4,c.png" && budget.tooBig.join() === "b.mp4", JSON.stringify(budget));
+    check("Höchstens 10 Dateien je Nachricht", many.upload.length === 10 && many.tooBig.length === 2);
+
     const guild = FakeGuild();
     const config = DefaultConfig();
     const cleaned = client.ticketService.Clean(guild, { options: [{ id: "spieler", name: "Spieler", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" }] }, config);
 
     check("Clean übernimmt Fragen am Thema", cleaned.options[0]?.questions.length === 4 && cleaned.options[0]?.modalTitle === "Spieler-Bewerbung");
     check("Modal-Titel mit Passwort abgelehnt", throwsTicketError(() => client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "Gib dein Passwort ein" }] }, config)));
+    check(
+        "Thema nur mit Hinweistexten: abgelehnt, das Modal hätte nichts zum Ausfüllen",
+        throwsTicketError(() => client.ticketService.Clean(guild, { options: [{ name: "Regeln", questions: [{ id: "regeln", kind: "info", label: "Bitte lies die Regeln" }] }] }, config))
+    );
+    // W-0157 (Review): ein schon gespeichertes Thema nur mit Hinweistexten blockiert andere Änderungen nicht.
+    const infoOnly = CleanQuestions([{ id: "hinweis", kind: "info", label: "Bitte lies die Regeln" }]);
+    const legacy = { ...config, options: [{ ...config.options[0]!, id: "regeln", name: "Regeln", questions: infoOnly }] };
+
+    check(
+        "Altes Thema nur mit Hinweistexten: andere Änderungen lassen sich speichern",
+        !throwsTicketError(() => client.ticketService.Clean(guild, { limit: 2, options: [{ id: "regeln", name: "Regeln", questions: infoOnly }] }, legacy))
+    );
     check("Clean kürzt den Modal-Titel", client.ticketService.Clean(guild, { options: [{ name: "Spieler", modalTitle: "y".repeat(60) }] }, config).options[0]?.modalTitle?.length === 45);
 }
 
@@ -1200,6 +1278,8 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     system.options = [
         { ...system.options[0]!, id: "spieler", name: "Spieler", code: "SPI", questions: SAMPLE, modalTitle: "Spieler-Bewerbung" },
         { ...system.options[0]!, id: "staff", name: "Staff", code: "STF" },
+        // W-0157 (Review): ein altes Thema nur mit Hinweistexten - kein Modal ohne Eingabefeld.
+        { ...system.options[0]!, id: "regeln", name: "Regeln", code: "REG", questions: CleanQuestions([{ id: "hinweis", kind: "info", label: "Bitte lies die Regeln" }]) },
     ];
 
     const guild = {
@@ -1234,6 +1314,9 @@ async function checkAskFlow(client: BotClient): Promise<void> {
     loose.tickets.OpenOf = async () => [];
     loose.tickets.OpenModMail = async () => null;
     loose.ticketService.Open = async (...args: unknown[]) => {
+        // Wie das echte Open: es prüft die Sperre selbst.
+        if (blocked) throw new TicketError("Du bist für Tickets auf diesem Server gesperrt.", "blacklisted");
+
         opened.push(args);
 
         return FakeTicket({ systemId: system.id, optionId: String(args[3]) });
@@ -1298,6 +1381,8 @@ async function checkAskFlow(client: BotClient): Promise<void> {
         });
     const handler = new TicketHandler(client);
 
+    SetReady(client, true);
+
     try {
         await handler.Execute(click(OpenId(system.id, "spieler")) as unknown as Interaction);
 
@@ -1335,7 +1420,106 @@ async function checkAskFlow(client: BotClient): Promise<void> {
         const answers = (opened[0]?.[4] ?? []) as ITicketAnswer[];
 
         check("Absenden: Ticket mit den Antworten", opened.length === 1 && answers.length === 3 && answers[1]?.value === "💎 Grand Champion", JSON.stringify(answers).slice(0, 300));
+
+        // W-0157 (Review): Thema nur mit Hinweistexten öffnet sofort, ohne Modal.
+        calls.length = 0;
+        opened.length = 0;
+        await handler.Execute(click(OpenId(system.id, "regeln")) as unknown as Interaction);
+
+        check("Altes Thema nur mit Hinweistexten: öffnet ohne Modal", !calls.some((call) => call.startsWith("modal:")) && opened.length === 1, calls.join(" | ").slice(0, 200));
+
+        // W-0157 (Punkt 12): ein altes Panel ohne System-ID (ticket:open:<thema>) öffnet im ersten System.
+        opened.length = 0;
+        await handler.Execute(click(`${TICKET_PREFIX}:open:staff`) as unknown as Interaction);
+
+        check("Altes Panel (ticket:open:<thema>): öffnet im ersten System", opened.length === 1 && opened[0]?.[2] === system.id && opened[0]?.[3] === "staff", JSON.stringify(opened.map((args) => args.slice(2))));
+
+        // W-0157 (Punkt 4): Menü eines gelöschten Systems - kein Rückfall aufs erste System, das Menü bleibt, wie es ist.
+        let firsts = 0;
+        const edits: unknown[] = [];
+
+        loose.ticketSystems.First = async () => (firsts++, system);
+        replies.length = 0;
+        await handler.Execute(
+            click(OpenId(99), { isButton: () => false, isStringSelectMenu: () => true, values: ["staff"], message: { edit: async (payload: unknown) => void edits.push(payload) } }) as unknown as Interaction
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        check("Menü eines gelöschten Systems: klare Absage", replies.join().includes("Dieses Panel gehört zu keinem Ticket-System mehr."), replies.join(" | ").slice(0, 300));
+        check("Menü eines gelöschten Systems: kein Rückfall aufs erste System", firsts === 0 && edits.length === 0, `First ${firsts}×, edits ${edits.length}`);
+
+        loose.ticketSystems.First = async () => system;
+
+        // W-0157 (Punkt 5): die Absage per DM kommt aus dem ModMail-System, nicht aus dem ersten.
+        const modmail: ITicketSystem = { ...system, id: 31, name: "ModMail", contact: "modmail", messages: { ...system.messages, blacklisted: { blocks: [{ type: "text" as const, body: "MODMAIL-SPERRE" }] } } };
+        const keptModMail = loose.ticketSystems.ModMailOf;
+
+        loose.ticketSystems.Get = async (id: number) => (id === system.id ? system : id === modmail.id ? modmail : null);
+        loose.ticketSystems.ModMailOf = async () => modmail;
+        client.guilds.cache.set(GUILD, guild);
+        blocked = true;
+        replies.length = 0;
+
+        try {
+            await handler.Execute(
+                click(`${TICKET_PREFIX}:dmopt:${GUILD}`, { guild: null, isButton: () => false, isStringSelectMenu: () => true, values: ["spieler"], message: { edit: async () => undefined } }) as unknown as Interaction
+            );
+
+            check("ModMail-Absage vor den Fragen: Text des ModMail-Systems", replies.join().includes("MODMAIL-SPERRE"), replies.join(" | ").slice(0, 300));
+
+            // W-0157 (Review): auch ein Thema ohne Fragen zeigt den Text des ModMail-Systems.
+            replies.length = 0;
+            await handler.Execute(
+                click(`${TICKET_PREFIX}:dmopt:${GUILD}`, {
+                    guild: null,
+                    isButton: () => false,
+                    isStringSelectMenu: () => true,
+                    values: ["staff"],
+                    message: { edit: async (payload: unknown) => void replies.push(JSON.stringify(payload)) },
+                    deferUpdate: async function (this: { deferred: boolean }) {
+                        this.deferred = true;
+                    },
+                }) as unknown as Interaction
+            );
+
+            check("ModMail-Absage ohne Fragen: Text des ModMail-Systems", replies.join().includes("MODMAIL-SPERRE"), replies.join(" | ").slice(0, 300));
+        } finally {
+            blocked = false;
+            loose.ticketSystems.ModMailOf = keptModMail;
+            loose.ticketSystems.Get = async (id: number) => (id === system.id ? system : null);
+            client.guilds.cache.delete(GUILD);
+        }
+
+        // W-0157 (Punkt 10): DM-Absenden, nachdem das System schon aufgeräumt ist.
+        replies.length = 0;
+        await handler.Execute({ ...submit(AskId(999, "spieler"), { epic: "MecryTv" }), guild: null } as unknown as Interaction);
+
+        check("DM-Absenden für ein aufgeräumtes System: sagt, dass es das System nicht mehr gibt", replies.join().includes("Dieses Ticket-System gibt es nicht mehr."), replies.join(" | ").slice(0, 300));
+
+        // W-0157 (Punkt 9): ohne Datenbank eine verständliche Absage statt „den Entwicklern gemeldet“.
+        const reported: unknown[] = [];
+        const guardian = client.guardian as unknown as Record<string, unknown>;
+        const keptReport = guardian.ReportError;
+
+        SetReady(client, false);
+        guardian.ReportError = async (...args: unknown[]) => void reported.push(args);
+        replies.length = 0;
+        opened.length = 0;
+
+        try {
+            await handler.Execute(click(OpenId(system.id, "staff")) as unknown as Interaction);
+
+            check(
+                "Datenbank nicht bereit: verständliche Absage, kein Ticket, keine Meldung an die Entwickler",
+                replies.join().includes("Der Bot erreicht gerade seine Datenbank nicht.") && opened.length === 0 && reported.length === 0,
+                replies.join(" | ").slice(0, 300)
+            );
+        } finally {
+            SetReady(client, true);
+            guardian.ReportError = keptReport;
+        }
     } finally {
+        SetReady(client, null);
         loose.ticketSystems.Get = kept.get;
         loose.ticketSystems.First = kept.first;
         loose.settings.Of = kept.of;
@@ -1383,13 +1567,43 @@ async function checkAskFlow(client: BotClient): Promise<void> {
 
     // Review W-0156: Dateinamen aus dem Modal erscheinen nicht als Link.
     const sent: string[] = [];
-    const channel = { send: async (payload: { content: string }) => void sent.push(payload.content) };
+    const channel = { guild: { premiumTier: 0 }, send: async (payload: { content: string }) => void sent.push(payload.content) };
 
     await (client.ticketService as unknown as { AnswerFiles: (channel: unknown, files: IAnswerFile[]) => Promise<void> }).AnswerFiles(channel, [
         { name: "[klick](https://evil.example)", url: "https://cdn/x", size: 99e6, contentType: null },
     ]);
 
     check("Dateiname zu groß: maskiert, kein Link", sent.length === 1 && sent[0]!.includes("\\[klick]") && !/[^\\]\[klick\]\(/.test(sent[0]!), sent.join(" | "));
+
+    // W-0157 (Punkt 6): die Grenze richtet sich nach der Boost-Stufe des Servers ...
+    const relay = client.ticketService as unknown as { AnswerFiles: (channel: unknown, files: IAnswerFile[]) => Promise<void> };
+    const payloads: { content: string; files: unknown[] }[] = [];
+
+    await relay.AnswerFiles({ guild: { premiumTier: 2 }, send: async (payload: { content: string; files: unknown[] }) => void payloads.push(payload) }, [
+        { name: "clip.mp4", url: "https://cdn/clip", size: 20 * 1024 * 1024, contentType: "video/mp4" },
+    ]);
+
+    check("Boost-Stufe 2: 20 MB gehen hoch", payloads[0]?.files.length === 1 && !payloads[0]!.content.includes("Zu groß"), JSON.stringify(payloads).slice(0, 200));
+
+    // ... und scheitert das Hochladen, steht es im Ticket.
+    const after: string[] = [];
+    let tries = 0;
+
+    await relay.AnswerFiles(
+        {
+            guild: { premiumTier: 0 },
+            send: async (payload: { content: string }) => {
+                tries++;
+
+                if (tries === 1) throw new Error("Request entity too large");
+
+                after.push(payload.content);
+            },
+        },
+        [{ name: "bild.png", url: "https://cdn/bild", size: 1000, contentType: "image/png" }]
+    );
+
+    check("Hochladen gescheitert: Hinweis mit Dateinamen im Ticket", after.some((text) => text.includes("bild.png") && text.includes("nicht hochladen")), after.join(" | "));
 }
 
 /** W-0156: was die Dashboard-API aus einem System macht und wie sie die System-ID liest. */
@@ -1714,6 +1928,28 @@ async function checkSystems(client: BotClient): Promise<void> {
     );
     check("Ohne offene Tickets ist ein gelöschtes System gleich weg", (await client.ticketSystems.Get(copy.id)) === null);
 
+    // W-0157 (Punkt 7): gleichzeitig anlegen und löschen hält die Grenzen.
+    const attempts = await Promise.allSettled([1, 2, 3].map((n) => service.CreateSystem(guild, { name: `Gleichzeitig ${n}`, emoji: null, template: null, copyOf: null })));
+    const crowd = await client.ticketSystems.List(GUILD);
+
+    check("Drei gleichzeitige Anlege-Versuche: höchstens 3 Systeme", crowd.length <= 3 && attempts.some((attempt) => attempt.status === "fulfilled"), `${crowd.length} Systeme`);
+
+    await Promise.allSettled(crowd.map((system) => service.DeleteSystem(guild, system.id)));
+
+    check("Alle gleichzeitig löschen: eins bleibt", (await client.ticketSystems.List(GUILD)).length >= 1);
+
+    for (const system of crowd) await client.ticketSystems.Purge(system.id);
+
+    // Zwei Wege lesen einen leeren Server gleichzeitig zum ersten Mal: nur ein „Support“.
+    await db.Write("DELETE FROM ticket_systems WHERE guild_id = ?", [RACE]);
+    client.ticketSystems.Forget();
+    await Promise.all([client.ticketSystems.First(RACE), client.ticketSystems.First(RACE), client.ticketSystems.First(RACE)]);
+
+    check("Gleichzeitig zum ersten Mal gelesen: genau ein System", (await client.ticketSystems.List(RACE)).length === 1, String((await client.ticketSystems.List(RACE)).length));
+
+    await db.Write("DELETE FROM ticket_systems WHERE guild_id = ?", [RACE]);
+    client.ticketSystems.Forget();
+
     // Die Transcript-Prüfungen danach zählen Einträge - dieser hier gehört nicht dazu.
     await client.ticketTranscripts.Delete(open.id);
     await client.databaseService.Write("DELETE FROM tickets WHERE id = ?", [open.id]);
@@ -1723,7 +1959,7 @@ async function checkSystems(client: BotClient): Promise<void> {
 async function cleanup(client: BotClient): Promise<void> {
     const service = client.databaseService;
 
-    for (const id of [GUILD, LEGACY]) {
+    for (const id of [GUILD, LEGACY, RACE]) {
         await service.Write("DELETE FROM tickets WHERE guild_id = ?", [id]);
         await service.Write("DELETE FROM ticket_settings WHERE guild_id = ?", [id]);
         await service.Write("DELETE FROM ticket_systems WHERE guild_id = ?", [id]);
@@ -1767,6 +2003,15 @@ async function checkLimits(client: BotClient): Promise<void> {
     check("Mehr als der Server darf: abgelehnt mit „legt RL Nexus fest“ (nur beim Einstellen)", message.includes("10") && message.includes("RL Nexus"), message);
     check("0 heißt ohne Grenze und geht immer", client.ticketService.Clean(guild, { limit: 0 }, config).limit === 0);
     check("Ein gespeicherter Wert über der Grenze bleibt", client.ticketService.Clean(guild, { limit: 12 }, { ...config, limit: 12 }).limit === 12);
+
+    // W-0157 (Punkt 8): gesperrte Knöpfe in /ticket setup sagen, warum.
+    const sys = (id: number): ITicketSystem => ({ ...config, id, guildId: guild.id, name: `System ${id}`, emoji: null, position: id, deletedAt: null });
+    const fake = (list: ITicketSystem[]) => ({ ...client, ticketSystems: { First: async () => list[0], List: async () => list }, tickets: { CountsBySystem: async () => new Map() } }) as unknown as BotClient;
+    const setupText = async (list: ITicketSystem[], page: "systems" | "start") => JSON.stringify((await SetupView(fake(list), guild, { ...NewSetupState(guild.id), page })).components);
+
+    check("Systeme an der Grenze: Satz zur Grenze bei „Neues System“", (await setupText([sys(1), sys(2), sys(3)], "systems")).includes("Grenze erreicht"));
+    check("Editor an der Grenze: warum Duplizieren nicht geht", (await setupText([sys(1), sys(2), sys(3)], "start")).includes("Duplizieren geht nicht"));
+    check("Editor mit einem System: warum Löschen nicht geht", (await setupText([sys(1)], "start")).includes("letzte System"));
 }
 
 async function main(): Promise<void> {
@@ -1795,6 +2040,7 @@ async function main(): Promise<void> {
     await checkPanel(client);
     await checkTranscripts(client);
     await checkLive(client);
+    await checkDeletedLive(client);
     await checkModMail(client);
     await checkBinding(client);
     await checkAskFlow(client);

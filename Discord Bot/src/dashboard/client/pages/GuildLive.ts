@@ -82,6 +82,8 @@ interface IPayload {
     me: { id: string; manage: boolean };
     actions: IAction[];
     options: { id: string; name: string; emoji: string | null; systemId?: number }[];
+    /** W-0157: die Systeme für den Filter, gelöschte mit offenen Tickets dahinter. */
+    systems?: { id: number; name: string; emoji: string | null }[];
     slowmodes: { value: number; label: string }[];
     tickets: ILiveTicket[];
     emojis: IServerEmoji[];
@@ -235,6 +237,8 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
     // Das Ticket, das gerade offen war, als es geschlossen wurde - für den Hinweis im Chat.
     let ended: ILiveTicket | null = null;
     let filter: Filter = "all";
+    // W-0157: nur ein System zeigen, 0 heißt alle.
+    let systemFilter = 0;
     let query = "";
     let sound = readSound();
     let broken = false;
@@ -265,14 +269,22 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
     const soundButton = el("button", "iconbtn", icon("#i-bell"));
     const search = el("input", "text ltsearch");
     const filters = el("div", "seg ltfilter");
+    const systemPick = el("select", "pick");
     const items = el("div", "ltitems");
     const list = el(
         "aside",
         "lt__list",
         el("div", "lt__head", status, soundButton),
-        el("div", "lt__tools", filters, search),
+        el("div", "lt__tools", filters, search, systemPick),
         items
     );
+
+    systemPick.hidden = true;
+    systemPick.setAttribute("aria-label", "Ticket-System");
+    systemPick.addEventListener("change", () => {
+        systemFilter = Number(systemPick.value) || 0;
+        paintList();
+    });
 
     soundButton.type = "button";
     search.type = "search";
@@ -348,7 +360,7 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
         // "SUP-5", "sup5" und "U-7K3F" - Groß, klein und Bindestrich egal.
         const loose = text.replace(/-/g, "");
 
-        return [...tickets.values()]
+        return inSystem()
             .filter((ticket) =>
                 filter === "mine" ? ticket.claimer?.id === data?.me.id : filter === "open" ? ticket.claimer === null : true
             )
@@ -365,8 +377,49 @@ export function renderLive(guildId: string, user: ILiveUser, staff = false): voi
             .sort((a, b) => b.lastAt - a.lastAt);
     }
 
+    /** Die Tickets im gewählten System - ohne Wahl alle. */
+    function inSystem(): ILiveTicket[] {
+        return [...tickets.values()].filter((ticket) => !systemFilter || ticket.system.id === systemFilter);
+    }
+
+    // W-0157: ab zwei Systemen ein Filter nach System, wie bei Transcriptions.
+    function paintSystems(): void {
+        const known = new Map((data?.systems ?? []).map((system) => [system.id, system]));
+
+        for (const ticket of tickets.values()) if (!known.has(ticket.system.id)) known.set(ticket.system.id, ticket.system);
+
+        const systems = [...known.values()];
+
+        systemPick.hidden = systems.length < 2;
+
+        if (systemFilter && !known.has(systemFilter)) systemFilter = 0;
+
+        const signature = systems.map((system) => `${system.id}:${system.name}`).join("|");
+
+        if (systemPick.dataset.list !== signature) {
+            const all = el("option", "", "Alle Systeme");
+
+            all.value = "0";
+            systemPick.dataset.list = signature;
+            systemPick.replaceChildren(
+                all,
+                ...systems.map((system) => {
+                    const option = el("option", "", `${system.emoji && !system.emoji.startsWith("<") ? `${system.emoji} ` : ""}${system.name}`);
+
+                    option.value = String(system.id);
+
+                    return option;
+                })
+            );
+        }
+
+        systemPick.value = String(systemFilter);
+    }
+
     function paintFilters(): void {
-        const all = [...tickets.values()];
+        paintSystems();
+
+        const all = inSystem();
         const counts: Record<Filter, number> = {
             all: all.length,
             mine: all.filter((ticket) => ticket.claimer?.id === data?.me.id).length,

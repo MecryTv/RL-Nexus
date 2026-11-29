@@ -65,6 +65,8 @@ export interface ILiveAccess {
     actor: IActor;
     /** W-0156: alle Ticket-Systeme des Servers (ohne gelöschte). */
     systems: ITicketSystem[];
+    /** W-0157: gelöschte Systeme, die noch offene Tickets haben - die laufen mit ihren Einstellungen zu Ende. */
+    deleted: ITicketSystem[];
     /** "Server verwalten" - sieht jedes Ticket und darf Transcripts löschen. */
     manage: boolean;
 }
@@ -160,13 +162,26 @@ export default class LiveService {
             member,
             actor: { id: member.id, name: member.displayName, staff: false },
             systems: await this.client.ticketSystems.List(guildId),
+            deleted: await this.client.ticketSystems.Deleted(guildId),
             manage: member.permissions.has(PermissionFlagsBits.ManageGuild),
         };
     }
 
-    /** W-0156: das System eines Tickets. null: gelöscht - dann zählt nur noch "Server verwalten". */
+    /**
+     * W-0156: das System eines Tickets - W-0157: auch ein gelöschtes, dessen
+     * offene Tickets mit seinen Einstellungen zu Ende laufen. null: ganz weg,
+     * dann zählt nur noch "Server verwalten".
+     */
     SystemOf(access: ILiveAccess, ticket: ITicket): ITicketSystem | null {
-        return access.systems.find((system) => system.id === ticket.systemId) ?? null;
+        return [...access.systems, ...access.deleted].find((system) => system.id === ticket.systemId) ?? null;
+    }
+
+    /** W-0157: die Systeme für den Filter in Live Tickets, gelöschte mit offenen Tickets dahinter. */
+    FilterSystems(access: ILiveAccess): { id: number; name: string; emoji: string | null }[] {
+        return [
+            ...access.systems.map((system) => ({ id: system.id, name: system.name, emoji: system.emoji })),
+            ...access.deleted.map((system) => ({ id: system.id, name: `${system.name} (gelöscht)`, emoji: system.emoji })),
+        ];
     }
 
     /** Dieselbe Regel wie im Ticket selbst: "Server verwalten" oder die Support-Rolle des Themas. */

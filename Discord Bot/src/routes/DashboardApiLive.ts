@@ -30,7 +30,9 @@ export default class DashboardApiLive extends Route {
         if (!access) return reply;
 
         // W-0156: was in irgendeinem System an ist - ob es beim Ticket geht, prüft LiveTicket.
-        const enabled = new Set<string>([...CORE_ACTIONS, ...access.systems.flatMap((system) => system.actions)]);
+        // W-0157: gelöschte Systeme mit offenen Tickets gehören dazu, bis das letzte zu ist.
+        const systems = [...access.systems, ...access.deleted];
+        const enabled = new Set<string>([...CORE_ACTIONS, ...systems.flatMap((system) => system.actions)]);
 
         return reply.header("Cache-Control", "no-store").send({
             me: { id: access.actor.id, manage: access.manage },
@@ -38,7 +40,8 @@ export default class DashboardApiLive extends Route {
             actions: ActionEntries(this.client)
                 .filter((entry) => enabled.has(entry.value))
                 .map((entry) => ({ value: entry.value, name: entry.name, emoji: entry.emoji || null, description: entry.description })),
-            options: access.systems.flatMap((system) => system.options.map((option) => ({ id: option.id, name: option.name, emoji: option.emoji, systemId: system.id }))),
+            options: systems.flatMap((system) => system.options.map((option) => ({ id: option.id, name: option.name, emoji: option.emoji, systemId: system.id }))),
+            systems: this.client.liveService.FilterSystems(access),
             slowmodes: SLOWMODE_STEPS.map((seconds) => ({ value: seconds, label: SlowmodeLabel(seconds) })),
             tickets: await this.client.liveService.Tickets(access),
             // Für die Emoji-Auswahl im Chat: die Emojis des Servers als Bild.
