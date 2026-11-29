@@ -33,7 +33,7 @@ export async function tidyBackups(config: IConfig): Promise<void> {
     );
 
     await query("DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE guild_id IN (?, ?))", [GUILD, OTHER]).catch(() => undefined);
-    for (const table of ["polls", "levels", "level_days", "level_log", "level_backfill", "guild_settings", "teams", "module_settings", "server_id_map"]) {
+    for (const table of ["polls", "levels", "level_days", "level_log", "level_backfill", "guild_settings", "teams", "module_settings", "server_id_map", "ticket_settings", "ticket_systems"]) {
         if (existing.has(table)) await query(`DELETE FROM ${table} WHERE guild_id IN (?, ?)`, [GUILD, OTHER]);
     }
 
@@ -336,6 +336,45 @@ export async function checkBackupsDb(config: IConfig, http: IHttp): Promise<void
             await restoreBackup(config, { guildId: GUILD, backupId: id, areas: ["level"], actor });
 
             assert.equal(await xp(), 5);
+        });
+
+        // W-0157: Backups von vor Migration 063 kennen die Ticket-Einstellungen nur als ticket_settings.
+        const ticketConfigs = async (): Promise<Record<string, unknown>[]> =>
+            (await query<{ config: unknown }[]>("SELECT config FROM ticket_systems WHERE guild_id = ? AND deleted_at IS NULL ORDER BY position, id", [GUILD])).map((row) =>
+                typeof row.config === "string" ? (JSON.parse(row.config) as Record<string, unknown>) : (row.config as Record<string, unknown>)
+            );
+
+        await check("W-0157: altes Backup (nur ticket_settings) bringt die Ticket-Einstellungen ins erste System", async () => {
+            await query("DELETE FROM ticket_systems WHERE guild_id = ?", [GUILD]);
+            await query("INSERT INTO ticket_systems (guild_id, position, config) VALUES (?, 0, ?), (?, 1, ?)", [
+                GUILD,
+                JSON.stringify({ name: "Hilfe", emoji: "🆘", limit: 1 }),
+                GUILD,
+                JSON.stringify({ name: "Partner", emoji: null, limit: 1 }),
+            ]);
+            const id = await insertRaw({ ticket_settings: [{ guild_id: GUILD, config: { limit: 4, contact: "modmail" } }] });
+
+            await restoreBackup(config, { guildId: GUILD, backupId: id, areas: ["einstellungen"], actor });
+
+            const [first, second] = await ticketConfigs();
+            assert.equal(first?.limit, 4, "Einstellungen aus dem Backup im ersten System");
+            assert.equal(first?.contact, "modmail");
+            assert.equal(first?.name, "Hilfe", "Name des ersten Systems bleibt");
+            assert.equal(first?.emoji, "🆘", "Emoji des ersten Systems bleibt");
+            assert.equal(second?.limit, 1, "das zweite System bleibt, wie es ist");
+        });
+
+        await check("W-0157: altes Backup auf einem Server ohne System legt „Support“ an", async () => {
+            await query("DELETE FROM ticket_systems WHERE guild_id = ?", [GUILD]);
+            const id = await insertRaw({ ticket_settings: [{ guild_id: GUILD, config: { limit: 2 } }] });
+
+            await restoreBackup(config, { guildId: GUILD, backupId: id, areas: ["einstellungen"], actor });
+
+            const systems = await ticketConfigs();
+            assert.equal(systems.length, 1);
+            assert.equal(systems[0]?.name, "Support");
+            assert.equal(systems[0]?.limit, 2);
+            await query("DELETE FROM ticket_systems WHERE guild_id = ?", [GUILD]);
         });
 
         await check("Der Bot erfährt, wer zurückgeladen hat", async () => {

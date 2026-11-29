@@ -61,6 +61,44 @@ async function insertRows(query: TransactionQuery, table: string, rows: readonly
     }
 }
 
+/** Eine JSON-Spalte, wie sie der Treiber oder ein Backup liefert: als Objekt oder als Text. */
+function jsonObject(value: unknown): Row | null {
+    try {
+        const parsed = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Row) : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * W-0157: Backups von vor Migration 063 haben die Ticket-Einstellungen nur in
+ * ticket_settings, der Bot liest seitdem ticket_systems. Die Einstellungen
+ * gehen ins erste System, Name und Emoji bleiben; ohne System entsteht wie in
+ * 063 „Support“. Andere Systeme bleiben, wie sie sind.
+ */
+async function ticketSettingsToSystem(query: TransactionQuery, guildId: string, row: Row | undefined): Promise<number> {
+    const settings = jsonObject(row?.config);
+    if (!settings) return 0;
+
+    const [first] = await query<{ id: number; config: unknown }[]>(
+        "SELECT id, config FROM ticket_systems WHERE guild_id = ? AND deleted_at IS NULL ORDER BY position, id LIMIT 1",
+        [guildId]
+    );
+
+    if (!first) {
+        await query("INSERT INTO ticket_systems (guild_id, position, config) VALUES (?, 0, ?)", [guildId, JSON.stringify({ ...settings, name: "Support", emoji: "🎫" })]);
+
+        return 1;
+    }
+
+    const current = jsonObject(first.config);
+    await query("UPDATE ticket_systems SET config = ? WHERE id = ?", [JSON.stringify({ ...settings, name: current?.name ?? "Support", emoji: current?.emoji ?? null }), first.id]);
+
+    return 1;
+}
+
 export async function restoreBackup(
     config: IConfig,
     input: {
@@ -127,6 +165,11 @@ export async function restoreBackup(
 
                     await insertRows(query, table, data, columns.get(table) ?? new Set());
                     rows += data.length;
+                }
+
+                // W-0157: Ein Backup von vor den Ticket-Systemen kennt nur ticket_settings.
+                if (area.tables.includes("ticket_systems") && existing.has("ticket_systems") && inBackup("ticket_settings") && !inBackup("ticket_systems")) {
+                    rows += await ticketSettingsToSystem(query, input.guildId, rowsOf("ticket_settings")[0]);
                 }
 
                 restored.push({ area: area.id, rows });
