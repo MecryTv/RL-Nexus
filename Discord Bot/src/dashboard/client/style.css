@@ -5886,6 +5886,8 @@ body.sg-locked{overflow:hidden}
 .tksysbar__pick{width:auto;min-width:220px;max-width:100%}
 .tksysbar__grow{flex:1}
 .tksysbar__copy,.tksys-head .btn{flex:none}
+/* .btn--ghost ist sonst ein quadratischer Icon-Knopf (42 px) - hier steht Text daneben. */
+.tksysbar__copy{width:auto;padding:0 16px}
 .tksysname{display:flex;align-items:center;gap:8px;min-width:0}
 .tksysname .text{flex:1;min-width:0;width:auto}
 /* Dialog „Neues Ticket-System“ */
