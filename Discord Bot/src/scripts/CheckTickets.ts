@@ -14,7 +14,7 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { ChannelType, Collection, Guild, GuildMember, Interaction, Message, User } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, Collection, Guild, GuildMember, Interaction, Message, User } from "discord.js";
 import { SetFlags } from "../utils/moduleFlags";
 import { NewSetupState, SetupView } from "../builder/TicketSetupPanel";
 import BotClient from "../client/BotClient";
@@ -33,6 +33,10 @@ import {
     MESSAGE_KEYS,
     TicketNumber,
     AssignCodes,
+    AskId,
+    DmId,
+    OpenId,
+    ParseTicketId,
     TICKET_PREFIX,
     TRANSCRIPT_MAX_MB,
 } from "../constants/Tickets";
@@ -328,28 +332,47 @@ async function checkPanel(client: BotClient): Promise<void> {
     const text = (view: Awaited<ReturnType<typeof PanelView>>) =>
         JSON.stringify(view.components.map((component) => component.toJSON()));
 
-    const config = DefaultConfig();
-    const directView = await PanelView(client, guild, config);
+    // W-0156: zwei Systeme, A ist das erste des Servers.
+    const systemA: ITicketSystem = { ...DefaultConfig(), id: 3, guildId: GUILD, name: "Support", emoji: null, position: 0, deletedAt: null };
+    const systemB: ITicketSystem = { ...systemA, id: 4, name: "Bewerbungen", position: 1 };
+    const directView = await PanelView(client, guild, systemA);
     const direct = text(directView);
-
-    config.contact = "modmail";
-
-    const modmailView = await PanelView(client, guild, config);
+    const modmailView = await PanelView(client, guild, { ...systemA, contact: "modmail" });
     const modmail = text(modmailView);
+    const selectView = await PanelView(client, guild, { ...systemB, style: "select" });
+    const panelOfB = await PanelView(client, guild, systemB);
 
-    check("Klassisch: Text und Themen", direct.includes("Support") && direct.includes("ticket:open:support"));
+    check("Klassisch: Text und Themen", direct.includes("Support") && direct.includes("ticket:open:"));
+    check("Knopf trägt System und Thema", direct.includes(`ticket:open:${systemA.id}:support`), direct.slice(0, 300));
+    check("Auswahlmenü trägt das System", text(selectView).includes(`"custom_id":"ticket:open:${systemB.id}"`));
     check("ModMail: der DM-Hinweis steht im Panel", modmail.includes("Support per DM"), modmail.slice(0, 160));
     check("ModMail: {bot} wird zur Erwähnung des Bots", modmail.includes(`<@${BOT}>`));
-    check("ModMail: ein Knopf startet das Ticket per DM", modmail.includes('"custom_id":"ticket:dm"'));
+    check("ModMail-Knopf trägt das System", modmail.includes(`"custom_id":"ticket:dm:${systemA.id}"`));
     check("ModMail: keine Themen im Kanal", !modmail.includes("ticket:open"), modmail.slice(0, 200));
     check("ModMail: kein Link aufs Profil mehr", !modmail.includes("discord.com/users/"));
 
     const message = (author: string, components: unknown[]) => ({ author: { id: author }, components }) as unknown as Message;
+    const LegacyRow = (customId: string) => new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(customId).setLabel("Alt").setStyle(ButtonStyle.Primary));
 
-    check("Ein Panel des Bots wird erkannt (Klassisch)", IsPanelMessage(message(BOT, directView.components), BOT));
-    check("Ein Panel des Bots wird erkannt (ModMail)", IsPanelMessage(message(BOT, modmailView.components), BOT));
-    check("Fremde Nachrichten sind kein Panel", !IsPanelMessage(message(USER, directView.components), BOT));
-    check("Eine Bot-Nachricht ohne Panel-Knöpfe ist keins", !IsPanelMessage(message(BOT, []), BOT));
+    check("Ein Panel des Bots wird erkannt (Klassisch)", IsPanelMessage(message(BOT, directView.components), BOT, systemA.id, true));
+    check("Ein Panel des Bots wird erkannt (ModMail)", IsPanelMessage(message(BOT, modmailView.components), BOT, systemA.id, true));
+    check("Ein Panel des Bots wird erkannt (Auswahlmenü)", IsPanelMessage(message(BOT, selectView.components), BOT, systemB.id, false));
+    check("Fremde Nachrichten sind kein Panel", !IsPanelMessage(message(USER, directView.components), BOT, systemA.id, true));
+    check("Eine Bot-Nachricht ohne Panel-Knöpfe ist keins", !IsPanelMessage(message(BOT, []), BOT, systemA.id, true));
+    check("Panel eines anderen Systems wird nicht weggeräumt", !IsPanelMessage(message(BOT, panelOfB.components), BOT, systemA.id, true));
+    check("Altes Panel zählt zum ersten System", IsPanelMessage(message(BOT, [LegacyRow("ticket:open:support")]), BOT, systemA.id, true));
+    check("Altes ModMail-Panel zählt zum ersten System", IsPanelMessage(message(BOT, [LegacyRow("ticket:dm")]), BOT, systemA.id, true));
+    check("Altes Panel zählt nicht zu weiteren Systemen", !IsPanelMessage(message(BOT, [LegacyRow("ticket:open:support")]), BOT, systemB.id, false));
+
+    check("Parsen neu", JSON.stringify(ParseTicketId("ticket:open:7:support")) === JSON.stringify({ action: "open", systemId: 7, argument: "support" }));
+    check("Parsen alt", JSON.stringify(ParseTicketId("ticket:open:support")) === JSON.stringify({ action: "open", systemId: null, argument: "support" }));
+    check("Parsen alter Knopf mit Zahl als Thema", JSON.stringify(ParseTicketId("ticket:open:123")) === JSON.stringify({ action: "open", systemId: null, argument: "123" }));
+    check("Parsen Auswahlmenü neu", JSON.stringify(ParseTicketId("ticket:open:7", true)) === JSON.stringify({ action: "open", systemId: 7, argument: null }));
+    check("Parsen Auswahlmenü alt", JSON.stringify(ParseTicketId("ticket:open", true)) === JSON.stringify({ action: "open", systemId: null, argument: null }));
+    check("Parsen ModMail neu und alt", ParseTicketId("ticket:dm:7").systemId === 7 && ParseTicketId("ticket:dm").systemId === null);
+    check("Parsen Modal", JSON.stringify(ParseTicketId("ticket:ask:7:spieler")) === JSON.stringify({ action: "ask", systemId: 7, argument: "spieler" }));
+    check("Parsen Aktion bleibt", ParseTicketId("ticket:act:12").argument === "12" && ParseTicketId("ticket:act:12").systemId === null);
+    check("Ids bauen", OpenId(3, "support") === "ticket:open:3:support" && OpenId(3) === "ticket:open:3" && DmId(3) === "ticket:dm:3" && AskId(3, "spieler") === "ticket:ask:3:spieler");
 }
 
 /* ----------------------------------------------------------
@@ -981,6 +1004,14 @@ async function checkSystems(client: BotClient): Promise<void> {
 
     check("Gelöschte fehlen in List, Get findet sie", (await client.ticketSystems.List(GUILD)).length === 1 && (await client.ticketSystems.Get(second.id))?.deletedAt instanceof Date);
     check("ModMail-Server aus ticket_systems", (await client.ticketSystems.ModMailGuilds()).includes(LEGACY) && (await client.ticketSystems.ModMailOf(LEGACY))?.id === moved[0]?.id);
+
+    // W-0156: das System eines Panels - ohne ID das erste, fremde und gelöschte gehen nicht.
+    const STALE = "Dieses Panel gehört zu keinem Ticket-System mehr.";
+    const why = async (run: () => Promise<unknown>): Promise<string> => run().then(() => "", (error) => (error instanceof TicketError ? error.message : String(error)));
+
+    check("ResolveSystem ohne ID: das erste System", (await client.ticketService.ResolveSystem(GUILD, null)).id === (await client.ticketSystems.First(GUILD)).id);
+    check("ResolveSystem: System eines anderen Servers abgelehnt", (await why(() => client.ticketService.ResolveSystem(GUILD, moved[0]!.id))) === STALE);
+    check("ResolveSystem: gelöschtes System abgelehnt", (await why(() => client.ticketService.ResolveSystem(GUILD, second.id))) === STALE);
 
     await client.ticketSystems.Purge(second.id);
 

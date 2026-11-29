@@ -10,6 +10,44 @@ export const TRANSCRIPT_MAX_MB = 100;
 export const TRANSCRIPT_MAX_MESSAGES = 5000;
 export const SETUP_PREFIX = "ticketsetup";
 
+/*
+ * W-0156: die customIds tragen das System. Alte Panels ohne System-ID
+ * (ticket:open:<thema>, ticket:open, ticket:dm) gehören zum ersten System.
+ */
+export function OpenId(systemId: number, optionId?: string): string {
+    return optionId === undefined ? `${TICKET_PREFIX}:open:${systemId}` : `${TICKET_PREFIX}:open:${systemId}:${optionId}`;
+}
+
+export function DmId(systemId: number): string {
+    return `${TICKET_PREFIX}:dm:${systemId}`;
+}
+
+export function AskId(systemId: number, optionId: string): string {
+    return `${TICKET_PREFIX}:ask:${systemId}:${optionId}`;
+}
+
+/**
+ * Zerlegt eine customId des Ticket-Systems. Bei "open" entscheidet die Form:
+ * ein Knopf hat neu vier Teile, alt drei (ticket:open:<thema> - das Thema kann
+ * auch nur aus Ziffern bestehen); ein Auswahlmenü hat neu drei, alt zwei.
+ */
+export function ParseTicketId(customId: string, select = false): { action: string; systemId: number | null; argument: string | null } {
+    const [, action = "", ...rest] = customId.split(":");
+    const number = (value: string | undefined): number | null => (value !== undefined && /^\d+$/.test(value) ? Number(value) : null);
+
+    if (action === "open") {
+        if (rest.length >= 2) return { action, systemId: number(rest[0]), argument: rest.slice(1).join(":") };
+        if (select) return { action, systemId: number(rest[0]), argument: null };
+
+        return { action, systemId: null, argument: rest[0] ?? null };
+    }
+
+    if (action === "dm") return { action, systemId: number(rest[0]), argument: null };
+    if (action === "ask") return { action, systemId: number(rest[0]), argument: rest.slice(1).join(":") || null };
+
+    return { action, systemId: null, argument: rest[0] ?? null };
+}
+
 /** Wie der User mit dem Team spricht: im Ticket selbst oder per DM an den Bot. */
 export const CONTACTS = ["direct", "modmail"] as const;
 export type TicketContact = (typeof CONTACTS)[number];

@@ -1,4 +1,4 @@
-import { AttachmentBuilder, ContainerBuilder, escapeMarkdown, Guild, GuildMember, Message, User } from "discord.js";
+import { AttachmentBuilder, ComponentType, ContainerBuilder, escapeMarkdown, Guild, GuildMember, Message, User } from "discord.js";
 import BotClient from "../client/BotClient";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { RenderDoc } from "./MessageDoc";
@@ -7,6 +7,9 @@ import {
     ACTIONS,
     ACTIONS_CONFIG,
     CORE_ACTIONS,
+    DmId,
+    OpenId,
+    ParseTicketId,
     PRIORITY_LABELS,
     TICKET_PREFIX,
     TicketMessageKey,
@@ -14,7 +17,7 @@ import {
 } from "../constants/Tickets";
 import { ISelectEntryOptions } from "../interfaces/builder/IComponentV2Builder";
 import IConfigOption from "../interfaces/services/config/IConfigOption";
-import { ITicket, ITicketConfig, ITicketOption } from "../interfaces/services/tickets/ITicket";
+import { ITicket, ITicketConfig, ITicketOption, ITicketSystem } from "../interfaces/services/tickets/ITicket";
 
 export interface ITicketView {
     components: ContainerBuilder[];
@@ -142,14 +145,14 @@ function StatusLine(config: ITicketConfig, ticket: ITicket): string {
  * Das Panel im Server-Kanal: Nachricht plus Knöpfe oder Auswahlmenü. Bei
  * ModMail stehen die Themen nicht im Kanal - ein Knopf schickt sie per DM.
  */
-export async function PanelView(client: BotClient, guild: Guild, config: ITicketConfig): Promise<ITicketView> {
+export async function PanelView(client: BotClient, guild: Guild, config: ITicketSystem): Promise<ITicketView> {
     if (config.contact === "modmail") {
         const { builder, files } = await RenderDoc(client, config.messages.modmailPanel, TicketValues(guild, config), {
             reserve: 2,
             fallback: "# 📬 Schreib {bot} eine DM",
         });
 
-        builder.buttons({ customId: `${TICKET_PREFIX}:dm`, label: "Ticket per DM starten", emoji: "📬", tone: "primary" });
+        builder.buttons({ customId: DmId(config.id), label: "Ticket per DM starten", emoji: "📬", tone: "primary" });
 
         return View(builder, files);
     }
@@ -165,7 +168,7 @@ export async function PanelView(client: BotClient, guild: Guild, config: ITicket
 
     if (config.style === "select") {
         builder.select({
-            customId: `${TICKET_PREFIX}:open`,
+            customId: OpenId(config.id),
             placeholder: "Worum geht es?",
             options: options.map((option) => ({
                 label: option.name,
@@ -178,7 +181,7 @@ export async function PanelView(client: BotClient, guild: Guild, config: ITicket
         for (let index = 0; index < options.length; index += 5) {
             builder.buttons(
                 ...options.slice(index, index + 5).map((option) => ({
-                    customId: `${TICKET_PREFIX}:open:${option.id}`,
+                    customId: OpenId(config.id, option.id),
                     label: option.name,
                     emoji: option.emoji ?? undefined,
                     tone: "primary" as const,
@@ -222,27 +225,35 @@ export function OptionPickerView(guild: Guild, config: ITicketConfig): ITicketVi
 }
 
 /**
- * Ein Panel dieses Bots: seine Nachricht mit einem Knopf oder Menü zum Öffnen.
- * Die customIds stecken bei Components V2 tief im Container - daher die Suche
- * durch das ganze JSON statt nur durch die obersten Reihen.
+ * Ein Panel dieses Bots und dieses Systems: seine Nachricht mit einem Knopf oder
+ * Menü zum Öffnen. Die customIds stecken bei Components V2 tief im Container -
+ * daher die Suche durch das ganze JSON statt nur durch die obersten Reihen.
+ * W-0156: legacy - das erste System; Panels ohne System-ID gehören dann dazu.
  */
-export function IsPanelMessage(message: Message, botId: string): boolean {
+export function IsPanelMessage(message: Message, botId: string, systemId: number, legacy: boolean): boolean {
     if (message.author.id !== botId) return false;
 
-    const ids: string[] = [];
+    const ids: { id: string; select: boolean }[] = [];
     const walk = (value: unknown): void => {
         if (Array.isArray(value)) value.forEach(walk);
         else if (value && typeof value === "object") {
-            for (const [key, inner] of Object.entries(value)) {
-                if (key === "custom_id" && typeof inner === "string") ids.push(inner);
-                else walk(inner);
-            }
+            const node = value as { custom_id?: unknown; type?: unknown };
+
+            if (typeof node.custom_id === "string") ids.push({ id: node.custom_id, select: node.type === ComponentType.StringSelect });
+
+            for (const [key, inner] of Object.entries(value)) if (key !== "custom_id") walk(inner);
         }
     };
 
     walk(message.components.map((component) => component.toJSON()));
 
-    return ids.some((id) => id === `${TICKET_PREFIX}:dm` || id === `${TICKET_PREFIX}:open` || id.startsWith(`${TICKET_PREFIX}:open:`));
+    return ids.some(({ id, select }) => {
+        if (!id.startsWith(`${TICKET_PREFIX}:`)) return false;
+
+        const { action, systemId: owner } = ParseTicketId(id, select);
+
+        return (action === "open" || action === "dm") && (owner === systemId || (owner === null && legacy));
+    });
 }
 
 /** Eröffnung auf der Team-Seite: Nachricht, Statuszeile, Aktions-Menü. */

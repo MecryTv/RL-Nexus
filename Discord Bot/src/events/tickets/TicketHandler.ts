@@ -1,6 +1,7 @@
 import {
     ButtonInteraction,
     Events,
+    Guild,
     GuildMember,
     Interaction,
     LabelBuilder,
@@ -29,6 +30,7 @@ import {
 import { ITicketContext, SlowmodeLabel, TicketError } from "../../services/TicketService";
 import { ParseDate, ParseTime, ZonedDate } from "../../services/RunnableService";
 import {
+    ParseTicketId,
     PRIORITIES,
     PRIORITY_LABELS,
     SLOWMODE_STEPS,
@@ -36,6 +38,7 @@ import {
     TicketNumber,
     TicketPriority,
 } from "../../constants/Tickets";
+import { ITicketSystem } from "../../interfaces/services/tickets/ITicket";
 import logger from "../../utils/logger";
 
 /** Eine Antwort, die nur der Klickende sieht. */
@@ -91,7 +94,7 @@ export default class TicketHandler extends Event {
        Knöpfe und Menüs
        ---------------------------------------------------------- */
     private async Component(interaction: MessageComponentInteraction, action: string, argument: string): Promise<void> {
-        if (action === "open") return this.Open(interaction, argument);
+        if (action === "open") return this.Open(interaction);
         if (action === "dm" && interaction.isButton()) return this.StartDirect(interaction);
         if (action === "act" && interaction.isStringSelectMenu()) return this.Action(interaction, Number(argument));
         if (action === "dmclose" && interaction.isButton()) return this.CloseFromDirect(interaction);
@@ -132,9 +135,11 @@ export default class TicketHandler extends Event {
         }
     }
 
-    /** Panel-Klick: Knopf mit der Option in der customId oder Auswahlmenü. */
-    private async Open(interaction: MessageComponentInteraction, argument: string): Promise<void> {
-        const optionId = interaction.isStringSelectMenu() ? interaction.values[0] : argument;
+    /** Panel-Klick: Knopf mit System und Option in der customId oder Auswahlmenü. */
+    private async Open(interaction: MessageComponentInteraction): Promise<void> {
+        const select = interaction.isStringSelectMenu();
+        const { systemId, argument } = ParseTicketId(interaction.customId, select);
+        const optionId = select ? interaction.values[0] : (argument ?? "");
         const guild = interaction.guild;
 
         if (!guild) return;
@@ -146,7 +151,8 @@ export default class TicketHandler extends Event {
         if (interaction.isStringSelectMenu()) void this.ResetPanel(interaction);
 
         try {
-            const ticket = await this.client.ticketService.Open(guild, interaction.user, (await this.client.ticketSystems.First(guild.id)).id, optionId);
+            const system = await this.client.ticketService.ResolveSystem(guild.id, systemId);
+            const ticket = await this.client.ticketService.Open(guild, interaction.user, system.id, optionId);
 
             await interaction.editReply(
                 Edit(
@@ -190,7 +196,7 @@ export default class TicketHandler extends Event {
         if (!(error instanceof TicketError) || !guild) throw error;
 
         if (error.doc) {
-            const config = await this.client.ticketSystems.First(guild.id);
+            const config = await this.PanelSystem(interaction, guild);
             const values = TicketValues(guild, config, { user: interaction.user });
 
             await interaction.editReply(Edit(await MessageView(this.client, guild, config, error.doc, values)));
@@ -201,12 +207,19 @@ export default class TicketHandler extends Event {
         await interaction.editReply(Edit(ErrorView(error.message)));
     }
 
+    /** W-0156: das System des geklickten Panels; ohne passendes das erste des Servers. */
+    private async PanelSystem(interaction: MessageComponentInteraction, guild: Guild): Promise<ITicketSystem> {
+        const { systemId } = ParseTicketId(interaction.customId, interaction.isStringSelectMenu());
+
+        return this.client.ticketService.ResolveSystem(guild.id, systemId).catch(() => this.client.ticketSystems.First(guild.id));
+    }
+
     private async ResetPanel(interaction: StringSelectMenuInteraction): Promise<void> {
         const guild = interaction.guild;
 
         if (!guild) return;
 
-        const config = await this.client.ticketSystems.First(guild.id);
+        const config = await this.PanelSystem(interaction, guild);
 
         if (config.style !== "select") return;
 

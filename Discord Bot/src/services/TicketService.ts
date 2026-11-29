@@ -448,6 +448,20 @@ export default class TicketService {
         return system;
     }
 
+    /**
+     * W-0156: das System hinter einem Panel. Ohne ID (alte Panels) das erste des
+     * Servers; ein fremdes oder gelöschtes System gibt es für dieses Panel nicht.
+     */
+    async ResolveSystem(guildId: string, systemId: number | null): Promise<ITicketSystem> {
+        if (systemId === null) return this.client.ticketSystems.First(guildId);
+
+        try {
+            return await this.Own(guildId, systemId);
+        } catch {
+            throw new TicketError("Dieses Panel gehört zu keinem Ticket-System mehr.");
+        }
+    }
+
     async Save(guild: Guild, systemId: number, input: unknown): Promise<ITicketSystem> {
         const previous = await this.Own(guild.id, systemId);
 
@@ -510,7 +524,7 @@ export default class TicketService {
     }
 
     /** Zieht ein gesendetes Panel auf den gespeicherten Stand nach. Ohne Panel passiert nichts. */
-    private async RefreshPanel(guild: Guild, config: ITicketConfig): Promise<void> {
+    private async RefreshPanel(guild: Guild, config: ITicketSystem): Promise<void> {
         const { channelId, messageId } = config.panel;
 
         if (!channelId || !messageId || config.options.length === 0) return;
@@ -628,7 +642,9 @@ export default class TicketService {
 
         const botId = this.client.user!.id;
         const recent = await channel.messages.fetch({ limit: 50 }).catch(() => null);
-        const found = recent ? [...recent.values()].filter((entry) => IsPanelMessage(entry, botId)) : [];
+        // W-0156: nur Panels dieses Systems - ein zweites System im selben Kanal bleibt stehen.
+        const first = (await this.client.ticketSystems.First(guild.id)).id === config.id;
+        const found = recent ? [...recent.values()].filter((entry) => IsPanelMessage(entry, botId, config.id, first)) : [];
         const tracked = config.panel.channelId === channelId ? config.panel.messageId : null;
 
         // Das gemerkte Panel kann älter sein als die letzten 50 Nachrichten.
