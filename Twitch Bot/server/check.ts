@@ -14,6 +14,7 @@ import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
+import { checkRecheck } from "./checks/recheck.check.ts";
 import { checkSession } from "./checks/session.check.ts";
 
 const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
@@ -25,6 +26,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     access: checkAccess,
     auth: checkAuth,
     helix: checkHelix,
+    recheck: checkRecheck,
 };
 
 const wanted = process.argv.slice(2);

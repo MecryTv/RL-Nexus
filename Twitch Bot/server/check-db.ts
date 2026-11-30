@@ -5,6 +5,7 @@
  *
  *   npm run check:db
  */
+import { checkRecheckDb } from "./checks/db/recheck.check.ts";
 import { checkSchemaDb } from "./checks/db/schema.check.ts";
 import { checkStreamersDb } from "./checks/db/streamers.check.ts";
 import { finish } from "./checks/harness.ts";
@@ -24,6 +25,7 @@ try {
 
 await checkSchemaDb(database);
 await checkStreamersDb();
+await checkRecheckDb();
 
 await closeDatabase();
 finish();

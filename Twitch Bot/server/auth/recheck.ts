@@ -1,0 +1,149 @@
+import type { IConfig } from "../config.ts";
+import { query } from "../db.ts";
+import { open, seal } from "../session.ts";
+import { judge, type Verdict } from "./access.ts";
+import type { IDiscordApi } from "./discord.ts";
+import { listStreamers, type IStreamer } from "./store.ts";
+
+/**
+ * Damit eine weggenommene Rolle wirkt: alle sechs Stunden nachsehen. Fehlt sie,
+ * pausieren Zugang, Tracking, Chat und Overlay sofort, die Daten bleiben 90 Tage.
+ */
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const EVERY = 6 * HOUR;
+/** So lange darf Discord unerreichbar oder die Verbindung getrennt sein. */
+const GRACE = 7 * DAY;
+const KEEP = 90 * DAY;
+/** Zwischen zwei Streamern, damit Discord nicht bremst. */
+const GAP = 1_000;
+const ROUND = 10 * 60_000;
+
+export interface INextStep {
+    readonly accessOk: boolean;
+    readonly pausedAt: number | null;
+    readonly remove: boolean;
+}
+
+/** revoked: bei Discord getrennt, das lässt sich nicht von „hat nie“ unterscheiden, zählt also wie nicht erreichbar. */
+export function nextStep(streamer: IStreamer, result: Verdict | "unreachable" | "revoked", now: number): INextStep {
+    if (typeof result === "object" && result.ok) return { accessOk: true, pausedAt: null, remove: false };
+
+    const pausedAt = streamer.pausedAt ?? (typeof result === "object" || now - (streamer.accessCheckedAt ?? 0) >= GRACE ? now : null);
+
+    if (pausedAt === null) return { accessOk: streamer.accessOk, pausedAt: null, remove: false };
+
+    return { accessOk: false, pausedAt, remove: now - pausedAt >= KEEP };
+}
+
+export interface ISavedAccess {
+    readonly accessOk: boolean;
+    readonly pausedAt: number | null;
+    /** null: den alten Zeitpunkt behalten. */
+    readonly checkedAt: number | null;
+    /** Versiegelt, null: den alten behalten. */
+    readonly refresh: string | null;
+}
+
+export interface IRecheckDeps {
+    now(): number;
+    wait(ms: number): Promise<void>;
+    list(): Promise<readonly IStreamer[]>;
+    readonly discord: Pick<IDiscordApi, "refresh" | "member">;
+    /** was: der versiegelte Schlüssel beim Lesen. Hat sich jemand währenddessen neu angemeldet, gilt seine Anmeldung. */
+    save(userId: string, state: ISavedAccess, was: string | null): Promise<void>;
+    remove(userId: string): Promise<void>;
+}
+
+async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer): Promise<void> {
+    const token = streamer.discordRefresh ? open<string>(streamer.discordRefresh, config.sessionSecret) : null;
+
+    let result: Verdict | "unreachable" | "revoked" = "revoked";
+    let refresh: string | null = null;
+
+    if (token) {
+        try {
+            const tokens = await deps.discord.refresh(token);
+
+            if (tokens) {
+                // Ab hier gilt der alte Schlüssel nicht mehr. Scheitert member, muss der neue trotzdem bleiben.
+                refresh = seal(tokens.refresh, config.sessionSecret);
+                result = judge(await deps.discord.member(tokens.access), config.beta);
+            }
+        } catch {
+            result = "unreachable";
+        }
+    }
+
+    const next = nextStep(streamer, result, deps.now());
+
+    if (next.remove) {
+        await deps.remove(streamer.userId);
+        return;
+    }
+
+    const checkedAt = typeof result === "object" ? deps.now() : null;
+    const changed = refresh !== null || checkedAt !== null || next.accessOk !== streamer.accessOk || next.pausedAt !== streamer.pausedAt;
+
+    if (changed) await deps.save(streamer.userId, { accessOk: next.accessOk, pausedAt: next.pausedAt, checkedAt, refresh }, streamer.discordRefresh);
+}
+
+export async function recheckRound(config: IConfig, deps: IRecheckDeps): Promise<void> {
+    if (!config.beta.on) return;
+
+    const due = (await deps.list()).filter((streamer) => deps.now() - (streamer.accessCheckedAt ?? 0) >= EVERY);
+
+    for (const [index, streamer] of due.entries()) {
+        if (index > 0) await deps.wait(GAP);
+
+        try {
+            await recheck(config, deps, streamer);
+        } catch (error) {
+            console.error(`❌ Zugang nachprüfen: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+}
+
+export function databaseRecheck(discord: Pick<IDiscordApi, "refresh" | "member">): IRecheckDeps {
+    return {
+        now: Date.now,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        list: listStreamers,
+        discord,
+        async save(userId, state, was) {
+            await query(
+                `UPDATE streamers SET access_ok = ?, paused_at = ?, access_checked_at = COALESCE(?, access_checked_at), discord_refresh = COALESCE(?, discord_refresh)
+                 WHERE user_id = ? AND discord_refresh <=> ?`,
+                [state.accessOk ? 1 : 0, state.pausedAt, state.checkedAt, state.refresh, userId, was]
+            );
+        },
+        async remove(userId) {
+            await query("DELETE FROM streamers WHERE user_id = ?", [userId]);
+        },
+    };
+}
+
+/** Alle zehn Minuten schauen, wer dran ist. Die Rückgabe beendet es. */
+export function startRecheck(config: IConfig, deps: IRecheckDeps): () => void {
+    let running = false;
+
+    const round = async (): Promise<void> => {
+        if (running) return;
+        running = true;
+
+        try {
+            await recheckRound(config, deps);
+        } catch (error) {
+            console.error(`❌ Zugang nachprüfen: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+            running = false;
+        }
+    };
+
+    const timer = setInterval(() => void round(), ROUND);
+    void round();
+
+    return () => clearInterval(timer);
+}

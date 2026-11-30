@@ -1,4 +1,6 @@
 import { buildApp } from "./app.ts";
+import { createDiscord } from "./auth/discord.ts";
+import { databaseRecheck, startRecheck } from "./auth/recheck.ts";
 import { loadConfig, type IConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
 
@@ -36,12 +38,17 @@ const app = await buildApp(config);
 await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);
 console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${config.demo ? ", Demo" : ""}`);
 
+const stops: (() => void)[] = [];
+
+if (config.beta.on && config.discord) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
+
 let stopping = false;
 
 async function stop(): Promise<void> {
     if (stopping) return;
     stopping = true;
 
+    for (const end of stops) end();
     await app.close().catch(() => undefined);
     await closeDatabase().catch(() => undefined);
     process.exit(0);

@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { nextStep, recheckRound, type IRecheckDeps } from "../auth/recheck.ts";
+import type { IStreamer } from "../auth/store.ts";
+import { open, seal } from "../session.ts";
+import { makeConfig, streamer } from "./fakes.ts";
+import { SECRET, check, section } from "./harness.ts";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const NOW = 1_800_000_000_000;
+
+const fresh = (change: Partial<IStreamer> = {}): IStreamer => streamer({ accessCheckedAt: NOW - 7 * HOUR, discordRefresh: seal("alt", SECRET), ...change });
+
+function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "member-down" | "revoked") {
+    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null }[], removed: [] as string[], waits: 0 };
+    const deps: IRecheckDeps = {
+        now: () => NOW,
+        wait: async () => {
+            seen.waits += 1;
+        },
+        list: async () => rows,
+        discord: {
+            refresh: async (token) => {
+                seen.refreshed.push(token);
+                if (answer === "down") throw new Error("weg");
+
+                return answer === "revoked" ? null : { access: "a", refresh: "neu" };
+            },
+            member: async () => {
+                if (answer === "member-down") throw new Error("weg");
+
+                return { id: "2", name: "Mecry", avatar: null, roles: answer === "guild" ? null : answer === "ok" ? ["1576886628688072755"] : [] };
+            },
+        },
+        save: async (id, state) => {
+            seen.saved.push({ id, ...state });
+        },
+        remove: async (id) => {
+            seen.removed.push(id);
+        },
+    };
+
+    return { deps, seen };
+}
+
+export async function checkRecheck(): Promise<void> {
+    section("Zugang nachprüfen");
+
+    const config = makeConfig();
+
+    await check("Rolle weg oder Server verlassen: sofort Pause", () => {
+        assert.deepEqual(nextStep(fresh(), { ok: false, reason: "role" }, NOW), { accessOk: false, pausedAt: NOW, remove: false });
+        assert.deepEqual(nextStep(fresh(), { ok: false, reason: "guild" }, NOW), { accessOk: false, pausedAt: NOW, remove: false });
+    });
+
+    await check("Eine laufende Pause behält ihren Anfang", () => {
+        assert.equal(nextStep(fresh({ accessOk: false, pausedAt: NOW - DAY }), { ok: false, reason: "role" }, NOW).pausedAt, NOW - DAY);
+    });
+
+    await check("Rolle wieder da: Pause vorbei", () => {
+        assert.deepEqual(nextStep(fresh({ accessOk: false, pausedAt: NOW - DAY }), { ok: true, role: "Beta Tester" }, NOW), { accessOk: true, pausedAt: null, remove: false });
+    });
+
+    await check("Nicht prüfbar: sieben Tage lang bleibt alles, dann Pause", () => {
+        for (const result of ["unreachable", "revoked"] as const) {
+            assert.deepEqual(nextStep(fresh({ accessCheckedAt: NOW - 7 * DAY + 1 }), result, NOW), { accessOk: true, pausedAt: null, remove: false });
+            assert.deepEqual(nextStep(fresh({ accessCheckedAt: NOW - 7 * DAY }), result, NOW), { accessOk: false, pausedAt: NOW, remove: false });
+        }
+    });
+
+    await check("90 Tage Pause: löschen", () => {
+        const paused = fresh({ accessOk: false, pausedAt: NOW - 90 * DAY });
+
+        assert.equal(nextStep(paused, { ok: false, reason: "role" }, NOW).remove, true);
+        assert.equal(nextStep(paused, "unreachable", NOW).remove, true);
+        assert.equal(nextStep(paused, { ok: true, role: "Admin" }, NOW).remove, false);
+        assert.equal(nextStep({ ...paused, pausedAt: NOW - 90 * DAY + 1 }, "unreachable", NOW).remove, false);
+    });
+
+    await check("Ohne Beta wird nichts geprüft", async () => {
+        const { deps, seen } = fake([fresh()], "role");
+        await recheckRound(makeConfig({ BETA: "0" }), deps);
+
+        assert.deepEqual([seen.refreshed.length, seen.saved.length], [0, 0]);
+    });
+
+    await check("Je Streamer höchstens alle sechs Stunden", async () => {
+        const { deps, seen } = fake([fresh({ userId: "1", accessCheckedAt: NOW - 5 * HOUR }), fresh({ userId: "2", accessCheckedAt: NOW - 6 * HOUR })], "ok");
+        await recheckRound(config, deps);
+
+        assert.deepEqual(
+            seen.saved.map((entry) => entry.id),
+            ["2"]
+        );
+    });
+
+    await check("Zwischen zwei Prüfungen liegt eine Pause", async () => {
+        const { deps, seen } = fake([fresh({ userId: "1" }), fresh({ userId: "2" }), fresh({ userId: "3" })], "ok");
+        await recheckRound(config, deps);
+
+        assert.equal(seen.waits, 2);
+    });
+
+    await check("Der gedrehte Schlüssel von Discord wird versiegelt gespeichert", async () => {
+        const { deps, seen } = fake([fresh()], "ok");
+        await recheckRound(config, deps);
+
+        assert.deepEqual(seen.refreshed, ["alt"]);
+        assert.equal(open(seen.saved[0].refresh ?? "", SECRET), "neu");
+        assert.deepEqual([seen.saved[0].accessOk, seen.saved[0].pausedAt, seen.saved[0].checkedAt], [true, null, NOW]);
+    });
+
+    await check("Ein Ausfall verschiebt den letzten geprüften Zeitpunkt nicht", async () => {
+        const { deps, seen } = fake([fresh()], "down");
+        await recheckRound(config, deps);
+
+        assert.deepEqual(seen.saved, []);
+    });
+
+    await check("Fällt Discord nach dem Drehen aus, bleibt der neue Schlüssel erhalten", async () => {
+        const { deps, seen } = fake([fresh()], "member-down");
+        await recheckRound(config, deps);
+
+        assert.equal(open(seen.saved[0].refresh ?? "", SECRET), "neu");
+        assert.deepEqual([seen.saved[0].accessOk, seen.saved[0].pausedAt, seen.saved[0].checkedAt], [true, null, null]);
+    });
+
+    await check("Fehlt die Rolle, wird pausiert und der neue Schlüssel trotzdem behalten", async () => {
+        const { deps, seen } = fake([fresh()], "role");
+        await recheckRound(config, deps);
+
+        assert.deepEqual([seen.saved[0].accessOk, seen.saved[0].pausedAt], [false, NOW]);
+        assert.equal(open(seen.saved[0].refresh ?? "", SECRET), "neu");
+    });
+
+    await check("Wer bei Discord getrennt hat, wird nach sieben Tagen pausiert, nach 90 Tagen gelöscht", async () => {
+        const soon = fake([fresh({ accessCheckedAt: NOW - 8 * DAY })], "revoked");
+        await recheckRound(config, soon.deps);
+        assert.equal(soon.seen.saved[0].pausedAt, NOW);
+
+        const late = fake([fresh({ accessOk: false, pausedAt: NOW - 91 * DAY, accessCheckedAt: NOW - 98 * DAY })], "revoked");
+        await recheckRound(config, late.deps);
+        assert.deepEqual(late.seen.removed, ["1001"]);
+    });
+
+    await check("Wer sich ohne Beta angemeldet hat und keinen Discord-Schlüssel hat, wird nach sieben Tagen pausiert", async () => {
+        const { deps, seen } = fake([fresh({ discordRefresh: null, accessCheckedAt: null })], "ok");
+        await recheckRound(config, deps);
+
+        assert.deepEqual([seen.refreshed.length, seen.saved[0]?.pausedAt], [0, NOW]);
+    });
+
+    await check("Ein Fehler bei einem hält die anderen nicht auf", async () => {
+        const { deps, seen } = fake([fresh({ userId: "1" }), fresh({ userId: "2" })], "ok");
+        let first = true;
+        await recheckRound(config, {
+            ...deps,
+            save: async (id, state, was) => {
+                if (first) {
+                    first = false;
+                    throw new Error("Datenbank weg");
+                }
+                await deps.save(id, state, was);
+            },
+        });
+
+        assert.deepEqual(
+            seen.saved.map((entry) => entry.id),
+            ["2"]
+        );
+    });
+}
