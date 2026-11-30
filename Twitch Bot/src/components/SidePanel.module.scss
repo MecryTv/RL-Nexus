@@ -33,13 +33,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--s-3);
-    padding: var(--s-3) var(--s-4);
+    padding: 14px 24px;
     border-bottom: 1px solid var(--c-line);
 }
 
 .title {
     overflow: hidden;
-    font-size: 1.1rem;
+    font-size: 1.25rem;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -65,15 +65,17 @@
     display: grid;
     flex: 1;
     align-content: start;
+    /* Sonst drückt das Blatt Reihen mit overflow: hidden auf null zusammen, statt zu scrollen. */
+    grid-auto-rows: max-content;
     overflow-y: auto;
-    padding: var(--s-4);
-    gap: var(--s-4);
+    padding: 22px 24px;
+    gap: 22px;
 }
 
 .foot {
     display: flex;
     justify-content: flex-end;
-    padding: var(--s-3) var(--s-4);
+    padding: 16px 24px;
     border-top: 1px solid var(--c-line);
 }
 

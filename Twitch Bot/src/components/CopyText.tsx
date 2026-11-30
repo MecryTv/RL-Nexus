@@ -1,9 +1,9 @@
 import type { JSX } from "react";
-import { Button } from "./Button";
+import { Button, type ButtonVariant } from "./Button";
 import { useToast } from "./Toast";
 
 /** Kopiert einen Text und sagt es. Der Text selbst wird nicht gezeigt: Overlay-Links sind geheim, im Stream sieht man sonst mit. */
-export function CopyText({ text, label, done, size = "sm" }: { readonly text: string; readonly label: string; readonly done: string; readonly size?: "sm" | "md" }): JSX.Element {
+export function CopyText({ text, label, done, size = "sm", variant = "outline" }: { readonly text: string; readonly label: string; readonly done: string; readonly size?: "sm" | "md"; readonly variant?: ButtonVariant }): JSX.Element {
     const toast = useToast();
 
     const copy = (): void => {
@@ -14,7 +14,7 @@ export function CopyText({ text, label, done, size = "sm" }: { readonly text: st
     };
 
     return (
-        <Button size={size} icon="copy" onClick={copy}>
+        <Button size={size} variant={variant} icon="copy" onClick={copy}>
             {label}
         </Button>
     );

@@ -15,6 +15,7 @@ export function useToast(): Show {
 export function ToastProvider({ children }: { readonly children: ReactNode }): JSX.Element {
     const [toast, setToast] = useState<{ readonly text: string; readonly tone: "ok" | "error" } | null>(null);
     const timer = useRef<number>(undefined);
+    const area = useRef<HTMLDivElement>(null);
 
     const show = useCallback<Show>((text, tone = "ok") => {
         window.clearTimeout(timer.current);
@@ -24,12 +25,21 @@ export function ToastProvider({ children }: { readonly children: ReactNode }): J
 
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
+    // Als Popover liegt die Meldung auch über einem offenen Seitenblatt. Zu und wieder auf holt sie nach ganz oben.
+    useEffect(() => {
+        const element = area.current;
+        if (!element?.showPopover) return;
+
+        if (element.matches(":popover-open")) element.hidePopover();
+        if (toast) element.showPopover();
+    }, [toast]);
+
     const value = useMemo(() => show, [show]);
 
     return (
         <ToastContext.Provider value={value}>
             {children}
-            <div className={styles.area} role="status" aria-live="polite">
+            <div ref={area} popover="manual" className={styles.area} role="status" aria-live="polite">
                 {toast && (
                     <div className={`${styles.toast} ${styles[toast.tone]}`}>
                         <Icon name={toast.tone === "ok" ? "check" : "warning"} size={19} />

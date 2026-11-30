@@ -1,50 +1,73 @@
 import type { JSX } from "react";
-import type { IOverview } from "../../../shared/api";
-import { CARDS, type CardId, type IOverlayState } from "../../../shared/cards";
-import type { PlaylistKey } from "../../../shared/ranks";
+import type { IOverlay, IOverview } from "../../../shared/api";
+import { CARDS, type IOverlayState } from "../../../shared/cards";
+import { ApiError, api } from "../../api/client";
+import { useLive } from "../../api/useEvents";
 import { Card } from "../../cards/Card";
+import { LinkButton } from "../../components/Button";
+import { Chip } from "../../components/Chip";
 import { Panel } from "../../components/Panel";
 import { Stage } from "../../components/Stage";
+import { Switch } from "../../components/Switch";
 import { useMedia } from "../../components/useMedia";
+import { useToast } from "../../components/Toast";
+import { previewState } from "./preview";
 import styles from "./OverviewPage.module.scss";
 
-/** So sähe das Overlay mit diesen Werten aus. */
-// oxlint-disable-next-line react/only-export-components
-export function previewState(data: IOverview, card: CardId, playlist: PlaylistKey | "auto"): IOverlayState {
-    const { playlists } = data;
-
-    return {
-        visible: true,
-        card,
-        shown: playlist === "auto" ? data.shown : playlist,
-        fixed: playlist !== "auto",
-        ranks: { "1v1": playlists["1v1"].view, "2v2": playlists["2v2"].view, "3v3": playlists["3v3"].view },
-        session: { "1v1": playlists["1v1"].stats, "2v2": playlists["2v2"].stats, "3v3": playlists["3v3"].stats },
-        fx: { up: true, down: true },
-    };
-}
-
 /** Eine Karte an ihrem Platz auf der Bühne. */
-export function PlacedCard({ state }: { readonly state: IOverlayState }): JSX.Element {
+export function PlacedCard({ state, hidden = false }: { readonly state: IOverlayState; readonly hidden?: boolean }): JSX.Element {
     const motion = useMedia("(prefers-reduced-motion: no-preference)");
     const { left, top } = CARDS[state.card];
 
     return (
-        <div style={{ position: "absolute", left, top }}>
+        <div className={hidden ? `${styles.placed} ${styles.gone}` : styles.placed} style={{ left, top }}>
             <Card state={state} still={!motion} />
         </div>
     );
 }
 
-export function OverlayPreview({ data }: { readonly data: IOverview }): JSX.Element {
+/** Das Overlay, das gerade läuft: das in OBS geöffnete, sonst das erste. */
+export function OverlayPreview({ data, epic }: { readonly data: IOverview; readonly epic: boolean }): JSX.Element {
+    const overlays = useLive<readonly IOverlay[]>("/api/overlays", "overlays");
+    const toast = useToast();
+    const overlay = overlays.data?.find((one) => one.connected) ?? overlays.data?.[0];
+    // Live in einer anderen Kategorie blendet das Overlay von selbst aus.
+    const away = overlay?.onlyRl === true && data.live !== null && !data.live.rocketLeague;
+
+    const show = (visible: boolean): void => {
+        if (!overlay) return;
+
+        api(`/api/overlays/${overlay.id}`, { method: "PATCH", body: { visible } })
+            .then(() => {
+                overlays.reload();
+                toast(visible ? "Overlay wird gezeigt" : "Overlay ausgeblendet");
+            })
+            .catch((error: unknown) => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error"));
+    };
+
     return (
-        <Panel as="section" className={styles.panel}>
-            <div className={styles.head}>
-                <h2>Dein Overlay gerade</h2>
-            </div>
-            <Stage label="Vorschau des Overlays über einem Standbild aus dem Spiel">
-                <PlacedCard state={previewState(data, "band", "auto")} />
-            </Stage>
-        </Panel>
+        <section id="overlay">
+            <Panel className={styles.panel}>
+                <div className={styles.head}>
+                    <h2>Dein Overlay gerade</h2>
+                    {!epic ? <Chip>Wartet auf Epic</Chip> : overlay?.connected ? <Chip tone="green">In OBS</Chip> : overlay && <Chip>Nicht in OBS</Chip>}
+                    {overlay && (
+                        <label className={styles.show}>
+                            Zeigen
+                            <Switch bare label="Overlay zeigen" checked={overlay.visible} onChange={show} />
+                        </label>
+                    )}
+                </div>
+                <Stage label="Vorschau des Overlays über einem Standbild aus dem Spiel">{epic && <PlacedCard state={previewState(data, overlay?.card ?? "band", overlay?.playlist ?? "auto")} hidden={overlay !== undefined && (!overlay.visible || away)} />}</Stage>
+                {overlays.data?.length === 0 && (
+                    <div className={styles.none}>
+                        <p>Du hast noch kein Overlay angelegt.</p>
+                        <LinkButton size="sm" href="/overlays">
+                            Karte aussuchen
+                        </LinkButton>
+                    </div>
+                )}
+            </Panel>
+        </section>
     );
 }

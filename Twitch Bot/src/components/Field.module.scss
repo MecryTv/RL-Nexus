@@ -3,7 +3,7 @@
 .field {
     display: grid;
     min-width: 0;
-    gap: var(--s-1);
+    gap: var(--s-2);
 }
 
 .head {
@@ -14,9 +14,7 @@
 }
 
 .label {
-    color: var(--c-text-dim);
-
-    @include label(0.75rem, 0.14em);
+    font-weight: 600;
 }
 
 .counter {

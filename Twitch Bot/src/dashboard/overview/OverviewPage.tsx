@@ -106,7 +106,7 @@ export function OverviewPage(): JSX.Element {
                             <RankTiles data={loaded} epic={me?.epic != null} />
                             <div className={styles.grid}>
                                 <div className={styles.column}>
-                                    <OverlayPreview data={loaded} />
+                                    <OverlayPreview data={loaded} epic={me?.epic != null} />
                                     <ChartPanel data={loaded} />
                                 </div>
                                 <div className={styles.column}>

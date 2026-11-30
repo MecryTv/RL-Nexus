@@ -6,6 +6,7 @@ import { Backdrop } from "../components/Backdrop";
 import { useMedia } from "../components/useMedia";
 import { ActivityPage } from "./activity/ActivityPage";
 import { MeProvider } from "./me";
+import { OverlaysPage } from "./overlays/OverlaysPage";
 import { OverviewPage } from "./overview/OverviewPage";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage } from "./settings/SettingsPage";
@@ -81,7 +82,7 @@ export function Shell(): JSX.Element {
                         <Routes>
                             <Route path="/" element={<OverviewPage />} />
                             <Route path="/aktivitaet" element={<ActivityPage />} />
-                            <Route path="/overlays" element={<Soon title="Overlays" />} />
+                            <Route path="/overlays" element={<OverlaysPage />} />
                             <Route path="/befehle" element={<Soon title="Befehle" />} />
                             <Route path="/befehle/platzhalter" element={<Soon title="Platzhalter" />} />
                             <Route path="/timer" element={<Soon title="Timer" />} />

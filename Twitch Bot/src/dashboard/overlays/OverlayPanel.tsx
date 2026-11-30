@@ -1,0 +1,128 @@
+import { useState, type JSX } from "react";
+import type { IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
+import { CARDS, CARD_IDS, type CardId } from "../../../shared/cards";
+import { PLAYLIST_KEYS } from "../../../shared/ranks";
+import { ApiError, api } from "../../api/client";
+import { CardThumb } from "../../cards/CardThumb";
+import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { CopyText } from "../../components/CopyText";
+import { Field } from "../../components/Field";
+import { Note } from "../../components/Note";
+import { Segmented } from "../../components/Segmented";
+import { SidePanel } from "../../components/SidePanel";
+import { Stage } from "../../components/Stage";
+import { Switch } from "../../components/Switch";
+import { useToast } from "../../components/Toast";
+import { PlacedCard } from "../overview/OverlayPreview";
+import { previewState } from "../overview/preview";
+import styles from "./OverlayPanel.module.scss";
+
+const PLAYLISTS: readonly { readonly value: PlaylistChoice; readonly label: string }[] = [{ value: "auto", label: "Automatisch" }, ...PLAYLIST_KEYS.map((value) => ({ value, label: value }))];
+
+function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOverlay; readonly overview: IOverview | null; readonly onClose: () => void; readonly onChanged: () => void }): JSX.Element {
+    const toast = useToast();
+    const [name, setName] = useState(overlay.name);
+    const [asking, setAsking] = useState<"link" | "delete" | null>(null);
+    const [busy, setBusy] = useState(false);
+
+    const failed = (error: unknown): void => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error");
+
+    /** Speichert sofort, in OBS ist es im selben Augenblick zu sehen. */
+    const save = (change: IOverlayChange): void => {
+        api(`/api/overlays/${overlay.id}`, { method: "PATCH", body: change })
+            .then(() => {
+                onChanged();
+                toast("Gespeichert");
+            })
+            .catch(failed);
+    };
+
+    const saveName = (): void => {
+        if (name.trim() !== "" && name.trim() !== overlay.name) save({ name });
+    };
+
+    const act = (path: string, method: "POST" | "DELETE", done: string): void => {
+        setBusy(true);
+        api(path, { method, body: method === "POST" ? {} : undefined })
+            .then(() => {
+                setAsking(null);
+                onChanged();
+                toast(done);
+                if (method === "DELETE") onClose();
+            })
+            .catch(failed)
+            .finally(() => setBusy(false));
+    };
+
+    return (
+        <>
+            {overview && (
+                <Stage label="Vorschau auf der Bühne von OBS">
+                    <PlacedCard state={previewState(overview, overlay.card, overlay.playlist)} />
+                </Stage>
+            )}
+
+            <Field id="overlay-name" label="Name" counter={{ value: name.length, max: 40 }} error={name.trim() === "" ? "Der Name fehlt." : undefined}>
+                <input id="overlay-name" type="text" value={name} maxLength={40} autoComplete="off" onChange={(event) => setName(event.target.value)} onBlur={saveName} onKeyDown={(event) => event.key === "Enter" && saveName()} />
+            </Field>
+
+            <fieldset className={styles.cards}>
+                <legend>Karte</legend>
+                <div>
+                    {CARD_IDS.map((card: CardId) => (
+                        <label key={card}>
+                            <input type="radio" name="karte" checked={overlay.card === card} onChange={() => save({ card })} />
+                            <span>
+                                {overview && <CardThumb state={previewState(overview, card, overlay.playlist)} height={74} />}
+                                <b>{CARDS[card].name}</b>
+                            </span>
+                        </label>
+                    ))}
+                </div>
+            </fieldset>
+
+            <Segmented name="overlay-playlist" legend="Playlist" options={PLAYLISTS} value={overlay.playlist} onChange={(playlist) => save({ playlist })} />
+
+            <div className={styles.switches}>
+                <Switch label="Zeigen" checked={overlay.visible} onChange={(visible) => save({ visible })} />
+                <Switch label="Aufstieg abspielen" checked={overlay.fxUp} onChange={(fxUp) => save({ fxUp })} />
+                <Switch label="Abstieg abspielen" checked={overlay.fxDown} onChange={(fxDown) => save({ fxDown })} />
+                <Switch label="Nur bei Rocket League zeigen" checked={overlay.onlyRl} onChange={(onlyRl) => save({ onlyRl })} />
+            </div>
+
+            <div className={styles.link}>
+                <b>Link für OBS</b>
+                <p>Füg ihn in OBS als Browserquelle ein, Breite 1920 und Höhe 1080. Wer den Link hat, sieht das Overlay, also zeig ihn nicht im Stream.</p>
+                <div>
+                    <CopyText variant="primary" text={overlay.link} label="Link kopieren" done="Link kopiert" />
+                    <Button size="sm" onClick={() => setAsking("link")}>
+                        Neuer Link
+                    </Button>
+                </div>
+            </div>
+
+            {overlay.connected && <Note>Dieses Overlay ist gerade in OBS geöffnet. Änderungen sind sofort zu sehen.</Note>}
+
+            <Button variant="danger" size="sm" className={styles.remove} onClick={() => setAsking("delete")}>
+                Overlay löschen
+            </Button>
+
+            <ConfirmDialog open={asking === "link"} title="Neuen Link machen?" confirmLabel="Neuer Link" busy={busy} onCancel={() => setAsking(null)} onConfirm={() => act(`/api/overlays/${overlay.id}/token`, "POST", "Neuer Link ist da")}>
+                <p>Der alte Link geht sofort nicht mehr. Danach musst du den neuen in OBS einfügen.</p>
+            </ConfirmDialog>
+            <ConfirmDialog open={asking === "delete"} title={`„${overlay.name}“ löschen?`} confirmLabel="Löschen" tone="danger" busy={busy} onCancel={() => setAsking(null)} onConfirm={() => act(`/api/overlays/${overlay.id}`, "DELETE", "Overlay gelöscht")}>
+                <p>Der Link geht danach nicht mehr, und die Karte verschwindet in OBS.</p>
+            </ConfirmDialog>
+        </>
+    );
+}
+
+/** Ein Overlay einstellen, im Seitenblatt neben der Liste. */
+export function OverlayPanel({ overlay, overview, onClose, onChanged }: { readonly overlay: IOverlay | null; readonly overview: IOverview | null; readonly onClose: () => void; readonly onChanged: () => void }): JSX.Element {
+    return (
+        <SidePanel open={overlay !== null} title={overlay?.name ?? "Overlay"} onClose={onClose}>
+            {overlay && <Form key={overlay.id} overlay={overlay} overview={overview} onClose={onClose} onChanged={onChanged} />}
+        </SidePanel>
+    );
+}

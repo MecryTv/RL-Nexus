@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { CARDS } from "../../shared/cards.ts";
 import type { ISearchEntry } from "../../shared/search.ts";
 import type { IDeps } from "../deps.ts";
 import { LIMITS } from "../limits.ts";
@@ -13,9 +14,10 @@ const signed = (value: number): string => (value > 0 ? "+" : value < 0 ? "−" :
 export async function searchRoutes(app: FastifyInstance, { deps }: { readonly deps: IDeps }): Promise<void> {
     app.get("/api/search", async (request): Promise<readonly ISearchEntry[]> => {
         const { userId } = request.streamer;
-        const [streams, activity] = await Promise.all([readStreams(deps, userId, LIMITS.keepDays), readActivity(deps, userId, null)]);
+        const [overlays, streams, activity] = await Promise.all([deps.overlays.list(userId), readStreams(deps, userId, LIMITS.keepDays), readActivity(deps, userId, null)]);
 
         return [
+            ...overlays.map((overlay): ISearchEntry => ({ kind: "Overlay", name: overlay.name, sub: `Karte ${CARDS[overlay.card].name}`, words: "", to: `/overlays?bearbeiten=${overlay.id}` })),
             ...streams.map(({ startedAt, trendPlaylist, playlists }): ISearchEntry => {
                 const most = trendPlaylist && playlists[trendPlaylist];
 

@@ -2,9 +2,14 @@
 
 .area {
     position: fixed;
-    z-index: 400;
-    bottom: 26px;
-    left: 50%;
+    overflow: visible;
+    width: max-content;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    inset: auto auto 26px 50%;
     transform: translateX(-50%);
     pointer-events: none;
 }

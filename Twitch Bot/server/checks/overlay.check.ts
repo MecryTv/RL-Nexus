@@ -119,6 +119,16 @@ export async function checkOverlay(): Promise<void> {
         assert.equal((await out.get("/api/overlays")).statusCode, 401);
     });
 
+    await check("Die Suche findet das eigene Overlay, ohne seinen Link zu verraten", async () => {
+        const b = await signedIn();
+        const overlay = await b.create({ card: "tiles" });
+        await b.send("PATCH", `/api/overlays/${overlay.id}`, undefined, { name: "Warteschlange" });
+        const response = await b.get("/api/search");
+
+        assert.deepEqual((response.json() as { kind: string }[]).find((one) => one.kind === "Overlay"), { kind: "Overlay", name: "Warteschlange", sub: "Karte Kacheln", words: "", to: `/overlays?bearbeiten=${overlay.id}` });
+        assert.ok(!response.body.includes(b.token(overlay)));
+    });
+
     await check("Löschen nimmt es weg", async () => {
         const b = await signedIn();
         const { id } = await b.create();
