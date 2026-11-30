@@ -1,0 +1,23 @@
+.center {
+    display: grid;
+    min-height: 100dvh;
+    padding: 30px 18px;
+    text-align: center;
+    place-items: center;
+}
+
+.box {
+    display: grid;
+    gap: 17px;
+    max-width: 520px;
+    padding: 44px 40px;
+    justify-items: center;
+
+    h1 {
+        font-size: 1.75rem;
+    }
+
+    p {
+        color: var(--c-text-dim);
+    }
+}

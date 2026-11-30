@@ -1,0 +1,80 @@
+import type { Family, PlaylistKey } from "./ranks.ts";
+
+/** Die Karten fürs Overlay und was sie anzeigen. */
+
+/** Ein Spiel der Session. count > 1: so viele auf einmal, dann ist das Ergebnis oft unbekannt. */
+export interface IPlayed {
+    readonly outcome: "win" | "loss" | null;
+    readonly count: number;
+    readonly delta: number;
+    readonly at: number;
+}
+
+/** Werte einer Playlist im laufenden Stream. */
+export interface ISessionStats {
+    readonly wins: number;
+    readonly losses: number;
+    /** Über 0 Siege, unter 0 Niederlagen in Folge. */
+    readonly streak: number;
+    /** MMR seit Streamstart, null ohne Grundlinie. */
+    readonly today: number | null;
+    readonly games: readonly IPlayed[];
+}
+
+export const EMPTY_STATS: ISessionStats = { wins: 0, losses: 0, streak: 0, today: null, games: [] };
+
+export interface IRankView {
+    readonly tier: number;
+    readonly name: string;
+    /** 0 bis 3, null ohne Division. */
+    readonly division: number | null;
+    /** null: noch kein Wert. Nie 0. */
+    readonly mmr: number | null;
+    /** Platzierungsspiele, null wenn sie durch sind. */
+    readonly placement: number | null;
+    readonly family: Family;
+}
+
+export const CARD_IDS = ["band", "frame", "tiles", "badge", "ring", "cam", "flag", "plain"] as const;
+export type CardId = (typeof CARD_IDS)[number];
+
+export interface ICardInfo {
+    readonly name: string;
+    readonly hint: string;
+    readonly w: number;
+    readonly h: number;
+    /** Linke obere Ecke auf der Bühne 1920 × 1080. Feste Werte, bis das Studio kommt. */
+    readonly left: number;
+    readonly top: number;
+}
+
+export const CARDS: Readonly<Record<CardId, ICardInfo>> = {
+    band: { name: "Band", hint: "Band am Bildrand", w: 1080, h: 272, left: 0, top: 792 },
+    frame: { name: "Rahmen", hint: "Neonrahmen wie die Rangkarte", w: 1010, h: 208, left: 44, top: 828 },
+    tiles: { name: "Kacheln", hint: "alle drei Playlists", w: 860, h: 356, left: 44, top: 680 },
+    badge: { name: "Spielerkarte", hint: "hochkant, Sammelkarte", w: 350, h: 570, left: 54, top: 255 },
+    ring: { name: "Ring", hint: "Division als Ring", w: 620, h: 260, left: 44, top: 776 },
+    cam: { name: "Kamerarahmen", hint: "um deine Webcam", w: 660, h: 500, left: 34, top: 34 },
+    flag: { name: "Fahne", hint: "schmal am Rand", w: 196, h: 680, left: 0, top: 200 },
+    plain: { name: "Schlicht", hint: "nur Text, ohne Fläche", w: 880, h: 104, left: 44, top: 932 },
+};
+
+/** Was das Overlay über die Leitung bekommt. */
+export interface IOverlayState {
+    readonly visible: boolean;
+    readonly card: CardId;
+    readonly shown: PlaylistKey;
+    /** Fest gewählte Playlist statt „Automatisch“. */
+    readonly fixed: boolean;
+    readonly ranks: Readonly<Record<PlaylistKey, IRankView | null>>;
+    readonly session: Readonly<Record<PlaylistKey, ISessionStats>>;
+    readonly fx: { readonly up: boolean; readonly down: boolean };
+}
+
+export interface IOverlayEvent {
+    readonly kind: "win" | "loss" | "up" | "down";
+    readonly playlist: PlaylistKey;
+    readonly from: IRankView | null;
+    readonly to: IRankView;
+    readonly at: number;
+}

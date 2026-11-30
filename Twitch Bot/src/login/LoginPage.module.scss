@@ -1,0 +1,294 @@
+@use "mixins" as *;
+
+.page {
+    position: relative;
+    display: grid;
+    overflow: hidden;
+    grid-template-columns: minmax(0, 1.25fr) minmax(440px, 1fr);
+    isolation: isolate;
+    min-height: 100dvh;
+
+    @include below(980px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.panel {
+    position: relative;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 26px;
+    min-width: 0;
+    max-width: 640px;
+    padding: 44px clamp(26px, 5vw, 84px) 34px clamp(20px, 2vw, 34px);
+
+    @include below(980px) {
+        width: 100%;
+        margin: auto;
+        padding: 34px 18px;
+    }
+
+    h1 {
+        font-size: clamp(2rem, 3.3vw, 2.9rem);
+        line-height: 1.08;
+    }
+
+    em {
+        color: var(--c-red);
+        font-style: normal;
+        text-shadow: 0 0 24px rgb(255 30 45 / 50%);
+    }
+}
+
+.sub {
+    max-width: 44ch;
+    margin-top: 12px;
+    color: var(--c-text-dim);
+    font-size: 1.12rem;
+}
+
+.steps {
+    display: grid;
+    gap: 14px;
+}
+
+.step {
+    --accent: var(--c-line-strong);
+
+    padding: 20px 22px;
+
+    p {
+        margin-top: 10px;
+        color: var(--c-text-dim);
+        line-height: 1.5;
+    }
+}
+
+.alone p {
+    margin-top: 0;
+}
+
+.active {
+    --accent: rgb(255 30 45 / 85%);
+    --fill: linear-gradient(130deg, rgb(255 30 45 / 12%), transparent 52%);
+}
+
+.done {
+    --accent: rgb(53 224 127 / 55%);
+    --fill: linear-gradient(130deg, rgb(53 224 127 / 9%), transparent 52%);
+}
+
+.error {
+    --accent: rgb(255 197 61 / 80%);
+    --fill: linear-gradient(130deg, rgb(255 197 61 / 10%), transparent 52%);
+}
+
+.locked {
+    h2,
+    p,
+    .number {
+        opacity: 0.6;
+    }
+}
+
+.head {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+
+    h2 {
+        margin-right: auto;
+        font-size: 1.1rem;
+        font-weight: 700;
+    }
+}
+
+.number {
+    display: grid;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--c-line-strong);
+    color: var(--c-text-dim);
+    font-family: var(--f-accent);
+    font-size: 0.94rem;
+    font-weight: 700;
+    place-items: center;
+
+    .active & {
+        border-color: var(--c-red);
+        background: rgb(255 30 45 / 20%);
+        color: #fff;
+    }
+
+    .done & {
+        border-color: rgb(53 224 127 / 60%);
+        background: rgb(53 224 127 / 13%);
+        color: var(--c-win);
+    }
+
+    .error & {
+        border-color: var(--c-warn);
+        color: var(--c-warn);
+    }
+}
+
+.go {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.big,
+.again {
+    position: relative;
+    display: inline-flex;
+    overflow: hidden;
+    flex: 1 1 220px;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 54px;
+    padding: 0 24px;
+    color: #fff;
+    font-weight: 700;
+    line-height: 1;
+    transition:
+        filter var(--t-fast),
+        transform var(--t-fast);
+
+    @include bevel-diagonal(12px);
+
+    &:hover {
+        filter: brightness(1.14);
+    }
+
+    &:active {
+        transform: translateY(1px);
+    }
+
+    &:focus-visible {
+        outline: none;
+        box-shadow: inset 0 0 0 3px #fff;
+    }
+}
+
+.big::after {
+    position: absolute;
+    top: -20%;
+    bottom: -20%;
+    left: 0;
+    width: 60px;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 30%), transparent);
+    content: "";
+    transform: translateX(-160px) skewX(-18deg);
+
+    @include motion {
+        animation: sheen 6s infinite;
+    }
+}
+
+.discord {
+    background: linear-gradient(135deg, #6a76ff, #4c58e0);
+}
+
+.twitch {
+    background: linear-gradient(135deg, #a366ff, #7d2cf0);
+}
+
+.again {
+    flex: 0 1 auto;
+    background: var(--c-line-strong);
+
+    &:hover {
+        background: var(--c-blue);
+        filter: none;
+    }
+}
+
+.who {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+
+    img,
+    .letter {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+    }
+
+    .letter {
+        display: grid;
+        background: linear-gradient(135deg, #6a76ff, var(--c-blue));
+        font-weight: 700;
+        place-items: center;
+    }
+
+    div {
+        min-width: 0;
+        margin-right: auto;
+    }
+
+    b {
+        display: block;
+        overflow: hidden;
+        line-height: 1.25;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    small {
+        color: var(--c-text-dim);
+    }
+}
+
+.hint {
+    display: flex;
+    gap: 14px;
+
+    svg {
+        flex: none;
+        color: var(--c-warn);
+    }
+
+    p {
+        margin-top: 4px;
+    }
+}
+
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    color: var(--c-text-faint);
+    font-size: 0.9rem;
+
+    a {
+        color: var(--c-text-dim);
+
+        &:hover {
+            color: #fff;
+        }
+    }
+}
+
+.note {
+    flex-basis: 100%;
+}
+
+@keyframes sheen {
+    0%,
+    70% {
+        transform: translateX(-160px) skewX(-18deg);
+    }
+
+    100% {
+        transform: translateX(700px) skewX(-18deg);
+    }
+}

@@ -1,0 +1,24 @@
+@use "sass:list";
+
+/* Die Farben der Ranggruppen: Grundton, hell, dunkel. Gewählt wird mit data-family (shared/ranks.ts). */
+$families: (
+    "unranked": (#6b7686, #c3cad4, #1c232d),
+    "bronze": (#c4713a, #f0bf98, #4a2410),
+    "silver": (#9fb0c3, #e6eef7, #2b3644),
+    "gold": (#f0b429, #ffe3a0, #553800),
+    "platinum": (#25c7d9, #aef3fa, #063f4a),
+    "diamond": (#1f86ff, #9ad2ff, #08306e),
+    "champion": (#9a5bff, #d8bcff, #2d1266),
+    "grand": (#ff3347, #ffb0a6, #560a16),
+    "ssl": (#e05bff, #ffd6ff, #45104f),
+);
+
+@mixin families {
+    @each $name, $colors in $families {
+        &[data-family="#{$name}"] {
+            --rank: #{list.nth($colors, 1)};
+            --hi: #{list.nth($colors, 2)};
+            --deep: #{list.nth($colors, 3)};
+        }
+    }
+}

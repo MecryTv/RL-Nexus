@@ -1,0 +1,189 @@
+import type { JSX, ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { AUTH_HINTS, type AuthProblem, type IAuthState } from "../../shared/api";
+import { Backdrop } from "../components/Backdrop";
+import { Brand } from "../components/Brand";
+import { LinkButton } from "../components/Button";
+import { Chip } from "../components/Chip";
+import { Icon } from "../components/Icon";
+import { Panel } from "../components/Panel";
+import { ShowCase } from "./ShowCase";
+import styles from "./LoginPage.module.scss";
+
+/** Die Anmeldung, geteilt nach Entwurf 5. Solange die Beta läuft erst Discord, dann Twitch. */
+
+const SITE = "https://nexus-emb.de";
+
+const HINTS: Readonly<Record<AuthProblem, readonly [title: string, text: string]>> = {
+    full: ["Die Beta ist gerade voll", "Sobald wieder ein Platz frei ist, geht es hier weiter. Frag auf dem Support Discord nach."],
+    taken: ["Dieses Konto ist schon vergeben", "Dein Discord-Konto gehört schon zu einem anderen Twitch-Kanal. Melde dich mit dem Kanal von damals an."],
+    cancelled: ["Die Anmeldung wurde abgebrochen", "Es wurde nichts gespeichert. Versuch es noch einmal."],
+    unavailable: ["Die Anmeldung hat nicht geklappt", "Discord oder Twitch antwortet gerade nicht. Versuch es gleich noch einmal."],
+    guild: ["Du bist nicht auf dem Support Discord", ""],
+    role: ["Dir fehlt die Rolle Beta Tester", ""],
+};
+
+type Tone = "active" | "done" | "error" | "locked";
+
+function Step({ tone, number, title, tag, children }: { readonly tone: Tone; readonly number: number; readonly title: string; readonly tag?: ReactNode; readonly children: ReactNode }): JSX.Element {
+    return (
+        <Panel as="section" className={`${styles.step} ${styles[tone]}`}>
+            <div className={styles.head}>
+                <span className={styles.number}>{tone === "done" ? <Icon name="check" size={16} strokeWidth={3} /> : number}</span>
+                <h2>{title}</h2>
+                {tag}
+            </div>
+            {children}
+        </Panel>
+    );
+}
+
+function Big({ kind, href, children }: { readonly kind: "discord" | "twitch"; readonly href: string; readonly children: ReactNode }): JSX.Element {
+    return (
+        <a className={`${styles.big} ${styles[kind]}`} href={href}>
+            <Icon name={kind === "discord" ? "discord" : "twitchMark"} size={22} />
+            {children}
+        </a>
+    );
+}
+
+export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Element {
+    const [params] = useSearchParams();
+    const hint = AUTH_HINTS.find((value) => value === params.get("hinweis"));
+
+    // Wohin nach der Anmeldung: der gemerkte Pfad oder die Seite, die gerade aufgerufen wurde.
+    const target = params.get("to") ?? (window.location.pathname === "/" ? null : window.location.pathname);
+    const to = target === null ? "" : `to=${encodeURIComponent(target)}`;
+    const discord = `/api/auth/discord${to && `?${to}`}`;
+    const twitch = `/api/auth/twitch${to && `?${to}`}`;
+    const other = `/api/auth/discord?again=1${to && `&${to}`}`;
+
+    const problem = state.problem === "guild" || state.problem === "role" ? state.problem : null;
+    const invite = state.inviteUrl;
+
+    const who = state.discord && (
+        <div className={styles.who}>
+            {state.discord.avatar ? <img src={state.discord.avatar} alt="" width={40} height={40} /> : <span className={styles.letter}>{state.discord.name.slice(0, 1).toUpperCase()}</span>}
+            <div>
+                <b>{state.discord.name}</b>
+                <small>RL Nexus Support</small>
+            </div>
+            <LinkButton href={other} size="sm">
+                Wechseln
+            </LinkButton>
+        </div>
+    );
+
+    const twitchStep = (
+        <>
+            <p>Ballcam bekommt keine Rechte an deinem Kanal.</p>
+            <div className={styles.go}>
+                <Big kind="twitch" href={twitch}>
+                    Mit Twitch anmelden
+                </Big>
+            </div>
+        </>
+    );
+
+    const locked = (
+        <Step tone="locked" number={2} title="Mit Twitch anmelden">
+            <p>Geht, sobald Discord bestätigt ist.</p>
+        </Step>
+    );
+
+    const steps = !state.beta ? (
+        <Panel as="section" className={`${styles.step} ${styles.active} ${styles.alone}`}>
+            {twitchStep}
+        </Panel>
+    ) : state.step === "twitch" ? (
+        <>
+            <Step tone="done" number={1} title="Beta-Zugang bestätigt" tag={state.discord?.role && <Chip tone="green">{state.discord.role}</Chip>}>
+                {who}
+            </Step>
+            <Step tone="active" number={2} title="Mit Twitch anmelden">
+                {twitchStep}
+            </Step>
+        </>
+    ) : problem ? (
+        <>
+            <Step tone="error" number={1} title={HINTS[problem][0]}>
+                <p>
+                    {problem === "guild"
+                        ? "Tritt dem RL Nexus Support Discord bei, dann prüfen wir noch einmal."
+                        : "Auf dem Support Discord bist du schon. Frag dort nach einem Platz in der Closed Beta, danach geht es hier weiter. Gespeichert haben wir nichts."}
+                </p>
+                {who}
+                <div className={styles.go}>
+                    {invite && (
+                        <Big kind="discord" href={invite}>
+                            {problem === "guild" ? "Beitreten" : "Zum Support Discord"}
+                        </Big>
+                    )}
+                    <a className={styles.again} href={discord}>
+                        Erneut prüfen
+                    </a>
+                </div>
+            </Step>
+            {locked}
+        </>
+    ) : (
+        <>
+            <Step tone="active" number={1} title="Beta-Zugang prüfen">
+                <p>Dafür schauen wir nach deinen Rollen auf dem RL Nexus Support Discord.</p>
+                <div className={styles.go}>
+                    <Big kind="discord" href={discord}>
+                        Mit Discord anmelden
+                    </Big>
+                </div>
+            </Step>
+            {locked}
+        </>
+    );
+
+    const sub = state.beta && state.step === "twitch" ? "Discord passt. Jetzt noch dein Twitch-Konto." : problem ? "Fast geschafft." : "Melde dich an und bring Rang, Session und Chatbefehle in deinen Stream.";
+
+    return (
+        <>
+            <Backdrop />
+            <div className={styles.page}>
+                <ShowCase />
+                <main className={styles.panel}>
+                    <Brand large />
+                    <div>
+                        <h1>
+                            Dein Rang gehört in den <em>Stream</em>.
+                        </h1>
+                        <p className={styles.sub}>{sub}</p>
+                    </div>
+                    {hint && (
+                        <Panel className={`${styles.step} ${styles.error}`}>
+                            <div role="alert" className={styles.hint}>
+                                <Icon name="warning" size={22} />
+                                <div>
+                                    <b>{HINTS[hint][0]}</b>
+                                    <p>{HINTS[hint][1]}</p>
+                                </div>
+                            </div>
+                        </Panel>
+                    )}
+                    <div className={styles.steps}>{steps}</div>
+                    <footer className={styles.foot}>
+                        {state.beta && <span>Closed Beta</span>}
+                        {invite && (
+                            <a href={invite} target="_blank" rel="noreferrer">
+                                Support Discord
+                            </a>
+                        )}
+                        <a href={`${SITE}/impressum`} target="_blank" rel="noreferrer">
+                            Impressum
+                        </a>
+                        <a href={`${SITE}/datenschutz`} target="_blank" rel="noreferrer">
+                            Datenschutz
+                        </a>
+                        <span className={styles.note}>Kein Produkt von Psyonix, Epic Games oder Twitch</span>
+                    </footer>
+                </main>
+            </div>
+        </>
+    );
+}

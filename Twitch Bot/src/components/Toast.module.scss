@@ -1,0 +1,48 @@
+@use "mixins" as *;
+
+.area {
+    position: fixed;
+    z-index: 400;
+    bottom: 26px;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.toast {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100vw - 32px);
+    padding: 12px 20px;
+    border: 1px solid color-mix(in srgb, var(--c-win) 50%, transparent);
+    background: #0d141c;
+
+    svg {
+        flex: none;
+        color: var(--c-win);
+    }
+
+    @include motion {
+        animation: rise var(--t-base) both;
+    }
+}
+
+.error {
+    border-color: color-mix(in srgb, var(--c-loss) 60%, transparent);
+
+    svg {
+        color: var(--c-loss);
+    }
+}
+
+.ok {
+    font-weight: 500;
+}
+
+@keyframes rise {
+    from {
+        transform: translateY(26px);
+        opacity: 0;
+    }
+}

@@ -48,6 +48,13 @@
       "runtimeArgs": ["--prefix", "Status Webseite", "run", "dev"],
       "port": 5176,
       "url": "http://localhost:5176"
+    },
+    {
+      "name": "twitch-bot",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "Twitch Bot", "run", "dev"],
+      "port": 5178,
+      "url": "http://localhost:5178"
     }
   ]
 }
