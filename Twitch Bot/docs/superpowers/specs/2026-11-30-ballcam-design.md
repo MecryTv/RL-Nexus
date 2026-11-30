@@ -1,6 +1,6 @@
 # Ballcam: Twitch Bot für Rocket-League-Streamer (W-0158)
 
-Stand 30.11.2026, dritte Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
+Stand 30.11.2026, vierte Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
 
 Kennzeichnung: **(Nutzer)** hat der Nutzer so gesagt oder gewählt, **(Vorschlag)** ist von Claude und kann geändert werden.
 
@@ -100,13 +100,15 @@ Zwei Vite-Einstiege, damit OBS nicht das ganze Dashboard lädt. Die öffentliche
 
 ### Aussehen
 
-Nach Entwurf 3 (`Dash3`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Schalter sind an grün. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
+Nach Entwurf 4 (`Dash4`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Schalter sind an grün. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
 
 ### Adresse und Anmeldung
 
 `/` zeigt mit Sitzung das Dashboard, ohne Sitzung die Anmeldeseite **(Nutzer: keine eigene Webseite, direkt zum Dashboard)**. Unterseiten des Dashboards merken sich nach der Anmeldung, wohin man wollte.
 
-Anmeldeseite nach Entwurf 3, geteilt oder in der Mitte (Wahl des Nutzers). Links laufen Beispielkarten durch, mit `prefers-reduced-motion` steht eine still.
+Anmeldeseite nach Entwurf 4, geteilt **(Nutzer: „der Hammer“)**. Links läuft echtes Rocket-League-Material als stumme Schleife **(Nutzer)**, darüber wechseln Beispielkarten. Das Video (etwa 21 s, 1280 × 720, 4 MB) ist eine Datei im Build, kein fremder Einbau. Unter 980 px Breite und mit `prefers-reduced-motion` steht stattdessen das Standbild, die Karten wechseln dann nicht.
+
+**Herkunft des Materials:** geschnitten aus `D:/Videos/Cinematik/Rocket League` (Clips `Apoaz_RocketLeague_…`). Vor dem Ausrollen bestätigt der Nutzer, dass er die Clips öffentlich zeigen darf; sonst nimmt er eigene Aufnahmen aus dem Wiederholungsmodus. Der Build tauscht nur die Datei. Die Regeln von Epic zu Spielaufnahmen waren nicht lesbar und sind vor dem Ausrollen zu prüfen.
 
 **Solange die Beta läuft** (`BETA=1`, Standard) sind es zwei Schritte **(Nutzer)**:
 
@@ -197,11 +199,11 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 
 ### Dashboard
 
-Nach Entwurf 3. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitungen) sowie die Produktseite von Moobot. Übernommen ist, was sich dort bewährt hat: gruppierte Seitenleiste, Aktivität in Echtzeit, Bot an und aus, Befehle mit Rechten, zwei Pausen, weiteren Namen und Bedingungen, Timer mit Mindestzahl an Nachrichten. Besser werden soll: alles Wichtige auf einer Live-Seite, Bearbeiten mit sofortiger Vorschau im Seitenblatt statt auf einer neuen Seite, Suche und Aktionen per Strg+K, sichtbarer Zustand aller Verbindungen.
+Nach Entwurf 4. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitungen) sowie die Produktseite von Moobot. Übernommen ist, was sich dort bewährt hat: gruppierte Seitenleiste, Aktivität in Echtzeit, Bot an und aus, Befehle mit Rechten, zwei Pausen, weiteren Namen und Bedingungen, Timer mit Mindestzahl an Nachrichten. Besser werden soll: alles Wichtige auf einer Live-Seite, Bearbeiten mit sofortiger Vorschau im Seitenblatt statt auf einer neuen Seite, Suche und Aktionen per Strg+K, sichtbarer Zustand aller Verbindungen.
 
 - **Gerüst:** Seitenleiste (Live: Übersicht, Aktivität; Overlays; Chat: Befehle, Timer; Auswertung: Streams; Kanal: Einstellungen), schmal klappbar, unten „Bot im Chat“. Oben Suche (Strg+K: Seiten, Befehle, Aktionen) und Zustand von Rängen, OBS, Epic, Twitch.
-- **Übersicht:** Rang, MMR, Siege, Niederlagen, Serie, Höchststand je Playlist; Vorschau des Overlays; MMR-Verlauf des Streams; Aktivität; Als Bot schreiben; Befehle in diesem Stream; nächste Timer. Offline: letzter Stream und „Gerade nicht live“. Neu angemeldet: Checkliste mit vier Schritten, sonst nichts Leeres.
-- **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter. Namen von Zuschauern stehen nur im Arbeitsspeicher (die letzten 200 Einträge) und nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
+- **Übersicht:** alle drei Playlists nebeneinander **(Nutzer)**, jede mit Rang, Division, MMR, MMR heute, Siegen, Niederlagen, Serie und Höchststand, die zuletzt gespielte größer und mit den letzten Spielen, am Handy oben; Vorschau des Overlays über einem Standbild aus dem Spiel; MMR-Verlauf des Streams je Playlist; die letzten acht Einträge der Aktivität ohne eigenen Rollbalken, mit Verweis auf die ganze Seite; Als Bot schreiben; Befehle in diesem Stream; nächste Timer. Offline: letzter Stream und „Gerade nicht live“. Neu angemeldet: Checkliste mit vier Schritten, sonst nichts Leeres.
+- **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter und nach Tagen getrennt. Namen von Zuschauern stehen nur im Arbeitsspeicher (die letzten 200 Einträge) und nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
 - **Overlays, Befehle, Timer, Streams, Einstellungen** wie im Entwurf. Änderungen speichern sofort oder mit „Speichern“ im Seitenblatt, mit kurzer Bestätigung. Bei Fehlern bleibt das Eingegebene stehen.
 - Neue Werte kommen über SSE (`/api/me/events`). Tastatur: Seitenblatt und Suche mit Escape schließen, Zeilen mit Enter öffnen.
 
