@@ -1,0 +1,91 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import type { IConfig } from "./config.ts";
+import { PublicError, errorResponse } from "./errors.ts";
+import { LIMITS } from "./limits.ts";
+
+/** Der Build der Oberfläche (npm run build). Fehlt er, liefert der Server nur die API. */
+const DIST = path.join(import.meta.dirname, "..", "dist");
+
+const CSP = [
+    "default-src 'self'",
+    "img-src 'self' data: https://static-cdn.jtvnw.net https://cdn.discordapp.com",
+    "style-src 'self' 'unsafe-inline'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+].join("; ");
+
+/** Ändernde Anfragen nur von der eigenen Seite und nur als JSON. Zusammen mit SameSite=Lax reicht das gegen CSRF. */
+function guardWrites(config: IConfig) {
+    return async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+        if (request.method === "GET" || request.method === "HEAD") return;
+        if (request.headers.origin !== config.publicUrl) return reply.code(403).send({ error: "Diese Anfrage kam nicht von Ballcam." });
+
+        const type = request.headers["content-type"];
+        if (type !== undefined && !type.startsWith("application/json")) return reply.code(415).send({ error: "Hier geht nur JSON." });
+    };
+}
+
+export async function buildApp(config: IConfig): Promise<FastifyInstance> {
+    // Vertraut wird nur einem direkten Gegenüber aus dem eigenen Netz (nginx, Vite-Proxy).
+    const app = Fastify({ logger: false, trustProxy: ["loopback", "uniquelocal"], bodyLimit: 64 * 1024 });
+
+    app.setErrorHandler(async (thrown, request, reply) => {
+        const { status, message, log } = errorResponse(thrown);
+
+        // Nur das Muster der Route: In Adressen stehen Overlay-Tokens und Anmeldecodes.
+        if (log) console.error(`❌ ${request.method} ${request.routeOptions.url ?? "(ohne Route)"}: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
+
+        return reply.code(status).send({ error: message });
+    });
+
+    app.addHook("onRequest", async (_request, reply) => {
+        reply.header("Content-Security-Policy", CSP);
+        reply.header("X-Content-Type-Options", "nosniff");
+        reply.header("Referrer-Policy", "same-origin");
+    });
+
+    await app.register(rateLimit, {
+        global: true,
+        max: LIMITS.requestsPerMinute,
+        timeWindow: "1 minute",
+        errorResponseBuilder: () => new PublicError(429, "Zu viele Anfragen auf einmal. Warte einen Moment."),
+        // Die Dateien der Oberfläche zählen nicht.
+        allowList: (request) => !request.url.startsWith("/api/"),
+    });
+    app.addHook("onRequest", guardWrites(config));
+
+    app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
+
+    const built = existsSync(DIST);
+
+    if (built) {
+        await app.register(fastifyStatic, {
+            root: DIST,
+            setHeaders(reply, file) {
+                const hashed = file.includes(`${path.sep}assets${path.sep}`);
+                reply.header("Cache-Control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
+            },
+        });
+    }
+
+    // Auch unbekannte Adressen der API zählen gegen die Grenze, sonst wäre Raten umsonst.
+    app.setNotFoundHandler({ preHandler: app.rateLimit() }, async (request, reply) => {
+        const route = request.url.split("?")[0];
+
+        if (request.method === "GET" && built && !route.startsWith("/api/")) {
+            if (route.startsWith("/o/")) return reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").sendFile("overlay.html");
+
+            return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+        }
+
+        return reply.code(404).send({ error: "Diese Adresse gibt es nicht." });
+    });
+
+    return app;
+}

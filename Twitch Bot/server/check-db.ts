@@ -1,0 +1,27 @@
+/**
+ * Prüft gegen die echte lokale Datenbank rlnexus_twitch. Netz bleibt
+ * nachgestellt. Angelegt werden nur Zeilen mit der ID aus schema.check.ts, am
+ * Ende sind sie wieder weg.
+ *
+ *   npm run check:db
+ */
+import { checkSchemaDb } from "./checks/db/schema.check.ts";
+import { finish } from "./checks/harness.ts";
+import { loadConfig } from "./config.ts";
+import { closeDatabase, connectDatabase } from "./db.ts";
+
+// Für die Prüfungen reichen Datenbank und SESSION_SECRET, deshalb --demo.
+const { database } = loadConfig(process.env, ["--demo"]);
+
+try {
+    await connectDatabase(database);
+} catch (error) {
+    console.log(`  Die Datenbank ${database.name} ist nicht erreichbar: ${error instanceof Error ? error.message : String(error)}`);
+    console.log("  Legt sie erst an, siehe README.md.");
+    process.exit(1);
+}
+
+await checkSchemaDb(database);
+
+await closeDatabase();
+finish();

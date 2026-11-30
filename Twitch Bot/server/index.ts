@@ -1,0 +1,51 @@
+import { buildApp } from "./app.ts";
+import { loadConfig, type IConfig } from "./config.ts";
+import { closeDatabase, connectDatabase } from "./db.ts";
+
+/**
+ * Start des Servers: Einstellungen prüfen, Datenbank anbinden, lauschen.
+ *
+ *   npm run dev     Oberfläche mit Vite auf 5178, Server auf 3002
+ *   npm start       der gebaute Stand auf 5178
+ *   npm run demo    wie npm start, mit erfundenem Stream
+ */
+
+function fail(error: unknown): never {
+    console.error(`❌ ${error instanceof Error ? error.message : String(error)}`);
+
+    return process.exit(1);
+}
+
+const config: IConfig = (() => {
+    try {
+        return loadConfig(process.env, process.argv.slice(2));
+    } catch (error) {
+        return fail(error);
+    }
+})();
+
+if (!config.epic) console.warn("⚠️  EPIC_CLIENT_ID oder EPIC_CLIENT_SECRET fehlt: Epic-Konten lassen sich nicht verbinden.");
+if (!config.primeToken) console.warn("⚠️  PRIME_API_TOKEN fehlt: keine Ränge.");
+
+await connectDatabase(config.database).catch((error: unknown) => fail(new Error(`Datenbank ${config.database.name} nicht erreichbar: ${error instanceof Error ? error.message : String(error)}`)));
+console.log("🗄️  Datenbank verbunden");
+
+const app = await buildApp(config);
+
+// Lokal und hinter nginx reicht die eigene Maschine; im Container setzt HOST 0.0.0.0.
+await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);
+console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${config.demo ? ", Demo" : ""}`);
+
+let stopping = false;
+
+async function stop(): Promise<void> {
+    if (stopping) return;
+    stopping = true;
+
+    await app.close().catch(() => undefined);
+    await closeDatabase().catch(() => undefined);
+    process.exit(0);
+}
+
+process.once("SIGINT", () => void stop());
+process.once("SIGTERM", () => void stop());
