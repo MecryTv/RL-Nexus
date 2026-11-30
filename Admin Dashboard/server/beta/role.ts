@@ -3,7 +3,7 @@ import { audit, type IActor } from "../audit.ts";
 import type { IConfig } from "../config.ts";
 import { databaseReady } from "../db.ts";
 import { publish } from "../events.ts";
-import { matchMemberRole } from "../member-role.ts";
+import { UNREACHABLE, matchMemberRole, type IRoleOutcome } from "../member-role.ts";
 import { isTester, testerIds } from "./store.ts";
 
 /**
@@ -27,9 +27,16 @@ export function betaRoleOf(userId: string): IRoleState {
     return states.get(userId) ?? NONE;
 }
 
+/** Wem die Rolle genommen werden soll, ohne dass es bisher ging. */
+export function stuckBetaRoles(): { readonly userId: string; readonly note: string | null }[] {
+    return [...states].filter(([, role]) => role.state === "removing").map(([userId, role]) => ({ userId, note: role.note }));
+}
+
 interface ISyncOptions {
     readonly mayRemove: boolean;
     readonly actor?: IActor;
+    /** Die Runde meldet sich am Ende einmal selbst. */
+    readonly quiet?: boolean;
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -48,25 +55,41 @@ export function syncBetaRole(config: IConfig, userId: string, options: ISyncOpti
 
 async function syncNow(config: IConfig, userId: string, options: ISyncOptions): Promise<IRoleState> {
     const before = betaRoleOf(userId);
-    const { state, note } = await matchMemberRole(config, {
-        userId,
-        roleId: config.betaRoleId,
-        want: await isTester(userId),
-        // Ein Wegnehmen, das nach einer Aktion scheiterte, holt der Zeitgeber nach.
-        mayRemove: options.mayRemove || before.state === "removing",
-        reason: REASON,
-        unset: "Keine Test-Rolle eingestellt (DEV_BETA_ROLE_ID).",
-        onChange: (given) => audit(options.actor ?? SYSTEM, given ? "beta.role.give" : "beta.role.take", userId),
-    });
+    // Ein Wegnehmen, das nach einer Aktion scheiterte, holt der Zeitgeber nach.
+    const mayRemove = options.mayRemove || before.state === "removing";
+    let outcome: IRoleOutcome;
+
+    try {
+        outcome = await matchMemberRole(config, {
+            userId,
+            roleId: config.betaRoleId,
+            want: await isTester(userId),
+            mayRemove,
+            reason: REASON,
+            unset: "Keine Test-Rolle eingestellt (DEV_BETA_ROLE_ID).",
+            onChange: (given) => audit(options.actor ?? SYSTEM, given ? "beta.role.give" : "beta.role.take", userId),
+        });
+    } catch (error) {
+        if (!mayRemove) throw error;
+
+        // Ohne diesen Stand fasste die Runde die Person nie wieder an, und die Rolle bliebe für immer.
+        outcome = { state: "removing", note: (error as Error).message };
+    }
+
+    const { state, note } = outcome;
 
     if ((state ?? "none") === before.state && note === before.note) return before;
+    // Die Rolle sitzt, Discord antwortet nur gerade nicht.
+    if (before.state === "given" && note === UNREACHABLE) return before;
+    // Danach steht die Person auf keiner Liste mehr: Im Protokoll bleibt, dass die Rolle noch dran ist.
+    if (state === "removing" && before.state !== "removing") await audit(options.actor ?? SYSTEM, "beta.role.stuck", userId, note);
 
     const after: IRoleState = state === null ? NONE : { state, note, since: new Date().toISOString() };
 
     if (state === null) states.delete(userId);
     else states.set(userId, after);
 
-    publish("beta");
+    if (!options.quiet) publish("beta");
 
     return after;
 }
@@ -82,14 +105,26 @@ async function betaRoleRound(config: IConfig): Promise<void> {
 
     running = true;
 
-    try {
-        const open = [...states].filter(([, role]) => role.state === "removing").map(([userId]) => userId);
+    const warn = (error: Error): void => console.warn("[beta] Abgleich der Rolle @Beta Tester:", error.message);
+    let changed = false;
 
-        for (const userId of new Set([...(await testerIds()), ...open])) await syncBetaRole(config, userId, { mayRemove: false });
+    try {
+        // Offenes Wegnehmen zuerst. Scheitert eine Person, kommen die anderen trotzdem dran.
+        for (const userId of new Set([...stuckBetaRoles().map((open) => open.userId), ...(await testerIds())])) {
+            const before = betaRoleOf(userId);
+            const after = await syncBetaRole(config, userId, { mayRemove: false, quiet: true }).catch((error: Error) => {
+                warn(error);
+
+                return before;
+            });
+
+            changed ||= after !== before;
+        }
     } catch (error) {
-        console.warn("[beta] Abgleich der Rolle @Beta Tester:", (error as Error).message);
+        warn(error as Error);
     } finally {
         running = false;
+        if (changed) publish("beta");
     }
 }
 

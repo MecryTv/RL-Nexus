@@ -2,6 +2,9 @@ import type { IRoleState } from "../shared/partners.ts";
 import type { IConfig } from "./config.ts";
 import { DiscordUnavailable, fetchMember, setMemberRole } from "./discord.ts";
 
+/** Hinweis, wenn Discord beim Abgleich nicht antwortet. */
+export const UNREACHABLE = "Discord ist gerade nicht erreichbar.";
+
 /** Wie eine Rolle nach dem Abgleich steht. null: die Person soll sie nicht haben, nichts steht mehr aus. */
 export interface IRoleOutcome {
     readonly state: Exclude<IRoleState["state"], "none"> | null;
@@ -32,7 +35,7 @@ export async function matchMemberRole(config: IConfig, { userId, roleId, want, m
     } catch (error) {
         if (!(error instanceof DiscordUnavailable)) throw error;
 
-        if (want) return { state: "missing", note: "Discord ist gerade nicht erreichbar." };
+        if (want) return { state: "missing", note: UNREACHABLE };
 
         return mayRemove ? { state: "removing", note: "Discord war nicht erreichbar, die Rolle wird später entfernt." } : { state: null, note: null };
     }

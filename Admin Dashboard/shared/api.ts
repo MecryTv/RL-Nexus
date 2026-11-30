@@ -419,6 +419,8 @@ export interface IBetaGroupEntry {
 export interface IGroupList {
     readonly entries: readonly IGroupEntry[];
     readonly betaTesters: readonly IBetaGroupEntry[];
+    /** Zugang entzogen, aber die Rolle @Beta Tester ließ sich noch nicht entfernen. */
+    readonly betaStuck: readonly { readonly user: IUserRef; readonly note: string | null }[];
     /** Developer aus DEV_USER_IDs. Stehen nicht in der Tabelle und lassen sich hier nicht ändern. */
     readonly developers: readonly IUserRef[];
     /** Die letzten Änderungen, neueste zuerst. Leer, wenn das Protokoll nicht lesbar ist. */

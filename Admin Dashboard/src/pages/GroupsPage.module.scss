@@ -157,6 +157,15 @@
         }
     }
 
+    /* Bei gerader Zahl steht links in der letzten Zeile die vorletzte Person. */
+    .member:nth-last-child(2):nth-child(odd) {
+        border-bottom: 0;
+
+        @include below(899px) {
+            border-bottom: 1px solid var(--c-line);
+        }
+    }
+
     .grants a {
         color: var(--c-blue);
 
@@ -302,6 +311,14 @@
         border-radius: 50%;
         content: "";
     }
+}
+
+/* Zugang weg, Rolle noch dran: steht unter den Testern, bis es geklappt hat. */
+.stuck {
+    display: grid;
+    gap: var(--s-2);
+    padding: var(--s-2) var(--s-4);
+    border-top: 1px solid var(--c-line);
 }
 
 .roleOk {

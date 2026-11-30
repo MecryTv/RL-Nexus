@@ -158,9 +158,6 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     forgetIndex();
     forgetUser(record.userId);
 
-    // W-0161: Mit dem Beta-Zugang geht die Rolle @Beta Tester.
-    if (result.deleted.beta) await syncBetaRole(config, record.userId, { mayRemove: true, actor: CLOCK }).catch((error: Error) => console.warn("[beta] Rolle nach dem Löschen der Nutzerdaten:", error.message));
-
     const forgot = await botForgetUser(config, record.userId, record.plannedBy);
     if (!forgot) await query("UPDATE userdata_deletions SET forget_pending = 1 WHERE id = ?", [id]);
 
@@ -172,7 +169,10 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     });
     if (scrubbed === null) await query("UPDATE userdata_deletions SET backup_pending = 1 WHERE id = ?", [id]);
 
-    const notes = [forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
+    // W-0161: Mit dem Beta-Zugang geht die Rolle @Beta Tester. Nach allem anderen: Discord darf das Vergessen nicht aufhalten.
+    const betaRole = result.deleted.beta ? await syncBetaRole(config, record.userId, { mayRemove: true, actor: CLOCK }) : null;
+
+    const notes = [betaRole?.state === "removing" ? "Rolle @Beta Tester noch dran, wird weiter versucht" : null, forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
     await audit(CLOCK, "userdata.delete", record.userId, `${summary(result)}${notes.map((note) => ` · ${note}`).join("")}`);
 
     return result;

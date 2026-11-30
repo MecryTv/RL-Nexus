@@ -219,8 +219,41 @@ export async function checkBetaDb(config: IConfig, http: IHttp): Promise<void> {
                 fake.discordDown = false;
             }
 
+            const groups = (await get("/api/groups")).json() as IGroupList;
+            assert.deepEqual([groups.betaStuck.some((open) => open.user.id === USERS[5]), groups.betaTesters.some((tester) => tester.user.id === USERS[5])], [true, false]);
+
+            const [row] = await query<{ n: number }[]>("SELECT COUNT(*) AS n FROM admin_audit WHERE action = 'beta.role.stuck' AND target = ?", [USERS[5]]);
+            assert.ok(Number(row.n) >= 1, "im Protokoll");
+
             assert.equal((await syncBetaRole(config, USERS[5], { mayRemove: false })).state, "none");
             assert.equal(calls("-", USERS[5]), 1);
+        });
+
+        await check("Rolle: Bricht Discord mitten in der Antwort ab, gilt Wegnehmen als offen und Vergebenes bleibt vergeben", async () => {
+            await member(USERS[5]);
+            assert.equal((await syncBetaRole(config, USERS[5], { mayRemove: false })).state, "given");
+
+            fake.discordDown = true;
+
+            try {
+                assert.equal((await syncBetaRole(config, USERS[5], { mayRemove: false })).state, "given", "nur nicht erreichbar");
+            } finally {
+                fake.discordDown = false;
+            }
+
+            await removeTester(USERS[5]);
+
+            const real = globalThis.fetch;
+            globalThis.fetch = (async () => ({ ok: true, status: 200, json: () => Promise.reject(new Error("abgebrochen")) })) as unknown as typeof fetch;
+
+            try {
+                assert.deepEqual([(await syncBetaRole(config, USERS[5], { mayRemove: true })).state, betaRoleOf(USERS[5]).note], ["removing", "abgebrochen"]);
+            } finally {
+                globalThis.fetch = real;
+            }
+
+            assert.equal((await syncBetaRole(config, USERS[5], { mayRemove: false })).state, "none");
+            assert.equal(fake.memberRoles.get(USERS[5])?.has(role) ?? false, false);
         });
 
         await check("Rolle: Läuft beim Entziehen gerade ein Abgleich, bleibt sie trotzdem weg", async () => {

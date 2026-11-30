@@ -164,6 +164,7 @@ export const AUDIT_LABELS: Readonly<Record<string, string>> = {
     // W-0161
     "beta.role.give": "Rolle @Beta Tester vergeben",
     "beta.role.take": "Rolle @Beta Tester entfernt",
+    "beta.role.stuck": "Rolle @Beta Tester ließ sich nicht entfernen",
     "userdata.export": "Auskunft geladen",
     "userdata.rules": "„Was bleibt“ geändert",
     "userdata.plan": "Löschung geplant",

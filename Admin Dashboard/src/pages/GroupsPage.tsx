@@ -143,6 +143,7 @@ function GroupCard({
     docked = false,
     members,
     total,
+    stuck = [],
     expanded,
     onToggle,
     onEdit,
@@ -155,6 +156,8 @@ function GroupCard({
     readonly members: readonly IMember[];
     /** Wie viele die Gruppe ohne Suche hat. */
     readonly total: number;
+    /** Nur Beta: Zugang entzogen, Rolle @Beta Tester noch dran. */
+    readonly stuck?: IGroupList["betaStuck"];
     readonly expanded: boolean;
     readonly onToggle: () => void;
     readonly onEdit: (entry: IGroupEntry) => void;
@@ -222,6 +225,17 @@ function GroupCard({
                                     </Button>
                                 </div>
                             )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            {stuck.length > 0 && (
+                <ul className={styles.stuck} aria-label="Rolle @Beta Tester noch nicht entfernt">
+                    {stuck.map(({ user, note }) => (
+                        <li key={user.id}>
+                            <UserChip user={user} plain />
+                            <p className={`${styles.role} ${styles.roleBad}`}>Zugang entzogen, @Beta Tester noch dran: {note}</p>
                         </li>
                     ))}
                 </ul>
@@ -368,7 +382,9 @@ export function GroupsPage(): JSX.Element {
 
         if (card === "beta") {
             return data.betaTesters.map((beta) => {
-                const wins = groupOf.get(beta.user.id) ?? (developerIds.has(beta.user.id) ? "developer" : null);
+                const group = groupOf.get(beta.user.id) ?? (developerIds.has(beta.user.id) ? "developer" : null);
+                // Premium steht im Bot unter Beta (DisplayGroup).
+                const wins = group === "premium" ? null : group;
 
                 return { user: beta.user, entry: null, beta, note: wins ? `Zählt als ${CARD_LABELS[wins]}, die Gruppe steht darüber.` : null };
             });
@@ -395,6 +411,7 @@ export function GroupsPage(): JSX.Element {
                 docked={docked}
                 members={all.filter((member) => matches(member, needle))}
                 total={all.length}
+                stuck={card === "beta" ? data?.betaStuck : undefined}
                 expanded={expanded.has(card) || needle !== ""}
                 onToggle={() => toggle(card)}
                 onEdit={openForm}
@@ -483,7 +500,7 @@ export function GroupsPage(): JSX.Element {
                         <p className={styles.grantHint}>{GROUP_GRANTS[group]}</p>
 
                         <div className={styles.formActions}>
-                            <Button type="submit" variant="primary" icon="users" busy={saving && replacing === null && revoking === null}>
+                            <Button type="submit" variant="primary" icon="users" busy={saving && replacing === null && revoking === null && revokingBeta === null}>
                                 {existing ? "Gruppe ändern" : "Gruppe vergeben"}
                             </Button>
                             <Button variant="ghost" onClick={() => setFormOpen(false)}>
