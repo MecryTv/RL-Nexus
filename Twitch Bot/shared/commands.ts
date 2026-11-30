@@ -1,0 +1,126 @@
+/** Die Chatbefehle: Stufen, Grenzen und was jeder Kanal von Anfang an hat. Texte aus dem Entwurf. */
+
+export const LEVELS = ["all", "sub", "vip", "mod", "owner"] as const;
+export type Level = (typeof LEVELS)[number];
+
+export const LEVEL_NAMES: Readonly<Record<Level, string>> = { all: "Alle", sub: "Abos", vip: "VIPs", mod: "Mods", owner: "Nur ich" };
+
+export const WHENS = ["always", "live", "offline"] as const;
+export type When = (typeof WHENS)[number];
+
+export const COMMAND_GROUPS = [
+    { name: "Rocket League", hint: "aus deinem Epic-Konto" },
+    { name: "Zuschauer", hint: "über die Leute im Chat" },
+    { name: "Stream", hint: "über deinen Kanal" },
+    { name: "Mods", hint: "für dein Team" },
+    { name: "Chat", hint: "Kleinigkeiten" },
+] as const;
+export type CommandGroup = (typeof COMMAND_GROUPS)[number]["name"];
+
+/** Kleinbuchstaben, Ziffern und Unterstrich, auch Umlaute. */
+export const COMMAND_NAME = /^[\p{Ll}\p{N}_]{2,25}$/u;
+
+export interface IStandard {
+    readonly name: string;
+    readonly group: CommandGroup;
+    readonly aliases: readonly string[];
+    readonly answer: string;
+    readonly level: Level;
+    /** Pause für alle in Sekunden. */
+    readonly cooldown: number;
+    readonly enabled: boolean;
+    /** mod: Der Bot muss Moderator sein. epic: braucht ein Epic-Konto. */
+    readonly needs: "mod" | "epic" | null;
+    readonly info: string;
+}
+
+/** Pause je Person in Sekunden, für alle Standard-Befehle gleich. */
+export const USER_COOLDOWN = 30;
+
+function standard(name: string, group: CommandGroup, answer: string, rest: Partial<Omit<IStandard, "name" | "group" | "answer">> = {}): IStandard {
+    return { name, group, answer, aliases: [], level: "all", cooldown: 10, enabled: false, needs: null, info: "", ...rest };
+}
+
+const epic = { needs: "epic", enabled: true } as const;
+
+export const STANDARD: readonly IStandard[] = [
+    standard("rank", "Rocket League", "{streamer} {rl.playlist}: {rl.rank} {rl.division}, {rl.mmr} MMR", { ...epic, aliases: ["rang", "elo"] }),
+    standard("mmr", "Rocket League", "1v1 {rl.mmr.1v1} | 2v2 {rl.mmr.2v2} | 3v3 {rl.mmr.3v3}", epic),
+    standard("session", "Rocket League", "Seit {stream.uptime}: {rl.wins} Siege, {rl.losses} Niederlagen ({rl.winrate}), {rl.today} MMR", { ...epic, aliases: ["stand", "wl"] }),
+    standard("last", "Rocket League", "Letztes Spiel: {rl.last}", { ...epic, aliases: ["letztes"] }),
+    standard("peak", "Rocket League", "Höchststand im {rl.playlist}, seit du Ballcam benutzt: {rl.peak} MMR", { ...epic, cooldown: 30 }),
+    standard("reward", "Rocket League", "Season Reward: {rl.reward}", { ...epic, cooldown: 30 }),
+    standard("stats", "Rocket League", "Karriere: {rl.goals} Tore, {rl.saves} Paraden", { ...epic, cooldown: 30 }),
+    standard("online", "Rocket League", "Gerade spielen {rl.online} Leute Rocket League", { cooldown: 60 }),
+
+    standard("watchtime", "Zuschauer", "{user} hat schon {user.watchtime} zugeschaut", {
+        aliases: ["zeit"],
+        cooldown: 30,
+        needs: "mod",
+        info: "Zählt, wer im Chat verbunden ist, alle fünf Minuten. Dafür speichern wir Twitch-ID, Name und Minuten deiner Zuschauer. Mit !vergissmich löscht sich jeder selbst.",
+    }),
+    standard("top", "Zuschauer", "Am längsten dabei: {watchtime.top}", {
+        cooldown: 60,
+        needs: "mod",
+        info: "Zählt wie !watchtime, wer im Chat verbunden ist. Dafür speichern wir Twitch-ID, Name und Minuten deiner Zuschauer. Mit !vergissmich löscht sich jeder selbst.",
+    }),
+    standard("followage", "Zuschauer", "{user} folgt seit {user.follow}", { aliases: ["follow"], cooldown: 30, needs: "mod", enabled: true }),
+    standard("accountage", "Zuschauer", "Das Konto von {user} gibt es seit {user.age}", { cooldown: 30 }),
+    standard("vergissmich", "Zuschauer", "Deine Zuschauzeit ist gelöscht und wird nicht mehr gezählt.", { info: "Geht immer, solange !watchtime oder !top an ist." }),
+
+    standard("uptime", "Stream", "Live seit {stream.uptime}", { enabled: true }),
+    standard("title", "Stream", "{stream.title}", { aliases: ["titel"], enabled: true }),
+    standard("game", "Stream", "{stream.game}", { aliases: ["spiel"], enabled: true }),
+    standard("followers", "Stream", "{streamer} hat {streamer.followers} Follower", { cooldown: 30, enabled: true }),
+
+    standard("so", "Mods", "Schaut bei {target} vorbei: twitch.tv/{target}", {
+        aliases: ["shoutout"],
+        level: "mod",
+        cooldown: 30,
+        needs: "mod",
+        enabled: true,
+        info: "Schickt dazu den Shoutout von Twitch. Den erlaubt Twitch alle zwei Minuten.",
+    }),
+    standard("clip", "Mods", "Clip ist da: {clip.url}", { level: "vip", cooldown: 30, needs: "mod" }),
+    standard("cmd", "Mods", "!cmd add, edit, del: eigene Befehle direkt im Chat", { level: "mod", cooldown: 5, enabled: true }),
+    standard("counter", "Mods", "Stellt eigene Zähler, zum Beispiel !counter tode +", { aliases: ["zähler"], level: "mod", cooldown: 5 }),
+
+    standard("commands", "Chat", "{commands}", { aliases: ["befehle"], cooldown: 30, enabled: true }),
+    standard("lurk", "Chat", "{user} schaut still zu. Viel Spaß!"),
+    standard("quote", "Chat", "{quote}", { aliases: ["zitat"], cooldown: 15, info: "Mods fügen mit !quote add ein neues hinzu." }),
+    standard("roll", "Chat", "{user} würfelt eine {random:1-100}", { aliases: ["würfel"] }),
+];
+
+export interface ICommand {
+    readonly id: number;
+    /** Ohne Ausrufezeichen. */
+    readonly name: string;
+    readonly aliases: readonly string[];
+    readonly builtin: boolean;
+    /** Nur bei Standard-Befehlen. */
+    readonly group: CommandGroup | null;
+    readonly answer: string;
+    readonly level: Level;
+    readonly cooldown: number;
+    readonly cooldownUser: number;
+    readonly when: When;
+    readonly uses: number;
+    readonly enabled: boolean;
+    readonly needs: "mod" | "epic" | null;
+    readonly info: string;
+}
+
+/** Was sich einstellen lässt. Der Name nur bei eigenen. */
+export type ICommandChange = Partial<Pick<ICommand, "name" | "aliases" | "answer" | "level" | "cooldown" | "cooldownUser" | "when" | "enabled">>;
+
+export interface IOwnPlaceholder {
+    readonly name: string;
+    readonly kind: "text" | "count";
+    readonly value: string;
+}
+
+export interface IQuote {
+    readonly id: number;
+    readonly text: string;
+    readonly addedAt: number;
+}

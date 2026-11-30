@@ -11,7 +11,9 @@ import { checkActivity } from "./checks/activity.check.ts";
 import { checkApp } from "./checks/app.check.ts";
 import { checkAuth } from "./checks/auth.check.ts";
 import { checkCompare } from "./checks/compare.check.ts";
+import { checkCommands } from "./checks/commands.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
+import { checkCooldown } from "./checks/cooldown.check.ts";
 import { checkDemo } from "./checks/demo.check.ts";
 import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
@@ -55,6 +57,8 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     fx: checkFx,
     demo: checkDemo,
     placeholders: checkPlaceholders,
+    cooldown: checkCooldown,
+    commands: checkCommands,
 };
 
 const wanted = process.argv.slice(2);

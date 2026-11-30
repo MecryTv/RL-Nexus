@@ -3,8 +3,13 @@ import { CARDS } from "../../shared/cards.ts";
 import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
 import type { IDeps } from "../deps.ts";
+import { get } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { loadConfig, type IConfig } from "../config.ts";
+import type { IOwnPlaceholder, IQuote } from "../../shared/commands.ts";
+import { clashes, createDefaults, type ICommandData, type ICommandRow, type ICommandStore } from "../commands/store.ts";
 import { DatabaseUnavailable } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 import type { IOverlayRow, IOverlayStore } from "../overlay/store.ts";
@@ -107,6 +112,137 @@ export function sessionRow(change: Partial<ISessionRow> = {}): ISessionRow {
     return { id: 1, startedAt: 1, endedAt: null, lastSeenAt: 2, ...change };
 }
 
+export class MemoryCommands implements ICommandStore {
+    private readonly rows = new Map<string, ICommandRow[]>();
+    private next = 1;
+    readonly own = new Map<string, IOwnPlaceholder[]>();
+    /** Für alle Kanäle zusammen. */
+    readonly quoteList: IQuote[] = [];
+    readonly usedIn: [session: number, command: number][] = [];
+    /** Was usedInSession zurückgibt. */
+    readonly uses = new Map<number, { name: string; count: number }[]>();
+    broken = false;
+
+    async quotes(_userId: string) {
+        return this.quoteList;
+    }
+
+    private of(userId: string): ICommandRow[] {
+        const known = this.rows.get(userId);
+        if (known) return known;
+
+        const fresh = createDefaults().map((one) => ({ ...one, id: this.next++, builtin: true, uses: 0 }));
+        this.rows.set(userId, fresh);
+
+        return fresh;
+    }
+
+    patch(userId: string, id: number, change: Partial<ICommandRow>): void {
+        this.rows.set(
+            userId,
+            this.of(userId).map((row) => (row.id === id ? { ...row, ...change } : row))
+        );
+    }
+
+    async list(userId: string) {
+        if (this.broken) throw new DatabaseUnavailable();
+
+        return this.of(userId);
+    }
+
+    async create(userId: string, data: ICommandData) {
+        const rows = this.of(userId);
+        if (clashes(rows, null, [data.name, ...data.aliases])) return "taken" as const;
+        if (rows.filter((row) => !row.builtin).length >= LIMITS.commands) return "full" as const;
+
+        const row: ICommandRow = { ...data, id: this.next++, builtin: false, uses: 0 };
+        this.rows.set(userId, [...rows, row]);
+
+        return row;
+    }
+
+    async update(...[userId, id, change]: Parameters<ICommandStore["update"]>) {
+        const rows = this.of(userId);
+        const row = rows.find((one) => one.id === id);
+        if (!row) return "missing" as const;
+
+        const next = { ...row, ...change };
+        if (clashes(rows, id, [next.name, ...next.aliases])) return "taken" as const;
+        this.patch(userId, id, change);
+
+        return next;
+    }
+
+    async remove(userId: string, id: number) {
+        const rows = this.of(userId);
+        this.rows.set(
+            userId,
+            rows.filter((row) => row.builtin || row.id !== id)
+        );
+
+        return this.of(userId).length < rows.length;
+    }
+
+    async used(...[userId, id, sessionId]: Parameters<ICommandStore["used"]>) {
+        const row = this.of(userId).find((one) => one.id === id);
+        if (row) this.patch(userId, id, { uses: row.uses + 1 });
+        if (sessionId !== null) this.usedIn.push([sessionId, id]);
+    }
+
+    async usedInSession(sessionId: number) {
+        return this.uses.get(sessionId) ?? [];
+    }
+
+    async placeholders(userId: string) {
+        return (this.own.get(userId) ?? []).toSorted((a, b) => a.name.localeCompare(b.name));
+    }
+
+    async savePlaceholder(userId: string, placeholder: IOwnPlaceholder) {
+        const rest = (this.own.get(userId) ?? []).filter((one) => one.name !== placeholder.name);
+        if (rest.length >= LIMITS.placeholders) return "full" as const;
+        this.own.set(userId, [...rest, placeholder]);
+
+        return "ok" as const;
+    }
+
+    async removePlaceholder(userId: string, name: string) {
+        const rows = this.own.get(userId) ?? [];
+        this.own.set(
+            userId,
+            rows.filter((one) => one.name !== name)
+        );
+
+        return rows.some((one) => one.name === name);
+    }
+
+    async count(...[userId, name, change]: Parameters<ICommandStore["count"]>) {
+        const row = (this.own.get(userId) ?? []).find((one) => one.name === name && one.kind === "count");
+        if (!row) return null;
+
+        const value = "set" in change ? change.set : Number(row.value) + change.add;
+        this.own.set(
+            userId,
+            this.own.get(userId)!.map((one) => (one === row ? { ...row, value: String(value) } : one))
+        );
+
+        return value;
+    }
+
+    async addQuote(_userId: string, text: string, now: number) {
+        if (this.quoteList.length >= LIMITS.quotes) return "full" as const;
+        this.quoteList.push({ id: this.quoteList.length + 1, text, addedAt: now });
+
+        return this.quoteList.length;
+    }
+
+    async removeQuote(_userId: string, id: number) {
+        const index = this.quoteList.findIndex((one) => one.id === id);
+        if (index >= 0) this.quoteList.splice(index, 1);
+
+        return index >= 0;
+    }
+}
+
 export class MemoryOverlays implements IOverlayStore {
     private rows: IOverlayRow[] = [];
     private next = 1;
@@ -169,20 +305,27 @@ export interface ISseMessage {
     readonly data: unknown;
 }
 
-/** Eine echte Ereignisleitung über einen freien Port. */
-export async function sse(app: FastifyInstance, path: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly messages: ISseMessage[]; readonly ended: boolean; close(): void }> {
-    if (!app.server.listening) await app.listen({ port: 0, host: "127.0.0.1" });
+/** Eine Pipe statt eines Ports: Node 24.0 bis 24.15 stürzt unter Windows beim TCP-Verbinden gelegentlich ab (nodejs/node#63620). */
+let pipes = 0;
+const pipe = (): string => (process.platform === "win32" ? `\\\\.\\pipe\\ballcam-${process.pid}-${pipes++}` : path.join(tmpdir(), `ballcam-${process.pid}-${pipes++}.sock`));
 
-    const { port } = app.server.address() as { port: number };
-    const abort = new AbortController();
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: abort.signal });
-    const line = { status: response.status, headers: Object.fromEntries(response.headers), messages: [] as ISseMessage[], ended: false, close: () => abort.abort() };
+/** Eine echte Ereignisleitung. */
+export async function sse(app: FastifyInstance, route: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly messages: ISseMessage[]; readonly ended: boolean; close(): void }> {
+    if (!app.server.listening) {
+        // Über eine Pipe hat niemand eine Adresse, im Betrieb immer.
+        app.server.on("connection", (socket) => Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1" }));
+        await app.listen({ path: pipe() });
+    }
 
-    void (async () => {
-        let text = "";
+    const socketPath = app.server.address() as string;
 
-        try {
-            for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+    return new Promise((resolve, reject) => {
+        const request = get({ socketPath, path: route, agent: false }, (response) => {
+            const line = { status: response.statusCode ?? 0, headers: response.headers as Record<string, string>, messages: [] as ISseMessage[], ended: false, close: () => void request.destroy() };
+            let text = "";
+
+            response.setEncoding("utf8");
+            response.on("data", (chunk: string) => {
                 text += chunk;
                 const parts = text.split("\n\n");
                 text = parts.pop()!;
@@ -197,14 +340,14 @@ export async function sse(app: FastifyInstance, path: string): Promise<{ readonl
 
                     if (data !== undefined) line.messages.push({ event: field("event") ?? "message", data: JSON.parse(data) });
                 }
-            }
-        } catch {
-            // abgebrochen
-        }
-        line.ended = true;
-    })();
+            });
+            response.on("close", () => (line.ended = true));
+            response.on("error", () => undefined);
+            resolve(line);
+        });
 
-    return line;
+        request.on("error", reject);
+    });
 }
 
 interface IHistoryData {
@@ -365,7 +508,8 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const history = new MemoryHistory();
     const overlays = new MemoryOverlays();
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays });
+    const commands = new MemoryCommands();
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -390,5 +534,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, history, overlays, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, overlays, commands, app, jar, get, send, through, state, config };
 }

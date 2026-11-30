@@ -11,7 +11,7 @@ export async function checkSession(): Promise<void> {
 
     await check("Ein verändertes Zeichen oder ein anderer Schlüssel öffnet nichts", () => {
         const sealed = seal({ id: "1" }, SECRET);
-        const changed = (sealed[20] === "A" ? "B" : "A") + sealed.slice(1);
+        const changed = (sealed[0] === "A" ? "B" : "A") + sealed.slice(1);
 
         assert.equal(open(changed, SECRET), null);
         assert.equal(open(sealed, "x".repeat(48)), null);

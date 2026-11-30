@@ -4,7 +4,7 @@ Der Twitch Bot von RL Nexus für Rocket-League-Streamer: Rang live in OBS und im
 
 ## Einrichten
 
-1. `npm install`
+1. `npm install` mit Node ab 24.16. Ältere Fassungen von Node 24 stürzen unter Windows gelegentlich beim Verbinden ab ([nodejs/node#63620](https://github.com/nodejs/node/issues/63620)).
 2. **Datenbank anlegen.** Ballcam hat eine eigene Datenbank auf derselben MariaDB, nie Tabellen in `rlnexus`. In phpMyAdmin (lokal <http://localhost:8080>) als Administrator ausführen; steht in deiner `.env` ein anderer `DATABASE_USER`, den Namen anpassen:
 
     ```sql

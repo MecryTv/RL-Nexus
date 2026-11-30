@@ -33,6 +33,7 @@ const state = (change: Partial<IOverview> = {}): IOverview => ({
     },
     updatedAt: NOW,
     stale: false,
+    commands: [],
     ...change,
 });
 

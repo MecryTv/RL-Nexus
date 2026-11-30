@@ -5,6 +5,7 @@
  *
  *   npm run check:db
  */
+import { checkCommandsDb } from "./checks/db/commands.check.ts";
 import { checkEpicDb } from "./checks/db/epic.check.ts";
 import { checkHistoryDb } from "./checks/db/history.check.ts";
 import { checkOverlayDb } from "./checks/db/overlay.check.ts";
@@ -34,6 +35,7 @@ await checkEpicDb();
 await checkTrackerDb();
 await checkHistoryDb();
 await checkOverlayDb();
+await checkCommandsDb();
 
 await closeDatabase();
 finish();

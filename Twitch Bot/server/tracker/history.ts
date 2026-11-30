@@ -52,6 +52,7 @@ export interface IOverviewInput {
     readonly gameId: string;
     readonly epic: boolean;
     readonly now: number;
+    readonly commands?: IOverview["commands"];
 }
 
 /** So lange darf Prime schweigen, bis die Übersicht es sagt. */
@@ -59,7 +60,7 @@ const STALE = 5 * 60_000;
 
 export const toPlayed = (match: IMatchRow): IPlayed => ({ outcome: match.outcome, count: match.count, delta: match.mmrAfter - match.mmrBefore, at: match.at });
 
-export function overview({ ranks, session, starts, matches, live, gameId, epic, now }: IOverviewInput): IOverview {
+export function overview({ ranks, session, starts, matches, live, gameId, epic, now, commands = [] }: IOverviewInput): IOverview {
     const updatedAt = ranks.length > 0 ? Math.max(...ranks.map((row) => row.updatedAt)) : null;
     const rocketLeague = live?.gameId === gameId;
 
@@ -77,6 +78,7 @@ export function overview({ ranks, session, starts, matches, live, gameId, epic, 
         shown: shownPlaylist("auto", matches.at(-1)?.playlist ?? null, Object.fromEntries(ranks.map((row) => [row.skill.playlist, row.skill]))),
         playlists: { "1v1": one("1v1"), "2v2": one("2v2"), "3v3": one("3v3") },
         updatedAt,
+        commands,
         // Werte von gestern zählen erst als veraltet, wenn der Stream selbst lange genug läuft.
         stale: live !== null && rocketLeague && epic && now - Math.max(updatedAt ?? 0, live.startedAt) >= STALE,
     };

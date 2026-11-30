@@ -11,6 +11,7 @@ import { closeAll } from "./events.ts";
 import { LIMITS } from "./limits.ts";
 import { createOverlayHub, type IOverlayHub } from "./overlay/stream.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { commandRoutes } from "./routes/commands.ts";
 import { epicRoutes } from "./routes/epic.ts";
 import { meRoutes } from "./routes/me.ts";
 import { overlayRoutes, overlayStreamRoutes } from "./routes/overlays.ts";
@@ -105,6 +106,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         await api.register(meRoutes, { config, deps });
         await api.register(overviewRoutes, { deps });
         await api.register(overlayRoutes, { config, deps });
+        await api.register(commandRoutes, { deps });
         await api.register(searchRoutes, { deps });
     });
 

@@ -46,7 +46,7 @@ export interface IMe {
     /** Wann Prime zuletzt Ränge geliefert hat. */
     readonly ranksAt: number | null;
     readonly twitchOk: boolean;
-    readonly counts: { readonly overlays: number; readonly timers: number };
+    readonly counts: { readonly overlays: number; readonly commands: number; readonly timers: number };
 }
 
 export interface IPlaylistOverview {
@@ -65,6 +65,8 @@ export interface IOverview {
     readonly shown: PlaylistKey;
     readonly playlists: Readonly<Record<PlaylistKey, IPlaylistOverview>>;
     readonly updatedAt: number | null;
+    /** Die meistbenutzten Befehle dieses Streams. */
+    readonly commands: readonly { readonly name: string; readonly count: number }[];
     /** Es läuft Rocket League, aber seit fünf Minuten kam nichts von Prime. */
     readonly stale: boolean;
 }
