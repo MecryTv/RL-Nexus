@@ -1,6 +1,6 @@
 # Ballcam: Twitch Bot für Rocket-League-Streamer (W-0158)
 
-Stand 30.11.2026, zweite Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
+Stand 30.11.2026, dritte Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
 
 Kennzeichnung: **(Nutzer)** hat der Nutzer so gesagt oder gewählt, **(Vorschlag)** ist von Claude und kann geändert werden.
 
@@ -12,28 +12,29 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 
 ## Ziele dieser Fassung
 
-1. Wer auf der Beta-Liste steht, meldet sich mit Twitch im Dashboard an, verbindet sein Epic-Konto per Epic-Anmeldung und bekommt ohne Programm und ohne Mod ein Overlay und einen Chatbot. Auch auf der Konsole. Abgenommen wird mit dem Konto des Nutzers.
+1. Wer Zugang zur Beta hat, meldet sich mit Discord und Twitch im Dashboard an, verbindet sein Epic-Konto per Epic-Anmeldung und bekommt ohne Programm und ohne Mod ein Overlay und einen Chatbot. Auch auf der Konsole. Abgenommen wird mit dem Konto des Nutzers.
 2. Das Overlay zeigt Rang, Division, MMR, Siege, Niederlagen, Serie und MMR des laufenden Streams und spielt beim Aufstieg und Abstieg die gewählten Animationen.
 3. Die Session zählt von allein ab Streamstart.
-4. Im Chat antworten `!rank`, `!mmr`, `!session`, `!peak` und eigene Textbefehle.
-5. Startseite und Dashboard sehen aus wie Webseite und Bot-Dashboard von RL Nexus **(Nutzer)**.
+4. Im Chat antworten `!rank`, `!mmr`, `!session`, `!peak` und eigene Textbefehle, dazu schreiben Timer.
+5. Das Dashboard orientiert sich an Moobot, Nightbot, StreamElements und Co, nur deutlich besser und moderner **(Nutzer)**, in den Farben von Webseite und Bot-Dashboard **(Nutzer)**.
 
 ## Reihenfolge (Nutzer: erst die Seite, dann der Builder)
 
 1. Messlauf `prime:measure`, bevor der Tracker gebaut wird.
-2. Grundgerüst: Server, Datenbank, Startseite, Anmeldung, Beta-Liste, Dashboard in den Farben von RL Nexus.
+2. Grundgerüst: Server, Datenbank, Anmeldeseite mit Discord-Prüfung und Twitch, Dashboard.
 3. Epic-Konto, Tracker, Übersicht, Streams.
 4. Overlay-Seite mit Karten und Animationen, Overlays im Dashboard anlegen und Karte wählen.
-5. Chat.
+5. Chat: Befehle, Timer, Aktivität.
 6. **Später mit eigenem Entwurf:** Studio zum Einstellen der Karten (Position, Größe, Farbe, Anzeigen; erster Entwurf liegt als Dash1 vor) und der Karten-Editor (W-0159). Bis dahin gelten je Karte feste Werte.
 
 ## Nicht in dieser Fassung
 
-- Einstellungen im Admin Dashboard (W-0160, später **(Nutzer)**)
+- eine eigene Webseite: die Adresse führt direkt zur Anmeldung und ins Dashboard **(Nutzer)**
+- Einstellungen im Admin Dashboard und die Gruppe Beta Tester dort (W-0160, später **(Nutzer)**)
 - Studio und eigene Karten (siehe Reihenfolge, W-0159)
 - Zuschauer tracken, `!rank <name>` für Fremde: nur der Streamer wird getrackt **(Nutzer)**
 - andere Playlists als 1v1, 2v2 und 3v3 **(Vorschlag)**
-- Vorhersagen, Clips, Stream-Markierungen, Umfragen, Kanalpunkte, Timer, Töne, Verbindung zum Discord Bot
+- Spamfilter, Zugang für Moderatoren zum Dashboard, Gewinnspiele, Vorhersagen, Clips, Stream-Markierungen, Umfragen, Kanalpunkte, Töne, Verbindung zum Discord Bot (Reihenfolge danach entscheidet der Nutzer)
 - Stats API, BakkesMod **(Nutzer: kein BakkesMod)**
 - Docker, VPS, öffentliche Adresse
 - andere Sprachen als Deutsch (Antworttexte kann jeder Streamer selbst ändern)
@@ -52,7 +53,7 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 - **Nicht gemessen:** wie schnell Prime nach Spielende den neuen Wert zeigt. Bis 5 Minuten bleibt der Plan, wie er ist. Dauert es länger, entscheidet der Nutzer, bevor der Tracker gebaut wird.
 - **Twitch:** Chat lesen und schreiben geht mit dem Nutzertoken des Bot-Kontos über EventSub-WebSocket und Send Chat Message (`user:read:chat`, `user:write:chat`), ohne Freigabe des Kanals. Grenze je Bot-Konto: 20 Nachrichten je 30 s, als Moderator 100 je 30 s, ohne Mod 1 je Sekunde und Kanal. WebSocket: 3 Verbindungen, 300 Abos je Verbindung, Kosten höchstens 10. Höchstens 100 gleichzeitig betretene Kanäle ohne Mod. Das reicht für die Closed Beta, nicht für Hunderte Kanäle. Das Bot-Abzeichen gibt es damit nicht.
 - **Namen:** Twitch lässt laut Forum seine Marke nicht in Domain- oder Produktnamen zu; die aktuellen Bedingungen waren nicht lesbar. `twitch.nexus-emb.de` ist so entschieden **(Nutzer)**. Die Adresse steht nur in `PUBLIC_URL`, ein Wechsel ist eine Zeile plus die beiden Rückadressen; verteilte OBS-Links würden dabei ungültig.
-- **Epic:** Fan-Content-Regeln verbieten kommerzielle Zwecke und Epic-Marken zur Werbung. Der Test ist kostenlos. Auf der Startseite steht „Kein Produkt von Psyonix, Epic Games oder Twitch“.
+- **Epic:** Fan-Content-Regeln verbieten kommerzielle Zwecke und Epic-Marken zur Werbung. Der Test ist kostenlos. Auf der Anmeldeseite steht „Kein Produkt von Psyonix, Epic Games oder Twitch“.
 - Repo-Regeln: Commits nur unter dem Konto des Nutzers, `.env` wird nie gelesen oder eingecheckt, Code im Stil 4 Leerzeichen, doppelte Anführungszeichen, lange Zeilen, kein Prettier auf bestehenden Dateien. Admin Dashboard, Webseite und Discord Bot bleiben in dieser Fassung unverändert.
 
 ## Ansätze
@@ -73,18 +74,18 @@ Twitch Bot/
   server/            Fastify, Node führt TypeScript aus
     index.ts app.ts config.ts db.ts seal.ts limits.ts
     migrations/      001_start.sql
-    auth/            Twitch-Anmeldung, Sitzung, Beta-Liste
+    auth/            Discord-Prüfung, Twitch-Anmeldung, Sitzung
     epic/            Epic-Anmeldung (nach Discord Bot/src/utils/epicLogin.ts)
     prime/           HTTP/2-Client, Skills lesen
     tracker/         Minutentakt, Sitzungen, Vergleich vorher/nachher
     twitch/          Helix, Bot-Token, EventSub-Chat
-    commands/        eingebaute und eigene Befehle, Platzhalter
+    commands/        eingebaute und eigene Befehle, Timer, Platzhalter
     overlay/         SSE je Overlay
     routes/
     checks/
   shared/            Typen, Ränge, Playlists, Karten
   src/               React
-    site/            Startseite
+    login/           Anmeldeseite
     dashboard/       Dashboard
     overlay/         Einstieg overlay.html (eigener, kleiner Build-Einstieg)
     cards/           die acht Karten, in Dashboard und Overlay dieselben Bausteine
@@ -99,14 +100,35 @@ Zwei Vite-Einstiege, damit OBS nicht das ganze Dashboard lädt. Die öffentliche
 
 ### Aussehen
 
-Nach Entwurf 2 (`Web2`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Dashboard mit schmaler Leiste links wie im Bot-Dashboard. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
+Nach Entwurf 3 (`Dash3`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Schalter sind an grün. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
 
-### Anmeldung und Closed Beta
+### Adresse und Anmeldung
 
-1. „Mit Twitch anmelden“: Authorization Code Flow **ohne Scopes**. Der Server holt Nutzer-ID, Login, Anzeigename und Bild, dann widerruft er den Token. Es werden keine Twitch-Tokens von Streamern gespeichert.
-2. Steht der Login in `beta`? Nein: Seite „Du stehst noch nicht auf der Liste“, nichts wird gespeichert. Beim ersten Login wird die Nutzer-ID an den Eintrag geheftet, ab dann zählt die ID (Umbenennen schadet nicht).
-3. Sitzung als versiegeltes Cookie (AES-256-GCM wie `Admin Dashboard/server/session.ts`, eigener Schlüssel-Präfix), 12 Stunden, HttpOnly, SameSite=Lax, im Betrieb Secure. Jede Anfrage prüft die Beta-Liste neu.
-4. Verwalten ohne Admin Dashboard: `npm run beta -- add <login>`, `list`, `remove <login>`. `remove` fragt nach und löscht dann auch alle Daten dieses Streamers **(Vorschlag)**; so blockiert kein entfernter Streamer sein Epic-Konto.
+`/` zeigt mit Sitzung das Dashboard, ohne Sitzung die Anmeldeseite **(Nutzer: keine eigene Webseite, direkt zum Dashboard)**. Unterseiten des Dashboards merken sich nach der Anmeldung, wohin man wollte.
+
+Anmeldeseite nach Entwurf 3, geteilt oder in der Mitte (Wahl des Nutzers). Links laufen Beispielkarten durch, mit `prefers-reduced-motion` steht eine still.
+
+**Solange die Beta läuft** (`BETA=1`, Standard) sind es zwei Schritte **(Nutzer)**:
+
+1. **Discord:** OAuth mit den Scopes `identify guilds.members.read`. Der Server liest die eigene Mitgliedschaft auf dem Support Discord `1547258700480253982` (`GET /users/@me/guilds/{id}/member`). Zugang hat, wer **mindestens eine** dieser Rollen trägt: Admin `1548701400031297619`, Developer `1548701516418912370`, Beta Tester `1576886628688072755`. Die IDs stehen als Vorgabe im Code und lassen sich in der `.env` überschreiben (`BETA_GUILD_ID`, `BETA_ROLE_IDS`). Es braucht keinen Bot-Token und keine Änderung am Discord Bot.
+2. **Twitch:** Authorization Code Flow **ohne Scopes**, erst nach bestandenem Schritt 1. Der Server holt Nutzer-ID, Login, Anzeigename und Bild, dann widerruft er den Token.
+
+| Ergebnis von Schritt 1 | Seite |
+|---|---|
+| Rolle vorhanden | Schritt 1 grün mit Namen und Rolle, Schritt 2 offen |
+| nicht auf dem Server | „Du bist nicht auf dem Support Discord“, Beitreten, Erneut prüfen |
+| keine der Rollen | „Dir fehlt die Rolle Beta Tester“, zum Support Discord, Erneut prüfen |
+| abgebrochen oder Discord antwortet nicht | Hinweis, noch einmal versuchen |
+
+Bei den unteren drei wird nichts gespeichert. Das Ergebnis von Schritt 1 steht versiegelt in einem Cookie (10 Minuten).
+
+**Nachprüfen (Vorschlag):** Damit eine weggenommene Rolle wirkt, speichert der Server den Discord-Refresh-Token verschlüsselt und prüft alle 6 Stunden sowie bei jeder Anmeldung. Fehlt die Rolle, pausieren Zugang, Tracking, Chat und Timer sofort, das Overlay blendet aus, die Daten bleiben. Lässt sich 7 Tage lang nicht prüfen (Discord-Zugriff widerrufen), pausiert es ebenso, bis man sich neu anmeldet. Nach 90 Tagen Pause werden die Daten gelöscht.
+
+Ein Discord-Konto gehört genau einem Twitch-Konto, damit eine Beta-Rolle nicht mehrere Kanäle freischaltet **(Vorschlag)**. Plätze: 20, danach „Die Beta ist gerade voll“ **(Vorschlag)**.
+
+Ohne Beta (`BETA=0`) entfällt Schritt 1 samt Nachprüfen. Später kommt die Freigabe aus der Gruppe Beta Tester im Admin Dashboard (W-0160) **(Nutzer)**; dafür gibt es genau eine Stelle im Code (`server/auth/access.ts`, `hasAccess`).
+
+Sitzung als versiegeltes Cookie (AES-256-GCM wie `Admin Dashboard/server/session.ts`, eigener Schlüssel-Präfix), 12 Stunden, HttpOnly, SameSite=Lax, im Betrieb Secure. Jede Anfrage prüft, ob der Zugang noch gilt.
 
 ### Epic-Konto
 
@@ -126,7 +148,7 @@ Alles bezieht sich auf **eine Playlist und den laufenden Stream**: Siege, Nieder
 
 Alle 60 Sekunden, nie zwei gleichzeitig:
 
-1. `Get Streams` für alle Streamer mit Beta-Eintrag und Epic-Konto (100 je Aufruf).
+1. `Get Streams` für alle Streamer mit gültigem Zugang und Epic-Konto (100 je Aufruf).
 2. Sitzungen öffnen und schließen. Offline länger als 15 Minuten schließt die Sitzung, ein Abbruch davor zählt als derselbe Stream, auch mit neuer Stream-ID. `ended_at` ist der letzte Zeitpunkt, an dem live gesehen.
 3. Für alle, die live sind **und** deren Kategorie Rocket League ist (Helix-ID beim Start über den Namen „Rocket League“ ermittelt, ersatzweise 30921): ein `GetPlayersSkills` je 100 Spieler.
 4. Vergleich je Playlist (10, 11, 13), Spiele eintragen, Ränge speichern, Overlays benachrichtigen.
@@ -154,6 +176,9 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 
 - Das Bot-Konto wird einmal angemeldet: `npm run bot:login` (Device Code Flow, Scopes `user:read:chat user:write:chat user:read:moderated_channels`). Token und Refresh-Token liegen verschlüsselt in der Datenbank, werden bei 401 erneuert und stündlich geprüft (Vorschrift von Twitch). Ist der Refresh-Token ungültig, läuft alles außer dem Chat weiter und das Dashboard meldet „Bot gerade nicht angemeldet“.
 - Je Streamer mit eingeschaltetem Bot ein Abo `channel.chat.message`. Verbindungsverlust, `session_reconnect` und Keepalive nach Twitch-Doku. Nachrichten während eines Verbindungsverlusts gehen verloren, das ist hinnehmbar.
+- **Je Befehl einstellbar:** Name, weitere Namen (höchstens 5), Antwort, wer darf (Alle, Abos, VIPs, Mods, nur ich; aus den `badges` der Nachricht, jede Stufe schließt die höheren ein), Pause für alle, Pause je Person, immer / nur live / nur offline, an oder aus. Bei eingebauten ist der Name fest. Die Liste zeigt, wie oft ein Befehl benutzt wurde. „Im Chat testen“ schickt die Antwort als Bot in den eigenen Chat.
+- **Timer:** Name, Text mit denselben Platzhaltern, alle 5 bis 120 Minuten, erst ab einer Zahl neuer Nachrichten im Chat (0 bis 100) seit dem letzten Mal, immer nur live. Höchstens einer je Minute und Kanal, der am längsten fällige zuerst.
+- **Als Bot schreiben** und **Bot im Chat** (aus heißt: schreibt nichts, Befehle und Timer ruhen) im Dashboard.
 - Antworten als Antwort auf die Nachricht. Je Befehl und Kanal eine Pause, dazu eine Sendebremse (20 je 30 s über alle Kanäle, als Mod in diesem Kanal 100). Was darüber liegt, entfällt ohne Nachholen.
 - Befehle auch offline: Ist der Stand älter als 10 Minuten, holt der Server ihn einmal, höchstens ein Abruf je Streamer in 10 Minuten.
 - Bot-eigene Nachrichten lösen nie Befehle aus.
@@ -165,14 +190,20 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 - `/o/<token>`: durchsichtige Seite für eine Browserquelle mit 1920 × 1080. Token 32 Zufallsbytes, im Dashboard erneuerbar. Wer ihn hat, sieht das Overlay, sonst nichts. Keine Cookies, `Referrer-Policy: no-referrer`, der Token erscheint in keinem Log.
 - `GET /api/overlay/<token>/events` (SSE): beim Verbinden der ganze Zustand, danach `state` bei Änderungen und `event` bei Sieg, Niederlage, Aufstieg, Abstieg. Ein Wechsel der Karte kommt sofort an, ohne OBS neu zu laden. Alle 25 Sekunden ein Kommentar gegen Abbrüche.
 - **Acht Karten:** Band (Standard **(Nutzer)**), Rahmen, Kacheln, Spielerkarte, Ring, Kamerarahmen, Fahne, Schlicht. Aussehen nach Entwurf, jede ein React-Baustein mit fester Größe.
-- **In dieser Fassung einstellbar je Overlay:** Name, Karte, Playlist (Automatisch, 1v1, 2v2, 3v3), Aufstieg und Abstieg an oder aus, nur bei Rocket League zeigen. Position und Größe sind je Karte fest (Band unten links, Kamerarahmen oben links, Fahne und Spielerkarte links mittig, sonst unten links). Alles Weitere kommt mit dem Studio.
+- **In dieser Fassung einstellbar je Overlay:** Name, Karte, Playlist (Automatisch, 1v1, 2v2, 3v3), Aufstieg und Abstieg an oder aus, nur bei Rocket League zeigen. Auf der Übersicht lässt sich das Overlay sofort ausblenden und wieder zeigen. Position und Größe sind je Karte fest (Band unten links, Kamerarahmen oben links, Fahne und Spielerkarte links mittig, sonst unten links). Alles Weitere kommt mit dem Studio.
 - **Sichtbar** ist die Karte, wenn der Streamer nicht live ist (zum Einrichten in OBS) oder live in Rocket League. Live in einer anderen Kategorie blendet sie aus, sofern die Option an ist.
-- Aufstieg und Abstieg wie in Runde 2 **(Nutzer: gefallen)**, Dauer 5 Sekunden. Kommen zwei kurz nacheinander, läuft die zweite danach. `prefers-reduced-motion` gilt im Dashboard und auf der Startseite, nicht im Overlay (OBS).
+- Aufstieg und Abstieg wie in Runde 2 **(Nutzer: gefallen)**, Dauer 5 Sekunden. Kommen zwei kurz nacheinander, läuft die zweite danach. `prefers-reduced-motion` gilt im Dashboard und auf der Anmeldeseite, nicht im Overlay (OBS).
 - Kein Wert vorhanden: „Unranked“ mit „Platzierung 3/10“ oder ohne Zahl, nie 0 MMR.
 
 ### Dashboard
 
-Seiten nach Entwurf 2: Einrichtung in vier Schritten, Übersicht, Overlays, Chat, Streams, Konto. Übersicht mit Rang-Band, MMR-Verlauf des Streams in der angezeigten Playlist, letzten Spielen aller drei Playlists, drei Playlist-Kacheln und dem Zustand der Verbindungen. Änderungen speichern sofort, mit „Gespeichert“. Übersicht und Overlay-Vorschau bekommen neue Werte über SSE (`/api/me/events`). Offline zeigt die Übersicht den letzten Stream und „Gerade nicht live“. Die Streams-Seite nennt Siege, Niederlagen und MMR je Playlist.
+Nach Entwurf 3. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitungen) sowie die Produktseite von Moobot. Übernommen ist, was sich dort bewährt hat: gruppierte Seitenleiste, Aktivität in Echtzeit, Bot an und aus, Befehle mit Rechten, zwei Pausen, weiteren Namen und Bedingungen, Timer mit Mindestzahl an Nachrichten. Besser werden soll: alles Wichtige auf einer Live-Seite, Bearbeiten mit sofortiger Vorschau im Seitenblatt statt auf einer neuen Seite, Suche und Aktionen per Strg+K, sichtbarer Zustand aller Verbindungen.
+
+- **Gerüst:** Seitenleiste (Live: Übersicht, Aktivität; Overlays; Chat: Befehle, Timer; Auswertung: Streams; Kanal: Einstellungen), schmal klappbar, unten „Bot im Chat“. Oben Suche (Strg+K: Seiten, Befehle, Aktionen) und Zustand von Rängen, OBS, Epic, Twitch.
+- **Übersicht:** Rang, MMR, Siege, Niederlagen, Serie, Höchststand je Playlist; Vorschau des Overlays; MMR-Verlauf des Streams; Aktivität; Als Bot schreiben; Befehle in diesem Stream; nächste Timer. Offline: letzter Stream und „Gerade nicht live“. Neu angemeldet: Checkliste mit vier Schritten, sonst nichts Leeres.
+- **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter. Namen von Zuschauern stehen nur im Arbeitsspeicher (die letzten 200 Einträge) und nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
+- **Overlays, Befehle, Timer, Streams, Einstellungen** wie im Entwurf. Änderungen speichern sofort oder mit „Speichern“ im Seitenblatt, mit kurzer Bestätigung. Bei Fehlern bleibt das Eingegebene stehen.
+- Neue Werte kommen über SSE (`/api/me/events`). Tastatur: Seitenblatt und Suche mit Escape schließen, Zeilen mit Enter öffnen.
 
 ### Daten
 
@@ -180,25 +211,26 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 
 | Tabelle | Inhalt |
 |---|---|
-| `beta` | login (eindeutig), user_id, added_at |
-| `streamers` | user_id, login, name, avatar, chat_on, epic_account_id (eindeutig), epic_name, epic_linked_at, created_at, last_login_at |
+| `streamers` | user_id, login, name, avatar, chat_on, discord_id (eindeutig), discord_name, discord_refresh (verschlüsselt), access_ok, access_checked_at, paused_at, epic_account_id (eindeutig), epic_name, epic_linked_at, created_at, last_login_at |
 | `bot_token` | eine Zeile: user_id, login, Token und Refresh-Token verschlüsselt, scopes |
 | `ranks` | user_id + playlist: mu, mmr, tier, division, matches, placement, streak, peak_mmr, updated_at |
 | `sessions` | id, user_id, stream_id, started_at, last_seen_at, ended_at |
 | `session_start` | session_id + playlist: mmr, matches |
 | `matches` | id, session_id, user_id, playlist, count, win (leer = unbekannt), mmr_before, mmr_after, tier_before, tier_after, division_after, played_at |
-| `overlays` | id, user_id, token (eindeutig), name, card, playlist, fx_up, fx_down, only_rl, created_at, updated_at |
-| `commands` | id, user_id, name, builtin, answer, cooldown_s, enabled |
+| `overlays` | id, user_id, token (eindeutig), name, card, playlist, fx_up, fx_down, only_rl, visible, created_at, updated_at |
+| `commands` | id, user_id, name, aliases, builtin, answer, level, cooldown_s, cooldown_user_s, when_live, uses, enabled |
+| `command_uses` | session_id + command_id: count |
+| `timers` | id, user_id, name, text, every_min, min_messages, enabled, last_at |
 
-„Konto löschen“ entfernt alle Zeilen des Nutzers außer dem Beta-Eintrag. Streams und Spiele werden nach 180 Tagen gelöscht **(Vorschlag)**.
+„Konto löschen“ entfernt alle Zeilen des Nutzers und widerruft den Discord-Token. Streams und Spiele werden nach 180 Tagen gelöscht **(Vorschlag)**.
 
 ### Grenzen (Vorschlag, in `server/limits.ts`, später im Admin Dashboard)
 
-Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 25, Befehlsname 2 bis 25 Zeichen (`a-z0-9_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
+Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 25, Timer 10, Befehlsname 2 bis 25 Zeichen (`a-z0-9_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
 
 ### Sicherheit
 
-Eigene Geheimnisse in der eigenen `.env` (`SESSION_SECRET` nicht aus dem Discord Bot). Ändernde Routen nur mit gleicher Herkunft (`Origin` geprüft) und Sitzung; jede Route prüft, dass Overlay, Befehl oder Session dem Angemeldeten gehört. Eingaben aus Formularen, Chat, Twitch und Prime werden geprüft. OAuth mit `state` im Cookie, einmalig, 10 Minuten. CSP ohne fremde Skripte, Bilder nur eigene und `static-cdn.jtvnw.net`. Im Log keine Tokens, Codes, Overlay-Adressen.
+Eigene Geheimnisse in der eigenen `.env` (`SESSION_SECRET` nicht aus dem Discord Bot). Ändernde Routen nur mit gleicher Herkunft (`Origin` geprüft) und Sitzung; jede Route prüft, dass Overlay, Befehl oder Timer oder Session dem Angemeldeten gehört. Eingaben aus Formularen, Chat, Twitch und Prime werden geprüft. OAuth mit `state` im Cookie, einmalig, 10 Minuten. CSP ohne fremde Skripte, Bilder nur eigene und `static-cdn.jtvnw.net`. Im Log keine Tokens, Codes, Overlay-Adressen.
 
 ### Wenn etwas ausfällt
 
@@ -206,28 +238,30 @@ Eigene Geheimnisse in der eigenen `.env` (`SESSION_SECRET` nicht aus dem Discord
 |---|---|
 | Prime | letzter Stand bleibt, Dashboard warnt, keine Ergebnisse erfunden |
 | Twitch Helix | Takt überspringt, Sessions bleiben offen (15-Minuten-Frist zählt nur bei erfolgreicher Antwort) |
+| Discord | Anmelden geht nicht (mit Hinweis), laufende Zugänge bleiben bis zu 7 Tage |
 | EventSub | Chat schweigt, verbindet neu, Overlay läuft weiter |
 | Datenbank | Server startet nicht ohne sie; fällt sie im Betrieb weg, behält das Overlay seinen Zustand, Anfragen antworten mit 503 |
 | Server-Neustart | Overlays verbinden von selbst neu, Session läuft weiter |
 
 ## Prüfungen
 
-- `npm run check`: Vergleich (alle Fälle der Tabelle, Saisonwechsel), Aufstieg/Abstieg, Session-Grenzen, MMR heute, Serie, Befehle und Platzhalter, Versiegeln, Eingaben, Antworten von Prime und Twitch mit Attrappen
-- `npm run check:db`: Migration, Epic-Eindeutigkeit, Konto löschen, Beta-Liste, gegen die lokale Datenbank
+- `npm run check`: Vergleich (alle Fälle der Tabelle, Saisonwechsel), Aufstieg/Abstieg, Session-Grenzen, MMR heute, Serie, Befehle, Rechte, Pausen, Timer und Platzhalter, Discord-Rollen (Server fehlt, Rolle fehlt, Ausfall, Rolle weggenommen), Versiegeln, Eingaben, Antworten von Prime und Twitch mit Attrappen
+- `npm run check:db`: Migration, Epic-Eindeutigkeit, Konto löschen, Discord-Eindeutigkeit, gegen die lokale Datenbank
 - `npm run typecheck`, `npm run lint` (oxlint), `npm run build`
 - `npm run prime:measure -- <Epic-Name>`: fragt alle 5 Sekunden ab, bis sich nach einem echten Spiel ein Wert ändert, und schreibt Zeiten sowie `WinStreak` vorher und nachher auf. Der Nutzer spielt dafür ein Ranked-Spiel.
-- `npm run demo`: spielt einen erfundenen Stream ab (Spiele, Aufstieg, Abstieg, Kategoriewechsel), damit Dashboard und Overlay ohne Twitch, Epic und Prime zu sehen sind
+- `npm run demo`: spielt einen erfundenen Stream ab (Spiele, Aufstieg, Abstieg, Kategoriewechsel), damit Dashboard und Overlay ohne Discord, Twitch, Epic und Prime zu sehen sind
 - Sichtprüfung mit Playwright in 1440, 1024 und 390, Overlay in 1920 × 1080
 
-Fertig ist die Fassung, wenn die Prüfungen grün sind, der Demo-Stream in OBS richtig läuft und der Nutzer sich mit seinem Konto angemeldet, Epic verbunden, ein echtes Spiel im Overlay und eine Antwort auf `!rank` in seinem Chat gesehen hat.
+Fertig ist die Fassung, wenn die Prüfungen grün sind, der Demo-Stream in OBS richtig läuft und der Nutzer sich mit Discord und Twitch angemeldet, Epic verbunden, ein echtes Spiel im Overlay und eine Antwort auf `!rank` in seinem Chat gesehen hat.
 
 ## Was der Nutzer selbst einrichtet
 
 1. Twitch-Konto für den Bot (Name etwa `ballcam`) mit Zwei-Faktor, dazu eine Twitch-App unter dev.twitch.tv mit Rückadresse `http://localhost:5178/api/auth/twitch/callback`. Client-ID und Secret in `Twitch Bot/.env`.
-2. Im Epic Developer Portal die Rückadresse `http://localhost:5178/api/link/epic/callback` am bestehenden Client ergänzen, Client-ID und Secret in `Twitch Bot/.env`.
-3. `PRIME_API_TOKEN`, Datenbank-Zugang und `SESSION_SECRET` in `Twitch Bot/.env` (Vorlage `.env.example`). Datenbank `rlnexus_twitch` anlegen und dem Datenbanknutzer Rechte darauf geben; die zwei SQL-Zeilen stehen in der README.
-4. Vor dem Ausrollen: dieselben Rückadressen mit `https://twitch.nexus-emb.de`.
-5. Bevor andere Streamer dazukommen: beim Prime-Betreiber nachfragen, ob ein öffentlicher Bot in Ordnung ist, die Twitch-Bedingungen zur Adresse prüfen und die Datenschutzerklärung ergänzen (Text vom Nutzer, nicht von Claude).
+2. Im Discord Developer Portal die Rückadresse `http://localhost:5178/api/auth/discord/callback` bei der Anwendung ergänzen, deren Client-ID und Secret in `Twitch Bot/.env` stehen (lokal reicht die Dev-Application, sie braucht keinen Bot auf dem Support Discord).
+3. Im Epic Developer Portal die Rückadresse `http://localhost:5178/api/link/epic/callback` am bestehenden Client ergänzen, Client-ID und Secret in `Twitch Bot/.env`.
+4. `PRIME_API_TOKEN`, Datenbank-Zugang und `SESSION_SECRET` in `Twitch Bot/.env` (Vorlage `.env.example`). Datenbank `rlnexus_twitch` anlegen und dem Datenbanknutzer Rechte darauf geben; die zwei SQL-Zeilen stehen in der README.
+5. Vor dem Ausrollen: dieselben Rückadressen mit `https://twitch.nexus-emb.de`.
+6. Bevor andere Streamer dazukommen: beim Prime-Betreiber nachfragen, ob ein öffentlicher Bot in Ordnung ist, die Twitch-Bedingungen zur Adresse prüfen und die Datenschutzerklärung ergänzen (Text vom Nutzer, nicht von Claude).
 
 ## Dem Ausführenden überlassen
 
