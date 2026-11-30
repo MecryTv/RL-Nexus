@@ -11,6 +11,7 @@ import { loadConfig, type IConfig } from "../config.ts";
 import type { IOwnPlaceholder, IQuote } from "../../shared/commands.ts";
 import { clashes, createDefaults, type ICommandData, type ICommandRow, type ICommandStore } from "../commands/store.ts";
 import type { SendResult } from "../commands/run.ts";
+import type { ITimerRow, ITimerStore } from "../commands/timers.ts";
 import { DatabaseUnavailable } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 import type { IOverlayRow, IOverlayStore } from "../overlay/store.ts";
@@ -241,6 +242,68 @@ export class MemoryCommands implements ICommandStore {
         if (index >= 0) this.quoteList.splice(index, 1);
 
         return index >= 0;
+    }
+}
+
+export class MemoryTimers implements ITimerStore {
+    readonly rows = new Map<string, readonly ITimerRow[]>();
+    private next = 1;
+    /** So oft wurde gelesen. */
+    asked = 0;
+    broken = false;
+    brokenFor = "";
+
+    private of(userId: string): readonly ITimerRow[] {
+        if (this.broken || userId === this.brokenFor) throw new DatabaseUnavailable();
+
+        return this.rows.get(userId) ?? [];
+    }
+
+    async list(userId: string) {
+        this.asked++;
+
+        return this.of(userId);
+    }
+
+    async create(...[userId, data, now]: Parameters<ITimerStore["create"]>) {
+        const rows = this.of(userId);
+        if (rows.length >= LIMITS.timers) return "full" as const;
+
+        const row: ITimerRow = { ...data, id: this.next++, lastAt: now };
+        this.rows.set(userId, [...rows, row]);
+
+        return row;
+    }
+
+    async update(...[userId, id, change, now]: Parameters<ITimerStore["update"]>) {
+        const rows = this.of(userId);
+        const old = rows.find((row) => row.id === id);
+        if (!old) return null;
+
+        const next = { ...old, ...change, lastAt: change.enabled === true && !old.enabled ? now : old.lastAt };
+        this.rows.set(
+            userId,
+            rows.map((row) => (row === old ? next : row))
+        );
+
+        return next;
+    }
+
+    async remove(userId: string, id: number) {
+        const rows = this.of(userId);
+        this.rows.set(
+            userId,
+            rows.filter((row) => row.id !== id)
+        );
+
+        return this.of(userId).length < rows.length;
+    }
+
+    async fired(userId: string, id: number, at: number) {
+        this.rows.set(
+            userId,
+            this.of(userId).map((row) => (row.id === id ? { ...row, lastAt: at } : row))
+        );
     }
 }
 
@@ -510,12 +573,14 @@ export async function browser(config: IConfig = makeConfig()) {
     const history = new MemoryHistory();
     const overlays = new MemoryOverlays();
     const commands = new MemoryCommands();
+    const timers = new MemoryTimers();
     /** Der Bot im Chat. */
-    const talk = { signedIn: false, login: null as string | null, mod: false, result: "sent" as SendResult | "invalid", sent: [] as [string, string][], tested: [] as [string, string][] };
+    const talk = { signedIn: false, login: null as string | null, mod: false, result: "sent" as SendResult | "invalid", sent: [] as [string, string][], tested: [] as [string, string][], messages: 0 };
     const chat: ITalk = {
         signedIn: () => talk.signedIn,
         login: () => talk.login,
         modIn: () => talk.mod,
+        messages: () => talk.messages,
         say: async (channel, text) => {
             if (talk.result === "sent") talk.sent.push([channel, text]);
 
@@ -527,7 +592,7 @@ export async function browser(config: IConfig = makeConfig()) {
             return talk.result;
         },
     };
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands, talk: chat });
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands, timers, talk: chat });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -552,5 +617,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, history, overlays, commands, talk, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, overlays, commands, timers, talk, app, jar, get, send, through, state, config };
 }

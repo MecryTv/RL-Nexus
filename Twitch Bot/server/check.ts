@@ -34,7 +34,9 @@ import { checkSearch } from "./checks/search.check.ts";
 import { checkSession } from "./checks/session.check.ts";
 import { checkStats } from "./checks/stats.check.ts";
 import { checkToken } from "./checks/token.check.ts";
+import { checkTimers } from "./checks/timers.check.ts";
 import { checkTrackerSession } from "./checks/tracker-session.check.ts";
+import { checkViewers } from "./checks/viewers.check.ts";
 
 const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     config: checkConfig,
@@ -65,6 +67,8 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     token: checkToken,
     eventsub: checkEventsub,
     chat: checkChat,
+    timers: checkTimers,
+    viewers: checkViewers,
 };
 
 const wanted = process.argv.slice(2);

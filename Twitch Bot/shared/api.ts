@@ -85,6 +85,22 @@ export interface IActivity {
     readonly at: number;
 }
 
+export interface ITimer {
+    readonly id: number;
+    readonly name: string;
+    readonly text: string;
+    readonly everyMin: number;
+    /** So viele Nachrichten müssen seit dem letzten Mal im Chat stehen. */
+    readonly minMessages: number;
+    readonly enabled: boolean;
+    /** Wann er frühestens schreibt, null wenn aus oder offline. */
+    readonly dueAt: number | null;
+    /** So viele Nachrichten fehlen noch. */
+    readonly missing: number;
+}
+
+export type ITimerChange = Partial<Pick<ITimer, "name" | "text" | "everyMin" | "minMessages" | "enabled">>;
+
 export interface IStreamRow {
     readonly id: number;
     readonly startedAt: number;

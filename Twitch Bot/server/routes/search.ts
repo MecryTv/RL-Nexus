@@ -14,11 +14,19 @@ const signed = (value: number): string => (value > 0 ? "+" : value < 0 ? "−" :
 export async function searchRoutes(app: FastifyInstance, { deps }: { readonly deps: IDeps }): Promise<void> {
     app.get("/api/search", async (request): Promise<readonly ISearchEntry[]> => {
         const { userId } = request.streamer;
-        const [overlays, commands, own, streams, activity] = await Promise.all([deps.overlays.list(userId), deps.commands.list(userId), deps.commands.placeholders(userId), readStreams(deps, userId, LIMITS.keepDays), readActivity(deps, userId, null)]);
+        const [overlays, commands, own, timers, streams, activity] = await Promise.all([
+            deps.overlays.list(userId),
+            deps.commands.list(userId),
+            deps.commands.placeholders(userId),
+            deps.timers.list(userId),
+            readStreams(deps, userId, LIMITS.keepDays),
+            readActivity(deps, userId, null),
+        ]);
 
         return [
             ...commands.map((command): ISearchEntry => ({ kind: "Befehl", name: `!${command.name}`, sub: command.answer, words: command.aliases.join(" "), to: `/befehle?bearbeiten=${command.id}` })),
             ...own.map((one): ISearchEntry => ({ kind: "Platzhalter", name: `{my.${one.name}}`, sub: one.kind === "count" ? "Dein Zähler" : "Dein Text", words: one.value, to: `/befehle/platzhalter?suche=${encodeURIComponent(one.name)}` })),
+            ...timers.map((timer): ISearchEntry => ({ kind: "Timer", name: timer.name, sub: timer.text, words: "timer", to: `/timer?bearbeiten=${timer.id}` })),
             ...overlays.map((overlay): ISearchEntry => ({ kind: "Overlay", name: overlay.name, sub: `Karte ${CARDS[overlay.card].name}`, words: "", to: `/overlays?bearbeiten=${overlay.id}` })),
             ...streams.map(({ startedAt, trendPlaylist, playlists }): ISearchEntry => {
                 const most = trendPlaylist && playlists[trendPlaylist];

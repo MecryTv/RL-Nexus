@@ -2,6 +2,7 @@ import type { Fetch } from "./auth/oauth.ts";
 import { databaseStreamers, type IStreamerStore } from "./auth/store.ts";
 import type { SendResult } from "./commands/run.ts";
 import { databaseCommands, type ICommandStore } from "./commands/store.ts";
+import { databaseTimers, type ITimerStore } from "./commands/timers.ts";
 import { databaseOverlays, type IOverlayStore } from "./overlay/store.ts";
 import { databaseHistory, type IHistory } from "./tracker/history.ts";
 import { RL_GAME_ID, type ITracker } from "./tracker/loop.ts";
@@ -11,6 +12,8 @@ export interface ITalk {
     signedIn(): boolean;
     login(): string | null;
     modIn(channelId: string): boolean;
+    /** Nachrichten im Chat, seit dieser Timer zuletzt dran war. */
+    messages(timerId: number): number;
     say(channelId: string, text: string): Promise<SendResult>;
     /** Eine Antwort mit den Werten des Streamers in den Chat. invalid: Es bliebe nichts zu senden. */
     test(channelId: string, answer: string): Promise<SendResult | "invalid">;
@@ -24,6 +27,7 @@ export interface IDeps {
     readonly history: IHistory;
     readonly overlays: IOverlayStore;
     readonly commands: ICommandStore;
+    readonly timers: ITimerStore;
     readonly tracker: Pick<ITracker, "refresh" | "live" | "twitchOk" | "gameId">;
     readonly talk: ITalk;
 }
@@ -35,7 +39,8 @@ export const realDeps: IDeps = {
     history: databaseHistory,
     overlays: databaseOverlays,
     commands: databaseCommands,
+    timers: databaseTimers,
     // index.ts setzt die echten ein.
     tracker: { refresh: async () => undefined, live: () => null, twitchOk: () => true, gameId: RL_GAME_ID },
-    talk: { signedIn: () => false, login: () => null, modIn: () => false, say: async () => "offline", test: async () => "offline" },
+    talk: { signedIn: () => false, login: () => null, modIn: () => false, messages: () => 0, say: async () => "offline", test: async () => "offline" },
 };

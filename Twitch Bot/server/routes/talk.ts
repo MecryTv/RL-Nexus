@@ -34,7 +34,7 @@ export async function talkRoutes(app: FastifyInstance, { deps }: { readonly deps
     app.post("/api/say", { config: LIMIT }, async (request) => {
         const channelId = on(request);
 
-        return tell(await deps.talk.say(channelId, answer(body(request.body).text)));
+        return tell(await deps.talk.say(channelId, answer(body(request.body).text, "Die Nachricht")));
     });
 
     app.post("/api/commands/test", { config: LIMIT }, async (request) => {

@@ -28,9 +28,9 @@ function aliases(value: unknown): readonly string[] {
     return value.map((one) => commandName(one, "Ein weiterer Name"));
 }
 
-export function answer(value: unknown): string {
-    const clean = text(value, "Die Antwort", { min: 1, max: LIMITS.answerMax });
-    if (cleanReply(clean) === null) throw new InvalidInput("Die Antwort darf nicht mit / oder . beginnen.");
+export function answer(value: unknown, label = "Die Antwort"): string {
+    const clean = text(value, label, { min: 1, max: LIMITS.answerMax });
+    if (cleanReply(clean) === null) throw new InvalidInput(`${label} darf nicht mit / oder . beginnen.`);
 
     return clean;
 }

@@ -1,7 +1,10 @@
 import { note } from "../activity.ts";
 import { hasAccess } from "../auth/access.ts";
 import { findStreamer, listStreamers, type IStreamer } from "../auth/store.ts";
-import { createRunner, type IViewerInfo } from "../commands/run.ts";
+import type { IChatMessage } from "../commands/parse.ts";
+import { createRunner } from "../commands/run.ts";
+import { createTimers } from "../commands/timers.ts";
+import { WATCH_EVERY, createWatch, databaseViewers } from "../commands/viewers.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps, ITalk } from "../deps.ts";
 import { onTopic, publish } from "../events.ts";
@@ -15,7 +18,11 @@ import { createBotToken, databaseBot } from "./token.ts";
 /** Verdrahtet den Bot im Chat mit Twitch, Datenbank und Befehlen. */
 
 const EVERY = 60_000;
+const TICK = 10_000;
 const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+/** So viele nennt !top. */
+const TOP = 5;
 
 export interface IBot extends ITalk {
     /** Zurück kommt, womit es endet. */
@@ -44,10 +51,8 @@ function later(ms: number, run: () => void): () => void {
     return () => clearTimeout(timer);
 }
 
-const noViewers: IViewerInfo = { minutes: async () => null, top: async () => [], forget: async () => undefined };
-
 /** null ohne Twitch-Zugang. */
-export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "commands" | "tracker" | "now">): IBot | null {
+export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "commands" | "timers" | "tracker" | "now">): IBot | null {
     if (!config.twitch || config.demo) return null;
 
     const { clientId } = config.twitch;
@@ -56,7 +61,15 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
     const token = createBotToken({ client: config.twitch, store: databaseBot(config.sessionSecret), fetch, log });
     const api = createBotApi({ clientId, token, fetch });
 
-    const chat = createChat({ api, signedIn: token.signedIn, connect, later, now: deps.now, note, onMessage: (message) => runner.handle(message), changed: (channelId) => publish(channelId, "me"), log });
+    /** Wo der Bot zuhört, nach dem letzten Abgleich. */
+    let channels: readonly string[] = [];
+
+    async function onMessage(message: IChatMessage): Promise<void> {
+        timers.message(message);
+        await runner.handle(message);
+    }
+
+    const chat = createChat({ api, signedIn: token.signedIn, connect, later, now: deps.now, note, onMessage, changed: (channelId) => publish(channelId, "me"), log });
 
     const runner = createRunner({
         botId: token.userId,
@@ -86,11 +99,39 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             clip: api.clip,
         },
         prime: { profile: async (epicId) => prime?.profile(epicId) ?? null, online: async () => prime?.online() ?? null },
-        viewers: noViewers,
+        viewers: { minutes: databaseViewers.minutes, top: (channelId) => databaseViewers.top(channelId, TOP), forget: (channelId, viewerId) => databaseViewers.forget(channelId, viewerId, deps.now()) },
         send: chat.send,
         note,
         now: deps.now,
         random: Math.random,
+    });
+
+    const listening = (): readonly string[] => (token.signedIn() ? channels : []);
+
+    const timers = createTimers({
+        store: deps.timers,
+        botId: token.userId,
+        channels: listening,
+        liveSince: (channelId) => deps.tracker.live(channelId)?.startedAt ?? null,
+        streamer: findStreamer,
+        render: runner.render,
+        send: (channelId, text) => chat.send(channelId, text),
+        note,
+        changed: (channelId) => publish(channelId, "timers"),
+        now: deps.now,
+        log,
+    });
+
+    const watch = createWatch({
+        botId: token.userId,
+        channels: listening,
+        live: (channelId) => deps.tracker.live(channelId) !== null,
+        modIn: chat.modIn,
+        commands: deps.commands,
+        chatters: api.chatters,
+        store: databaseViewers,
+        now: deps.now,
+        log,
     });
 
     /** Was die Dashboards zuletzt wussten. */
@@ -99,7 +140,7 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
     async function sync(): Promise<void> {
         try {
             await token.load();
-            const channels = chatChannels(await listStreamers(), config);
+            channels = chatChannels(await listStreamers(), config);
 
             await chat.sync(channels);
             if (token.signedIn() === shown) return;
@@ -115,23 +156,28 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
         signedIn: token.signedIn,
         login: token.login,
         modIn: chat.modIn,
+        messages: timers.messages,
         say: (channelId, text) => chat.send(channelId, text),
         test: runner.test,
 
         run() {
             const rounds = setInterval(() => void sync(), EVERY);
+            const ticks = setInterval(() => void timers.tick(), TICK);
+            const watches = setInterval(() => void watch.round(), WATCH_EVERY);
             const hours = setInterval(() => void token.validate(), HOUR);
+            const days = setInterval(() => void watch.cleanup(), DAY);
             const quiet = onTopic((userId, topic) => {
                 if (topic === "commands") runner.forget(userId);
+                else if (topic === "timers") timers.forget(userId);
                 // Ein- und Ausschalten wirkt sofort, nicht erst zur nächsten Minute.
                 else if (topic === "me") void sync();
             });
 
             void sync().then(() => token.validate());
+            void watch.cleanup();
 
             return () => {
-                clearInterval(rounds);
-                clearInterval(hours);
+                for (const timer of [rounds, ticks, watches, hours, days]) clearInterval(timer);
                 quiet();
                 chat.stop();
             };
