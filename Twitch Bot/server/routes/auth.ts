@@ -8,6 +8,7 @@ import { readSession, revokeSession, sessionCookie } from "../auth/require.ts";
 import { createTwitchAuth } from "../auth/twitch.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
+import { disconnect } from "../events.ts";
 import { PASS_COOKIE, PASS_TTL, SESSION_COOKIE, STATE_COOKIE, STATE_TTL, clearCookie, open, parseCookies, safeReturn, seal, setCookie } from "../session.ts";
 
 /**
@@ -170,7 +171,11 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
 
     app.post("/api/auth/logout", LIMIT, async (request, reply) => {
         const session = readSession(request, config, deps.now());
-        if (session) revokeSession(session, deps.now());
+        if (session) {
+            revokeSession(session, deps.now());
+            // Die übrigen Tabs verbinden sich neu und merken dabei, dass die Sitzung vorbei ist.
+            disconnect(session.id);
+        }
 
         return reply.header("Set-Cookie", [clear(SESSION_COOKIE), clear(PASS_COOKIE)]).send({ ok: true });
     });

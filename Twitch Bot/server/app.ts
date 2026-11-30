@@ -10,6 +10,7 @@ import { PublicError, errorResponse } from "./errors.ts";
 import { LIMITS } from "./limits.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { meRoutes } from "./routes/me.ts";
+import { searchRoutes } from "./routes/search.ts";
 
 /** Der Build der Oberfläche (npm run build). Fehlt er, liefert der Server nur die API. */
 const DIST = path.join(import.meta.dirname, "..", "dist");
@@ -72,6 +73,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
     await app.register(async (api) => {
         api.addHook("onRequest", requireStreamer(config, deps));
         await api.register(meRoutes, { config, deps });
+        await api.register(searchRoutes);
     });
 
     const built = existsSync(DIST);

@@ -1,0 +1,36 @@
+.box {
+    margin: auto 14px 14px;
+    padding: 14px;
+    border: 1px solid var(--c-line);
+    background: rgb(255 255 255 / 3%);
+
+    small {
+        display: block;
+        margin-top: 5px;
+        color: var(--c-text-dim);
+        font-size: 0.85rem;
+        line-height: 1.35;
+    }
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-weight: 600;
+}
+
+.slim {
+    margin-inline: 10px;
+    padding: 12px 2px;
+
+    .row {
+        justify-content: center;
+    }
+
+    .row span,
+    small {
+        display: none;
+    }
+}

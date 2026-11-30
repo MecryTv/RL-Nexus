@@ -1,41 +1,7 @@
 import assert from "node:assert/strict";
-import type { IAuthState, IMe } from "../../shared/api.ts";
-import { buildApp } from "../app.ts";
-import type { IConfig } from "../config.ts";
-import { CookieJar, MemoryStore, fakeWeb, makeConfig, streamer } from "./fakes.ts";
+import type { IMe } from "../../shared/api.ts";
+import { browser, makeConfig, streamer } from "./fakes.ts";
 import { check, section } from "./harness.ts";
-
-/** Ein Browser gegen den Server, mit nachgestelltem Discord und Twitch. */
-async function browser(config: IConfig = makeConfig()) {
-    const web = fakeWeb();
-    const store = new MemoryStore();
-    const clock = { now: 1_800_000_000_000 };
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now });
-    const jar = new CookieJar();
-
-    const get = async (url: string, cookies = jar) => {
-        const response = await app.inject({ url, headers: { cookie: cookies.header } });
-        cookies.take(response.headers["set-cookie"]);
-
-        return response;
-    };
-    const send = async (method: "POST" | "DELETE", url: string, origin: string | null = config.publicUrl) => {
-        const response = await app.inject({ method, url, headers: { cookie: jar.header, ...(origin ? { origin } : {}) } });
-        jar.take(response.headers["set-cookie"]);
-
-        return response;
-    };
-    /** Zum Anbieter und mit Code zurück. */
-    const through = async (provider: "discord" | "twitch", query = "") => {
-        const there = await get(`/api/auth/${provider}${query}`);
-        const state = new URL(String(there.headers.location)).searchParams.get("state");
-
-        return get(`/api/auth/${provider}/callback?code=abc&state=${state}`);
-    };
-    const state = async () => (await get("/api/auth/state")).json() as IAuthState;
-
-    return { web, store, clock, app, jar, get, send, through, state, config };
-}
 
 export async function checkAuth(): Promise<void> {
     section("Anmeldung");

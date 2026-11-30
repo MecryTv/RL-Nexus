@@ -14,6 +14,16 @@ export interface IAuthState {
     readonly demo: boolean;
 }
 
+/** Was für den ersten Stream noch fehlt. */
+export interface ISetup {
+    readonly epic: boolean;
+    readonly botOn: boolean;
+    /** null: nicht bekannt, etwa weil der Bot nicht angemeldet ist. */
+    readonly botMod: boolean | null;
+    readonly botSignedIn: boolean;
+    readonly obs: boolean;
+}
+
 export interface IMe {
     readonly id: string;
     readonly login: string;
@@ -21,4 +31,12 @@ export interface IMe {
     readonly avatar: string | null;
     readonly beta: boolean;
     readonly discordName: string | null;
+    readonly epic: { readonly name: string | null; readonly linkedAt: number } | null;
+    readonly setup: ISetup;
+    /** Live seit, null wenn offline. */
+    readonly live: number | null;
+    /** Wann Prime zuletzt Ränge geliefert hat. */
+    readonly ranksAt: number | null;
+    readonly twitchOk: boolean;
+    readonly counts: { readonly overlays: number; readonly timers: number };
 }

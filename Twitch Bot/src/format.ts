@@ -1,0 +1,27 @@
+/** Zeiten und Zahlen, wie sie im Dashboard stehen. */
+
+const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const date = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+export const formatTime = (at: number): string => time.format(at);
+export const formatDate = (at: number): string => date.format(at);
+
+/** „2:14 Std.“, unter einer Stunde „14 Min.“ */
+export function formatDuration(ms: number): string {
+    const minutes = Math.max(0, Math.floor(ms / 60_000));
+
+    return minutes < 60 ? `${minutes} Min.` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} Std.`;
+}
+
+/** „vor 32 s“, „vor 5 Min.“, „vor 3 Std.“, „vor 2 Tagen“ */
+export function formatAgo(ms: number): string {
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+
+    if (seconds < 60) return `vor ${seconds} s`;
+    if (seconds < 3600) return `vor ${Math.floor(seconds / 60)} Min.`;
+    if (seconds < 86_400) return `vor ${Math.floor(seconds / 3600)} Std.`;
+
+    const days = Math.floor(seconds / 86_400);
+
+    return days === 1 ? "vor 1 Tag" : `vor ${days} Tagen`;
+}

@@ -1,4 +1,6 @@
-import type { IStreamer, IStreamerStore } from "../auth/store.ts";
+import type { IAuthState } from "../../shared/api.ts";
+import { buildApp } from "../app.ts";
+import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
 import { loadConfig, type IConfig } from "../config.ts";
 import { ENV } from "./harness.ts";
 
@@ -33,6 +35,7 @@ export function streamer(change: Partial<IStreamer> = {}): IStreamer {
 
 export class MemoryStore implements IStreamerStore {
     readonly rows = new Map<string, IStreamer>();
+    sum: ISummary = { ranksAt: null, live: null, overlays: 0, timers: 0 };
 
     async find(userId: string): Promise<IStreamer | null> {
         return this.rows.get(userId) ?? null;
@@ -64,6 +67,15 @@ export class MemoryStore implements IStreamerStore {
         this.rows.delete(userId);
 
         return old;
+    }
+
+    async summary(): Promise<ISummary> {
+        return this.sum;
+    }
+
+    async setChat(userId: string, on: boolean): Promise<void> {
+        const row = this.rows.get(userId);
+        if (row) this.rows.set(userId, { ...row, chatOn: on });
     }
 }
 
@@ -142,4 +154,36 @@ export class CookieJar {
 
         return other;
     }
+}
+
+/** Ein Browser gegen den Server, mit nachgestelltem Discord und Twitch. */
+export async function browser(config: IConfig = makeConfig()) {
+    const web = fakeWeb();
+    const store = new MemoryStore();
+    const clock = { now: 1_800_000_000_000 };
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now });
+    const jar = new CookieJar();
+
+    const get = async (url: string, cookies = jar) => {
+        const response = await app.inject({ url, headers: { cookie: cookies.header } });
+        cookies.take(response.headers["set-cookie"]);
+
+        return response;
+    };
+    const send = async (method: "POST" | "PATCH" | "PUT" | "DELETE", url: string, origin: string | null = config.publicUrl, payload?: object) => {
+        const response = await app.inject({ method, url, headers: { cookie: jar.header, ...(origin ? { origin } : {}) }, ...(payload ? { payload } : {}) });
+        jar.take(response.headers["set-cookie"]);
+
+        return response;
+    };
+    /** Zum Anbieter und mit Code zurück. */
+    const through = async (provider: "discord" | "twitch", query = "") => {
+        const there = await get(`/api/auth/${provider}${query}`);
+        const state = new URL(String(there.headers.location)).searchParams.get("state");
+
+        return get(`/api/auth/${provider}/callback?code=abc&state=${state}`);
+    };
+    const state = async () => (await get("/api/auth/state")).json() as IAuthState;
+
+    return { web, store, clock, app, jar, get, send, through, state, config };
 }

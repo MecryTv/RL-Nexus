@@ -7,6 +7,7 @@ import { Backdrop } from "./components/Backdrop";
 import { Button } from "./components/Button";
 import { Panel } from "./components/Panel";
 import { ToastProvider } from "./components/Toast";
+import { Shell } from "./dashboard/Shell";
 import { LoginPage } from "./login/LoginPage";
 import styles from "./App.module.scss";
 
@@ -42,7 +43,7 @@ export function App(): JSX.Element {
 
     return (
         <BrowserRouter>
-            <ToastProvider>{auth.data.step === "in" ? <p>Dashboard</p> : <LoginPage state={auth.data} />}</ToastProvider>
+            <ToastProvider>{auth.data.step === "in" ? <Shell /> : <LoginPage state={auth.data} />}</ToastProvider>
         </BrowserRouter>
     );
 }

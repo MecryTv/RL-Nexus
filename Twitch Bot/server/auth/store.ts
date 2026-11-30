@@ -29,12 +29,23 @@ export interface IPassInfo {
     readonly refresh: string;
 }
 
+/** Was Seitenleiste und Kopfzeile zeigen. */
+export interface ISummary {
+    readonly ranksAt: number | null;
+    /** Beginn des laufenden Streams. */
+    readonly live: number | null;
+    readonly overlays: number;
+    readonly timers: number;
+}
+
 export interface IStreamerStore {
     find(userId: string): Promise<IStreamer | null>;
     /** pass ist null, wenn die Beta aus ist. */
     saveLogin(user: ITwitchAccount, pass: IPassInfo | null, now: number, seats: number): Promise<"ok" | "taken" | "full">;
     /** Löscht alles, was zum Streamer gehört, und gibt die alte Zeile zurück. */
     remove(userId: string): Promise<IStreamer | null>;
+    summary(userId: string): Promise<ISummary>;
+    setChat(userId: string, on: boolean): Promise<void>;
 }
 
 interface IRow {
@@ -123,5 +134,23 @@ export const databaseStreamers: IStreamerStore = {
         await query("DELETE FROM streamers WHERE user_id = ?", [userId]);
 
         return old;
+    },
+
+    async summary(userId) {
+        const [row] = await query<{ ranks_at: number | null; live: number | null; overlays: number; timers: number }[]>(
+            `SELECT
+                (SELECT MAX(updated_at) FROM ranks WHERE user_id = s.user_id) AS ranks_at,
+                (SELECT MAX(started_at) FROM sessions WHERE user_id = s.user_id AND ended_at IS NULL) AS live,
+                (SELECT COUNT(*) FROM overlays WHERE user_id = s.user_id) AS overlays,
+                (SELECT COUNT(*) FROM timers WHERE user_id = s.user_id) AS timers
+            FROM streamers s WHERE s.user_id = ?`,
+            [userId]
+        );
+
+        return { ranksAt: row?.ranks_at ?? null, live: row?.live ?? null, overlays: row?.overlays ?? 0, timers: row?.timers ?? 0 };
+    },
+
+    async setChat(userId, on) {
+        await query("UPDATE streamers SET chat_on = ? WHERE user_id = ?", [on ? 1 : 0, userId]);
     },
 };

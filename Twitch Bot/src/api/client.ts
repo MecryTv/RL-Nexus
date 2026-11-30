@@ -1,5 +1,5 @@
 /* Nach Admin Dashboard/src/api/client.ts. */
-/** Dieses Ereignis feuert, sobald eine Anfrage 401 bekommt. App.tsx hört zu. */
+/** Dieses Ereignis feuert, sobald die Sitzung nicht mehr gilt. App.tsx hört zu. */
 export const SIGNED_OUT = "ballcam:signed-out";
 
 export class ApiError extends Error {
@@ -52,10 +52,11 @@ export async function api<T>(path: string, { method = "GET", body, signal }: IRe
         throw new ApiError(0, "Ballcam ist nicht erreichbar. Prüf deine Verbindung.");
     }
 
-    if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
-
     if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: string; code?: string } | null;
+
+        // Abgemeldet oder der Zugang ruht: zurück zur Anmeldung.
+        if (response.status === 401 || payload?.code === "paused") window.dispatchEvent(new Event(SIGNED_OUT));
 
         // Unser Server antwortet immer mit { error }. Fehlt das bei einem 5xx,
         // hat der Proxy davor (Vite lokal, nginx im Betrieb) ihn nicht erreicht.

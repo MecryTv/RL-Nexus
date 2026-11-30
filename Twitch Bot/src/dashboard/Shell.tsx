@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useState, type JSX } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import type { IMe } from "../../shared/api";
+import { useEvents, useLive } from "../api/useEvents";
+import { Backdrop } from "../components/Backdrop";
+import { useMedia } from "../components/useMedia";
+import { MeProvider } from "./me";
+import { SearchDialog } from "./SearchDialog";
+import { Sidebar } from "./Sidebar";
+import { Soon } from "./Soon";
+import { Topbar } from "./Topbar";
+import styles from "./Shell.module.scss";
+
+const SLIM_KEY = "ballcam:schmal";
+
+function readSlim(): boolean {
+    try {
+        return localStorage.getItem(SLIM_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+/** Seitenleiste, Kopfzeile und die Seite dazwischen. */
+export function Shell(): JSX.Element {
+    useEvents();
+
+    const me = useLive<IMe>("/api/me", "me");
+    const [slim, setSlim] = useState(readSlim);
+    const [drawer, setDrawer] = useState(false);
+    const [search, setSearch] = useState(false);
+    const mobile = useMedia("(width <= 860px)");
+    const { pathname, search: params, hash } = useLocation();
+    const navigate = useNavigate();
+
+    const toggleSlim = (): void => {
+        setSlim(!slim);
+
+        try {
+            localStorage.setItem(SLIM_KEY, slim ? "0" : "1");
+        } catch {
+            // Ohne Speicher gilt es bis zum nächsten Laden.
+        }
+    };
+
+    // Nach der Rückkehr von Twitch steht in der Adresse noch, wohin es gehen sollte.
+    useEffect(() => {
+        if (new URLSearchParams(params).has("to")) navigate(pathname, { replace: true });
+    }, [navigate, params, pathname]);
+
+    // Sprungziele aus der Suche, etwa /einstellungen#epic.
+    useEffect(() => {
+        if (hash === "") return;
+
+        const timer = window.setTimeout(() => {
+            const target = document.getElementById(hash.slice(1));
+            const focus = target?.matches("input, button, a, textarea") ? target : target?.querySelector<HTMLElement>("button, a, input, textarea");
+
+            target?.scrollIntoView({ block: "center" });
+            focus?.focus({ preventScroll: true });
+        }, 60);
+
+        return () => window.clearTimeout(timer);
+    }, [hash, pathname]);
+
+    const openSearch = useCallback(() => setSearch(true), []);
+    const closeSearch = useCallback(() => setSearch(false), []);
+
+    return (
+        <MeProvider me={me.data} reload={me.reload}>
+            <Backdrop />
+            <div className={slim && !mobile ? `${styles.app} ${styles.slim}` : styles.app}>
+                <Sidebar slim={slim && !mobile} mobile={mobile} open={drawer} onClose={() => setDrawer(false)} />
+                <div className={styles.main}>
+                    <Topbar mobile={mobile} slim={slim} onMenu={() => setDrawer(true)} onSlim={toggleSlim} onSearch={openSearch} />
+                    <main className={styles.content}>
+                        <Routes>
+                            <Route path="/" element={<Soon title="Übersicht" />} />
+                            <Route path="/aktivitaet" element={<Soon title="Aktivität" />} />
+                            <Route path="/overlays" element={<Soon title="Overlays" />} />
+                            <Route path="/befehle" element={<Soon title="Befehle" />} />
+                            <Route path="/befehle/platzhalter" element={<Soon title="Platzhalter" />} />
+                            <Route path="/timer" element={<Soon title="Timer" />} />
+                            <Route path="/streams" element={<Soon title="Streams" />} />
+                            <Route path="/einstellungen" element={<Soon title="Einstellungen" />} />
+                            <Route path="*" element={<Navigate to="/" replace />} />
+                        </Routes>
+                    </main>
+                </div>
+            </div>
+            <SearchDialog open={search} onOpen={openSearch} onClose={closeSearch} />
+        </MeProvider>
+    );
+}

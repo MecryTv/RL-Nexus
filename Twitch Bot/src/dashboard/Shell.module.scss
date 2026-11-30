@@ -1,0 +1,32 @@
+@use "mixins" as *;
+
+.app {
+    display: grid;
+    grid-template-columns: var(--s-sidebar) minmax(0, 1fr);
+    min-height: 100dvh;
+
+    @include motion {
+        transition: grid-template-columns 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @include below(860px) {
+        display: block;
+    }
+}
+
+.slim {
+    grid-template-columns: var(--s-rail) minmax(0, 1fr);
+}
+
+.main {
+    min-width: 0;
+}
+
+.content {
+    max-width: var(--s-content);
+    padding: 26px 30px 60px;
+
+    @include below(860px) {
+        padding: 18px 16px 50px;
+    }
+}
