@@ -3,6 +3,8 @@ import { BETA_CODE_ALPHABET, newCode, normalizeCode } from "../../shared/beta.ts
 import { buildApp } from "../app.ts";
 import { parseCodesInput } from "../beta/store.ts";
 import { signToken } from "../bot.ts";
+import { matchMemberRole } from "../member-role.ts";
+import { USERS, fake } from "./fakes.ts";
 import { check, config, section } from "./harness.ts";
 
 /** Beta Access ohne Datenbank: Codes lesen, erzeugen, Eingaben prüfen (Plan 22). */
@@ -37,6 +39,42 @@ export async function checkBeta(): Promise<void> {
         assert.throws(() => parseCodesInput({ count: 1, maxUses: 0 }), /Nutzungen/);
         assert.throws(() => parseCodesInput({ count: 1, maxUses: 1.5 }), /Nutzungen/);
         assert.throws(() => parseCodesInput({ count: 1, maxUses: 1, note: "x".repeat(191) }), /Notiz/);
+    });
+
+    await check("Rolle abgleichen: geben, warten, Grund nennen, nur nach einer Aktion nehmen (W-0161)", async () => {
+        const roleId = config.betaRoleId!;
+        const changes: boolean[] = [];
+        const match = (userId: string, want: boolean, mayRemove = false, role: string | null = roleId) =>
+            matchMemberRole(config, { userId, roleId: role, want, mayRemove, reason: "Check", unset: "Keine Rolle.", onChange: async (given) => void changes.push(given) });
+        const person = "99999999999999999981";
+        const buyerJoined = fake.joined.delete(USERS.buyer);
+
+        try {
+            assert.deepEqual(await match(person, true), { state: "given", note: null });
+            assert.deepEqual(await match(person, true), { state: "given", note: null });
+            assert.deepEqual(changes, [true], "nur einmal vergeben");
+            assert.deepEqual(await match(person, false), { state: null, note: null }, "von Hand vergeben bleibt");
+            assert.deepEqual(changes, [true]);
+
+            fake.discordDown = true;
+            assert.equal((await match(person, false, true)).state, "removing");
+            fake.discordDown = false;
+            assert.deepEqual(await match(person, false, true), { state: null, note: null });
+            assert.deepEqual(changes, [true, false]);
+
+            fake.roleFails.add(roleId);
+            const failed = await match(person, true);
+            assert.equal(failed.state, "missing");
+            assert.match(failed.note ?? "", /50013/);
+
+            assert.equal((await match(USERS.buyer, true)).state, "pending", "nicht auf dem Server");
+            assert.deepEqual(await match(person, true, false, null), { state: "missing", note: "Keine Rolle." });
+        } finally {
+            fake.discordDown = false;
+            fake.roleFails.delete(roleId);
+            fake.memberRoles.delete(person);
+            if (buyerJoined) fake.joined.add(USERS.buyer);
+        }
     });
 
     // Alle Anfragen kommen vom Bot, also von einer Adresse: Ein Topf hieße, einer braucht das Limit für alle auf.

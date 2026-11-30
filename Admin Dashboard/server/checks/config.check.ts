@@ -32,6 +32,16 @@ export async function checkConfig(): Promise<void> {
         assert.throws(() => loadConfig({ ...ENV, ADMIN_ROLE_ID: "admin" }, []), /ADMIN_ROLE_ID/);
     });
 
+    await check("Rolle @Beta Tester: feste ID im Betrieb, im Dev-Modus nur mit DEV_BETA_ROLE_ID (W-0161)", () => {
+        const dev = { ...ENV, BETA_ROLE_ID: "333333333333333333", DEV_CLIENT_ID: "222222222222222222", DEV_CLIENT_SECRET: "dev-client-secret", DEV_CLIENT_TOKEN: "dev-bot-token" };
+
+        assert.equal(loadConfig(ENV, []).betaRoleId, "1576886628688072755");
+        assert.equal(loadConfig(dev, []).betaRoleId, "333333333333333333");
+        assert.equal(loadConfig(dev, ["--dev"]).betaRoleId, null);
+        assert.equal(loadConfig({ ...dev, DEV_BETA_ROLE_ID: "444444444444444444" }, ["--dev"]).betaRoleId, "444444444444444444");
+        assert.throws(() => loadConfig({ ...ENV, BETA_ROLE_ID: "tester" }, []), /BETA_ROLE_ID/);
+    });
+
     await check("Ohne Datenbank-Angaben läuft der Server ohne Datenbank", () => {
         assert.equal(loadConfig(ENV, []).database, null);
 

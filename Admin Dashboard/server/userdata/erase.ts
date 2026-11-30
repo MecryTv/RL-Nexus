@@ -1,5 +1,6 @@
 import { USERDATA_ALWAYS_KEPT, USERDATA_AREAS, USERDATA_DEFAULTS, type IDeletionResult, type IUserdataRule, type IUserdataSource, type UserdataArea } from "../../shared/userdata.ts";
 import { audit } from "../audit.ts";
+import { syncBetaRole } from "../beta/role.ts";
 import { botForgetUser } from "../bot.ts";
 import type { IConfig } from "../config.ts";
 import { query, withTransaction, type TransactionQuery } from "../db.ts";
@@ -168,7 +169,10 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     });
     if (scrubbed === null) await query("UPDATE userdata_deletions SET backup_pending = 1 WHERE id = ?", [id]);
 
-    const notes = [forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
+    // W-0161: Mit dem Beta-Zugang geht die Rolle @Beta Tester. Nach allem anderen: Discord darf das Vergessen nicht aufhalten.
+    const betaRole = result.deleted.beta ? await syncBetaRole(config, record.userId, { mayRemove: true, actor: CLOCK }) : null;
+
+    const notes = [betaRole?.state === "removing" ? "Rolle @Beta Tester noch dran, wird weiter versucht" : null, forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
     await audit(CLOCK, "userdata.delete", record.userId, `${summary(result)}${notes.map((note) => ` · ${note}`).join("")}`);
 
     return result;

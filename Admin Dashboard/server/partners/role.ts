@@ -2,8 +2,9 @@ import type { EntryKind, IEntry, IRoleState } from "../../shared/partners.ts";
 import { audit, type IActor } from "../audit.ts";
 import type { IConfig } from "../config.ts";
 import { databaseReady, query } from "../db.ts";
-import { DiscordUnavailable, fetchMember, fetchRoles, setMemberRole } from "../discord.ts";
+import { DiscordUnavailable, fetchMember, fetchRoles } from "../discord.ts";
 import { grantGroupIfNone, groupOf, revokeGroupIf } from "../groups.ts";
+import { matchMemberRole } from "../member-role.ts";
 import { publishSite } from "../site/publish.ts";
 import { clearContacts, entriesOfContact, roleStateOf, setGroupGranted, setRoleState } from "./store.ts";
 
@@ -30,46 +31,21 @@ async function remember(userId: string, state: "given" | "pending" | "missing" |
 
 /** Bringt die Rolle einer Person auf den gewünschten Stand und merkt sich, wie es steht. */
 export async function syncPartnerRole(config: IConfig, userId: string, options: { readonly mayRemove: boolean; readonly actor?: IActor }): Promise<IRoleState> {
-    const roleId = config.partnerRoleId;
     const want = wantsPartnerRole({ group: await groupOf(userId), contactOf: await entriesOfContact(userId) });
     // Ein Wegnehmen, das nach einer Aktion scheiterte, holt auch der Zeitgeber nach (Review-Fund 5).
     const mayRemove = options.mayRemove || (await roleStateOf(userId)) === "removing";
 
-    if (!roleId) return want ? remember(userId, "missing", "Keine Test-Rolle eingestellt (DEV_PARTNER_ROLE_ID).") : remember(userId, null);
+    const { state, note } = await matchMemberRole(config, {
+        userId,
+        roleId: config.partnerRoleId,
+        want,
+        mayRemove,
+        reason: REASON,
+        unset: "Keine Test-Rolle eingestellt (DEV_PARTNER_ROLE_ID).",
+        onChange: (given) => audit(options.actor ?? SYSTEM, given ? "partner.role.give" : "partner.role.take", userId),
+    });
 
-    let roles: readonly string[] | null;
-
-    try {
-        roles = (await fetchMember(config, userId))?.roles ?? null;
-    } catch (error) {
-        if (!(error instanceof DiscordUnavailable)) throw error;
-
-        if (want) return remember(userId, "missing", "Discord ist gerade nicht erreichbar.");
-
-        return mayRemove ? remember(userId, "removing", "Discord war nicht erreichbar, die Rolle wird später entfernt.") : remember(userId, null);
-    }
-
-    if (roles === null) return want ? remember(userId, "pending") : remember(userId, null);
-
-    const has = roles.includes(roleId);
-
-    try {
-        if (want && !has) {
-            await setMemberRole(config, userId, roleId, true, REASON);
-            await audit(options.actor ?? SYSTEM, "partner.role.give", userId);
-        }
-
-        if (!want && has && mayRemove) {
-            await setMemberRole(config, userId, roleId, false, REASON);
-            await audit(options.actor ?? SYSTEM, "partner.role.take", userId);
-        }
-    } catch (error) {
-        if (!(error instanceof DiscordUnavailable)) throw error;
-
-        return remember(userId, want ? "missing" : "removing", error.message);
-    }
-
-    return want ? remember(userId, "given") : remember(userId, null);
+    return remember(userId, state, note);
 }
 
 /**
