@@ -97,3 +97,8 @@ export function family(tier: number): Family {
 
     return FAMILIES[Math.ceil(tier / 3)];
 }
+
+/** Die Stufen der Season Rewards, wie im Discord Bot. Je Stufe zehn Siege. */
+export const REWARD_LEVELS = ["Kein Reward", "Bronze", "Silber", "Gold", "Platin", "Diamant", "Champion", "Grand Champion", "Supersonic Legend"] as const;
+
+export const REWARD_WINS = 10;

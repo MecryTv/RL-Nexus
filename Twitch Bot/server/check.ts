@@ -22,6 +22,7 @@ import { checkLoop } from "./checks/loop.check.ts";
 import { checkMe } from "./checks/me.check.ts";
 import { checkOverlay } from "./checks/overlay.check.ts";
 import { checkOverview } from "./checks/overview.check.ts";
+import { checkPlaceholders } from "./checks/placeholders.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
 import { checkRecheck } from "./checks/recheck.check.ts";
@@ -53,6 +54,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     overlay: checkOverlay,
     fx: checkFx,
     demo: checkDemo,
+    placeholders: checkPlaceholders,
 };
 
 const wanted = process.argv.slice(2);
