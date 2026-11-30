@@ -9,6 +9,7 @@
 import { checkAccess } from "./checks/access.check.ts";
 import { checkApp } from "./checks/app.check.ts";
 import { checkAuth } from "./checks/auth.check.ts";
+import { checkCompare } from "./checks/compare.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
 import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
@@ -20,6 +21,8 @@ import { checkRanks } from "./checks/ranks.check.ts";
 import { checkRecheck } from "./checks/recheck.check.ts";
 import { checkSearch } from "./checks/search.check.ts";
 import { checkSession } from "./checks/session.check.ts";
+import { checkStats } from "./checks/stats.check.ts";
+import { checkTrackerSession } from "./checks/tracker-session.check.ts";
 
 const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     config: checkConfig,
@@ -35,6 +38,9 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     epic: checkEpic,
     events: checkEvents,
     search: checkSearch,
+    compare: checkCompare,
+    stats: checkStats,
+    sessions: checkTrackerSession,
 };
 
 const wanted = process.argv.slice(2);
