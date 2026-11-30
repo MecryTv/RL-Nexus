@@ -58,6 +58,8 @@ export async function epicRoutes(app: FastifyInstance, { config, deps }: { reado
             if (result === "ok") {
                 publish(user.streamer.userId, "me");
                 publish(user.streamer.userId, "overview");
+                // Nicht auf den nächsten Takt warten, und der holt ohnehin nur während eines Streams.
+                void deps.tracker.refresh(user.streamer.userId);
             }
 
             return await reply.redirect(back(result));

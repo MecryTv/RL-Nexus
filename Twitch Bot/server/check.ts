@@ -15,6 +15,7 @@ import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
 import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
+import { checkLoop } from "./checks/loop.check.ts";
 import { checkMe } from "./checks/me.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
@@ -41,6 +42,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     compare: checkCompare,
     stats: checkStats,
     sessions: checkTrackerSession,
+    loop: checkLoop,
 };
 
 const wanted = process.argv.slice(2);

@@ -41,12 +41,14 @@ export async function checkMe(): Promise<void> {
         const row = b.store.rows.get("1001")!;
 
         b.store.rows.set("1001", { ...row, epicId: "a".repeat(32), epicName: "Mecry", epicLinkedAt: 5 });
+        b.tracked.twitchOk = false;
         b.store.sum = { ranksAt: 10, live: 7, hadStream: true, overlays: 2, timers: 1 };
         const response = await b.get("/api/me");
         const me = response.json() as IMe;
 
         assert.deepEqual(me.epic, { name: "Mecry", linkedAt: 5 });
         assert.equal(me.setup.epic, true);
+        assert.equal(me.twitchOk, false);
         assert.deepEqual([me.live, me.hadStream, me.ranksAt, me.counts], [7, true, 10, { overlays: 2, timers: 1 }]);
         assert.ok(!response.body.includes("a".repeat(32)));
         assert.ok(!response.body.includes("refresh"));

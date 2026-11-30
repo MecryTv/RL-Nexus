@@ -1,6 +1,7 @@
 import type { IAuthState } from "../../shared/api.ts";
 import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
+import type { IDeps } from "../deps.ts";
 import { loadConfig, type IConfig } from "../config.ts";
 import { ENV } from "./harness.ts";
 
@@ -187,7 +188,13 @@ export async function browser(config: IConfig = makeConfig()) {
     const web = fakeWeb();
     const store = new MemoryStore();
     const clock = { now: 1_800_000_000_000 };
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now });
+    const tracked = { refreshed: [] as string[], twitchOk: true };
+    const tracker: IDeps["tracker"] = {
+        refresh: async (userId) => void tracked.refreshed.push(userId),
+        live: () => null,
+        twitchOk: () => tracked.twitchOk,
+    };
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -212,5 +219,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, app, jar, get, send, through, state, config };
 }

@@ -3,6 +3,8 @@ import { createDiscord } from "./auth/discord.ts";
 import { databaseRecheck, startRecheck } from "./auth/recheck.ts";
 import { loadConfig, type IConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
+import { realDeps } from "./deps.ts";
+import { buildTracker, runTracker } from "./tracker/start.ts";
 
 /**
  * Start des Servers: Einstellungen prüfen, Datenbank anbinden, lauschen.
@@ -32,7 +34,8 @@ if (!config.primeToken) console.warn("⚠️  PRIME_API_TOKEN fehlt: keine Räng
 await connectDatabase(config.database).catch((error: unknown) => fail(new Error(`Datenbank ${config.database.name} nicht erreichbar: ${error instanceof Error ? error.message : String(error)}`)));
 console.log("🗄️  Datenbank verbunden");
 
-const app = await buildApp(config);
+const tracker = await buildTracker(config);
+const app = await buildApp(config, tracker ? { ...realDeps, tracker } : realDeps);
 
 // Lokal und hinter nginx reicht die eigene Maschine; im Container setzt HOST 0.0.0.0.
 await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);
@@ -40,6 +43,7 @@ console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${
 
 const stops: (() => void)[] = [];
 
+if (tracker) stops.push(runTracker(tracker));
 if (config.beta.on && config.discord) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
 
 let stopping = false;

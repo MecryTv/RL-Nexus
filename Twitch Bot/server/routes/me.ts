@@ -28,7 +28,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
             hadStream,
             live,
             ranksAt,
-            twitchOk: true,
+            twitchOk: deps.tracker.twitchOk(),
             counts: { overlays, timers },
         };
     });

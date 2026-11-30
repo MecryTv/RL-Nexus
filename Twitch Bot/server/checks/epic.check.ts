@@ -46,6 +46,7 @@ export async function checkEpic(): Promise<void> {
         assert.equal(back.headers.location, "/einstellungen?epic=ok");
         assert.deepEqual([row?.epicId, row?.epicName, row?.epicLinkedAt], [ID, "Mecry", b.clock.now]);
         assert.ok(!JSON.stringify(row).includes("epic-access"));
+        assert.deepEqual(b.tracked.refreshed, ["1001"], "Ränge kommen sofort");
     });
 
     await check("Schon verbunden: Epic fragt neu nach der Anmeldung", async () => {
@@ -109,6 +110,7 @@ export async function checkEpic(): Promise<void> {
         b.store.rows.set("5555", streamer({ userId: "5555", login: "anderer", discordId: "3", epicId: ID }));
 
         assert.equal((await b.through("epic")).headers.location, "/einstellungen?epic=taken");
+        assert.deepEqual(b.tracked.refreshed, []);
         assert.equal(b.store.rows.get("1001")?.epicId, null);
     });
 
