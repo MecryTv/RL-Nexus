@@ -11,6 +11,7 @@
         "dev": "vite",
         "dev:server": "node --watch --env-file=.env server/index.ts --dev",
         "start": "node --env-file=.env server/index.ts",
+        "start:dev": "node --env-file=.env server/index.ts --dev --port=5178",
         "demo": "node --env-file=.env server/index.ts --demo",
         "build": "tsc -b && vite build",
         "check": "node server/check.ts",

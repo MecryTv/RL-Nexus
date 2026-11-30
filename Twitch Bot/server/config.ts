@@ -75,27 +75,29 @@ function number(value: string | undefined, fallback: number, name: string): numb
 
 export function loadConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): IConfig {
     const demo = argv.includes("--demo");
+    const developer = argv.includes("--dev");
     const get = (name: string): string => (env[name] ?? "").trim();
 
     const missing: string[] = [];
-    const client = (prefix: string, required: boolean): IOAuthClient | null => {
-        const clientId = get(`${prefix}_CLIENT_ID`);
-        const clientSecret = get(`${prefix}_CLIENT_SECRET`);
+    const client = (prefix: "" | `${string}_`, required: boolean): IOAuthClient | null => {
+        const clientId = get(`${prefix}CLIENT_ID`);
+        const clientSecret = get(`${prefix}CLIENT_SECRET`);
 
         if (clientId && clientSecret) return { clientId, clientSecret };
 
         if (required) {
-            if (!clientId) missing.push(`${prefix}_CLIENT_ID`);
-            if (!clientSecret) missing.push(`${prefix}_CLIENT_SECRET`);
+            if (!clientId) missing.push(`${prefix}CLIENT_ID`);
+            if (!clientSecret) missing.push(`${prefix}CLIENT_SECRET`);
         }
 
         return null;
     };
 
     const betaOn = get("BETA") !== "0";
-    const discord = client("DISCORD", betaOn && !demo);
-    const twitch = client("TWITCH", !demo);
-    const epic = client("EPIC", false);
+    // Wie beim Discord Bot: lokal die Dev-Application, im Betrieb die echte.
+    const discord = client(developer ? "DEV_" : "", betaOn && !demo);
+    const twitch = client("TWITCH_", !demo);
+    const epic = client("EPIC_", false);
     const sessionSecret = get("SESSION_SECRET");
     const password = env.DATABASE_PASSWORD ?? "";
 
@@ -118,7 +120,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): ICo
     return {
         publicUrl: url.origin,
         secureCookies: url.protocol === "https:",
-        port: number(env.PORT, argv.includes("--dev") ? 3002 : 5178, "PORT"),
+        port: number(env.PORT || argv.find((arg) => arg.startsWith("--port="))?.slice(7), developer ? 3002 : 5178, "PORT"),
         demo,
         sessionSecret,
         beta: { on: betaOn, guildId, roles: roles(get("BETA_ROLE_IDS")), seats: number(env.BETA_SEATS, 20, "BETA_SEATS"), inviteUrl: get("DISCORD_INVITE_URL") || null },

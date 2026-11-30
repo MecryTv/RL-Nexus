@@ -301,7 +301,7 @@ Fertig ist die Fassung, wenn die Prüfungen grün sind, der Demo-Stream in OBS r
 ## Was der Nutzer selbst einrichtet
 
 1. Twitch-Konto für den Bot (Name etwa `ballcam`) mit Zwei-Faktor, dazu eine Twitch-App unter dev.twitch.tv mit Rückadresse `http://localhost:5178/api/auth/twitch/callback`. Client-ID und Secret in `Twitch Bot/.env`.
-2. Im Discord Developer Portal die Rückadresse `http://localhost:5178/api/auth/discord/callback` bei der Anwendung ergänzen, deren Client-ID und Secret in `Twitch Bot/.env` stehen (lokal reicht die Dev-Application, sie braucht keinen Bot auf dem Support Discord).
+2. Im Discord Developer Portal die Rückadresse `http://localhost:5178/api/auth/discord/callback` bei der Dev-Application ergänzen. Wie beim Discord Bot gelten mit `--dev` `DEV_CLIENT_ID` und `DEV_CLIENT_SECRET`, sonst `CLIENT_ID` und `CLIENT_SECRET` **(Nutzer)**. Ein Bot auf dem Support Discord ist nicht nötig.
 3. Im Epic Developer Portal die Rückadresse `http://localhost:5178/api/link/epic/callback` am bestehenden Client ergänzen, Client-ID und Secret in `Twitch Bot/.env`.
 4. `PRIME_API_TOKEN`, Datenbank-Zugang und `SESSION_SECRET` in `Twitch Bot/.env` (Vorlage `.env.example`). Datenbank `rlnexus_twitch` anlegen und dem Datenbanknutzer Rechte darauf geben; die zwei SQL-Zeilen stehen in der README.
 5. Vor dem Ausrollen: dieselben Rückadressen mit `https://twitch.nexus-emb.de`.

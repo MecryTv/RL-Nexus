@@ -27,8 +27,10 @@ export const SECRET = "s".repeat(48);
 
 export const ENV: Readonly<Record<string, string>> = {
     SESSION_SECRET: SECRET,
-    DISCORD_CLIENT_ID: "111111111111111111",
-    DISCORD_CLIENT_SECRET: "check-discord-secret",
+    CLIENT_ID: "111111111111111111",
+    CLIENT_SECRET: "check-discord-secret",
+    DEV_CLIENT_ID: "999999999999999999",
+    DEV_CLIENT_SECRET: "check-dev-discord-secret",
     TWITCH_CLIENT_ID: "check-twitch-id",
     TWITCH_CLIENT_SECRET: "check-twitch-secret",
     EPIC_CLIENT_ID: "check-epic-id",

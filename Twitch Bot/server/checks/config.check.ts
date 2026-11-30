@@ -39,6 +39,28 @@ export async function checkConfig(): Promise<void> {
         assert.throws(() => loadConfig({ ...ENV, BETA_ROLE_IDS: "abc" }, []), /BETA_ROLE_IDS/);
     });
 
+    await check("Discord wie beim Bot: mit --dev die Dev-Application, sonst die echte", () => {
+        assert.deepEqual(loadConfig(ENV, []).discord, { clientId: ENV.CLIENT_ID, clientSecret: ENV.CLIENT_SECRET });
+        assert.deepEqual(loadConfig(ENV, ["--dev"]).discord, { clientId: ENV.DEV_CLIENT_ID, clientSecret: ENV.DEV_CLIENT_SECRET });
+
+        // Es fehlt immer nur die, die gebraucht wird. Keine springt für die andere ein.
+        assert.equal(loadConfig({ ...ENV, CLIENT_ID: "", CLIENT_SECRET: "" }, ["--dev"]).discord?.clientId, ENV.DEV_CLIENT_ID);
+        assert.throws(() => loadConfig({ ...ENV, DEV_CLIENT_ID: "", DEV_CLIENT_SECRET: "" }, ["--dev"]), /fehlt: DEV_CLIENT_ID, DEV_CLIENT_SECRET$/);
+        assert.equal(loadConfig({ ...ENV, DEV_CLIENT_ID: "", DEV_CLIENT_SECRET: "" }, []).discord?.clientId, ENV.CLIENT_ID);
+        assert.throws(() => loadConfig({ ...ENV, CLIENT_ID: "" }, []), /fehlt: CLIENT_ID$/);
+    });
+
+    await check("Twitch und Epic sind mit und ohne --dev dieselben", () => {
+        assert.deepEqual(loadConfig(ENV, ["--dev"]).twitch, loadConfig(ENV, []).twitch);
+        assert.deepEqual(loadConfig(ENV, ["--dev"]).epic, loadConfig(ENV, []).epic);
+    });
+
+    await check("--port für den gebauten Stand mit --dev, PORT gewinnt", () => {
+        assert.equal(loadConfig(ENV, ["--dev", "--port=5178"]).port, 5178);
+        assert.equal(loadConfig({ ...ENV, PORT: "4000" }, ["--dev", "--port=5178"]).port, 4000);
+        assert.throws(() => loadConfig(ENV, ["--port=abc"]), /PORT/);
+    });
+
     await check("Port: 5178, mit --dev 3002, PORT gewinnt", () => {
         assert.equal(loadConfig(ENV, []).port, 5178);
         assert.equal(loadConfig(ENV, ["--dev"]).port, 3002);
@@ -67,8 +89,8 @@ export async function checkConfig(): Promise<void> {
 
     await check("Ohne Twitch startet nichts, ohne Discord nur mit abgeschalteter Beta", () => {
         assert.throws(() => loadConfig({ ...ENV, TWITCH_CLIENT_ID: "" }, []), /TWITCH_CLIENT_ID/);
-        assert.throws(() => loadConfig({ ...ENV, DISCORD_CLIENT_SECRET: "" }, []), /DISCORD_CLIENT_SECRET/);
-        assert.equal(loadConfig({ ...ENV, DISCORD_CLIENT_SECRET: "", BETA: "0" }, []).discord, null);
+        assert.throws(() => loadConfig({ ...ENV, CLIENT_SECRET: "" }, []), / CLIENT_SECRET$/);
+        assert.equal(loadConfig({ ...ENV, CLIENT_SECRET: "", BETA: "0" }, []).discord, null);
     });
 
     await check("Epic und Prime sind freiwillig", () => {

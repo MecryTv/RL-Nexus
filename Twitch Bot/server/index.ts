@@ -12,7 +12,8 @@ import { buildBot } from "./twitch/start.ts";
  * Start des Servers: Einstellungen prüfen, Datenbank anbinden, lauschen.
  *
  *   npm run dev     Oberfläche mit Vite auf 5178, Server auf 3002
- *   npm start       der gebaute Stand auf 5178
+ *   npm start       der gebaute Stand auf 5178, mit der echten Discord-Anwendung
+ *   npm run start:dev   dasselbe mit der Dev-Application
  *   npm run demo    wie npm start, mit erfundenem Stream
  */
 

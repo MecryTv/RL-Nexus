@@ -11,7 +11,8 @@ import { deviceLogin, replaceBot } from "./token.ts";
  */
 
 try {
-    const config = loadConfig(process.env, []);
+    // Discord braucht es dafür nicht.
+    const config = loadConfig({ ...process.env, BETA: "0" }, []);
     if (!config.twitch) throw new Error("TWITCH_CLIENT_ID und TWITCH_CLIENT_SECRET fehlen in der .env.");
 
     await connectDatabase(config.database);

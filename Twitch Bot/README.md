@@ -14,7 +14,7 @@ Der Twitch Bot von RL Nexus für Rocket-League-Streamer: Rang live in OBS und im
 
 3. `.env.example` als `.env` kopieren und ausfüllen. Für die ersten Prüfungen reichen `SESSION_SECRET` und die Datenbank.
 4. **Twitch-App** unter <https://dev.twitch.tv/console/apps>: Rückadresse `http://localhost:5178/api/auth/twitch/callback`, Client-Typ „Vertraulich“. Das Konto braucht Zwei-Faktor.
-5. **Discord-Anwendung** (lokal reicht die Dev-Application): Rückadresse `http://localhost:5178/api/auth/discord/callback`.
+5. **Discord:** wie beim Discord Bot. Lokal mit `--dev` gelten `DEV_CLIENT_ID` und `DEV_CLIENT_SECRET`, im Betrieb `CLIENT_ID` und `CLIENT_SECRET`, dieselben Werte wie in seiner `.env`. Rückadresse bei der Dev-Application: `http://localhost:5178/api/auth/discord/callback`, bei der echten `https://twitch.nexus-emb.de/api/auth/discord/callback`.
 6. **Epic-Client** im Developer Portal: Rückadresse `http://localhost:5178/api/link/epic/callback` beim bestehenden Client ergänzen.
 7. **Bot-Konto.** Ein eigenes Twitch-Konto für den Bot anlegen, dann `npm run bot:login`. Das Programm zeigt eine Adresse und einen Code, angemeldet wird im Browser mit dem Konto des Bots. Danach erneuert sich die Anmeldung selbst. Ein laufender Server merkt sie innerhalb einer Minute.
 8. **Im eigenen Kanal** den Bot im Dashboard einschalten und mit `/mod <Name des Bots>` zum Moderator machen. Ohne Moderator schweigen `!watchtime`, `!top`, `!followage`, `!so` und `!clip`.
@@ -26,7 +26,8 @@ Solange etwas fehlt, läuft der Rest: ohne `EPIC_*` lässt sich kein Epic-Konto 
 | Befehl | Was |
 |---|---|
 | `npm run dev` | Entwicklung auf <http://localhost:5178> (Vite, Server auf 3002) |
-| `npm run build` und `npm start` | der gebaute Stand auf 5178, so wie für OBS |
+| `npm run build` und `npm run start:dev` | der gebaute Stand auf 5178, lokal mit der Dev-Application |
+| `npm run build` und `npm start` | dasselbe mit der echten Discord-Anwendung, so wie auf dem VPS |
 | `npm run demo` | erfundener Stream, ohne Discord, Twitch, Epic und Prime |
 | `npm run check` | Logik und Sicherheit, ohne Netz und Datenbank |
 | `npm run check:db` | gegen die Datenbank aus der `.env` |
