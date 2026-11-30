@@ -27,8 +27,26 @@ export function betaRoleOf(userId: string): IRoleState {
     return states.get(userId) ?? NONE;
 }
 
-/** Bringt die Rolle einer Person auf den Stand von beta_members. */
-export async function syncBetaRole(config: IConfig, userId: string, options: { readonly mayRemove: boolean; readonly actor?: IActor }): Promise<IRoleState> {
+interface ISyncOptions {
+    readonly mayRemove: boolean;
+    readonly actor?: IActor;
+}
+
+let queue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Bringt die Rolle einer Person auf den Stand von beta_members. Einer nach dem anderen: Sonst vergäbe eine Runde, die
+ * vor dem Entziehen gelesen hat, die Rolle danach noch.
+ */
+export function syncBetaRole(config: IConfig, userId: string, options: ISyncOptions): Promise<IRoleState> {
+    const run = queue.then(() => syncNow(config, userId, options));
+
+    queue = run.catch(() => undefined);
+
+    return run;
+}
+
+async function syncNow(config: IConfig, userId: string, options: ISyncOptions): Promise<IRoleState> {
     const before = betaRoleOf(userId);
     const { state, note } = await matchMemberRole(config, {
         userId,

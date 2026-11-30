@@ -223,6 +223,17 @@ export async function checkBetaDb(config: IConfig, http: IHttp): Promise<void> {
             assert.equal(calls("-", USERS[5]), 1);
         });
 
+        await check("Rolle: Läuft beim Entziehen gerade ein Abgleich, bleibt sie trotzdem weg", async () => {
+            await member(USERS[5]);
+
+            const running = syncBetaRole(config, USERS[5], { mayRemove: false });
+            await removeTester(USERS[5]);
+            await Promise.all([running, syncBetaRole(config, USERS[5], { mayRemove: true })]);
+
+            assert.equal(fake.memberRoles.get(USERS[5])?.has(role) ?? false, false);
+            assert.equal(betaRoleOf(USERS[5]).state, "none");
+        });
+
         await check("Rolle: Beim Löschen der Nutzerdaten geht sie mit dem Beta-Zugang", async () => {
             await member(USERS[5]);
             await syncBetaRole(config, USERS[5], { mayRemove: false });
