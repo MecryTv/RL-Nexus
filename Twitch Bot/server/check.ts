@@ -6,17 +6,25 @@
  *
  * Absichtlich ohne Test-Framework, wie im Admin Dashboard.
  */
+import { checkAccess } from "./checks/access.check.ts";
 import { checkApp } from "./checks/app.check.ts";
+import { checkAuth } from "./checks/auth.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
 import { finish } from "./checks/harness.ts";
+import { checkHelix } from "./checks/helix.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
+import { checkSession } from "./checks/session.check.ts";
 
 const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     config: checkConfig,
     app: checkApp,
     ranks: checkRanks,
     prime: checkPrime,
+    session: checkSession,
+    access: checkAccess,
+    auth: checkAuth,
+    helix: checkHelix,
 };
 
 const wanted = process.argv.slice(2);

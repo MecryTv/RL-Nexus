@@ -3,9 +3,13 @@ import path from "node:path";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { requireStreamer } from "./auth/require.ts";
 import type { IConfig } from "./config.ts";
+import { realDeps, type IDeps } from "./deps.ts";
 import { PublicError, errorResponse } from "./errors.ts";
 import { LIMITS } from "./limits.ts";
+import { authRoutes } from "./routes/auth.ts";
+import { meRoutes } from "./routes/me.ts";
 
 /** Der Build der Oberfläche (npm run build). Fehlt er, liefert der Server nur die API. */
 const DIST = path.join(import.meta.dirname, "..", "dist");
@@ -31,7 +35,7 @@ function guardWrites(config: IConfig) {
     };
 }
 
-export async function buildApp(config: IConfig): Promise<FastifyInstance> {
+export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise<FastifyInstance> {
     // Vertraut wird nur einem direkten Gegenüber aus dem eigenen Netz (nginx, Vite-Proxy).
     const app = Fastify({ logger: false, trustProxy: ["loopback", "uniquelocal"], bodyLimit: 64 * 1024 });
 
@@ -61,6 +65,14 @@ export async function buildApp(config: IConfig): Promise<FastifyInstance> {
     app.addHook("onRequest", guardWrites(config));
 
     app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
+
+    await app.register(authRoutes, { config, deps });
+
+    // Alles hier drin braucht eine Sitzung, der Zugang wird bei jeder Anfrage geprüft.
+    await app.register(async (api) => {
+        api.addHook("onRequest", requireStreamer(config, deps));
+        await api.register(meRoutes, { config, deps });
+    });
 
     const built = existsSync(DIST);
 

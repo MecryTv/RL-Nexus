@@ -1,0 +1,127 @@
+import { query, withTransaction } from "../db.ts";
+import type { ITwitchAccount } from "./twitch.ts";
+
+/** Die Streamer in der Datenbank. */
+
+export interface IStreamer {
+    readonly userId: string;
+    readonly login: string;
+    readonly name: string;
+    readonly avatar: string | null;
+    readonly chatOn: boolean;
+    readonly discordId: string | null;
+    readonly discordName: string | null;
+    /** Versiegelt (session.ts). */
+    readonly discordRefresh: string | null;
+    readonly accessOk: boolean;
+    readonly accessCheckedAt: number | null;
+    readonly pausedAt: number | null;
+    readonly epicId: string | null;
+    readonly epicName: string | null;
+    readonly epicLinkedAt: number | null;
+}
+
+/** Was vom Discord-Schritt gespeichert wird. */
+export interface IPassInfo {
+    readonly id: string;
+    readonly name: string;
+    /** Versiegelter Refresh-Token. */
+    readonly refresh: string;
+}
+
+export interface IStreamerStore {
+    find(userId: string): Promise<IStreamer | null>;
+    /** pass ist null, wenn die Beta aus ist. */
+    saveLogin(user: ITwitchAccount, pass: IPassInfo | null, now: number, seats: number): Promise<"ok" | "taken" | "full">;
+    /** Löscht alles, was zum Streamer gehört, und gibt die alte Zeile zurück. */
+    remove(userId: string): Promise<IStreamer | null>;
+}
+
+interface IRow {
+    user_id: string;
+    login: string;
+    name: string;
+    avatar: string | null;
+    chat_on: number;
+    discord_id: string | null;
+    discord_name: string | null;
+    discord_refresh: string | null;
+    access_ok: number;
+    access_checked_at: number | null;
+    paused_at: number | null;
+    epic_account_id: string | null;
+    epic_name: string | null;
+    epic_linked_at: number | null;
+}
+
+export function toStreamer(row: IRow): IStreamer {
+    return {
+        userId: row.user_id,
+        login: row.login,
+        name: row.name,
+        avatar: row.avatar,
+        chatOn: row.chat_on === 1,
+        discordId: row.discord_id,
+        discordName: row.discord_name,
+        discordRefresh: row.discord_refresh,
+        accessOk: row.access_ok === 1,
+        accessCheckedAt: row.access_checked_at,
+        pausedAt: row.paused_at,
+        epicId: row.epic_account_id,
+        epicName: row.epic_name,
+        epicLinkedAt: row.epic_linked_at,
+    };
+}
+
+export async function findStreamer(userId: string): Promise<IStreamer | null> {
+    const [row] = await query<IRow[]>("SELECT * FROM streamers WHERE user_id = ?", [userId]);
+
+    return row ? toStreamer(row) : null;
+}
+
+export async function listStreamers(): Promise<IStreamer[]> {
+    return (await query<IRow[]>("SELECT * FROM streamers ORDER BY created_at")).map(toStreamer);
+}
+
+export const databaseStreamers: IStreamerStore = {
+    find: findStreamer,
+
+    async saveLogin(user, pass, now, seats) {
+        try {
+            return await withTransaction(async (run) => {
+                const [old] = await run<{ user_id: string }[]>("SELECT user_id FROM streamers WHERE user_id = ? FOR UPDATE", [user.id]);
+
+                if (pass) {
+                    const taken = await run<unknown[]>("SELECT 1 FROM streamers WHERE discord_id = ? AND user_id <> ?", [pass.id, user.id]);
+                    if (taken.length > 0) return "taken";
+
+                    if (!old) {
+                        // Sperrt die gezählten Zeilen, damit zwei gleichzeitige Anmeldungen nicht beide den letzten Platz bekommen.
+                        const [{ count }] = await run<{ count: number }[]>("SELECT COUNT(*) AS count FROM streamers WHERE paused_at IS NULL FOR UPDATE");
+                        if (count >= seats) return "full";
+                    }
+                }
+
+                if (old) await run("UPDATE streamers SET login = ?, name = ?, avatar = ?, last_login_at = ? WHERE user_id = ?", [user.login, user.name, user.avatar, now, user.id]);
+                else await run("INSERT INTO streamers (user_id, login, name, avatar, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?)", [user.id, user.login, user.name, user.avatar, now, now]);
+
+                if (pass) {
+                    await run("UPDATE streamers SET discord_id = ?, discord_name = ?, discord_refresh = ?, access_ok = 1, access_checked_at = ?, paused_at = NULL WHERE user_id = ?", [pass.id, pass.name, pass.refresh, now, user.id]);
+                }
+
+                return "ok";
+            });
+        } catch (error) {
+            // Zwei Kanäle mit demselben Discord-Konto im selben Augenblick: der eindeutige Schlüssel entscheidet.
+            if ((error as { code?: unknown }).code === "ER_DUP_ENTRY") return "taken";
+            throw error;
+        }
+    },
+
+    async remove(userId) {
+        const old = await findStreamer(userId);
+        await query("DELETE FROM streamers WHERE user_id = ?", [userId]);
+
+        return old;
+    },
+};

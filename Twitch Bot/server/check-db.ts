@@ -6,6 +6,7 @@
  *   npm run check:db
  */
 import { checkSchemaDb } from "./checks/db/schema.check.ts";
+import { checkStreamersDb } from "./checks/db/streamers.check.ts";
 import { finish } from "./checks/harness.ts";
 import { loadConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
@@ -22,6 +23,7 @@ try {
 }
 
 await checkSchemaDb(database);
+await checkStreamersDb();
 
 await closeDatabase();
 finish();
