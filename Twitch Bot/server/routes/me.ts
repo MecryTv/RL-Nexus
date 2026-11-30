@@ -25,7 +25,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
             beta: config.beta.on,
             discordName,
             epic: epicId === null ? null : { name: epicName, linkedAt: epicLinkedAt ?? 0 },
-            setup: { epic: epicId !== null, botOn: chatOn, botMod: null, botSignedIn: false, obs: false },
+            setup: { epic: epicId !== null, botOn: chatOn, botMod: null, botSignedIn: false, obs: app.overlays.connected(userId) },
             hadStream,
             live,
             ranksAt,
@@ -54,6 +54,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
         const session = readSession(request, config, deps.now());
         if (session) revokeSession(session, deps.now());
         disconnect(request.streamer.userId);
+        app.overlays.disconnectAll(request.streamer.userId);
         forget(request.streamer.userId);
 
         return reply.header("Set-Cookie", clearCookie(SESSION_COOKIE, "/", config.secureCookies)).send({ ok: true });

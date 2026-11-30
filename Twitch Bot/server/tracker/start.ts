@@ -1,6 +1,6 @@
 import { hasAccess } from "../auth/access.ts";
 import type { IConfig } from "../config.ts";
-import { publish, type Topic } from "../events.ts";
+import { emitEvent, publish, type Topic } from "../events.ts";
 import { LIMITS } from "../limits.ts";
 import { PrimeError, createPrime } from "../prime/client.ts";
 import { createHelix } from "../twitch/helix.ts";
@@ -23,6 +23,8 @@ const TOPICS: Readonly<Record<TrackerEvent["kind"], readonly Topic[]>> = {
 };
 
 export function relay(userId: string, event: TrackerEvent): void {
+    // Erst das Ereignis, dann der neue Stand: So beginnt der Aufstieg mit dem alten Rang auf der Karte.
+    emitEvent(userId, event);
     for (const topic of TOPICS[event.kind]) publish(userId, topic);
 }
 

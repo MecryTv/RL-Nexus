@@ -1,5 +1,6 @@
 import type { Fetch } from "./auth/oauth.ts";
 import { databaseStreamers, type IStreamerStore } from "./auth/store.ts";
+import { databaseOverlays, type IOverlayStore } from "./overlay/store.ts";
 import { databaseHistory, type IHistory } from "./tracker/history.ts";
 import { RL_GAME_ID, type ITracker } from "./tracker/loop.ts";
 
@@ -9,6 +10,7 @@ export interface IDeps {
     readonly streamers: IStreamerStore;
     readonly now: () => number;
     readonly history: IHistory;
+    readonly overlays: IOverlayStore;
     readonly tracker: Pick<ITracker, "refresh" | "live" | "twitchOk" | "gameId">;
 }
 
@@ -17,6 +19,7 @@ export const realDeps: IDeps = {
     streamers: databaseStreamers,
     now: Date.now,
     history: databaseHistory,
+    overlays: databaseOverlays,
     // index.ts setzt den echten ein.
     tracker: { refresh: async () => undefined, live: () => null, twitchOk: () => true, gameId: RL_GAME_ID },
 };

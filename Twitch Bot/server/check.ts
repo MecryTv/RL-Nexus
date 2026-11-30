@@ -18,6 +18,7 @@ import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
 import { checkLoop } from "./checks/loop.check.ts";
 import { checkMe } from "./checks/me.check.ts";
+import { checkOverlay } from "./checks/overlay.check.ts";
 import { checkOverview } from "./checks/overview.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
@@ -47,6 +48,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     loop: checkLoop,
     overview: checkOverview,
     activity: checkActivity,
+    overlay: checkOverlay,
 };
 
 const wanted = process.argv.slice(2);

@@ -57,7 +57,7 @@ export interface IOverviewInput {
 /** So lange darf Prime schweigen, bis die Übersicht es sagt. */
 const STALE = 5 * 60_000;
 
-const toPlayed = (match: IMatchRow): IPlayed => ({ outcome: match.outcome, count: match.count, delta: match.mmrAfter - match.mmrBefore, at: match.at });
+export const toPlayed = (match: IMatchRow): IPlayed => ({ outcome: match.outcome, count: match.count, delta: match.mmrAfter - match.mmrBefore, at: match.at });
 
 export function overview({ ranks, session, starts, matches, live, gameId, epic, now }: IOverviewInput): IOverview {
     const updatedAt = ranks.length > 0 ? Math.max(...ranks.map((row) => row.updatedAt)) : null;

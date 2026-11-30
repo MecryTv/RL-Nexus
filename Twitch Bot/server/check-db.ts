@@ -7,6 +7,7 @@
  */
 import { checkEpicDb } from "./checks/db/epic.check.ts";
 import { checkHistoryDb } from "./checks/db/history.check.ts";
+import { checkOverlayDb } from "./checks/db/overlay.check.ts";
 import { checkRecheckDb } from "./checks/db/recheck.check.ts";
 import { checkSchemaDb } from "./checks/db/schema.check.ts";
 import { checkStreamersDb } from "./checks/db/streamers.check.ts";
@@ -32,6 +33,7 @@ await checkRecheckDb();
 await checkEpicDb();
 await checkTrackerDb();
 await checkHistoryDb();
+await checkOverlayDb();
 
 await closeDatabase();
 finish();

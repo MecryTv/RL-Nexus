@@ -1,6 +1,6 @@
 /** Was zwischen Server und Oberfläche hin und her geht. */
 
-import type { IRankView, ISessionStats } from "./cards.ts";
+import type { CardId, IRankView, ISessionStats } from "./cards.ts";
 import type { PlaylistKey } from "./ranks.ts";
 
 export type AuthProblem = "guild" | "role" | "full" | "taken" | "cancelled" | "unavailable";
@@ -90,3 +90,24 @@ export interface IStreamRow {
     readonly trendPlaylist: PlaylistKey | null;
     readonly playlists: Readonly<Record<PlaylistKey, { readonly wins: number; readonly losses: number; readonly games: number; readonly delta: number; readonly end: number } | null>>;
 }
+
+export type PlaylistChoice = "auto" | PlaylistKey;
+
+export interface IOverlay {
+    readonly id: number;
+    readonly name: string;
+    readonly card: CardId;
+    readonly playlist: PlaylistChoice;
+    readonly fxUp: boolean;
+    readonly fxDown: boolean;
+    /** Nur zeigen, wenn live in Rocket League oder offline. */
+    readonly onlyRl: boolean;
+    readonly visible: boolean;
+    /** Die Adresse für OBS. Geheim. */
+    readonly link: string;
+    /** In OBS offen. */
+    readonly connected: boolean;
+}
+
+/** Was sich an einem Overlay ändern lässt. */
+export type IOverlayChange = Partial<Pick<IOverlay, "name" | "card" | "playlist" | "fxUp" | "fxDown" | "onlyRl" | "visible">>;

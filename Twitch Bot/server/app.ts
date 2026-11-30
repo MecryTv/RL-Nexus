@@ -7,10 +7,13 @@ import { requireStreamer } from "./auth/require.ts";
 import type { IConfig } from "./config.ts";
 import { realDeps, type IDeps } from "./deps.ts";
 import { PublicError, errorResponse } from "./errors.ts";
+import { closeAll } from "./events.ts";
 import { LIMITS } from "./limits.ts";
+import { createOverlayHub, type IOverlayHub } from "./overlay/stream.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { epicRoutes } from "./routes/epic.ts";
 import { meRoutes } from "./routes/me.ts";
+import { overlayRoutes, overlayStreamRoutes } from "./routes/overlays.ts";
 import { overviewRoutes } from "./routes/overview.ts";
 import { searchRoutes } from "./routes/search.ts";
 
@@ -26,6 +29,13 @@ const CSP = [
     "form-action 'self'",
     "frame-ancestors 'none'",
 ].join("; ");
+
+declare module "fastify" {
+    interface FastifyInstance {
+        /** Die Leitungen nach OBS. */
+        overlays: IOverlayHub;
+    }
+}
 
 /** Gesetzt beim Ausliefern der Datei. Ein Kopf an der Antwort davor würde überschrieben. */
 export function cacheControl(file: string): string {
@@ -77,7 +87,16 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
 
     app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
 
+    const overlays = createOverlayHub(config, deps);
+    app.decorate("overlays", overlays);
+    // Offene Leitungen hielten das Beenden auf.
+    app.addHook("preClose", async () => {
+        overlays.close();
+        closeAll();
+    });
+
     await app.register(authRoutes, { config, deps });
+    await app.register(overlayStreamRoutes, { deps });
     await app.register(epicRoutes, { config, deps });
 
     // Alles hier drin braucht eine Sitzung, der Zugang wird bei jeder Anfrage geprüft.
@@ -85,6 +104,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         api.addHook("onRequest", requireStreamer(config, deps));
         await api.register(meRoutes, { config, deps });
         await api.register(overviewRoutes, { deps });
+        await api.register(overlayRoutes, { config, deps });
         await api.register(searchRoutes, { deps });
     });
 

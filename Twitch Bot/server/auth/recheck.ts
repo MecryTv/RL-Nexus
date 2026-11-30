@@ -1,5 +1,7 @@
+import { forget } from "../activity.ts";
 import type { IConfig } from "../config.ts";
 import { query } from "../db.ts";
+import { publish } from "../events.ts";
 import { open, seal } from "../session.ts";
 import { judge, type Verdict } from "./access.ts";
 import type { IDiscordApi } from "./discord.ts";
@@ -81,6 +83,8 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
 
     if (next.remove) {
         await deps.remove(streamer.userId);
+        forget(streamer.userId);
+        publish(streamer.userId, "me");
         return;
     }
 
@@ -88,6 +92,8 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
     const changed = refresh !== null || checkedAt !== null || next.accessOk !== streamer.accessOk || next.pausedAt !== streamer.pausedAt;
 
     if (changed) await deps.save(streamer.userId, { accessOk: next.accessOk, pausedAt: next.pausedAt, checkedAt, refresh }, streamer.discordRefresh);
+    // Das offene Dashboard geht zur Anmeldung, das Overlay blendet aus.
+    if (next.pausedAt !== streamer.pausedAt) publish(streamer.userId, "me");
 }
 
 export async function recheckRound(config: IConfig, deps: IRecheckDeps): Promise<void> {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { nextStep, recheckRound, type IRecheckDeps } from "../auth/recheck.ts";
 import type { IStreamer } from "../auth/store.ts";
+import { onTopic } from "../events.ts";
 import { open, seal } from "../session.ts";
 import { makeConfig, streamer } from "./fakes.ts";
 import { SECRET, check, section } from "./harness.ts";
@@ -148,6 +149,20 @@ export async function checkRecheck(): Promise<void> {
         await recheckRound(config, deps);
 
         assert.deepEqual([seen.refreshed.length, seen.saved[0]?.pausedAt], [0, NOW]);
+    });
+
+    await check("Pause und Löschen melden sich, damit Dashboard und Overlay sofort nachziehen", async () => {
+        const heard: string[] = [];
+        const stop = onTopic((userId, topic) => void heard.push(`${userId} ${topic}`));
+        const paused = fake([fresh()], "role");
+        await recheckRound(config, paused.deps);
+        const removed = fake([fresh({ pausedAt: NOW - 91 * DAY, accessOk: false })], "role");
+        await recheckRound(config, removed.deps);
+        const fine = fake([fresh()], "ok");
+        await recheckRound(config, fine.deps);
+        stop();
+
+        assert.deepEqual(heard, ["1001 me", "1001 me"]);
     });
 
     await check("Ein Fehler bei einem hält die anderen nicht auf", async () => {

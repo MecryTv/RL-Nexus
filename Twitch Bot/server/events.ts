@@ -1,4 +1,5 @@
 import type { FastifyReply } from "fastify";
+import type { TrackerEvent } from "./tracker/loop.ts";
 
 /**
  * Sagt einem offenen Dashboard, dass es neu nachsehen soll. Über die Leitung
@@ -13,7 +14,32 @@ const ALIVE_MS = 25_000;
 
 const open = new Map<string, Set<FastifyReply>>();
 
+type TopicListener = (userId: string, topic: Topic) => void;
+type EventListener = (userId: string, event: TrackerEvent) => void;
+
+const topicListeners = new Set<TopicListener>();
+const eventListeners = new Set<EventListener>();
+
+/** Hört im Server selbst mit. Zurück kommt, womit es endet. */
+export function onTopic(listener: TopicListener): () => void {
+    topicListeners.add(listener);
+
+    return () => topicListeners.delete(listener);
+}
+
+export function onEvent(listener: EventListener): () => void {
+    eventListeners.add(listener);
+
+    return () => eventListeners.delete(listener);
+}
+
+/** Ein Spiel, ein Aufstieg, ein Streamstart. Für die Overlays, nichts davon wird gespeichert. */
+export function emitEvent(userId: string, event: TrackerEvent): void {
+    for (const listener of eventListeners) listener(userId, event);
+}
+
 export function publish(userId: string, topic: Topic): void {
+    for (const listener of topicListeners) listener(userId, topic);
     for (const reply of open.get(userId) ?? []) reply.raw.write(`data: ${topic}\n\n`);
 }
 
@@ -48,6 +74,11 @@ export function subscribe(userId: string, reply: FastifyReply): void {
 /** Trennt alle Dashboards eines Nutzers, etwa beim Abmelden. */
 export function disconnect(userId: string): void {
     for (const reply of [...(open.get(userId) ?? [])]) reply.raw.end();
+}
+
+/** Beim Beenden des Servers. */
+export function closeAll(): void {
+    for (const userId of [...open.keys()]) disconnect(userId);
 }
 
 export function connections(userId: string): number {

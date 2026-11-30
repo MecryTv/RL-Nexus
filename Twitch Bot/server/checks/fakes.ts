@@ -1,8 +1,14 @@
 import type { IAuthState } from "../../shared/api.ts";
+import { CARDS } from "../../shared/cards.ts";
 import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
 import type { IDeps } from "../deps.ts";
+import type { FastifyInstance } from "fastify";
 import { loadConfig, type IConfig } from "../config.ts";
+import { DatabaseUnavailable } from "../db.ts";
+import { LIMITS } from "../limits.ts";
+import type { IOverlayRow, IOverlayStore } from "../overlay/store.ts";
+import type { ILive } from "../twitch/helix.ts";
 import type { IHistory, IMatchRow, IRankRow, ISessionRow } from "../tracker/history.ts";
 import type { PlaylistKey } from "../../shared/ranks.ts";
 import { ENV } from "./harness.ts";
@@ -99,6 +105,106 @@ export function game(change: Partial<IMatchRow> = {}): IMatchRow {
 
 export function sessionRow(change: Partial<ISessionRow> = {}): ISessionRow {
     return { id: 1, startedAt: 1, endedAt: null, lastSeenAt: 2, ...change };
+}
+
+export class MemoryOverlays implements IOverlayStore {
+    private rows: IOverlayRow[] = [];
+    private next = 1;
+    /** Stellt einen Ausfall der Datenbank nach. */
+    broken = false;
+
+    private check(): void {
+        if (this.broken) throw new DatabaseUnavailable();
+    }
+
+    async list(userId: string) {
+        this.check();
+
+        return this.rows.filter((row) => row.userId === userId);
+    }
+
+    async byToken(token: string) {
+        this.check();
+
+        return this.rows.find((row) => row.token === token) ?? null;
+    }
+
+    async create(...[userId, card, token]: Parameters<IOverlayStore["create"]>) {
+        if (this.rows.filter((row) => row.userId === userId).length >= LIMITS.overlays) return "full" as const;
+
+        const row: IOverlayRow = { id: this.next++, userId, token, name: CARDS[card].name, card, playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true };
+        this.rows.push(row);
+
+        return row;
+    }
+
+    private change(userId: string, id: number, change: Partial<IOverlayRow>): IOverlayRow | null {
+        const row = this.rows.find((one) => one.id === id && one.userId === userId);
+        if (!row) return null;
+
+        const next = { ...row, ...change };
+        this.rows = this.rows.map((one) => (one === row ? next : one));
+
+        return next;
+    }
+
+    async update(...[userId, id, change]: Parameters<IOverlayStore["update"]>) {
+        return this.change(userId, id, change);
+    }
+
+    async renew(...[userId, id, token]: Parameters<IOverlayStore["renew"]>) {
+        return this.change(userId, id, { token });
+    }
+
+    async remove(userId: string, id: number) {
+        const before = this.rows.length;
+        this.rows = this.rows.filter((row) => !(row.id === id && row.userId === userId));
+
+        return this.rows.length < before;
+    }
+}
+
+export interface ISseMessage {
+    readonly event: string;
+    readonly data: unknown;
+}
+
+/** Eine echte Ereignisleitung über einen freien Port. */
+export async function sse(app: FastifyInstance, path: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly messages: ISseMessage[]; readonly ended: boolean; close(): void }> {
+    if (!app.server.listening) await app.listen({ port: 0, host: "127.0.0.1" });
+
+    const { port } = app.server.address() as { port: number };
+    const abort = new AbortController();
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: abort.signal });
+    const line = { status: response.status, headers: Object.fromEntries(response.headers), messages: [] as ISseMessage[], ended: false, close: () => abort.abort() };
+
+    void (async () => {
+        let text = "";
+
+        try {
+            for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+                text += chunk;
+                const parts = text.split("\n\n");
+                text = parts.pop()!;
+
+                for (const part of parts) {
+                    const field = (name: string): string | undefined =>
+                        part
+                            .split("\n")
+                            .find((row) => row.startsWith(`${name}: `))
+                            ?.slice(name.length + 2);
+                    const data = field("data");
+
+                    if (data !== undefined) line.messages.push({ event: field("event") ?? "message", data: JSON.parse(data) });
+                }
+            }
+        } catch {
+            // abgebrochen
+        }
+        line.ended = true;
+    })();
+
+    return line;
 }
 
 interface IHistoryData {
@@ -250,15 +356,16 @@ export async function browser(config: IConfig = makeConfig()) {
     const web = fakeWeb();
     const store = new MemoryStore();
     const clock = { now: 1_800_000_000_000 };
-    const tracked = { refreshed: [] as string[], twitchOk: true };
+    const tracked = { refreshed: [] as string[], twitchOk: true, live: null as ILive | null };
     const tracker: IDeps["tracker"] = {
         refresh: async (userId) => void tracked.refreshed.push(userId),
-        live: () => null,
+        live: () => tracked.live,
         twitchOk: () => tracked.twitchOk,
         gameId: "30921",
     };
     const history = new MemoryHistory();
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history });
+    const overlays = new MemoryOverlays();
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -283,5 +390,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, history, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, overlays, app, jar, get, send, through, state, config };
 }

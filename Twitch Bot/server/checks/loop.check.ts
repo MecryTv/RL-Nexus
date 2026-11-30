@@ -200,6 +200,22 @@ export async function checkLoop(): Promise<void> {
         assert.equal(w.store.all.length, 1);
     });
 
+    await check("Kategoriewechsel und Offlinegehen melden sich, ein ruhiger Takt nicht", async () => {
+        const w = world();
+        w.state.live.set("1", live({ gameId: "509658" }));
+        await w.tick();
+        const count = w.state.events.length;
+        await w.tick();
+        assert.equal(w.state.events.length, count);
+
+        w.state.live.set("1", live());
+        await w.tick();
+        assert.deepEqual(w.kinds().slice(count), ["state"]);
+        w.state.live.clear();
+        await w.tick();
+        assert.deepEqual(w.kinds().slice(count), ["state", "state"]);
+    });
+
     await check("Neustart mitten im Stream: dieselbe Session, es wird weiter verglichen", async () => {
         const w = world();
         w.state.live.set("1", live());

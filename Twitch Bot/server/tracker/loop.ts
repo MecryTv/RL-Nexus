@@ -80,7 +80,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
     }
 
     /** Öffnet, verlängert und schließt die Sessions. Zurück kommen die, die danach offen sind. */
-    async function updateSessions(people: readonly IStreamer[], now: number): Promise<Map<string, IOpenSession>> {
+    async function updateSessions(people: readonly IStreamer[], before: ReadonlyMap<string, ILive>, now: number): Promise<Map<string, IOpenSession>> {
         const open = new Map((await deps.store.sessions()).map((session) => [session.userId, session]));
         const seen: number[] = [];
 
@@ -91,6 +91,9 @@ export function createTracker(deps: ITrackerDeps): ITracker {
             const step = sessionStep(session, live, now);
 
             if (step.kind === "seen" && session) seen.push(session.id);
+
+            // Andere Kategorie, kurz weg oder wieder da: Das Overlay blendet danach ein oder aus.
+            if ((step.kind === "seen" || step.kind === "none") && before.get(userId)?.gameId !== live?.gameId) deps.emit(userId, { kind: "state" });
 
             if ((step.kind === "close" || step.kind === "restart") && session) {
                 await deps.store.closeSession(session.id, step.endedAt);
@@ -170,6 +173,8 @@ export function createTracker(deps: ITrackerDeps): ITracker {
     async function run(): Promise<void> {
         const people = (await deps.store.streamers()).filter((one) => deps.allowed(one));
 
+        const before = streams;
+
         try {
             streams = people.length > 0 ? await deps.live(people.map((one) => one.userId)) : new Map();
             twitchOk = true;
@@ -186,7 +191,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
             if (live && live.login && (live.login !== one.login || live.name !== one.name)) await deps.store.rename(one.userId, live.login, live.name);
         }
 
-        const open = await updateSessions(people, deps.now());
+        const open = await updateSessions(people, before, deps.now());
 
         if (skip > 0) skip -= 1;
         else await poll(people, open);
