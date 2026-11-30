@@ -11,8 +11,8 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { createHash } from "node:crypto";
-import { createCanvas } from "@napi-rs/canvas";
+import { writeFileSync } from "node:fs";
+import { ImageData, createCanvas, loadImage } from "@napi-rs/canvas";
 import path from "path";
 import { ChannelType, Guild, GuildBasedChannel, GuildMember, Role } from "discord.js";
 import BotClient from "../client/BotClient";
@@ -178,24 +178,23 @@ const LAYOUTS: readonly LayoutName[] = ["classic", "center", "panel", "hud"];
 const RANKS = path.join(process.cwd(), "src", "images", "default", "rocketleague", "rlranks");
 const TITLES = { kurz: "Willkommen, Lara!", lang: "Ein wirklich sehr langer Name, der nicht in die Karte passt" } as const;
 
-/** Mit dem Code von vor Plan 25 gezeichnet (scale 1): ohne eigene Anordnung muss genau das herauskommen. */
-const GOLDEN: Record<string, string> = {
-    "classic:kurz": "b74bdbe818c534e5ce6f97c95b201d2b9a5d1e93cdcf9be5e9b050e19eebf064",
-    "classic:lang": "510618751825bbcaff6d0a2d4d8b2b435848cb2f48bc2ea4093ced543e493803",
-    "center:kurz": "c0252f2642ae905bd421691adc68e45da2bc35dfa188e562ef6c69dbdd0f4f06",
-    "center:lang": "cabc0b5182fac1827725fa6a7b4c7c095d0c55522c9ba8f822f7c865e0428571",
-    "panel:kurz": "40b3147038bbdbf2f06de11929d2e53eebe9e84c63d09ef2b128d62317e3926f",
-    "panel:lang": "736a8e520c440faa72226d2e6d4e5f01c7b679ed8b6609a3cdba4d0964adcc99",
-    "hud:kurz": "b23087630c01e9df3b69e0d056ea2efde4a728a8d8ce9e42a05cca0474ce23b9",
-    "hud:lang": "83ecaf930d7f309f0375b8ad72934fef629951279d0f073b056b54e1a87bbf82",
-};
+/** Die Karten, wie der Code von vor Plan 25 sie zeichnet (scale 1): ohne eigene Anordnung muss genau das herauskommen. */
+const FIXTURES = path.join(process.cwd(), "src", "scripts", "fixtures", "welcome");
+
+/**
+ * W-0162: Skia rundet je nach CPU anders. Mit AVX2 statt ohne liegen in jeder Karte 2 bis 7
+ * Pixel um 1 von 255 daneben, eine Prüfsumme hält das nicht aus. Erlaubt ist darum ein Hauch
+ * mehr als das: höchstens 2 von 255 in höchstens 0,1 % der Pixel.
+ */
+const MAX_STEP = 2;
+const MAX_SHARE = 0.001;
 
 /** W-0021: Varianten neben der Standardkarte - Hintergrund, ohne Avatar, Orbitron, lange kleine Zeile. */
-const VARIANTS: Record<string, { layout: LayoutName; card?: Partial<IWelcomeCard>; data?: Partial<IWelcomeCardData>; hash: string }> = {
-    hintergrund: { layout: "panel", card: { dim: 40 }, data: { backgroundPath: path.join(RANKS, "Super Sonic Legend.png") }, hash: "4afed28a1b2f8f5ed797792f5c9f809b094828812d9e6e0cad3915220c47cff6" },
-    "ohne-avatar": { layout: "classic", card: { avatar: false }, hash: "4d1906883df68584b1d53063d992a89b1499480a8916ac0169167eff5de0941a" },
-    orbitron: { layout: "center", card: { font: "orbitron" }, hash: "57176b117cac4e0ff1769a9e768b00fd644f7ee64e20d91204a4e9f60db33815" },
-    "lange-zeile": { layout: "hud", data: { footer: "Mitglied Nr. 148 · beigetreten über den Einladungslink von Nico · willkommen im Team" }, hash: "55e235763bdddb7cb912d82c604cd85e690d04d80b577e5df35076797cac18da" },
+const VARIANTS: Record<string, { layout: LayoutName; card?: Partial<IWelcomeCard>; data?: Partial<IWelcomeCardData> }> = {
+    hintergrund: { layout: "panel", card: { dim: 40 }, data: { backgroundPath: path.join(RANKS, "Super Sonic Legend.png") } },
+    "ohne-avatar": { layout: "classic", card: { avatar: false } },
+    orbitron: { layout: "center", card: { font: "orbitron" } },
+    "lange-zeile": { layout: "hud", data: { footer: "Mitglied Nr. 148 · beigetreten über den Einladungslink von Nico · willkommen im Team" } },
 };
 
 /** Eine Karte mit Avatar und Icon aus lokalen Dateien - damit das Ergebnis jedes Mal gleich ist. */
@@ -211,8 +210,43 @@ function Fixture(layout: LayoutName, title: string, card: Partial<IWelcomeCard> 
     };
 }
 
-function Hash(png: Buffer): string {
-    return createHash("sha256").update(png).digest("hex");
+async function Pixels(source: Buffer | string): Promise<ImageData> {
+    const image = await loadImage(source);
+    const ctx = createCanvas(image.width, image.height).getContext("2d");
+
+    ctx.drawImage(image, 0, 0);
+
+    return ctx.getImageData(0, 0, image.width, image.height);
+}
+
+/**
+ * Vergleicht eine Karte mit ihrem Bild aus fixtures/welcome. Weicht sie ab, liegt sie danach als
+ * card-check-welcome-<name>.png im Ordner: ansehen, und wenn die Änderung gewollt ist, dorthin kopieren.
+ */
+async function checkSame(label: string, png: Buffer, name: string): Promise<void> {
+    const reference = await Pixels(path.join(FIXTURES, `${name}.png`)).catch(() => null);
+    const drawn = await Pixels(png);
+    let pixels = 0;
+    let step = 0;
+
+    if (reference && reference.width === drawn.width && reference.height === drawn.height) {
+        for (let i = 0; i < drawn.data.length; i += 4) {
+            let most = 0;
+
+            for (let k = i; k < i + 4; k++) most = Math.max(most, Math.abs((drawn.data[k] as number) - (reference.data[k] as number)));
+
+            if (most > 0) pixels++;
+            step = Math.max(step, most);
+        }
+    } else {
+        pixels = step = Infinity;
+    }
+
+    const same = step <= MAX_STEP && pixels <= drawn.width * drawn.height * MAX_SHARE;
+
+    if (!same) writeFileSync(`card-check-welcome-${name}.png`, png);
+
+    check(label, same, reference ? `${pixels} Pixel anders, größter Abstand ${step}` : `${name}.png fehlt in fixtures/welcome`);
 }
 
 async function checkGolden(): Promise<void> {
@@ -220,16 +254,12 @@ async function checkGolden(): Promise<void> {
 
     for (const layout of LAYOUTS) {
         for (const [key, title] of Object.entries(TITLES)) {
-            const hash = Hash(await RenderWelcomeCard(Fixture(layout, title), 1));
-
-            check(`Ohne eigene Anordnung wie vor Plan 25: ${layout}, ${key}`, hash === GOLDEN[`${layout}:${key}`], hash.slice(0, 16));
+            await checkSame(`Ohne eigene Anordnung wie vor Plan 25: ${layout}, ${key}`, await RenderWelcomeCard(Fixture(layout, title), 1), `${layout}-${key}`);
         }
     }
 
     for (const [key, variant] of Object.entries(VARIANTS)) {
-        const hash = Hash(await RenderWelcomeCard({ ...Fixture(variant.layout, TITLES.kurz, variant.card), ...variant.data }, 1));
-
-        check(`Variante wie bisher: ${key}`, hash === variant.hash, hash);
+        await checkSame(`Variante wie bisher: ${key}`, await RenderWelcomeCard({ ...Fixture(variant.layout, TITLES.kurz, variant.card), ...variant.data }, 1), key);
     }
 }
 
@@ -258,9 +288,10 @@ async function checkLayout(): Promise<void> {
         for (const [key, title] of Object.entries(TITLES)) {
             const data = Fixture(layout, title);
             const places = await WelcomePlaces(data);
+            const plain = await RenderWelcomeCard(data, 1);
             const free = await RenderWelcomeCard({ ...data, card: { ...data.card, positions: places } }, 1);
 
-            check(`Mit den Plätzen des Layouts dasselbe Bild: ${layout}, ${key}`, Hash(free) === GOLDEN[`${layout}:${key}`]);
+            check(`Mit den Plätzen des Layouts dasselbe Bild: ${layout}, ${key}`, free.equals(plain));
         }
     }
 
