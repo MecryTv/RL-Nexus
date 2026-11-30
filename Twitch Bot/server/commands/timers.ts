@@ -195,7 +195,15 @@ export const databaseTimers: ITimerStore = {
 
             const before = toRow(old);
             const next = { ...before, ...change, lastAt: change.enabled === true && !before.enabled ? now : before.lastAt };
-            await run("UPDATE timers SET name = ?, text = ?, every_min = ?, min_messages = ?, enabled = ?, last_at = ? WHERE id = ?", [next.name, next.text, next.everyMin, next.minMessages, next.enabled ? 1 : 0, next.lastAt, id]);
+            await run("UPDATE timers SET name = ?, text = ?, every_min = ?, min_messages = ?, enabled = ?, last_at = ? WHERE id = ?", [
+                next.name,
+                next.text,
+                next.everyMin,
+                next.minMessages,
+                next.enabled ? 1 : 0,
+                next.lastAt,
+                id,
+            ]);
 
             return next;
         });

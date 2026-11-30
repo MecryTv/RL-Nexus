@@ -1,0 +1,21 @@
+.title {
+    margin-bottom: 14px;
+    font-size: 1.06rem;
+}
+
+.form {
+    display: flex;
+    align-items: stretch;
+    gap: 9px;
+
+    input {
+        min-width: 0;
+        flex: 1;
+    }
+}
+
+.hint {
+    margin-top: 8px;
+    color: var(--c-text-dim);
+    font-size: 0.92rem;
+}

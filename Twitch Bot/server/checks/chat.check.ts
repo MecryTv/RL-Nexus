@@ -98,7 +98,10 @@ function world(mods: readonly string[] = ["1001"]) {
         state.now = end;
     };
     const welcome = async (index = sockets.length - 1, id = `s${index}`) => {
-        sockets[index].message({ metadata: { message_id: `w${index}${Math.random()}`, message_type: "session_welcome" }, payload: { session: { id, keepalive_timeout_seconds: 10, reconnect_url: null } } });
+        sockets[index].message({
+            metadata: { message_id: `w${index}${Math.random()}`, message_type: "session_welcome" },
+            payload: { session: { id, keepalive_timeout_seconds: 10, reconnect_url: null } },
+        });
         await settle();
     };
     const alive = async () => {
@@ -111,7 +114,10 @@ function world(mods: readonly string[] = ["1001"]) {
 
 const line = (text: string, channel = "1001"): object => ({
     metadata: { message_id: `n${Math.random()}`, message_type: "notification" },
-    payload: { subscription: { type: "channel.chat.message" }, event: { broadcaster_user_id: channel, chatter_user_id: "50", chatter_user_login: "z", chatter_user_name: "Z", message_id: "m", message: { text }, badges: [] } },
+    payload: {
+        subscription: { type: "channel.chat.message" },
+        event: { broadcaster_user_id: channel, chatter_user_id: "50", chatter_user_login: "z", chatter_user_name: "Z", message_id: "m", message: { text }, badges: [] },
+    },
 });
 
 export async function checkChat(): Promise<void> {
@@ -123,7 +129,10 @@ export async function checkChat(): Promise<void> {
         assert.equal(w.sockets.length, 0);
 
         await w.chat.sync(["1001", "1002"]);
-        assert.deepEqual(w.sockets.map((socket) => socket.url), [EVENTSUB_URL]);
+        assert.deepEqual(
+            w.sockets.map((socket) => socket.url),
+            [EVENTSUB_URL],
+        );
         assert.deepEqual(w.state.subscribed, []);
         await w.welcome();
         assert.deepEqual(w.state.subscribed, ["1001@s0", "1002@s0"]);
@@ -161,7 +170,10 @@ export async function checkChat(): Promise<void> {
         w.sockets[0].message(line("!rank"));
         await w.settle();
 
-        assert.deepEqual(w.state.messages.map((one) => one.text), ["!rank"]);
+        assert.deepEqual(
+            w.state.messages.map((one) => one.text),
+            ["!rank"],
+        );
     });
 
     await check("Nachrichten aus einem Kanal, der nicht mehr dazugehört, werden verworfen", async () => {
@@ -285,7 +297,10 @@ export async function checkChat(): Promise<void> {
         const w = world();
         await w.chat.sync(["1001"]);
         await w.welcome();
-        w.sockets[0].message({ metadata: { message_id: "x", message_type: "revocation" }, payload: { subscription: { type: "channel.chat.message", status: "chat_user_banned", condition: { broadcaster_user_id: "1001" } } } });
+        w.sockets[0].message({
+            metadata: { message_id: "x", message_type: "revocation" },
+            payload: { subscription: { type: "channel.chat.message", status: "chat_user_banned", condition: { broadcaster_user_id: "1001" } } },
+        });
         await w.settle();
         await w.chat.sync(["1001"]);
         assert.deepEqual([w.state.subscribed.length, w.sockets.length, w.state.notes.length], [1, 1, 1]);
@@ -438,7 +453,10 @@ export async function checkChat(): Promise<void> {
 
         return { api, calls, renewed: () => renewed };
     };
-    const ok = (value: unknown, status = 200) => () => new Response(JSON.stringify(value), { status });
+    const ok =
+        (value: unknown, status = 200) =>
+        () =>
+            new Response(JSON.stringify(value), { status });
 
     await check("Nachricht senden: Absender ist der Bot, Antwort und Ablehnung werden gelesen", async () => {
         const w = apiWorld({ "POST /chat/messages": ok({ data: [{ message_id: "x", is_sent: true }] }) });
@@ -482,7 +500,12 @@ export async function checkChat(): Promise<void> {
         assert.deepEqual([...(await mods.api.moderated())], ["1", "2"]);
         assert.match(mods.calls[1], /after=c/);
 
-        const many = apiWorld({ "GET /chat/chatters": pages({ data: [{ user_id: "5", user_login: "a", user_name: "A" }], total: 2, pagination: { cursor: "c" } }, { data: [{ user_id: "6", user_login: "b", user_name: "B" }], total: 2, pagination: {} }) });
+        const many = apiWorld({
+            "GET /chat/chatters": pages(
+                { data: [{ user_id: "5", user_login: "a", user_name: "A" }], total: 2, pagination: { cursor: "c" } },
+                { data: [{ user_id: "6", user_login: "b", user_name: "B" }], total: 2, pagination: {} },
+            ),
+        });
         assert.deepEqual(await many.api.chatters("1001"), [
             { id: "5", login: "a", name: "A" },
             { id: "6", login: "b", name: "B" },
@@ -517,7 +540,12 @@ export async function checkChat(): Promise<void> {
 
     await check("Nur eingeschaltet, mit Zugang und nicht pausiert", () => {
         const on = { chatOn: true, accessOk: true, pausedAt: null };
-        const list = [streamer({ ...on, userId: "1" }), streamer({ ...on, userId: "2", chatOn: false }), streamer({ ...on, userId: "3", accessOk: false }), streamer({ ...on, userId: "4", pausedAt: 5 })];
+        const list = [
+            streamer({ ...on, userId: "1" }),
+            streamer({ ...on, userId: "2", chatOn: false }),
+            streamer({ ...on, userId: "3", accessOk: false }),
+            streamer({ ...on, userId: "4", pausedAt: 5 }),
+        ];
 
         assert.deepEqual(chatChannels(list, makeConfig()), ["1"]);
         assert.deepEqual(chatChannels(list, makeConfig({ BETA: "0" })), ["1", "3", "4"]);

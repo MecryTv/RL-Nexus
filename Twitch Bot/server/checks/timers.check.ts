@@ -27,7 +27,7 @@ function world(timers: readonly Partial<ITimerRow>[] = [{}]) {
     const store = new MemoryTimers();
     store.rows.set(
         "1001",
-        timers.map((change, index) => row({ id: index + 1, name: `T${index + 1}`, text: `Text ${index + 1}`, ...change }))
+        timers.map((change, index) => row({ id: index + 1, name: `T${index + 1}`, text: `Text ${index + 1}`, ...change })),
     );
     const engine = createTimers({
         store,
@@ -289,7 +289,21 @@ export async function checkTimers(): Promise<void> {
 
     await check("Werte außerhalb der Grenzen werden abgelehnt", async () => {
         const b = await signedIn();
-        const bad = [{ name: "" }, { name: "x".repeat(41) }, { text: "" }, { text: "x".repeat(401) }, { text: "/ban x" }, { text: ".timeout x" }, { everyMin: 4 }, { everyMin: 121 }, { everyMin: 7.5 }, { everyMin: "30" }, { minMessages: -1 }, { minMessages: 101 }, { enabled: 1 }];
+        const bad = [
+            { name: "" },
+            { name: "x".repeat(41) },
+            { text: "" },
+            { text: "x".repeat(401) },
+            { text: "/ban x" },
+            { text: ".timeout x" },
+            { everyMin: 4 },
+            { everyMin: 121 },
+            { everyMin: 7.5 },
+            { everyMin: "30" },
+            { minMessages: -1 },
+            { minMessages: 101 },
+            { enabled: 1 },
+        ];
 
         for (const change of bad) assert.equal((await b.post(change)).statusCode, 400, JSON.stringify(change));
         assert.deepEqual(await b.list(), []);
@@ -314,6 +328,9 @@ export async function checkTimers(): Promise<void> {
         const { id } = (await b.post({ text: "Regeln lesen" })).json() as ITimer;
         const found = ((await b.get("/api/search")).json() as { kind: string; name: string; sub: string; to: string }[]).filter((entry) => entry.kind === "Timer");
 
-        assert.deepEqual(found.map(({ name, sub, to }) => [name, sub, to]), [["Discord", "Regeln lesen", `/timer?bearbeiten=${id}`]]);
+        assert.deepEqual(
+            found.map(({ name, sub, to }) => [name, sub, to]),
+            [["Discord", "Regeln lesen", `/timer?bearbeiten=${id}`]],
+        );
     });
 }

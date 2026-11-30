@@ -212,5 +212,6 @@ export async function checkPlaceholders(): Promise<void> {
     await check("Beispiele aus der Liste, eigene Werte, Unbekanntes bleibt", () => {
         assert.equal(preview("{streamer} {rl.playlist}: {rl.rank} {rl.division}, {rl.mmr} MMR {my.ziel} {foo}", { ziel: "GC" }), "MecryTv 2v2: Champion II Div IV, 1315 MMR GC {foo}");
         assert.equal(preview("{random:1-6} {pick:rot|blau}", {}), "6 rot");
+        assert.equal(preview("{streamer} {STREAMER} {user}", {}, { streamer: "Ich" }), "Ich Ich zuschauer_1", "bekannte Werte statt Beispiel");
     });
 }

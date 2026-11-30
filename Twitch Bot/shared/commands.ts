@@ -20,6 +20,55 @@ export type CommandGroup = (typeof COMMAND_GROUPS)[number]["name"];
 /** Kleinbuchstaben, Ziffern und Unterstrich, auch Umlaute. */
 export const COMMAND_NAME = /^[\p{Ll}\p{N}_]{2,25}$/u;
 
+/** „!Rang, elo“ wird rang und elo. */
+export const splitNames = (text: string): readonly string[] => [
+    ...new Set(
+        text
+            .split(/[\s,;]+/)
+            .map(commandName)
+            .filter(Boolean)
+    ),
+];
+
+/** Ohne Ausrufezeichen und klein, so wie man ihn auch tippen darf. */
+export function commandName(text: string): string {
+    return text.trim().replace(/^!/, "").toLowerCase();
+}
+
+const MAX_ALIASES = 5;
+const PAUSE = { min: 5, max: 600 };
+
+/** Eingaben im Seitenblatt, noch als Text. */
+export interface ICommandInput {
+    readonly name: string;
+    readonly aliases: string;
+    readonly answer: string;
+    readonly cooldown: string;
+    readonly cooldownUser: string;
+}
+
+/** Was nicht passt, je Feld. Der Server prüft noch einmal. */
+export function commandErrors({ name, aliases, answer, cooldown, cooldownUser }: ICommandInput): Partial<Record<keyof ICommandInput, string>> {
+    const more = splitNames(aliases);
+    const pause = (text: string): string | undefined => (/^\d{1,3}$/.test(text.trim()) && Number(text) >= PAUSE.min && Number(text) <= PAUSE.max ? undefined : `${PAUSE.min} bis ${PAUSE.max} Sekunden.`);
+    const errors = {
+        name: COMMAND_NAME.test(commandName(name)) ? undefined : "2 bis 25 Buchstaben, Ziffern oder _.",
+        aliases: more.length > MAX_ALIASES ? `Höchstens ${MAX_ALIASES}.` : more.includes(commandName(name)) ? "So heißt der Befehl schon." : more.every((one) => COMMAND_NAME.test(one)) ? undefined : "Je 2 bis 25 Buchstaben, Ziffern oder _.",
+        answer: answerError(answer),
+        cooldown: pause(cooldown),
+        cooldownUser: pause(cooldownUser),
+    };
+
+    return Object.fromEntries(Object.entries(errors).filter(([, error]) => error !== undefined));
+}
+
+/** Für Antworten, Timer und Nachrichten gleich. */
+export function answerError(text: string): string | undefined {
+    if (text.trim() === "") return "Der Text fehlt.";
+
+    return /^[/.]/.test(text.trim()) ? "Der Text darf nicht mit / oder . beginnen." : undefined;
+}
+
 export interface IStandard {
     readonly name: string;
     readonly group: CommandGroup;

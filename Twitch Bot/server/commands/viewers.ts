@@ -14,7 +14,25 @@ const DAY = 24 * 60 * 60_000;
 const BATCH = 500;
 
 /** Bots, die überall mitlesen. Sonst führen sie !top an. */
-const BOTS = new Set(["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "sery_bot", "soundalerts", "kofistreambot", "tangiabot", "pokemoncommunitygame", "commanderroot", "botrixoficial", "streamstickers", "creatisbot", "own3d", "frostytoolsdotcom"]);
+const BOTS = new Set([
+    "nightbot",
+    "streamelements",
+    "streamlabs",
+    "moobot",
+    "fossabot",
+    "wizebot",
+    "sery_bot",
+    "soundalerts",
+    "kofistreambot",
+    "tangiabot",
+    "pokemoncommunitygame",
+    "commanderroot",
+    "botrixoficial",
+    "streamstickers",
+    "creatisbot",
+    "own3d",
+    "frostytoolsdotcom",
+]);
 
 export interface IViewerStore {
     addMinutes(userId: string, chatters: readonly IChatter[], minutes: number, now: number): Promise<void>;
@@ -78,7 +96,7 @@ export const databaseViewers: IViewerStore = {
                     name = IF(opt_out, name, VALUES(name)),
                     minutes = IF(opt_out, minutes, minutes + VALUES(minutes)),
                     last_seen = IF(opt_out, last_seen, VALUES(last_seen))`,
-                batch.flatMap(({ id, name }) => [userId, id, name, minutes, now, now])
+                batch.flatMap(({ id, name }) => [userId, id, name, minutes, now, now]),
             );
         }
     },
@@ -98,7 +116,7 @@ export const databaseViewers: IViewerStore = {
         await query(
             `INSERT INTO viewers (user_id, viewer_id, name, minutes, first_seen, last_seen, opt_out) VALUES (?, ?, '', 0, ?, ?, 1)
              ON DUPLICATE KEY UPDATE name = '', minutes = 0, first_seen = VALUES(first_seen), last_seen = VALUES(last_seen), opt_out = 1`,
-            [userId, viewerId, now, now]
+            [userId, viewerId, now, now],
         );
     },
 

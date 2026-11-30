@@ -23,7 +23,7 @@ const chat = (change: object = {}, id?: string): object =>
                 ...change,
             },
         },
-        id
+        id,
     );
 
 function connected(): ISocketState {
@@ -43,7 +43,9 @@ export async function checkEventsub(): Promise<void> {
     await check("Eine Chatnachricht kommt an, mit Abzeichen und Absender", () => {
         const { actions } = onFrame(connected(), chat(), T0 + 1000);
 
-        assert.deepEqual(actions, [{ do: "message", message: { channelId: "1001", userId: "50", login: "zuschauer_1", name: "Zuschauer_1", badges: ["subscriber"], text: "!rank", messageId: "m1", at: T0 + 1000 } }]);
+        assert.deepEqual(actions, [
+            { do: "message", message: { channelId: "1001", userId: "50", login: "zuschauer_1", name: "Zuschauer_1", badges: ["subscriber"], text: "!rank", messageId: "m1", at: T0 + 1000 } },
+        ]);
     });
 
     await check("Dieselbe Nachricht nur einmal", () => {
@@ -68,7 +70,8 @@ export async function checkEventsub(): Promise<void> {
     });
 
     await check("Umzug nur zu Twitch", () => {
-        for (const url of ["wss://boese.test/ws", "http://eventsub.wss.twitch.tv/ws", "kaputt", null]) assert.deepEqual(onFrame(connected(), frame("session_reconnect", { session: { reconnect_url: url } }), T0).actions, [{ do: "connect", url: EVENTSUB_URL }], String(url));
+        for (const url of ["wss://boese.test/ws", "http://eventsub.wss.twitch.tv/ws", "kaputt", null])
+            assert.deepEqual(onFrame(connected(), frame("session_reconnect", { session: { reconnect_url: url } }), T0).actions, [{ do: "connect", url: EVENTSUB_URL }], String(url));
     });
 
     await check("Stille: nach der Frist und 5 Sekunden Luft neu verbinden, vorher nicht", () => {
@@ -83,14 +86,27 @@ export async function checkEventsub(): Promise<void> {
     await check("Kommt nie ein Willkommen, gilt dieselbe Frist", () => assert.deepEqual(onSilence(newSocket(T0), T0 + 15_001), [{ do: "connect", url: EVENTSUB_URL }]));
 
     await check("Entzogen: Kanal und Grund, kein neuer Versuch", () => {
-        const revoked = (status: string) => onFrame(connected(), frame("revocation", { subscription: { type: "channel.chat.message", status, condition: { broadcaster_user_id: "1001", user_id: "777" } } }), T0).actions;
+        const revoked = (status: string) =>
+            onFrame(connected(), frame("revocation", { subscription: { type: "channel.chat.message", status, condition: { broadcaster_user_id: "1001", user_id: "777" } } }), T0).actions;
 
         assert.deepEqual(revoked("chat_user_banned"), [{ do: "revoked", channelId: "1001", reason: "chat_user_banned" }]);
         assert.deepEqual(revoked("authorization_revoked"), [{ do: "revoked", channelId: "1001", reason: "authorization_revoked" }]);
     });
 
     await check("Unbekanntes und Kaputtes wird überlesen", () => {
-        for (const broken of [null, 5, "x", {}, { metadata: 1 }, frame("neu"), frame("notification", { event: {} }), frame("notification", { subscription: { type: "channel.follow" }, event: { broadcaster_user_id: "1" } }), frame("session_welcome", {}), frame("revocation", {})]) assert.deepEqual(onFrame(connected(), broken, T0).actions, [], JSON.stringify(broken));
+        for (const broken of [
+            null,
+            5,
+            "x",
+            {},
+            { metadata: 1 },
+            frame("neu"),
+            frame("notification", { event: {} }),
+            frame("notification", { subscription: { type: "channel.follow" }, event: { broadcaster_user_id: "1" } }),
+            frame("session_welcome", {}),
+            frame("revocation", {}),
+        ])
+            assert.deepEqual(onFrame(connected(), broken, T0).actions, [], JSON.stringify(broken));
         assert.deepEqual(onFrame(connected(), chat({ message: { text: 5 } }), T0).actions, []);
         assert.deepEqual(onFrame(connected(), chat({ badges: "x" }), T0).actions.length, 1, "ohne Abzeichen zählt jeder als Zuschauer");
     });

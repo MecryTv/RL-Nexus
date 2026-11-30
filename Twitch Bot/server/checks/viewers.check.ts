@@ -106,7 +106,10 @@ export async function checkViewers(): Promise<void> {
         await w.enable("watchtime");
         await w.enable("watchtime", "2002");
         await w.watch.round();
-        assert.deepEqual(w.state.added.map(([channel]) => channel), ["1001"]);
+        assert.deepEqual(
+            w.state.added.map(([channel]) => channel),
+            ["1001"],
+        );
     });
 
     await check("Wer 180 Tage weg war, wird gelöscht", async () => {

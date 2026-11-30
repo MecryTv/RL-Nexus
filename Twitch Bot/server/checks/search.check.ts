@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { STANDARD } from "../../shared/commands.ts";
+import { staticEntries } from "../../shared/entries.ts";
+import { PLACEHOLDER_GROUPS } from "../../shared/placeholders.ts";
 import { find, ShiftTap, type ISearchEntry, type SearchKind } from "../../shared/search.ts";
 import { check, section } from "./harness.ts";
 
@@ -65,6 +68,39 @@ export async function checkSearch(): Promise<void> {
     });
 
     await check("Nur Satzzeichen findet nichts und stürzt nicht ab", () => assert.deepEqual(names("()[*"), []));
+
+    section("Was jeder findet");
+
+    const pages = [
+        { to: "/", name: "Übersicht" },
+        { to: "/befehle", name: "Befehle" },
+        { to: "/einstellungen", name: "Einstellungen" },
+    ];
+    // Die Befehle kommen sonst vom Server.
+    const everything = [...staticEntries(pages), ...STANDARD.map((command) => entry("Befehl", `!${command.name}`, command.answer, command.aliases.join(" ")))];
+    const found = (text: string): string[] => find(everything, text).flatMap((group) => group.entries.map((one) => `${one.kind}: ${one.name}`));
+
+    await check("„watch“ findet Befehl und Platzhalter", () => {
+        assert.ok(found("watch").includes("Befehl: !watchtime"));
+        assert.ok(found("watch").includes("Platzhalter: {user.watchtime}"));
+    });
+
+    await check("„epic“ findet die Einstellung, „obs einfügen“ die Hilfe", () => {
+        assert.ok(found("epic").includes("Einstellung: Epic-Konto verbinden oder wechseln"));
+        assert.ok(found("obs einfügen").includes("Hilfe: Overlay in OBS einfügen"));
+    });
+
+    await check("Seiten, Karten, Aktionen und jeder Platzhalter sind dabei", () => {
+        for (const name of ["Seite: Übersicht", "Seite: Platzhalter"]) assert.ok(found(name.split(": ")[1]).includes(name), name);
+        assert.ok(found("neuer timer").includes("Aktion: Neuer Timer"));
+        assert.ok(found("rang").length > 0);
+
+        const placeholders = staticEntries(pages).filter((one) => one.kind === "Platzhalter");
+        assert.equal(placeholders.length, PLACEHOLDER_GROUPS.flatMap((group) => group.items).length);
+        assert.deepEqual(placeholders[0], { kind: "Platzhalter", name: "{user}", sub: "Wer den Befehl schreibt", words: "Zuschauer", to: "/befehle/platzhalter?suche=user" });
+    });
+
+    await check("Bei Einstellungen steht die Seite dabei", () => assert.equal(staticEntries(pages).find((one) => one.name === "Konto löschen")?.sub, "Einstellungen"));
 
     section("Rechte Umschalttaste");
 

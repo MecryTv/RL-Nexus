@@ -18,6 +18,23 @@ export async function checkApp(): Promise<void> {
         assert.deepEqual(response.json(), { ok: true });
     });
 
+    await check("Ist der Browser schon weg, steht kein Fehler im Log", async () => {
+        const lines: unknown[] = [];
+        const { error } = console;
+        console.error = (line: unknown) => void lines.push(line);
+
+        try {
+            // Nach einem Abbruch hat die Verbindung keine Adresse mehr.
+            const gone = await buildApp(config);
+            gone.addHook("onRequest", async (request) => void Object.defineProperty(request.raw.socket, "remoteAddress", { value: undefined }));
+            await gone.inject("/api/gibtesnicht");
+        } finally {
+            console.error = error;
+        }
+
+        assert.deepEqual(lines, []);
+    });
+
     await check("Schreiben nur von der eigenen Adresse", async () => {
         const post = (headers: Record<string, string>) => app.inject({ method: "POST", url: "/api/gibtesnicht", headers: { "content-type": "application/json", ...headers }, payload: "{}" });
 

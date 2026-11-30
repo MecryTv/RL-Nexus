@@ -19,7 +19,8 @@ async function clean(): Promise<void> {
 export async function checkViewersDb(): Promise<void> {
     section("Zuschauzeit in der Datenbank");
     await clean();
-    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    for (const [index, id] of [TEST_ID, OTHER].entries())
+        await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
 
     const { addMinutes, minutes, top, forget, cleanup } = databaseViewers;
 
@@ -37,11 +38,19 @@ export async function checkViewersDb(): Promise<void> {
 
     await check("Höchstens so viele wie gefragt, meiste zuerst", async () => {
         await addMinutes(TEST_ID, [person("3"), person("4"), person("5"), person("6")], 60, 2000);
-        assert.deepEqual((await top(TEST_ID, 5)).map((one) => one.minutes), [60, 60, 60, 60, 10]);
+        assert.deepEqual(
+            (await top(TEST_ID, 5)).map((one) => one.minutes),
+            [60, 60, 60, 60, 10],
+        );
     });
 
     await check("Viele auf einmal", async () => {
-        await addMinutes(OTHER, Array.from({ length: 2500 }, (_, index) => person(`m${index}`)), 5, 3000);
+        await addMinutes(
+            OTHER,
+            Array.from({ length: 2500 }, (_, index) => person(`m${index}`)),
+            5,
+            3000,
+        );
         assert.equal((await query<{ count: number }[]>("SELECT COUNT(*) AS count FROM viewers WHERE user_id = ?", [OTHER]))[0].count, 2501);
     });
 

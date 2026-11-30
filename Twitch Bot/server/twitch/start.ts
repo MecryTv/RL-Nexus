@@ -30,7 +30,8 @@ export interface IBot extends ITalk {
 }
 
 /** Wo der Bot zuhört: eingeschaltet, mit Zugang und nicht pausiert. */
-export const chatChannels = (streamers: readonly IStreamer[], config: Pick<IConfig, "beta">): readonly string[] => streamers.filter((streamer) => streamer.chatOn && hasAccess(streamer, config)).map((streamer) => streamer.userId);
+export const chatChannels = (streamers: readonly IStreamer[], config: Pick<IConfig, "beta">): readonly string[] =>
+    streamers.filter((streamer) => streamer.chatOn && hasAccess(streamer, config)).map((streamer) => streamer.userId);
 
 const log = (line: string): void => console.error(`❌ ${line}`);
 
@@ -99,7 +100,11 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             clip: api.clip,
         },
         prime: { profile: async (epicId) => prime?.profile(epicId) ?? null, online: async () => prime?.online() ?? null },
-        viewers: { minutes: databaseViewers.minutes, top: (channelId) => databaseViewers.top(channelId, TOP), forget: (channelId, viewerId) => databaseViewers.forget(channelId, viewerId, deps.now()) },
+        viewers: {
+            minutes: databaseViewers.minutes,
+            top: (channelId) => databaseViewers.top(channelId, TOP),
+            forget: (channelId, viewerId) => databaseViewers.forget(channelId, viewerId, deps.now()),
+        },
         send: chat.send,
         note,
         now: deps.now,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { COMMAND_NAME, STANDARD, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
+import { COMMAND_NAME, STANDARD, commandErrors, splitNames, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
 import { rankView } from "../../shared/cards.ts";
 import { baseKey, PLACEHOLDER_GROUPS, TOKEN } from "../../shared/placeholders.ts";
 import type { ILive } from "../twitch/helix.ts";
@@ -109,6 +109,29 @@ export async function checkCommands(): Promise<void> {
     await check("Abzeichen und Stufen, jede schließt die höheren ein", () => {
         assert.deepEqual([levelOf(["broadcaster"]), levelOf(["moderator", "subscriber"]), levelOf(["vip"]), levelOf(["founder"]), levelOf(["subscriber"]), levelOf(["premium"]), levelOf([])], ["owner", "mod", "vip", "sub", "sub", "all", "all"]);
         assert.deepEqual([mayUse("all", "all"), mayUse("sub", "vip"), mayUse("vip", "sub"), mayUse("mod", "vip"), mayUse("mod", "owner"), mayUse("owner", "owner")], [true, false, true, true, false, true]);
+    });
+
+    section("Eingaben im Seitenblatt");
+
+    await check("Weitere Namen: mit Komma, Leerzeichen oder Ausrufezeichen", () => {
+        assert.deepEqual(splitNames(" !Rang, elo  mmr;elo,"), ["rang", "elo", "mmr"]);
+        assert.deepEqual(splitNames("  "), []);
+    });
+
+    await check("Was fehlt oder nicht passt, steht am Feld", () => {
+        const good = { name: "rank", aliases: "rang, elo", answer: "Hallo", cooldown: "10", cooldownUser: "30" };
+
+        assert.deepEqual(commandErrors(good), {});
+        assert.deepEqual(Object.keys(commandErrors({ name: "", aliases: "", answer: " ", cooldown: "", cooldownUser: "x" })), ["name", "answer", "cooldown", "cooldownUser"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, name: "a" })), ["name"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, name: "!Rank" })), []);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, name: "mit leer" })), ["name"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, aliases: "ok, x" })), ["aliases"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, aliases: "aa bb cc dd ee ff" })), ["aliases"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, aliases: "Rank" })), ["aliases"], "derselbe Name noch einmal");
+        assert.deepEqual(Object.keys(commandErrors({ ...good, answer: "/ban x" })), ["answer"]);
+        assert.deepEqual(Object.keys(commandErrors({ ...good, answer: " .timeout" })), ["answer"]);
+        for (const bad of ["4", "601", "7,5", "-10"]) assert.deepEqual(Object.keys(commandErrors({ ...good, cooldown: bad })), ["cooldown"], bad);
     });
 
     section("Standard-Befehle");

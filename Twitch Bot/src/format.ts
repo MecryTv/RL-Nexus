@@ -32,6 +32,13 @@ export function formatDuration(ms: number): string {
     return minutes < 60 ? `${minutes} Min.` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} Std.`;
 }
 
+/** „4:12“, abgelaufen „gleich“ */
+export function formatCountdown(ms: number): string {
+    const seconds = Math.ceil(ms / 1000);
+
+    return seconds <= 0 ? "gleich" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 /** „vor 32 s“, „vor 5 Min.“, „vor 3 Std.“, „vor 2 Tagen“ */
 export function formatAgo(ms: number): string {
     const seconds = Math.max(0, Math.floor(ms / 1000));

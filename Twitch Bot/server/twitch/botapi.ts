@@ -95,7 +95,12 @@ export function createBotApi({ clientId, token, fetch: fetcher }: IBotApiDeps): 
 
     return {
         async subscribe(channelId, sessionId) {
-            const response = await request("POST", "/eventsub/subscriptions", {}, { type: "channel.chat.message", version: "1", condition: { broadcaster_user_id: channelId, user_id: me() }, transport: { method: "websocket", session_id: sessionId } });
+            const response = await request(
+                "POST",
+                "/eventsub/subscriptions",
+                {},
+                { type: "channel.chat.message", version: "1", condition: { broadcaster_user_id: channelId, user_id: me() }, transport: { method: "websocket", session_id: sessionId } },
+            );
             if (response.status === 403) return "forbidden";
 
             const id = response.ok ? text((await read(response)).rows[0]?.id) : "";
@@ -120,7 +125,11 @@ export function createBotApi({ clientId, token, fetch: fetcher }: IBotApiDeps): 
         moderated: async () => new Set((await paged("/moderation/channels", { user_id: me(), first: "100" })).map((row) => text(row.broadcaster_id))),
 
         chatters: async (channelId) =>
-            (await paged("/chat/chatters", { broadcaster_id: channelId, moderator_id: me(), first: "1000" })).map((row) => ({ id: text(row.user_id), login: text(row.user_login), name: text(row.user_name) })),
+            (await paged("/chat/chatters", { broadcaster_id: channelId, moderator_id: me(), first: "1000" })).map((row) => ({
+                id: text(row.user_id),
+                login: text(row.user_login),
+                name: text(row.user_name),
+            })),
 
         chatterCount: async (channelId) => (await maybe("/chat/chatters", { broadcaster_id: channelId, moderator_id: me(), first: "1" }))?.total ?? null,
 

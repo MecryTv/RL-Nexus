@@ -132,15 +132,15 @@ export function pickOne(list: string, random: () => number): string | null {
 
 const SAMPLES = new Map(PLACEHOLDER_GROUPS.flatMap((group) => group.items).map((item) => [item.key, item.sample]));
 
-/** So sähe die Antwort mit Beispielwerten aus. */
-export function preview(text: string, own: Readonly<Record<string, string>>): string {
+/** So sähe die Antwort mit Beispielwerten aus. known: was vom Streamer schon bekannt ist, etwa sein Name. */
+export function preview(text: string, own: Readonly<Record<string, string>>, known: Readonly<Record<string, string>> = {}): string {
     return smooth(
         text.replace(TOKEN, (whole: string, name: string, values?: string) => {
             const key = name.toLowerCase();
 
             if (key.startsWith(OWN_PREFIX)) return ownValue(own, key) ?? whole;
 
-            const sample = SAMPLES.get(values === undefined ? key : `${key}:${values}`);
+            const sample = Object.hasOwn(known, key) ? known[key] : SAMPLES.get(values === undefined ? key : `${key}:${values}`);
             if (sample !== undefined) return sample;
 
             // Andere Werte als im Beispiel: das obere Ende und die erste Möglichkeit.

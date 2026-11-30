@@ -1,0 +1,54 @@
+.title {
+    margin-bottom: 8px;
+    font-size: 1.06rem;
+}
+
+.none {
+    padding: 10px 0 4px;
+    color: var(--c-text-dim);
+
+    a {
+        color: #5ccdff;
+        font-weight: 600;
+
+        &:hover {
+            color: #fff;
+        }
+    }
+}
+
+.list {
+    li {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 11px 0;
+
+        & + li {
+            border-top: 1px solid var(--c-line);
+        }
+    }
+
+    div {
+        min-width: 0;
+        margin-right: auto;
+    }
+
+    b {
+        display: block;
+        font-weight: 600;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    small {
+        color: var(--c-text-dim);
+    }
+
+    span {
+        color: #5ccdff;
+        font-size: 1.06rem;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+    }
+}

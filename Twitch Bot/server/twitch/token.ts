@@ -153,7 +153,12 @@ export async function deviceLogin({ clientId, fetch: fetcher, wait, show }: IDev
     for (;;) {
         await wait(pause);
 
-        const answer = await post(fetcher, TOKEN_URL, { client_id: clientId, scopes: BOT_SCOPES, device_code: text(start.device_code), grant_type: "urn:ietf:params:oauth:grant-type:device_code" }).catch(() => null);
+        const answer = await post(fetcher, TOKEN_URL, {
+            client_id: clientId,
+            scopes: BOT_SCOPES,
+            device_code: text(start.device_code),
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        }).catch(() => null);
         // Ein kurzer Ausfall: weiter fragen, bis der Code abläuft.
         if (!answer || answer.status >= 500) continue;
 
@@ -205,5 +210,11 @@ export function databaseBot(secret: string): IBotStore {
 
 /** Nach der Anmeldung: dieses Konto ist ab jetzt der Bot. */
 export async function replaceBot(row: IBotRow, secret: string): Promise<void> {
-    await query("REPLACE INTO bot_token (id, user_id, login, access, refresh, scopes) VALUES (1, ?, ?, ?, ?, ?)", [row.userId, row.login, seal(row.access, secret), seal(row.refresh, secret), row.scopes]);
+    await query("REPLACE INTO bot_token (id, user_id, login, access, refresh, scopes) VALUES (1, ?, ?, ?, ?, ?)", [
+        row.userId,
+        row.login,
+        seal(row.access, secret),
+        seal(row.refresh, secret),
+        row.scopes,
+    ]);
 }

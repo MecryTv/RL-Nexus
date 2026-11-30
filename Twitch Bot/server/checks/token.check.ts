@@ -6,7 +6,18 @@ const json = (value: unknown, status = 200): Response => new Response(JSON.strin
 const ROW: IBotRow = { userId: "777", login: "ballcam", access: "a1", refresh: "r1", scopes: BOT_SCOPES };
 
 function world(row: IBotRow | null = ROW) {
-    const state = { row, saved: [] as IBotRow[], refresh: "ok" as "ok" | "bad" | "down", valid: 200, saveFails: false, hold: null as Promise<void> | null, calls: [] as string[], bodies: [] as string[], next: 2, logs: [] as string[] };
+    const state = {
+        row,
+        saved: [] as IBotRow[],
+        refresh: "ok" as "ok" | "bad" | "down",
+        valid: 200,
+        saveFails: false,
+        hold: null as Promise<void> | null,
+        calls: [] as string[],
+        bodies: [] as string[],
+        next: 2,
+        logs: [] as string[],
+    };
     const token = createBotToken({
         client: { clientId: "cid", clientSecret: "geheim" },
         store: {
@@ -27,7 +38,8 @@ function world(row: IBotRow | null = ROW) {
             state.calls.push(url);
             state.bodies.push(String(init?.body ?? ""));
 
-            if (url.endsWith("/oauth2/validate")) return state.valid === 200 ? json({ client_id: "cid", login: "ballcam", user_id: "777", scopes: BOT_SCOPES.split(" "), expires_in: 5000 }) : json({}, state.valid);
+            if (url.endsWith("/oauth2/validate"))
+                return state.valid === 200 ? json({ client_id: "cid", login: "ballcam", user_id: "777", scopes: BOT_SCOPES.split(" "), expires_in: 5000 }) : json({}, state.valid);
             if (state.refresh === "down") throw new TypeError("fetch failed");
             if (state.refresh === "bad") return json({ status: 400, message: "Invalid refresh token" }, 400);
 
@@ -198,7 +210,10 @@ export async function checkToken(): Promise<void> {
     const start = () => json({ device_code: "dev", user_code: "ABCD-EFGH", verification_uri: "https://www.twitch.tv/activate?device-code=ABCD", expires_in: 1800, interval: 5 });
     const pending = () => json({ status: 400, message: "authorization_pending" }, 400);
     const done = () => json({ access_token: "a9", refresh_token: "r9", scope: BOT_SCOPES.split(" ") });
-    const who = (scopes = BOT_SCOPES) => () => json({ client_id: "cid", login: "ballcam", user_id: "777", scopes: scopes.split(" "), expires_in: 5000 });
+    const who =
+        (scopes = BOT_SCOPES) =>
+        () =>
+            json({ client_id: "cid", login: "ballcam", user_id: "777", scopes: scopes.split(" "), expires_in: 5000 });
 
     await check("Zeigt Adresse und Code, wartet auf die Bestätigung und nennt das Konto", async () => {
         const { row, calls, shown } = await login([start, pending, pending, done, who()]);

@@ -13,10 +13,13 @@ import { Loading } from "../Loading";
 import { PageHead } from "../PageHead";
 import { useMe } from "../me";
 import { BotHint } from "./BotHint";
+import { CommandUse } from "./CommandUse";
 import { EpicMissing } from "./EpicMissing";
 import { MmrChart } from "./MmrChart";
+import { NextTimers } from "./NextTimers";
 import { OverlayPreview } from "./OverlayPreview";
 import { RankTiles } from "./RankTiles";
+import { SayBox } from "./SayBox";
 import { SetupList } from "./SetupList";
 import styles from "./OverviewPage.module.scss";
 
@@ -108,9 +111,12 @@ export function OverviewPage(): JSX.Element {
                                 <div className={styles.column}>
                                     <OverlayPreview data={loaded} epic={me?.epic != null} />
                                     <ChartPanel data={loaded} />
+                                    <CommandUse data={loaded} className={styles.panel} />
                                 </div>
                                 <div className={styles.column}>
                                     <FeedPanel />
+                                    <SayBox className={styles.panel} />
+                                    <NextTimers live={loaded.live !== null} className={styles.panel} />
                                 </div>
                             </div>
                         </>

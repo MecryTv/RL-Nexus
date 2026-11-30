@@ -66,8 +66,9 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
     app.setErrorHandler(async (thrown, request, reply) => {
         const { status, message, log } = errorResponse(thrown);
 
+        // Ohne Adresse ist der Browser schon weg, dann stolpert die Anfragegrenze. Das ist kein Fehler.
         // Nur das Muster der Route: In Adressen stehen Overlay-Tokens und Anmeldecodes.
-        if (log) console.error(`❌ ${request.method} ${request.routeOptions.url ?? "(ohne Route)"}: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
+        if (log && request.ip !== undefined) console.error(`❌ ${request.method} ${request.routeOptions.url ?? "(ohne Route)"}: ${thrown instanceof Error ? thrown.message : String(thrown)}`);
 
         return reply.code(status).send({ error: message });
     });
