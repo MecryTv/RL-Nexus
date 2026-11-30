@@ -27,7 +27,7 @@ export async function checkMe(): Promise<void> {
             beta: true,
             discordName: "Mecry",
             epic: null,
-            setup: { epic: false, botOn: false, botMod: null, botSignedIn: false, obs: false },
+            setup: { epic: false, botOn: false, botMod: null, botSignedIn: false, botLogin: null, obs: false },
             hadStream: false,
             live: null,
             ranksAt: null,

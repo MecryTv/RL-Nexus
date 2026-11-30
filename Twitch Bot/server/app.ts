@@ -17,6 +17,7 @@ import { meRoutes } from "./routes/me.ts";
 import { overlayRoutes, overlayStreamRoutes } from "./routes/overlays.ts";
 import { overviewRoutes } from "./routes/overview.ts";
 import { searchRoutes } from "./routes/search.ts";
+import { talkRoutes } from "./routes/talk.ts";
 
 /** Der Build der Oberfläche (npm run build). Fehlt er, liefert der Server nur die API. */
 const DIST = path.join(import.meta.dirname, "..", "dist");
@@ -107,6 +108,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         await api.register(overviewRoutes, { deps });
         await api.register(overlayRoutes, { config, deps });
         await api.register(commandRoutes, { deps });
+        await api.register(talkRoutes, { deps });
         await api.register(searchRoutes, { deps });
     });
 

@@ -2,7 +2,7 @@ import type { IAuthState } from "../../shared/api.ts";
 import { CARDS } from "../../shared/cards.ts";
 import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
-import type { IDeps } from "../deps.ts";
+import type { IDeps, ITalk } from "../deps.ts";
 import { get } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { loadConfig, type IConfig } from "../config.ts";
 import type { IOwnPlaceholder, IQuote } from "../../shared/commands.ts";
 import { clashes, createDefaults, type ICommandData, type ICommandRow, type ICommandStore } from "../commands/store.ts";
+import type { SendResult } from "../commands/run.ts";
 import { DatabaseUnavailable } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 import type { IOverlayRow, IOverlayStore } from "../overlay/store.ts";
@@ -509,7 +510,24 @@ export async function browser(config: IConfig = makeConfig()) {
     const history = new MemoryHistory();
     const overlays = new MemoryOverlays();
     const commands = new MemoryCommands();
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands });
+    /** Der Bot im Chat. */
+    const talk = { signedIn: false, login: null as string | null, mod: false, result: "sent" as SendResult | "invalid", sent: [] as [string, string][], tested: [] as [string, string][] };
+    const chat: ITalk = {
+        signedIn: () => talk.signedIn,
+        login: () => talk.login,
+        modIn: () => talk.mod,
+        say: async (channel, text) => {
+            if (talk.result === "sent") talk.sent.push([channel, text]);
+
+            return talk.result === "invalid" ? "dropped" : talk.result;
+        },
+        test: async (channel, answer) => {
+            if (talk.result === "sent") talk.tested.push([channel, answer]);
+
+            return talk.result;
+        },
+    };
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands, talk: chat });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -534,5 +552,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, history, overlays, commands, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, overlays, commands, talk, app, jar, get, send, through, state, config };
 }

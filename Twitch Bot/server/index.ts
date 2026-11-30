@@ -6,6 +6,7 @@ import { closeDatabase, connectDatabase } from "./db.ts";
 import { realDeps } from "./deps.ts";
 import { prepareDemo } from "./tracker/demo.ts";
 import { buildTracker, runDemo, runTracker } from "./tracker/start.ts";
+import { buildBot } from "./twitch/start.ts";
 
 /**
  * Start des Servers: Einstellungen prüfen, Datenbank anbinden, lauschen.
@@ -38,7 +39,9 @@ console.log("🗄️  Datenbank verbunden");
 if (config.demo) await prepareDemo(Date.now());
 
 const tracker = await buildTracker(config);
-const app = await buildApp(config, tracker ? { ...realDeps, tracker } : realDeps);
+const deps = tracker ? { ...realDeps, tracker } : realDeps;
+const bot = buildBot(config, deps);
+const app = await buildApp(config, bot ? { ...deps, talk: bot } : deps);
 
 // Lokal und hinter nginx reicht die eigene Maschine; im Container setzt HOST 0.0.0.0.
 await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);
@@ -47,6 +50,7 @@ console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${
 const stops: (() => void)[] = [];
 
 if (tracker) stops.push(config.demo ? runDemo(tracker) : runTracker(tracker));
+if (bot) stops.push(bot.run());
 // In der Demo bleibt alles auf der eigenen Maschine.
 if (config.beta.on && config.discord && !config.demo) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
 

@@ -27,6 +27,8 @@ export interface ISetup {
     /** null: nicht bekannt, etwa weil der Bot nicht angemeldet ist. */
     readonly botMod: boolean | null;
     readonly botSignedIn: boolean;
+    /** Wie der Bot bei Twitch heißt, null solange er nicht angemeldet ist. */
+    readonly botLogin: string | null;
     readonly obs: boolean;
 }
 

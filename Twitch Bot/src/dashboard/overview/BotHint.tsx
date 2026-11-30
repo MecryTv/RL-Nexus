@@ -23,7 +23,13 @@ export function BotHint({ setup }: { readonly setup: ISetup }): JSX.Element | nu
     }
 
     if (!setup.botSignedIn) return <Note tone="warn">Der Bot ist gerade nicht erreichbar. Ränge und Overlay laufen weiter, im Chat bleibt es still.</Note>;
-    if (setup.botMod === false) return <Note tone="warn">Der Bot ist kein Moderator in deinem Kanal. Einige Befehle schweigen, bis du ihn dazu machst.</Note>;
+    if (setup.botMod === false) {
+        return (
+            <Note tone="warn">
+                Der Bot ist kein Moderator in deinem Kanal, einige Befehle schweigen. Schreib <b>/mod {setup.botLogin}</b> in deinen Chat.
+            </Note>
+        );
+    }
 
     return null;
 }
