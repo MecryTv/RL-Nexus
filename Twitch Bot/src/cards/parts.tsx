@@ -4,6 +4,7 @@ import type { IPlayed, IRankView, ISessionStats } from "../../shared/cards";
 import { TIER_DIVISIONS } from "../../shared/ranks";
 import { crest } from "./crests";
 import { fit, signed } from "./text";
+import { useCount } from "./useCount";
 import styles from "./cards.module.scss";
 
 /** Teile, aus denen die Karten bestehen. */
@@ -35,9 +36,10 @@ export function Pips({ view }: { readonly view: IRankView }): JSX.Element | null
 }
 
 export function Mmr({ view }: { readonly view: IRankView }): JSX.Element | null {
-    if (view.mmr === null) return null;
+    const shown = useCount(view.mmr);
+    if (shown === null) return null;
 
-    return <div className={`${styles.num} ${styles.mmr}`}>{view.mmr}</div>;
+    return <div className={`${styles.num} ${styles.mmr}`}>{shown}</div>;
 }
 
 export function Today({ stats }: { readonly stats: ISessionStats }): JSX.Element | null {

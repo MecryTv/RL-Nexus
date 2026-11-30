@@ -64,7 +64,7 @@ export const CARDS: Readonly<Record<CardId, ICardInfo>> = {
     ring: { name: "Ring", hint: "Division als Ring", w: 620, h: 260, left: 44, top: 776 },
     cam: { name: "Kamerarahmen", hint: "um deine Webcam", w: 660, h: 500, left: 34, top: 34 },
     flag: { name: "Fahne", hint: "schmal am Rand", w: 196, h: 680, left: 0, top: 200 },
-    plain: { name: "Schlicht", hint: "nur Text, ohne Fläche", w: 880, h: 104, left: 44, top: 932 },
+    plain: { name: "Schlicht", hint: "nur Text, ohne Fläche", w: 1000, h: 104, left: 44, top: 932 },
 };
 
 /** Was das Overlay über die Leitung bekommt. */

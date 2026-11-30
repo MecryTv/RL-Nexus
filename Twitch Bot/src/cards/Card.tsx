@@ -127,7 +127,9 @@ function Tiles({ playlist, stats, state }: ILayout): JSX.Element {
                         <span className={styles.loss}>{stats.losses}</span>
                         <small>Niederlagen</small>
                     </span>
-                    <Games games={stats.games} width={135} height={52} count={9} />
+                    <span>
+                        <Games games={stats.games} width={135} height={52} count={9} />
+                    </span>
                     <Today stats={stats} />
                 </div>
             </div>
@@ -271,7 +273,8 @@ export function Card({ state, still = false }: { readonly state: IOverlayState; 
 
     return (
         <div className={[styles.card, styles[state.card], still && styles.still].filter(Boolean).join(" ")} data-family={view.family} style={{ width: w, height: h }}>
-            <Layout playlist={state.shown} view={view} stats={state.session[state.shown]} state={state} />
+            {/* Andere Playlist, andere Karte: neu aufbauen, sonst zählte die Zahl von einem Rang zum anderen. */}
+            <Layout key={`${state.card} ${state.shown}`} playlist={state.shown} view={view} stats={state.session[state.shown]} state={state} />
         </div>
     );
 }

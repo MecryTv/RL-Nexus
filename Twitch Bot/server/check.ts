@@ -14,6 +14,7 @@ import { checkCompare } from "./checks/compare.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
 import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
+import { checkFx } from "./checks/fx.check.ts";
 import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
 import { checkLoop } from "./checks/loop.check.ts";
@@ -49,6 +50,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     overview: checkOverview,
     activity: checkActivity,
     overlay: checkOverlay,
+    fx: checkFx,
 };
 
 const wanted = process.argv.slice(2);
