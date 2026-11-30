@@ -35,7 +35,7 @@ export function streamer(change: Partial<IStreamer> = {}): IStreamer {
 
 export class MemoryStore implements IStreamerStore {
     readonly rows = new Map<string, IStreamer>();
-    sum: ISummary = { ranksAt: null, live: null, overlays: 0, timers: 0 };
+    sum: ISummary = { ranksAt: null, live: null, hadStream: false, overlays: 0, timers: 0 };
 
     async find(userId: string): Promise<IStreamer | null> {
         return this.rows.get(userId) ?? null;
@@ -73,6 +73,16 @@ export class MemoryStore implements IStreamerStore {
         return this.sum;
     }
 
+    async linkEpic(...[userId, account, now]: Parameters<IStreamerStore["linkEpic"]>): ReturnType<IStreamerStore["linkEpic"]> {
+        const row = this.rows.get(userId);
+        if (!row) return "taken";
+        if ([...this.rows.values()].some((other) => other.epicId === account.accountId && other.userId !== userId)) return "taken";
+
+        this.rows.set(userId, { ...row, epicId: account.accountId, epicName: account.displayName, epicLinkedAt: row.epicId === account.accountId ? row.epicLinkedAt : now });
+
+        return "ok";
+    }
+
     async setChat(userId: string, on: boolean): Promise<void> {
         const row = this.rows.get(userId);
         if (row) this.rows.set(userId, { ...row, chatOn: on });
@@ -85,6 +95,7 @@ export interface IFakeWeb {
     readonly calls: string[];
     discord: { id: string; name: string; roles: readonly string[] | null; status: number };
     twitch: { id: string; login: string; name: string };
+    epic: { id: string; name: string | null; status: number };
     /** Antwort von Twitch auf den Code. */
     twitchStatus: number;
 }
@@ -96,6 +107,7 @@ export function fakeWeb(): IFakeWeb {
         calls: [],
         discord: { id: "222222222222222222", name: "Mecry", roles: [BETA_TESTER], status: 200 },
         twitch: { id: "1001", login: "mecrytv", name: "MecryTv" },
+        epic: { id: "0123456789abcdef0123456789abcdef", name: "Mecry", status: 200 },
         twitchStatus: 200,
         fetch: async (input, init) => {
             const url = new URL(String(input));
@@ -120,6 +132,12 @@ export function fakeWeb(): IFakeWeb {
                     return new Response("", { status: 200 });
                 case "GET https://api.twitch.tv/helix/users":
                     return json({ data: [{ id: web.twitch.id, login: web.twitch.login, display_name: web.twitch.name, profile_image_url: "https://static-cdn.jtvnw.net/x.png" }] });
+                case "POST https://api.epicgames.dev/epic/oauth/v2/token":
+                    if (new Headers(init?.headers).get("authorization") !== `Basic ${btoa("check-epic-id:check-epic-secret")}`) return json({}, 401);
+
+                    return web.epic.status === 200 ? json({ access_token: "epic-access", refresh_token: "epic-refresh", account_id: web.epic.id }) : json({}, web.epic.status);
+                case "GET https://api.epicgames.dev/epic/id/v2/accounts":
+                    return web.epic.name === null ? json({}, 403) : json([{ accountId: web.epic.id, displayName: web.epic.name }]);
                 default:
                     throw new Error(`Nicht nachgestellt: ${key}`);
             }
@@ -146,6 +164,14 @@ export class CookieJar {
 
     get header(): string {
         return [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+    }
+
+    entries(): readonly (readonly [string, string])[] {
+        return [...this.cookies];
+    }
+
+    set(name: string, value: string): void {
+        this.cookies.set(name, value);
     }
 
     copy(): CookieJar {
@@ -177,11 +203,12 @@ export async function browser(config: IConfig = makeConfig()) {
         return response;
     };
     /** Zum Anbieter und mit Code zurück. */
-    const through = async (provider: "discord" | "twitch", query = "") => {
-        const there = await get(`/api/auth/${provider}${query}`);
+    const through = async (provider: "discord" | "twitch" | "epic", query = "") => {
+        const path = provider === "epic" ? "/api/link/epic" : `/api/auth/${provider}`;
+        const there = await get(`${path}${query}`);
         const state = new URL(String(there.headers.location)).searchParams.get("state");
 
-        return get(`/api/auth/${provider}/callback?code=abc&state=${state}`);
+        return get(`${path}/callback?code=abc&state=${state}`);
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 

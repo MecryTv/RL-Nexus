@@ -1,4 +1,5 @@
 import { query, withTransaction } from "../db.ts";
+import type { IEpicAccount } from "../epic/login.ts";
 import type { ITwitchAccount } from "./twitch.ts";
 
 /** Die Streamer in der Datenbank. */
@@ -34,6 +35,7 @@ export interface ISummary {
     readonly ranksAt: number | null;
     /** Beginn des laufenden Streams. */
     readonly live: number | null;
+    readonly hadStream: boolean;
     readonly overlays: number;
     readonly timers: number;
 }
@@ -46,6 +48,8 @@ export interface IStreamerStore {
     remove(userId: string): Promise<IStreamer | null>;
     summary(userId: string): Promise<ISummary>;
     setChat(userId: string, on: boolean): Promise<void>;
+    /** Ein Epic-Konto gehört genau einem Kanal. */
+    linkEpic(userId: string, account: IEpicAccount, now: number): Promise<"ok" | "taken">;
 }
 
 interface IRow {
@@ -94,6 +98,9 @@ export async function listStreamers(): Promise<IStreamer[]> {
     return (await query<IRow[]>("SELECT * FROM streamers ORDER BY created_at")).map(toStreamer);
 }
 
+/** Der eindeutige Schlüssel hat entschieden. */
+const duplicate = (error: unknown): boolean => (error as { code?: unknown }).code === "ER_DUP_ENTRY";
+
 export const databaseStreamers: IStreamerStore = {
     find: findStreamer,
 
@@ -124,7 +131,7 @@ export const databaseStreamers: IStreamerStore = {
             });
         } catch (error) {
             // Zwei Kanäle mit demselben Discord-Konto im selben Augenblick: der eindeutige Schlüssel entscheidet.
-            if ((error as { code?: unknown }).code === "ER_DUP_ENTRY") return "taken";
+            if (duplicate(error)) return "taken";
             throw error;
         }
     },
@@ -137,17 +144,42 @@ export const databaseStreamers: IStreamerStore = {
     },
 
     async summary(userId) {
-        const [row] = await query<{ ranks_at: number | null; live: number | null; overlays: number; timers: number }[]>(
+        const [row] = await query<{ ranks_at: number | null; live: number | null; had_stream: number; overlays: number; timers: number }[]>(
             `SELECT
                 (SELECT MAX(updated_at) FROM ranks WHERE user_id = s.user_id) AS ranks_at,
                 (SELECT MAX(started_at) FROM sessions WHERE user_id = s.user_id AND ended_at IS NULL) AS live,
+                EXISTS (SELECT 1 FROM sessions WHERE user_id = s.user_id) AS had_stream,
                 (SELECT COUNT(*) FROM overlays WHERE user_id = s.user_id) AS overlays,
                 (SELECT COUNT(*) FROM timers WHERE user_id = s.user_id) AS timers
             FROM streamers s WHERE s.user_id = ?`,
             [userId]
         );
 
-        return { ranksAt: row?.ranks_at ?? null, live: row?.live ?? null, overlays: row?.overlays ?? 0, timers: row?.timers ?? 0 };
+        return { ranksAt: row?.ranks_at ?? null, live: row?.live ?? null, hadStream: row?.had_stream === 1, overlays: row?.overlays ?? 0, timers: row?.timers ?? 0 };
+    },
+
+    async linkEpic(userId, account, now) {
+        try {
+            return await withTransaction<"ok">(async (run) => {
+                const [old] = await run<{ epic_account_id: string | null }[]>("SELECT epic_account_id FROM streamers WHERE user_id = ? FOR UPDATE", [userId]);
+
+                if (old?.epic_account_id === account.accountId) {
+                    await run("UPDATE streamers SET epic_name = ? WHERE user_id = ?", [account.displayName, userId]);
+
+                    return "ok";
+                }
+
+                await run("UPDATE streamers SET epic_account_id = ?, epic_name = ?, epic_linked_at = ? WHERE user_id = ?", [account.accountId, account.displayName, now, userId]);
+                // Anderes Konto, andere Ränge. Beendete Streams bleiben, der laufende beginnt neu.
+                await run("DELETE FROM ranks WHERE user_id = ?", [userId]);
+                await run("UPDATE sessions SET ended_at = ? WHERE user_id = ? AND ended_at IS NULL", [now, userId]);
+
+                return "ok";
+            });
+        } catch (error) {
+            if (duplicate(error)) return "taken";
+            throw error;
+        }
     },
 
     async setChat(userId, on) {

@@ -9,6 +9,7 @@ import { realDeps, type IDeps } from "./deps.ts";
 import { PublicError, errorResponse } from "./errors.ts";
 import { LIMITS } from "./limits.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { epicRoutes } from "./routes/epic.ts";
 import { meRoutes } from "./routes/me.ts";
 import { searchRoutes } from "./routes/search.ts";
 
@@ -24,6 +25,14 @@ const CSP = [
     "form-action 'self'",
     "frame-ancestors 'none'",
 ].join("; ");
+
+/** Gesetzt beim Ausliefern der Datei. Ein Kopf an der Antwort davor würde überschrieben. */
+export function cacheControl(file: string): string {
+    // In der Adresse der Overlay-Seite steht das Token.
+    if (path.basename(file) === "overlay.html") return "no-store";
+
+    return file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache";
+}
 
 /** Ändernde Anfragen nur von der eigenen Seite und nur als JSON. Zusammen mit SameSite=Lax reicht das gegen CSRF. */
 function guardWrites(config: IConfig) {
@@ -68,6 +77,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
     app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
 
     await app.register(authRoutes, { config, deps });
+    await app.register(epicRoutes, { config, deps });
 
     // Alles hier drin braucht eine Sitzung, der Zugang wird bei jeder Anfrage geprüft.
     await app.register(async (api) => {
@@ -82,8 +92,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         await app.register(fastifyStatic, {
             root: DIST,
             setHeaders(reply, file) {
-                const hashed = file.includes(`${path.sep}assets${path.sep}`);
-                reply.header("Cache-Control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
+                reply.header("Cache-Control", cacheControl(file));
             },
         });
     }
@@ -93,9 +102,9 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         const route = request.url.split("?")[0];
 
         if (request.method === "GET" && built && !route.startsWith("/api/")) {
-            if (route.startsWith("/o/")) return reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").sendFile("overlay.html");
+            if (route.startsWith("/o/")) return reply.header("Referrer-Policy", "no-referrer").sendFile("overlay.html");
 
-            return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+            return reply.sendFile("index.html");
         }
 
         return reply.code(404).send({ error: "Diese Adresse gibt es nicht." });

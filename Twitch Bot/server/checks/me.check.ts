@@ -28,6 +28,7 @@ export async function checkMe(): Promise<void> {
             discordName: "Mecry",
             epic: null,
             setup: { epic: false, botOn: false, botMod: null, botSignedIn: false, obs: false },
+            hadStream: false,
             live: null,
             ranksAt: null,
             twitchOk: true,
@@ -40,13 +41,13 @@ export async function checkMe(): Promise<void> {
         const row = b.store.rows.get("1001")!;
 
         b.store.rows.set("1001", { ...row, epicId: "a".repeat(32), epicName: "Mecry", epicLinkedAt: 5 });
-        b.store.sum = { ranksAt: 10, live: 7, overlays: 2, timers: 1 };
+        b.store.sum = { ranksAt: 10, live: 7, hadStream: true, overlays: 2, timers: 1 };
         const response = await b.get("/api/me");
         const me = response.json() as IMe;
 
         assert.deepEqual(me.epic, { name: "Mecry", linkedAt: 5 });
         assert.equal(me.setup.epic, true);
-        assert.deepEqual([me.live, me.ranksAt, me.counts], [7, 10, { overlays: 2, timers: 1 }]);
+        assert.deepEqual([me.live, me.hadStream, me.ranksAt, me.counts], [7, true, 10, { overlays: 2, timers: 1 }]);
         assert.ok(!response.body.includes("a".repeat(32)));
         assert.ok(!response.body.includes("refresh"));
     });

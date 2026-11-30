@@ -5,7 +5,9 @@ import { useEvents, useLive } from "../api/useEvents";
 import { Backdrop } from "../components/Backdrop";
 import { useMedia } from "../components/useMedia";
 import { MeProvider } from "./me";
+import { OverviewPage } from "./overview/OverviewPage";
 import { SearchDialog } from "./SearchDialog";
+import { SettingsPage } from "./settings/SettingsPage";
 import { Sidebar } from "./Sidebar";
 import { Soon } from "./Soon";
 import { Topbar } from "./Topbar";
@@ -75,14 +77,14 @@ export function Shell(): JSX.Element {
                     <Topbar mobile={mobile} slim={slim} onMenu={() => setDrawer(true)} onSlim={toggleSlim} onSearch={openSearch} />
                     <main className={styles.content}>
                         <Routes>
-                            <Route path="/" element={<Soon title="Übersicht" />} />
+                            <Route path="/" element={<OverviewPage />} />
                             <Route path="/aktivitaet" element={<Soon title="Aktivität" />} />
                             <Route path="/overlays" element={<Soon title="Overlays" />} />
                             <Route path="/befehle" element={<Soon title="Befehle" />} />
                             <Route path="/befehle/platzhalter" element={<Soon title="Platzhalter" />} />
                             <Route path="/timer" element={<Soon title="Timer" />} />
                             <Route path="/streams" element={<Soon title="Streams" />} />
-                            <Route path="/einstellungen" element={<Soon title="Einstellungen" />} />
+                            <Route path="/einstellungen" element={<SettingsPage />} />
                             <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                     </main>

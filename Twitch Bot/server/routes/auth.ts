@@ -5,27 +5,18 @@ import { hasAccess, judge } from "../auth/access.ts";
 import { createDiscord } from "../auth/discord.ts";
 import { ProviderUnavailable } from "../auth/oauth.ts";
 import { readSession, revokeSession, sessionCookie } from "../auth/require.ts";
+import { createStates } from "../auth/state.ts";
 import { createTwitchAuth } from "../auth/twitch.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
 import { disconnect } from "../events.ts";
-import { PASS_COOKIE, PASS_TTL, SESSION_COOKIE, STATE_COOKIE, STATE_TTL, clearCookie, open, parseCookies, safeReturn, seal, setCookie } from "../session.ts";
+import { PASS_COOKIE, PASS_TTL, SESSION_COOKIE, STATE_COOKIE, clearCookie, open, parseCookies, seal, setCookie } from "../session.ts";
 
 /**
  * Anmelden. Solange die Beta läuft in zwei Schritten: Discord prüft die Rolle,
  * dann kommt Twitch. Zwischen den Schritten steht das Ergebnis versiegelt im
  * Cookie, in der Datenbank landet vorher nichts.
  */
-
-type Provider = "discord" | "twitch";
-
-interface IState {
-    readonly kind: "state";
-    readonly provider: Provider;
-    readonly nonce: string;
-    readonly to: string;
-    readonly exp: number;
-}
 
 interface IPass {
     readonly kind: "pass";
@@ -46,8 +37,7 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     const discord = config.discord ? createDiscord(config, config.discord, deps.fetch) : null;
     const twitch = config.twitch ? createTwitchAuth(config, config.twitch, deps.fetch) : null;
 
-    /** Schon eingelöste Nonces, bis sie abgelaufen wären. */
-    const used = new Map<string, number>();
+    const states = createStates(config, deps);
 
     const cookie = (name: string, value: string, maxAge: number): string => setCookie(name, value, { path: "/", maxAge, secure: config.secureCookies });
     const clear = (name: string): string => clearCookie(name, "/", config.secureCookies);
@@ -60,27 +50,6 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     const passed = (pass: IPass | null): pass is IPass & { readonly refresh: string } => pass !== null && pass.reason === null && pass.refresh !== null;
 
     const away = (reply: FastifyReply, hint: AuthProblem): FastifyReply => reply.header("Set-Cookie", clear(STATE_COOKIE)).redirect(`/?hinweis=${hint}`);
-
-    function begin(provider: Provider, request: FastifyRequest): { readonly nonce: string; readonly header: string } {
-        const nonce = randomBytes(24).toString("base64url");
-        const state: IState = { kind: "state", provider, nonce, to: safeReturn((request.query as { to?: unknown }).to), exp: deps.now() + STATE_TTL * 1000 };
-
-        return { nonce, header: cookie(STATE_COOKIE, seal(state, config.sessionSecret), STATE_TTL) };
-    }
-
-    /** Prüft den Rückweg. Jeder state gilt einmal, für genau einen Anbieter und nur in diesem Browser. */
-    function finishState(provider: Provider, request: FastifyRequest): { readonly code: string; readonly to: string } | null {
-        const { code, state: nonce, error } = request.query as { code?: unknown; state?: unknown; error?: unknown };
-        const state = open<IState>(parseCookies(request.headers.cookie)[STATE_COOKIE] ?? "", config.sessionSecret);
-        const now = deps.now();
-
-        for (const [known, exp] of used) if (exp < now) used.delete(known);
-
-        if (!state || state.kind !== "state" || state.provider !== provider || state.exp <= now || state.nonce !== nonce || used.has(state.nonce)) return null;
-        used.set(state.nonce, state.exp);
-
-        return typeof code === "string" && code.length > 0 && code.length <= 1024 && error === undefined ? { code, to: state.to } : null;
-    }
 
     app.get("/api/auth/state", LIMIT, async (request): Promise<IAuthState> => {
         const session = readSession(request, config, deps.now());
@@ -101,13 +70,13 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     app.get("/api/auth/discord", LIMIT, async (request, reply) => {
         if (!discord || !config.beta.on) return reply.redirect("/");
 
-        const { nonce, header } = begin("discord", request);
+        const { nonce, header } = states.begin("discord", request);
 
         return reply.header("Set-Cookie", header).redirect(discord.authorizeUrl(nonce, (request.query as { again?: unknown }).again === "1"));
     });
 
     app.get("/api/auth/discord/callback", LIMIT, async (request, reply) => {
-        const back = finishState("discord", request);
+        const back = states.finish("discord", request);
         if (!back || !discord) return away(reply, "cancelled");
 
         try {
@@ -140,13 +109,13 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     app.get("/api/auth/twitch", LIMIT, async (request, reply) => {
         if (!twitch || (config.beta.on && !passed(readPass(request)))) return reply.redirect("/");
 
-        const { nonce, header } = begin("twitch", request);
+        const { nonce, header } = states.begin("twitch", request);
 
         return reply.header("Set-Cookie", header).redirect(twitch.authorizeUrl(nonce));
     });
 
     app.get("/api/auth/twitch/callback", LIMIT, async (request, reply) => {
-        const back = finishState("twitch", request);
+        const back = states.finish("twitch", request);
         const pass = readPass(request);
 
         if (!back || !twitch) return away(reply, "cancelled");

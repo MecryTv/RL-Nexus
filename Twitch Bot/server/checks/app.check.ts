@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { buildApp } from "../app.ts";
+import path from "node:path";
+import { buildApp, cacheControl } from "../app.ts";
 import { loadConfig } from "../config.ts";
 import { InvalidInput, errorResponse } from "../errors.ts";
 import { ENV, check, section } from "./harness.ts";
@@ -69,4 +70,10 @@ export async function checkApp(): Promise<void> {
     });
 
     await app.close();
+
+    await check("Die Overlay-Seite wird nie zwischengespeichert, Dateien mit Prüfsumme immer", () => {
+        assert.equal(cacheControl(path.join("dist", "overlay.html")), "no-store");
+        assert.equal(cacheControl(path.join("dist", "index.html")), "no-cache");
+        assert.equal(cacheControl(path.join("dist", "assets", "index-abc.js")), "public, max-age=31536000, immutable");
+    });
 }

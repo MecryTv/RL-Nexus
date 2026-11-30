@@ -10,6 +10,7 @@ import { checkAccess } from "./checks/access.check.ts";
 import { checkApp } from "./checks/app.check.ts";
 import { checkAuth } from "./checks/auth.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
+import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
 import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
@@ -31,6 +32,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     helix: checkHelix,
     recheck: checkRecheck,
     me: checkMe,
+    epic: checkEpic,
     events: checkEvents,
     search: checkSearch,
 };

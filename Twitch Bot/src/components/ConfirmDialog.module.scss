@@ -33,6 +33,8 @@
 }
 
 .body {
+    display: grid;
+    gap: var(--s-4);
     color: var(--c-text-dim);
 }
 

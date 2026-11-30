@@ -14,7 +14,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
 
     app.get("/api/me", async (request): Promise<IMe> => {
         const { userId, login, name, avatar, discordName, chatOn, epicId, epicName, epicLinkedAt } = request.streamer;
-        const { ranksAt, live, overlays, timers } = await deps.streamers.summary(userId);
+        const { ranksAt, live, hadStream, overlays, timers } = await deps.streamers.summary(userId);
 
         return {
             id: userId,
@@ -25,6 +25,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
             discordName,
             epic: epicId === null ? null : { name: epicName, linkedAt: epicLinkedAt ?? 0 },
             setup: { epic: epicId !== null, botOn: chatOn, botMod: null, botSignedIn: false, obs: false },
+            hadStream,
             live,
             ranksAt,
             twitchOk: true,

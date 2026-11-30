@@ -1,5 +1,6 @@
 /* Nach Admin Dashboard/src/components/Button.tsx. */
 import type { ButtonHTMLAttributes, JSX, ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Icon, type IconName } from "./Icon";
 import styles from "./Button.module.scss";
 
@@ -49,16 +50,28 @@ export function Button({
 
 export interface ILinkButtonProps extends IShared {
     readonly href: string;
-    /** Lädt die Adresse als Datei, statt sie zu öffnen. */
-    readonly download?: boolean;
 }
 
-/** Sieht aus wie ein Knopf, ist aber ein echter Link, etwa zur Anmeldung. */
-export function LinkButton({ children, variant = "outline", size = "md", icon, href, download }: ILinkButtonProps): JSX.Element {
-    return (
-        <a href={href} className={classes(variant, size)} download={download || undefined}>
+/** Sieht aus wie ein Knopf, ist aber ein echter Link. Eigene Seiten wechselt der Router, alles unter /api lädt der Browser (Anmeldung). */
+export function LinkButton({ children, variant = "outline", size = "md", icon, href }: ILinkButtonProps): JSX.Element {
+    const content = (
+        <>
             {icon !== undefined && <Icon name={icon} size={16} />}
             <span className={styles.label}>{children}</span>
+        </>
+    );
+
+    if (href.startsWith("/") && !href.startsWith("/api/")) {
+        return (
+            <Link to={href} className={classes(variant, size)}>
+                {content}
+            </Link>
+        );
+    }
+
+    return (
+        <a href={href} className={classes(variant, size)}>
+            {content}
         </a>
     );
 }

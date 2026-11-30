@@ -5,6 +5,9 @@ export type AuthProblem = "guild" | "role" | "full" | "taken" | "cancelled" | "u
 /** Hinweise, die nach einer Rückkehr in der Adresse stehen dürfen (/?hinweis=…). */
 export const AUTH_HINTS: readonly AuthProblem[] = ["full", "taken", "cancelled", "unavailable"];
 
+/** Wie das Verbinden mit Epic ausging (/einstellungen?epic=…). */
+export type EpicHint = "ok" | "taken" | "cancelled" | "unavailable";
+
 export interface IAuthState {
     readonly beta: boolean;
     readonly step: "discord" | "twitch" | "in";
@@ -33,6 +36,8 @@ export interface IMe {
     readonly discordName: string | null;
     readonly epic: { readonly name: string | null; readonly linkedAt: number } | null;
     readonly setup: ISetup;
+    /** Gab es schon einen Stream mit Ballcam? Vorher zeigt die Übersicht die vier Schritte. */
+    readonly hadStream: boolean;
     /** Live seit, null wenn offline. */
     readonly live: number | null;
     /** Wann Prime zuletzt Ränge geliefert hat. */
