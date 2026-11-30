@@ -137,6 +137,39 @@
     background: var(--c-panel-fill);
 }
 
+/* W-0161, Entwurf R1 B: Beta-Tester gehen über beide Spalten. */
+.wide {
+    grid-column: 1 / -1;
+
+    .members {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+
+        @include below(899px) {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+
+    .member:nth-child(odd) {
+        border-right: 1px solid var(--c-line);
+
+        @include below(899px) {
+            border-right: 0;
+        }
+    }
+
+    .grants a {
+        color: var(--c-blue);
+
+        &:hover {
+            color: var(--c-text);
+        }
+
+        &:focus-visible {
+            @include focus-ring;
+        }
+    }
+}
+
 /* W-0154, Entwurf R1 B: Dev-Tester hängt als eigene Karte unter Developer, eingerückt und mit einem Winkel verbunden. */
 .stack {
     display: grid;
@@ -251,6 +284,41 @@
     font-size: 0.8125rem;
 }
 
+/* Stand der Rolle @Beta Tester: Punkt gefüllt, sobald die Person auf dem Server ist. */
+.role {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding-left: 28px;
+    color: var(--c-text-faint);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+
+    &::before {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border: 1px solid currentcolor;
+        border-radius: 50%;
+        content: "";
+    }
+}
+
+.roleOk {
+    color: var(--c-win);
+}
+
+.roleBad {
+    color: var(--c-loss);
+}
+
+.roleOk,
+.roleBad {
+    &::before {
+        background: currentcolor;
+    }
+}
+
 .actions {
     display: flex;
     gap: var(--s-1);
@@ -281,7 +349,7 @@
 /* Guardian und Testphase: keine Mitglieder, nur die Erklärung. */
 .derived {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--s-4);
     margin-top: var(--s-4);
 

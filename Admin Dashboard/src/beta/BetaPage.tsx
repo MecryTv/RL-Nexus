@@ -158,6 +158,7 @@ export function BetaPage(): JSX.Element {
                         <li>Dort tippt sie den Code ein und ist sofort drin. Groß- und Kleinschreibung zählen nicht.</li>
                     </ol>
                     <p className={shop.fact}>Wer schon Tester ist, verbraucht keinen weiteren Code. Entziehst du den Zugang, ist die Person nach spätestens einer Minute draußen.</p>
+                    <p className={shop.fact}>Auf dem Support-Discord bekommen Tester die Rolle @Beta Tester, beim Entziehen geht sie wieder weg.</p>
                 </Panel>
             </div>
 
@@ -277,12 +278,18 @@ export function BetaPage(): JSX.Element {
                 confirmLabel="Entziehen"
                 tone="danger"
                 busy={busy}
-                onConfirm={() => removing && void act(() => api(`/api/beta/members/${removing.userId}`, { method: "DELETE" }), "Der Beta-Zugang ist entzogen.")}
+                onConfirm={() =>
+                    removing &&
+                    void act(async () => {
+                        const { roleNote } = await api<{ roleNote: string | null }>(`/api/beta/members/${removing.userId}`, { method: "DELETE" });
+                        if (roleNote) notify(`Die Rolle @Beta Tester ist noch dran: ${roleNote}`, "danger");
+                    }, "Der Beta-Zugang ist entzogen.")
+                }
                 onCancel={() => setRemoving(null)}
             >
                 <p className={shop.fact}>
-                    <b>{removing?.name ?? removing?.userId}</b> kommt im Beta-Modus nach spätestens einer Minute nicht mehr ins Bot-Dashboard. Mit einem neuen
-                    Code geht es wieder.
+                    <b>{removing?.name ?? removing?.userId}</b> kommt im Beta-Modus nach spätestens einer Minute nicht mehr ins Bot-Dashboard und verliert auf dem
+                    Support-Discord die Rolle @Beta Tester. Mit einem neuen Code geht es wieder.
                 </p>
             </ConfirmDialog>
         </>

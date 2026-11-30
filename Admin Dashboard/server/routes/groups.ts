@@ -3,6 +3,8 @@ import type { IGroupEvent, IGroupList, IUserRef } from "../../shared/api.ts";
 import { GROUPS, NOTE_MAX, type Group } from "../../shared/limits.ts";
 import { accessOf } from "../access.ts";
 import { audit } from "../audit.ts";
+import { betaRoleOf } from "../beta/role.ts";
+import { listTesters } from "../beta/store.ts";
 import { botModulesReload } from "../bot.ts";
 import { publish } from "../events.ts";
 import type { IConfig } from "../config.ts";
@@ -58,10 +60,12 @@ export async function groupRoutes(app: FastifyInstance, { config }: { config: IC
              WHERE action IN ('group.grant', 'group.revoke') ORDER BY id DESC LIMIT ${HISTORY}`
         ).catch(() => [] as IAuditRow[]);
 
+        const testers = await listTesters();
         const refs = await userRefs(config, [
             ...rows.flatMap((row) => (row.granted_by ? [row.user_id, row.granted_by] : [row.user_id])),
             ...events.flatMap((event) => (event.target ? [event.target] : [])),
             ...config.devUserIds,
+            ...testers.map((tester) => tester.userId),
         ]);
         const ref = (userId: string): IUserRef => refs.get(userId) ?? { id: userId, name: null, avatar: null };
 
@@ -73,6 +77,7 @@ export async function groupRoutes(app: FastifyInstance, { config }: { config: IC
                 grantedBy: row.granted_by ? ref(row.granted_by) : null,
                 grantedAt: row.granted_at.toISOString(),
             })),
+            betaTesters: testers.map((tester) => ({ user: ref(tester.userId), code: tester.code, redeemedAt: tester.redeemedAt.toISOString(), role: betaRoleOf(tester.userId) })),
             developers: config.devUserIds.map(ref),
             history: events.map(
                 (event): IGroupEvent => ({

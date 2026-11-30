@@ -310,7 +310,7 @@ export async function setMemberRole(config: IConfig, userId: string, roleId: str
     const code = await errorCode(response);
 
     throw new DiscordUnavailable(
-        `Die Rolle ${roleId} ließ sich nicht ${on ? "vergeben" : "entfernen"} (${response.status}, Code ${code ?? "?"}). Steht die Rolle des Bots über der Shop-Rolle, und darf er „Rollen verwalten“?`
+        `Die Rolle ${roleId} ließ sich nicht ${on ? "vergeben" : "entfernen"} (${response.status}, Code ${code ?? "?"}). Steht die Rolle des Bots über dieser Rolle, und darf er „Rollen verwalten“?`
     );
 }
 

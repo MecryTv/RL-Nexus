@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type JSX } from "react";
 import { useQueryParam } from "../nav/useQueryParam.ts";
 import { Link } from "react-router-dom";
-import type { IGroupEntry, IGroupEvent, IGroupList, IUserRef } from "../../shared/api";
+import type { IBetaGroupEntry, IGroupEntry, IGroupEvent, IGroupList, IUserRef } from "../../shared/api";
 import { GROUPS, GROUP_GRANTS, GROUP_LABELS, NOTE_MAX, SNOWFLAKE, type Group } from "../../shared/limits";
 import { api } from "../api/client";
 import { useLive } from "../api/live";
@@ -26,8 +26,8 @@ const GROUP_TONE: Readonly<Record<Group, BadgeTone>> = { administrator: "pro", d
 const ID_ERROR = "Eine Discord-ID besteht aus 17 bis 20 Ziffern.";
 const ID_HINT = "In Discord Rechtsklick auf die Person, dann „Nutzer-ID kopieren“. Dafür muss der Entwicklermodus an sein.";
 
-/** Die Karten in der Rangfolge des Bots (DashboardService.GroupOf): wer weiter oben steht, gewinnt. */
-const CARDS = ["administrator", "developer", "devtester", "partner", "premium"] as const;
+/** Die Karten in der Rangfolge des Bots (DashboardService.GroupOf): wer weiter oben steht, gewinnt. Beta vergibt der eingelöste Code (W-0161). */
+const CARDS = ["administrator", "developer", "devtester", "partner", "premium", "beta"] as const;
 type Card = (typeof CARDS)[number];
 
 const CARD_COLORS: Readonly<Record<Card, string>> = {
@@ -36,14 +36,15 @@ const CARD_COLORS: Readonly<Record<Card, string>> = {
     devtester: "color-mix(in srgb, var(--c-mod-moderation) 55%, #fff)",
     partner: "var(--c-blue)",
     premium: "var(--c-mod-engagement)",
+    beta: "var(--c-win)",
 };
 
-const CARD_LABELS: Readonly<Record<Card, string>> = { ...GROUP_LABELS, developer: "Developer" };
+const CARD_LABELS: Readonly<Record<Card, string>> = { ...GROUP_LABELS, developer: "Developer", beta: "Beta-Tester" };
 
 const FILTERS = [{ value: "alle", label: "Alle" }, ...CARDS.map((value) => ({ value, label: CARD_LABELS[value] }))] as const;
 type Filter = "alle" | Card;
 
-/** Bis hierhin steht eine Karte offen da, darüber klappt sie zu. */
+/** Bis hierhin steht eine Karte offen da, darüber klappt sie zu. Die breite Karte hat zwei Spalten, also das Doppelte. */
 const VISIBLE = 5;
 
 function isGroup(value: string): value is Group {
@@ -93,10 +94,11 @@ function useUserPreview(userId: string): { readonly status: "idle" | "loading" |
     return { status: "done", user: preview.user, message: preview.message };
 }
 
-/** Eine Person auf einer Karte. `entry` fehlt bei Developern: die stehen nur in der .env. */
+/** Eine Person auf einer Karte. `entry` fehlt bei Developern: die stehen nur in der .env. Beta-Tester haben dafür `beta`. */
 interface IMember {
     readonly user: IUserRef;
     readonly entry: IGroupEntry | null;
+    readonly beta?: IBetaGroupEntry;
     /** „zählt als Administrator“ und Ähnliches, wenn eine andere Gruppe gewinnt. */
     readonly note: string | null;
 }
@@ -104,7 +106,7 @@ interface IMember {
 function matches(member: IMember, needle: string): boolean {
     if (needle === "") return true;
 
-    return [member.user.name ?? "", member.user.id, member.entry?.note ?? ""].some((value) => value.toLowerCase().includes(needle));
+    return [member.user.name ?? "", member.user.id, member.entry?.note ?? "", member.beta?.code ?? ""].some((value) => value.toLowerCase().includes(needle));
 }
 
 /** „mecry hat rocketbob Premium gegeben“. Die Gruppe steht im Protokoll vorn im Detail, etwa „partner: Notiz“. */
@@ -119,6 +121,23 @@ function eventText(event: IGroupEvent): string {
     return `${event.by} hat ${who} ${label} gegeben`;
 }
 
+/** „seit …“ unter dem Namen. Developer haben kein Datum, da steht die ID. */
+function metaOf({ user, entry, beta }: IMember): string {
+    if (beta) return `seit ${formatDate(beta.redeemedAt)} · ${beta.code ?? "Code gelöscht"}`;
+    if (!entry) return user.id;
+
+    return `seit ${formatDate(entry.grantedAt)} · ${entry.grantedBy ? `von ${nameOf(entry.grantedBy)}` : "direkt in der Datenbank"}`;
+}
+
+/** Ob die Rolle @Beta Tester auf dem Support-Discord sitzt (W-0161). */
+function BetaRole({ role }: { readonly role: IBetaGroupEntry["role"] }): JSX.Element {
+    if (role.state === "given") return <p className={`${styles.role} ${styles.roleOk}`}>@Beta Tester vergeben</p>;
+    if (role.state === "pending") return <p className={styles.role}>Nicht auf dem Support-Discord</p>;
+    if (role.state === "none") return <p className={styles.role}>Rolle noch nicht geprüft</p>;
+
+    return <p className={`${styles.role} ${styles.roleBad}`}>@Beta Tester fehlt: {role.note}</p>;
+}
+
 function GroupCard({
     card,
     docked = false,
@@ -128,6 +147,7 @@ function GroupCard({
     onToggle,
     onEdit,
     onRevoke,
+    onRevokeBeta,
 }: {
     readonly card: Card;
     /** W-0154, Entwurf R1 B: Dev-Tester hängt eingerückt unter Developer. */
@@ -139,24 +159,36 @@ function GroupCard({
     readonly onToggle: () => void;
     readonly onEdit: (entry: IGroupEntry) => void;
     readonly onRevoke: (entry: IGroupEntry) => void;
+    readonly onRevokeBeta: (tester: IBetaGroupEntry) => void;
 }): JSX.Element {
-    const shown = expanded ? members : members.slice(0, VISIBLE);
+    const wide = card === "beta";
+    const visible = wide ? VISIBLE * 2 : VISIBLE;
+    const shown = expanded ? members : members.slice(0, visible);
     const titleId = `gruppe-${card}`;
 
     return (
-        <section className={docked ? `${styles.card} ${styles.dock}` : styles.card} style={{ "--group": CARD_COLORS[card] } as CSSProperties} aria-labelledby={titleId}>
+        <section className={[styles.card, docked && styles.dock, wide && styles.wide].filter(Boolean).join(" ")} style={{ "--group": CARD_COLORS[card] } as CSSProperties} aria-labelledby={titleId}>
             <header className={styles.cardHead}>
                 <h2 id={titleId} className={styles.cardTitle}>
                     <span className={styles.dot} aria-hidden="true" />
                     {CARD_LABELS[card]}
                     {card === "developer" && <span className={styles.source}>aus DEV_USER_IDs</span>}
                     {card === "devtester" && <span className={styles.source}>Untergruppe von Developer</span>}
+                    {card === "beta" && <span className={styles.source}>über Beta-Code</span>}
                 </h2>
                 <span className={styles.count} aria-label={`${total} ${total === 1 ? "Person" : "Personen"}`}>
                     {formatNumber(total)}
                 </span>
             </header>
-            <p className={styles.grants}>{GROUP_GRANTS[card]}</p>
+            <p className={styles.grants}>
+                {GROUP_GRANTS[card]}
+                {card === "beta" && (
+                    <>
+                        {" "}
+                        Codes und Tester unter <Link to="/beta">Beta Access</Link>.
+                    </>
+                )}
+            </p>
 
             {members.length === 0 ? (
                 <p className={styles.none}>{total === 0 ? "Niemand in dieser Gruppe." : "Niemand passt zur Suche."}</p>
@@ -167,13 +199,19 @@ function GroupCard({
                             <div className={styles.who}>
                                 <UserChip user={member.user} plain />
                                 <p className={styles.meta}>
-                                    {member.entry
-                                        ? `seit ${formatDate(member.entry.grantedAt)} · ${member.entry.grantedBy ? `von ${nameOf(member.entry.grantedBy)}` : "direkt in der Datenbank"}`
-                                        : member.user.id}
+                                    {metaOf(member)}
                                     {member.entry?.note && <span className={styles.note}> · „{member.entry.note}“</span>}
                                 </p>
+                                {member.beta && <BetaRole role={member.beta.role} />}
                                 {member.note && <p className={styles.wins}>{member.note}</p>}
                             </div>
+                            {member.beta && (
+                                <div className={styles.actions}>
+                                    <Button size="sm" variant="ghost" icon="ban" onClick={() => member.beta && onRevokeBeta(member.beta)} aria-label={`${nameOf(member.user)}: Beta-Zugang entziehen`}>
+                                        Entziehen
+                                    </Button>
+                                </div>
+                            )}
                             {member.entry && (
                                 <div className={styles.actions}>
                                     <Button size="sm" variant="ghost" icon="pencil" onClick={() => member.entry && onEdit(member.entry)} aria-label={`${nameOf(member.user)}: Gruppe ändern`}>
@@ -189,9 +227,9 @@ function GroupCard({
                 </ul>
             )}
 
-            {members.length > VISIBLE && (
+            {members.length > visible && (
                 <button type="button" className={styles.more} onClick={onToggle} aria-expanded={expanded}>
-                    {expanded ? "Weniger zeigen" : `${members.length - VISIBLE} weitere zeigen`}
+                    {expanded ? "Weniger zeigen" : `${members.length - visible} weitere zeigen`}
                     <Icon name={expanded ? "chevron-up" : "chevron-down"} size={16} />
                 </button>
             )}
@@ -213,6 +251,7 @@ export function GroupsPage(): JSX.Element {
     const [saving, setSaving] = useState(false);
     const [replacing, setReplacing] = useState<IGroupEntry | null>(null);
     const [revoking, setRevoking] = useState<IGroupEntry | null>(null);
+    const [revokingBeta, setRevokingBeta] = useState<IBetaGroupEntry | null>(null);
     const [search, setSearch] = useQueryParam();
     const [filter, setFilter] = useState<Filter>("alle");
     const [expanded, setExpanded] = useState<ReadonlySet<Card>>(new Set());
@@ -220,6 +259,7 @@ export function GroupsPage(): JSX.Element {
     const preview = useUserPreview(userId);
 
     useLive("groups", reload);
+    useLive("beta", reload);
 
     const existing = data?.entries.find((entry) => entry.user.id === userId) ?? null;
     const needle = search.trim().toLowerCase();
@@ -276,6 +316,22 @@ export function GroupsPage(): JSX.Element {
         }
     }
 
+    async function revokeBeta(tester: IBetaGroupEntry): Promise<void> {
+        setSaving(true);
+
+        try {
+            const { roleNote } = await api<{ roleNote: string | null }>(`/api/beta/members/${tester.user.id}`, { method: "DELETE" });
+            notify(`${nameOf(tester.user)} hat keinen Beta-Zugang mehr.`);
+            if (roleNote) notify(`Die Rolle @Beta Tester ist noch dran: ${roleNote}`, "danger");
+            reload();
+        } catch (failure) {
+            notify(messageOf(failure), "danger");
+        } finally {
+            setSaving(false);
+            setRevokingBeta(null);
+        }
+    }
+
     function submit(event: FormEvent): void {
         event.preventDefault();
 
@@ -301,11 +357,21 @@ export function GroupsPage(): JSX.Element {
     const developerIds = new Set(data?.developers.map((user) => user.id) ?? []);
     const adminIds = new Set(data?.entries.filter((entry) => entry.group === "administrator").map((entry) => entry.user.id) ?? []);
 
+    const groupOf = new Map<string, Card>(data?.entries.map((entry) => [entry.user.id, entry.group === "administrator" || !developerIds.has(entry.user.id) ? entry.group : "developer"]));
+
     const membersOf = (card: Card): IMember[] => {
         if (!data) return [];
 
         if (card === "developer") {
             return data.developers.map((user) => ({ user, entry: null, note: adminIds.has(user.id) ? "Zählt als Administrator, die Gruppe steht darüber." : null }));
+        }
+
+        if (card === "beta") {
+            return data.betaTesters.map((beta) => {
+                const wins = groupOf.get(beta.user.id) ?? (developerIds.has(beta.user.id) ? "developer" : null);
+
+                return { user: beta.user, entry: null, beta, note: wins ? `Zählt als ${CARD_LABELS[wins]}, die Gruppe steht darüber.` : null };
+            });
         }
 
         return data.entries
@@ -317,7 +383,7 @@ export function GroupsPage(): JSX.Element {
             }));
     };
 
-    const people = new Set([...(data?.entries.map((entry) => entry.user.id) ?? []), ...developerIds]).size;
+    const people = new Set([...(data?.entries.map((entry) => entry.user.id) ?? []), ...(data?.betaTesters.map((tester) => tester.user.id) ?? []), ...developerIds]).size;
     const cards = CARDS.filter((card) => filter === "alle" || filter === card);
     const groupCard = (card: Card, docked = false): JSX.Element => {
         const all = membersOf(card);
@@ -333,6 +399,7 @@ export function GroupsPage(): JSX.Element {
                 onToggle={() => toggle(card)}
                 onEdit={openForm}
                 onRevoke={setRevoking}
+                onRevokeBeta={setRevokingBeta}
             />
         );
     };
@@ -436,7 +503,7 @@ export function GroupsPage(): JSX.Element {
                     <div className={styles.toolbar}>
                         <div className={styles.search}>
                             <Field id="gruppe-suche" label="Suchen">
-                                <input id="gruppe-suche" type="search" placeholder="Name, ID oder Notiz" value={search} onChange={(event) => setSearch(event.target.value)} />
+                                <input id="gruppe-suche" type="search" placeholder="Name, ID, Notiz oder Code" value={search} onChange={(event) => setSearch(event.target.value)} />
                             </Field>
                         </div>
                         <Segmented name="gruppe-filter" legend="Gruppe" options={FILTERS} value={filter} onChange={setFilter} />
@@ -472,10 +539,6 @@ export function GroupsPage(): JSX.Element {
                             <p>
                                 <strong>Testphase</strong>
                                 Bei Paid Access, wer gerade testet. {GROUP_GRANTS.testphase}
-                            </p>
-                            <p>
-                                <strong>Beta</strong>
-                                Im Beta-Modus alle mit eingelöstem Code. {GROUP_GRANTS.beta} Codes und Tester unter <Link to="/beta">Beta Access</Link>.
                             </p>
                         </div>
                     )}
@@ -549,6 +612,25 @@ export function GroupsPage(): JSX.Element {
                     <p>
                         {nameOf(revoking.user)} verliert auch @Partner. Ist er Ansprechpartner eines Partner- oder Sponsor-Eintrags, wird er dort überall ausgetragen;
                         Zugang und verknüpfter Server fallen weg. Die Einträge bleiben auf der Webseite.
+                    </p>
+                )}
+            </ConfirmDialog>
+
+            <ConfirmDialog
+                open={revokingBeta !== null}
+                title="Beta-Zugang entziehen?"
+                confirmLabel="Entziehen"
+                tone="danger"
+                busy={saving}
+                onConfirm={() => {
+                    if (revokingBeta) void revokeBeta(revokingBeta);
+                }}
+                onCancel={() => setRevokingBeta(null)}
+            >
+                {revokingBeta && (
+                    <p>
+                        {nameOf(revokingBeta.user)} kommt im Beta-Modus nach spätestens einer Minute nicht mehr ins Bot-Dashboard und verliert auf dem
+                        Support-Discord die Rolle @Beta Tester. Mit einem neuen Code geht es wieder.
                     </p>
                 )}
             </ConfirmDialog>

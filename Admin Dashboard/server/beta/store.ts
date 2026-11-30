@@ -7,6 +7,14 @@ import { InvalidInput } from "../errors.ts";
  * wissen, wer im Beta-Modus ins Bot-Dashboard darf; geschrieben wird nur hier.
  */
 
+export async function isTester(userId: string): Promise<boolean> {
+    return (await query<{ user_id: string }[]>("SELECT user_id FROM beta_members WHERE user_id = ?", [userId])).length > 0;
+}
+
+export async function testerIds(): Promise<string[]> {
+    return (await query<{ user_id: string }[]>("SELECT user_id FROM beta_members")).map((row) => row.user_id);
+}
+
 /** Wie viele einen Beta-Code eingelöst haben. */
 export async function countTesters(): Promise<number> {
     const [row] = await query<{ n: number | bigint }[]>("SELECT COUNT(*) AS n FROM beta_members");
@@ -125,7 +133,7 @@ const ALREADY = Symbol("already");
  * doppelte Zählung mit dem Rollback zurück.
  */
 export async function redeem(userId: string, code: string): Promise<"ok" | "already" | "invalid"> {
-    if ((await query<{ user_id: string }[]>("SELECT user_id FROM beta_members WHERE user_id = ?", [userId])).length > 0) return "already";
+    if (await isTester(userId)) return "already";
 
     try {
         return await withTransaction(async (tx) => {

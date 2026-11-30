@@ -161,6 +161,9 @@ export const AUDIT_LABELS: Readonly<Record<string, string>> = {
     "beta.revoke": "Beta-Code gesperrt",
     "beta.remove": "Beta-Zugang entzogen",
     "beta.redeem": "Beta-Code eingelöst",
+    // W-0161
+    "beta.role.give": "Rolle @Beta Tester vergeben",
+    "beta.role.take": "Rolle @Beta Tester entfernt",
     "userdata.export": "Auskunft geladen",
     "userdata.rules": "„Was bleibt“ geändert",
     "userdata.plan": "Löschung geplant",

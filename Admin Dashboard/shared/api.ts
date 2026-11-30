@@ -9,6 +9,7 @@
 import type { BannerState } from "./content.ts";
 import type { IDumpSummary } from "./dumps.ts";
 import type { Group, LogLevelFilter, MailFolderRole, NotificationKind } from "./limits.ts";
+import type { IRoleState } from "./partners.ts";
 import type { CheckState, ILatency, IncidentKind, StatusService } from "./status.ts";
 
 /** Die Rolle im Admin Dashboard. Kommt bei jeder Anfrage frisch aus Discord. */
@@ -404,9 +405,20 @@ export interface IGroupEvent {
     readonly createdAt: string;
 }
 
+/** Wer einen Beta-Code eingelöst hat (W-0161). Steht in beta_members, nicht in dashboard_groups. */
+export interface IBetaGroupEntry {
+    readonly user: IUserRef;
+    /** null: der Code wurde inzwischen gelöscht. */
+    readonly code: string | null;
+    readonly redeemedAt: string;
+    /** Rolle @Beta Tester auf dem Support-Discord. none: noch nicht geprüft. */
+    readonly role: IRoleState;
+}
+
 /** GET /api/groups */
 export interface IGroupList {
     readonly entries: readonly IGroupEntry[];
+    readonly betaTesters: readonly IBetaGroupEntry[];
     /** Developer aus DEV_USER_IDs. Stehen nicht in der Tabelle und lassen sich hier nicht ändern. */
     readonly developers: readonly IUserRef[];
     /** Die letzten Änderungen, neueste zuerst. Leer, wenn das Protokoll nicht lesbar ist. */

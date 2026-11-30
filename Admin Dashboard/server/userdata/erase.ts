@@ -1,5 +1,6 @@
 import { USERDATA_ALWAYS_KEPT, USERDATA_AREAS, USERDATA_DEFAULTS, type IDeletionResult, type IUserdataRule, type IUserdataSource, type UserdataArea } from "../../shared/userdata.ts";
 import { audit } from "../audit.ts";
+import { syncBetaRole } from "../beta/role.ts";
 import { botForgetUser } from "../bot.ts";
 import type { IConfig } from "../config.ts";
 import { query, withTransaction, type TransactionQuery } from "../db.ts";
@@ -156,6 +157,9 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
 
     forgetIndex();
     forgetUser(record.userId);
+
+    // W-0161: Mit dem Beta-Zugang geht die Rolle @Beta Tester.
+    if (result.deleted.beta) await syncBetaRole(config, record.userId, { mayRemove: true, actor: CLOCK }).catch((error: Error) => console.warn("[beta] Rolle nach dem Löschen der Nutzerdaten:", error.message));
 
     const forgot = await botForgetUser(config, record.userId, record.plannedBy);
     if (!forgot) await query("UPDATE userdata_deletions SET forget_pending = 1 WHERE id = ?", [id]);
