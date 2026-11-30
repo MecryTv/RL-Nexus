@@ -9,10 +9,14 @@
 import { checkApp } from "./checks/app.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
 import { finish } from "./checks/harness.ts";
+import { checkPrime } from "./checks/prime.check.ts";
+import { checkRanks } from "./checks/ranks.check.ts";
 
 const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     config: checkConfig,
     app: checkApp,
+    ranks: checkRanks,
+    prime: checkPrime,
 };
 
 const wanted = process.argv.slice(2);
