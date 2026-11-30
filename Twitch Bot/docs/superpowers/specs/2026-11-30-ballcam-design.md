@@ -1,6 +1,6 @@
 # Ballcam: Twitch Bot für Rocket-League-Streamer (W-0158)
 
-Stand 30.11.2026, vierte Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
+Stand 30.11.2026, fünfte Fassung, Entwurf zur Freigabe. „Ballcam“ ist der Arbeitsname.
 
 Kennzeichnung: **(Nutzer)** hat der Nutzer so gesagt oder gewählt, **(Vorschlag)** ist von Claude und kann geändert werden.
 
@@ -15,7 +15,7 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 1. Wer Zugang zur Beta hat, meldet sich mit Discord und Twitch im Dashboard an, verbindet sein Epic-Konto per Epic-Anmeldung und bekommt ohne Programm und ohne Mod ein Overlay und einen Chatbot. Auch auf der Konsole. Abgenommen wird mit dem Konto des Nutzers.
 2. Das Overlay zeigt Rang, Division, MMR, Siege, Niederlagen, Serie und MMR des laufenden Streams und spielt beim Aufstieg und Abstieg die gewählten Animationen.
 3. Die Session zählt von allein ab Streamstart.
-4. Im Chat antworten `!rank`, `!mmr`, `!session`, `!peak` und eigene Textbefehle, dazu schreiben Timer.
+4. Im Chat antworten 25 Standard-Befehle (Rang, Session, Zuschauzeit, Follow, Uptime, Shoutout, Clip und mehr) und eigene Befehle mit Platzhaltern, dazu schreiben Timer **(Nutzer)**.
 5. Das Dashboard orientiert sich an Moobot, Nightbot, StreamElements und Co, nur deutlich besser und moderner **(Nutzer)**, in den Farben von Webseite und Bot-Dashboard **(Nutzer)**.
 
 ## Reihenfolge (Nutzer: erst die Seite, dann der Builder)
@@ -32,7 +32,7 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 - eine eigene Webseite: die Adresse führt direkt zur Anmeldung und ins Dashboard **(Nutzer)**
 - Einstellungen im Admin Dashboard und die Gruppe Beta Tester dort (W-0160, später **(Nutzer)**)
 - Studio und eigene Karten (siehe Reihenfolge, W-0159)
-- Zuschauer tracken, `!rank <name>` für Fremde: nur der Streamer wird getrackt **(Nutzer)**
+- Ränge von Zuschauern, `!rank <name>` für Fremde: nur der Streamer wird getrackt **(Nutzer)**. Die Zuschauzeit ist davon ausgenommen, weil `!watchtime` gewünscht ist **(Nutzer)**
 - andere Playlists als 1v1, 2v2 und 3v3 **(Vorschlag)**
 - Spamfilter, Zugang für Moderatoren zum Dashboard, Gewinnspiele, Vorhersagen, Clips, Stream-Markierungen, Umfragen, Kanalpunkte, Töne, Verbindung zum Discord Bot (Reihenfolge danach entscheidet der Nutzer)
 - Stats API, BakkesMod **(Nutzer: kein BakkesMod)**
@@ -98,15 +98,32 @@ Zwei Vite-Einstiege, damit OBS nicht das ganze Dashboard lädt. Die öffentliche
 - `npm run dev`: Vite auf 5178, Server auf 3002, Vite reicht `/api` und `/o` weiter.
 - `npm run build` und `npm start`: der Server selbst auf 5178 mit dem gebauten Stand. So wird in OBS getestet und abgenommen, ohne Fehlerbild von Vite im Stream.
 
+### Was aus dem Bestand kommt (Nutzer: das Rad nicht neu erfinden)
+
+Übernommen wird als Kopie in den Ordner „Twitch Bot“, angepasst und mit Quelle im Kopfkommentar. Ein gemeinsames Paket gibt es nicht: die vier Projekte werden getrennt gebaut und ausgerollt **(Vorschlag)**.
+
+| Wofür | Vorlage |
+|---|---|
+| Farben, Schriften, Mixins | `Webseite/src/styles/_tokens.scss`, `_mixins.scss`, `_base.scss`, Hintergrund `components/layout/Backdrop` |
+| Knopf, Panel, Schalter, Segmente, Feld, Reiter, Badge, Kopieren, Rückfrage, Seitenblatt | `Admin Dashboard/src/components/` (`Button`, `Panel`, `Switch`, `Segmented`, `Field`, `PageTabs`, `Badge`, `CopyText`, `ConfirmDialog`, `SidePanel`) |
+| Suche samt rechter Umschalttaste | `Admin Dashboard/src/nav/search.ts` (`ShiftTap`), `components/NavSearch`, Sortierung wie `Discord Bot/src/dashboard/client/core/NavSearch.ts` |
+| Platzhalter als eine Liste für Server und Oberfläche, mit Abgleich in der Prüfung | `Discord Bot/src/constants/Placeholders.ts` und `dashboard/client/constants/Placeholders.ts` |
+| Prime, Ränge, Playlists | `Discord Bot/src/services/PrimeService.ts`, `constants/Prime.ts` |
+| Epic-Anmeldung | `Discord Bot/src/utils/epicLogin.ts`, `routes/EpicCallback.ts` |
+| Twitch Helix | `Discord Bot/src/utils/twitch.ts` |
+| Zeitangaben („2 Std. 14 Min.“) | `Discord Bot/src/utils/duration.ts` |
+| Sitzung, Versiegeln, Datenbank mit Migrationen, SSE mit Lebenszeichen, Fehlerklassen, Prüfungen | `Admin Dashboard/server/` (`session.ts`, `db.ts`, `events.ts`, `errors.ts`, `check.ts`) |
+| Dockerfile, Compose-Eintrag, nginx (beim Ausrollen) | `Admin Dashboard/Dockerfile`, `Discord Bot/docker-compose.prod.yml`, `Discord Bot/nginx/` |
+
 ### Aussehen
 
-Nach Entwurf 4 (`Dash4`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Schalter sind an grün. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
+Nach Entwurf 5 (`Dash5`, works W-0158). Farben, Schriften, abgeschnittene Ecken, Kanten, Knöpfe und Hintergrund wie `Webseite/src/styles` und das Bot-Dashboard: Rot `#ff1e2d` als Hausfarbe, Blau `#00afff` als zweiter Ton, Grund `#050608`. Schalter sind an grün. Nur Rangname, Abzeichen und die Karten selbst tragen die Farbe des Rangs. Marke: N-Logo mit „Ball**cam**“ und „by RL Nexus“. Handybreite ohne Querscrollen.
 
 ### Adresse und Anmeldung
 
 `/` zeigt mit Sitzung das Dashboard, ohne Sitzung die Anmeldeseite **(Nutzer: keine eigene Webseite, direkt zum Dashboard)**. Unterseiten des Dashboards merken sich nach der Anmeldung, wohin man wollte.
 
-Anmeldeseite nach Entwurf 4, geteilt **(Nutzer: „der Hammer“)**. Links läuft echtes Rocket-League-Material als stumme Schleife **(Nutzer)**, darüber wechseln Beispielkarten. Das Video (etwa 21 s, 1280 × 720, 4 MB) ist eine Datei im Build, kein fremder Einbau. Unter 980 px Breite und mit `prefers-reduced-motion` steht stattdessen das Standbild, die Karten wechseln dann nicht.
+Anmeldeseite nach Entwurf 5, geteilt **(Nutzer: „der Hammer“)**. Links läuft echtes Rocket-League-Material als stumme Schleife **(Nutzer)**, darüber wechseln Beispielkarten. Das Video (etwa 21 s, 1280 × 720, 4 MB) ist eine Datei im Build, kein fremder Einbau. Unter 980 px Breite und mit `prefers-reduced-motion` steht stattdessen das Standbild, die Karten wechseln dann nicht.
 
 **Herkunft des Materials:** geschnitten aus `D:/Videos/Cinematik/Rocket League` (Clips `Apoaz_RocketLeague_…`). Vor dem Ausrollen bestätigt der Nutzer, dass er die Clips öffentlich zeigen darf; sonst nimmt er eigene Aufnahmen aus dem Wiederholungsmodus. Der Build tauscht nur die Datei. Die Regeln von Epic zu Spielaufnahmen waren nicht lesbar und sind vor dem Ausrollen zu prüfen.
 
@@ -176,16 +193,35 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 
 ### Chat
 
-- Das Bot-Konto wird einmal angemeldet: `npm run bot:login` (Device Code Flow, Scopes `user:read:chat user:write:chat user:read:moderated_channels`). Token und Refresh-Token liegen verschlüsselt in der Datenbank, werden bei 401 erneuert und stündlich geprüft (Vorschrift von Twitch). Ist der Refresh-Token ungültig, läuft alles außer dem Chat weiter und das Dashboard meldet „Bot gerade nicht angemeldet“.
+- Das Bot-Konto wird einmal angemeldet: `npm run bot:login` (Device Code Flow, Scopes `user:read:chat user:write:chat user:read:moderated_channels moderator:read:chatters moderator:read:followers moderator:manage:shoutouts clips:edit`; der Streamer selbst gibt weiter keine Rechte). Laut Twitch-Doku reicht der Nutzertoken des Bots, wenn er im Kanal Moderator ist; ob `clips:edit` dafür genügt, zeigt erst der Test. Token und Refresh-Token liegen verschlüsselt in der Datenbank, werden bei 401 erneuert und stündlich geprüft (Vorschrift von Twitch). Ist der Refresh-Token ungültig, läuft alles außer dem Chat weiter und das Dashboard meldet „Bot gerade nicht angemeldet“.
 - Je Streamer mit eingeschaltetem Bot ein Abo `channel.chat.message`. Verbindungsverlust, `session_reconnect` und Keepalive nach Twitch-Doku. Nachrichten während eines Verbindungsverlusts gehen verloren, das ist hinnehmbar.
+- **Standard-Befehle (Nutzer), von Anfang an da, Text änderbar, abschaltbar, zurücksetzbar:**
+
+| Gruppe | Befehle | braucht |
+|---|---|---|
+| Rocket League | `!rank !mmr !session !last !peak !reward !stats !online` | Epic-Konto. `!reward` und `!stats` holen `GetFullProfile` (höchstens alle 10 Minuten), `!online` `Population/GetPopulation` (höchstens alle 5 Minuten, für alle zusammen) |
+| Zuschauer | `!watchtime !top !followage !accountage !vergissmich` | Bot als Moderator für die ersten drei (`moderator:read:chatters`, `moderator:read:followers`) |
+| Stream | `!uptime !title !game !followers` | nichts |
+| Mods | `!so !clip !cmd !counter` | Bot als Moderator für `!so` (`moderator:manage:shoutouts`, Twitch erlaubt einen alle 2 Minuten, denselben Kanal alle 60), `clips:edit` für `!clip` |
+| Chat | `!commands !lurk !quote !roll` | nichts |
+
+  An sind am Anfang Rocket League ohne `!online`, Stream, `!followage`, `!so`, `!cmd`, `!commands` **(Vorschlag)**. `!cmd add|edit|del <name> <text>` verwaltet eigene Befehle im Chat, nur für Mods. `!quote add <text>` ebenso, höchstens 200 Zitate. Ändern von Titel und Kategorie per Befehl ist nicht dabei, dafür müsste der Streamer Rechte geben.
+- **Fehlt dem Bot der Moderator-Status,** sind die betroffenen Befehle im Dashboard mit „Bot als Mod“ gekennzeichnet, schweigen im Chat und die Übersicht weist darauf hin.
 - **Je Befehl einstellbar:** Name, weitere Namen (höchstens 5), Antwort, wer darf (Alle, Abos, VIPs, Mods, nur ich; aus den `badges` der Nachricht, jede Stufe schließt die höheren ein), Pause für alle, Pause je Person, immer / nur live / nur offline, an oder aus. Bei eingebauten ist der Name fest. Die Liste zeigt, wie oft ein Befehl benutzt wurde. „Im Chat testen“ schickt die Antwort als Bot in den eigenen Chat.
 - **Timer:** Name, Text mit denselben Platzhaltern, alle 5 bis 120 Minuten, erst ab einer Zahl neuer Nachrichten im Chat (0 bis 100) seit dem letzten Mal, immer nur live. Höchstens einer je Minute und Kanal, der am längsten fällige zuerst.
 - **Als Bot schreiben** und **Bot im Chat** (aus heißt: schreibt nichts, Befehle und Timer ruhen) im Dashboard.
 - Antworten als Antwort auf die Nachricht. Je Befehl und Kanal eine Pause, dazu eine Sendebremse (20 je 30 s über alle Kanäle, als Mod in diesem Kanal 100). Was darüber liegt, entfällt ohne Nachholen.
 - Befehle auch offline: Ist der Stand älter als 10 Minuten, holt der Server ihn einmal, höchstens ein Abruf je Streamer in 10 Minuten.
 - Bot-eigene Nachrichten lösen nie Befehle aus.
-- Platzhalter `{name} {playlist} {rang} {division} {mmr} {mmr.1v1} {mmr.2v2} {mmr.3v3} {heute} {siege} {niederlagen} {serie} {dauer} {peak}`. `{rang}` ist ohne Platzierung „Unranked (Platzierung 3/10)“, `{division}` ist „Div IV“ und bei Unranked und Supersonic Legend leer, `{mmr}` ohne Wert „–“, nie 0. Doppelte Leerzeichen und „ ,“ werden geglättet. Unbekannte Platzhalter bleiben stehen. Antworten höchstens 400 Zeichen, führendes `/` oder `.` wird abgelehnt, Zeilenumbrüche werden Leerzeichen.
+- **Platzhalter** heißen wie im Discord Bot (`{user}`, `{streamer}`, `{stream.title}` …) und stehen in **einer** Liste mit Gruppe, Beschreibung und Beispiel (`shared/placeholders.ts`). Daraus kommen die Auflösung im Server, die Info-Seite, die Auswahl im Seitenblatt, die Vorschau und die Suche. `npm run check` prüft, dass jeder Platzhalter eine Auflösung hat. Gruppen: Zuschauer (`user`, `user.follow`, `user.watchtime`, `user.age`, `target`, `args`, `args.1`), Kanal und Stream (`streamer`, `streamer.followers`, `stream.title`, `.game`, `.uptime`, `.viewers`, `.chatters`, `.url`), Rocket League (`rl.playlist`, `.rank`, `.division`, `.mmr`, `.mmr.1v1`, `.mmr.2v2`, `.mmr.3v3`, `.today`, `.wins`, `.losses`, `.winrate`, `.streak`, `.last`, `.peak`, `.reward`, `.goals`, `.saves`, `.online`), Allgemein (`commands`, `quote`, `watchtime.top`, `clip.url`, `count`, `random:1-100`, `pick:a|b|c`, `time`, `date`) und **Eigene** (`my.<name>`).
+- **Eigene Platzhalter:** je Streamer bis 20, Text oder Zähler. Zähler stellt man im Dashboard oder mit `!counter <name> +`, `-` oder einer Zahl.
+- Ein Wert, der fehlt, wird „–“, nie 0. `{rl.rank}` ist ohne Platzierung „Unranked (Platzierung 3/10)“, `{rl.division}` ist „Div IV“ und bei Unranked und Supersonic Legend leer. Doppelte Leerzeichen und „ ,“ werden geglättet. Unbekannte Platzhalter bleiben stehen. Werte aus dem Chat (`user`, `target`, `args`) werden eingesetzt, aber nie selbst noch einmal aufgelöst, und können keine Nachricht mit `/` oder `.` beginnen lassen. Antworten höchstens 400 Zeichen, führendes `/` oder `.` wird abgelehnt, Zeilenumbrüche werden Leerzeichen.
+- **Ohne Epic-Konto** antworten die Befehle der Gruppe Rocket League: „{streamer} hat noch kein Epic-Konto verbunden.“
 - `!session` ohne laufende Session: „Gerade läuft kein Stream.“
+
+### Zuschauzeit
+
+Nur wenn der Streamer `!watchtime` oder `!top` einschaltet und der Bot Moderator ist: alle 5 Minuten während des Streams `Get Chatters`, wer verbunden ist, bekommt 5 Minuten. Gezählt werden also Leute im Chat, nicht alle Zuschauer. Gespeichert werden je Kanal Twitch-ID, Name, Minuten, zuerst und zuletzt gesehen. `!vergissmich` löscht die eigene Zeile und zählt diese Person dort nicht mehr. Wer 180 Tage nicht da war, wird gelöscht **(Vorschlag)**. Vor dem Einschalten erklärt das Dashboard, was gespeichert wird. Das gehört in die Datenschutzerklärung, bevor andere Streamer dazukommen. Alle übrigen Namen aus dem Chat bleiben im Arbeitsspeicher.
 
 ### Overlay
 
@@ -199,11 +235,14 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 
 ### Dashboard
 
-Nach Entwurf 4. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitungen) sowie die Produktseite von Moobot. Übernommen ist, was sich dort bewährt hat: gruppierte Seitenleiste, Aktivität in Echtzeit, Bot an und aus, Befehle mit Rechten, zwei Pausen, weiteren Namen und Bedingungen, Timer mit Mindestzahl an Nachrichten. Besser werden soll: alles Wichtige auf einer Live-Seite, Bearbeiten mit sofortiger Vorschau im Seitenblatt statt auf einer neuen Seite, Suche und Aktionen per Strg+K, sichtbarer Zustand aller Verbindungen.
+Nach Entwurf 5. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitungen) sowie die Produktseite von Moobot. Übernommen ist, was sich dort bewährt hat: gruppierte Seitenleiste, Aktivität in Echtzeit, Bot an und aus, Befehle mit Rechten, zwei Pausen, weiteren Namen und Bedingungen, Timer mit Mindestzahl an Nachrichten. Besser werden soll: alles Wichtige auf einer Live-Seite, Bearbeiten mit sofortiger Vorschau im Seitenblatt statt auf einer neuen Seite, Suche und Aktionen per Strg+K, sichtbarer Zustand aller Verbindungen.
 
-- **Gerüst:** Seitenleiste (Live: Übersicht, Aktivität; Overlays; Chat: Befehle, Timer; Auswertung: Streams; Kanal: Einstellungen), schmal klappbar, unten „Bot im Chat“. Oben Suche (Strg+K: Seiten, Befehle, Aktionen) und Zustand von Rängen, OBS, Epic, Twitch.
+- **Gerüst:** Seitenleiste (Live: Übersicht, Aktivität; Overlays; Chat: Befehle, Timer; Auswertung: Streams; Kanal: Einstellungen), schmal klappbar, unten „Bot im Chat“. Oben Suche über alles **(Nutzer)** und Zustand von Rängen, OBS, Epic, Twitch.
+- **Suche:** rechte Umschalttaste **(Nutzer)**, `/` oder Strg+K. Findet Seiten, Aktionen, Befehle samt Text und weiteren Namen, Platzhalter, Timer, Overlays, Karten, einzelne Einstellungen, Streams, Aktivität und Hilfe, nach Arten gruppiert, mehrere Wörter in beliebiger Reihenfolge. Das meiste sucht der Browser, Streams der Server.
+- **Epic fehlt (Nutzer):** Solange kein Epic-Konto verbunden ist, steht auf der Übersicht ganz oben ein Hinweis mit „Bei Epic anmelden“, auch während des Streams. Die drei Rangfelder sind grau, oben steht „Epic fehlt“, an Einstellungen ein Punkt, das Overlay bleibt leer. Ebenso, kleiner, wenn der Bot nicht Moderator, nicht eingeschaltet oder nicht angemeldet ist.
+- **Befehle:** Reiter Standard, Eigene, Platzhalter. Der Reiter Platzhalter ist die Info-Seite **(Nutzer)**: alle mit Beschreibung, Beispiel und Kopieren, daneben die eigenen.
 - **Übersicht:** alle drei Playlists nebeneinander **(Nutzer)**, jede mit Rang, Division, MMR, MMR heute, Siegen, Niederlagen, Serie und Höchststand, die zuletzt gespielte größer und mit den letzten Spielen, am Handy oben; Vorschau des Overlays über einem Standbild aus dem Spiel; MMR-Verlauf des Streams je Playlist; die letzten acht Einträge der Aktivität ohne eigenen Rollbalken, mit Verweis auf die ganze Seite; Als Bot schreiben; Befehle in diesem Stream; nächste Timer. Offline: letzter Stream und „Gerade nicht live“. Neu angemeldet: Checkliste mit vier Schritten, sonst nichts Leeres.
-- **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter und nach Tagen getrennt. Namen von Zuschauern stehen nur im Arbeitsspeicher (die letzten 200 Einträge) und nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
+- **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter und nach Tagen getrennt. Namen von Zuschauern stehen hier nur im Arbeitsspeicher (die letzten 200 Einträge) und außer der Zuschauzeit nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
 - **Overlays, Befehle, Timer, Streams, Einstellungen** wie im Entwurf. Änderungen speichern sofort oder mit „Speichern“ im Seitenblatt, mit kurzer Bestätigung. Bei Fehlern bleibt das Eingegebene stehen.
 - Neue Werte kommen über SSE (`/api/me/events`). Tastatur: Seitenblatt und Suche mit Escape schließen, Zeilen mit Enter öffnen.
 
@@ -222,13 +261,16 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 | `overlays` | id, user_id, token (eindeutig), name, card, playlist, fx_up, fx_down, only_rl, visible, created_at, updated_at |
 | `commands` | id, user_id, name, aliases, builtin, answer, level, cooldown_s, cooldown_user_s, when_live, uses, enabled |
 | `command_uses` | session_id + command_id: count |
+| `placeholders` | user_id + name: kind (Text, Zähler), value |
+| `quotes` | id, user_id, text, added_at |
+| `viewers` | user_id + viewer_id: name, minutes, first_seen, last_seen, opt_out |
 | `timers` | id, user_id, name, text, every_min, min_messages, enabled, last_at |
 
 „Konto löschen“ entfernt alle Zeilen des Nutzers und widerruft den Discord-Token. Streams und Spiele werden nach 180 Tagen gelöscht **(Vorschlag)**.
 
 ### Grenzen (Vorschlag, in `server/limits.ts`, später im Admin Dashboard)
 
-Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 25, Timer 10, Befehlsname 2 bis 25 Zeichen (`a-z0-9_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
+Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 25, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
 
 ### Sicherheit
 
