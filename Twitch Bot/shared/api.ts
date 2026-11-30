@@ -1,5 +1,8 @@
 /** Was zwischen Server und Oberfläche hin und her geht. */
 
+import type { IRankView, ISessionStats } from "./cards.ts";
+import type { PlaylistKey } from "./ranks.ts";
+
 export type AuthProblem = "guild" | "role" | "full" | "taken" | "cancelled" | "unavailable";
 
 /** Hinweise, die nach einer Rückkehr in der Adresse stehen dürfen (/?hinweis=…). */
@@ -44,4 +47,46 @@ export interface IMe {
     readonly ranksAt: number | null;
     readonly twitchOk: boolean;
     readonly counts: { readonly overlays: number; readonly timers: number };
+}
+
+export interface IPlaylistOverview {
+    readonly view: IRankView | null;
+    readonly stats: ISessionStats;
+    /** MMR beim Start der Session. */
+    readonly start: number | null;
+    readonly peak: number | null;
+}
+
+export interface IOverview {
+    readonly live: { readonly since: number; readonly game: string; readonly rocketLeague: boolean } | null;
+    /** Der laufende Stream, offline der letzte mit Rocket League. */
+    readonly session: { readonly startedAt: number; readonly endedAt: number | null } | null;
+    /** Die zuletzt gespielte Playlist. */
+    readonly shown: PlaylistKey;
+    readonly playlists: Readonly<Record<PlaylistKey, IPlaylistOverview>>;
+    readonly updatedAt: number | null;
+    /** Es läuft Rocket League, aber seit fünf Minuten kam nichts von Prime. */
+    readonly stale: boolean;
+}
+
+export const ACTIVITY_FILTERS = ["games", "chat", "system"] as const;
+export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
+
+export interface IActivity {
+    /** games: mehrere Spiele auf einmal, Ergebnis unbekannt. */
+    readonly kind: "win" | "loss" | "games" | "up" | "down" | "command" | "timer" | "overlay" | "system";
+    readonly title: string;
+    readonly sub: string;
+    readonly delta: number | null;
+    readonly at: number;
+}
+
+export interface IStreamRow {
+    readonly id: number;
+    readonly startedAt: number;
+    readonly endedAt: number | null;
+    /** MMR von Spiel zu Spiel in der meistgespielten Playlist, leer ohne Spiel. */
+    readonly trend: readonly number[];
+    readonly trendPlaylist: PlaylistKey | null;
+    readonly playlists: Readonly<Record<PlaylistKey, { readonly wins: number; readonly losses: number; readonly games: number; readonly delta: number; readonly end: number } | null>>;
 }

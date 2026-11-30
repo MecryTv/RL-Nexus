@@ -1,0 +1,73 @@
+.chart {
+    position: relative;
+    min-height: 250px;
+
+    svg {
+        overflow: visible;
+        touch-action: pan-y;
+    }
+}
+
+.empty {
+    padding: 70px 0;
+    color: var(--c-text-dim);
+    text-align: center;
+}
+
+.grid {
+    stroke: rgb(255 255 255 / 10%);
+}
+
+.axis {
+    fill: var(--c-text-dim);
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.line {
+    fill: none;
+    stroke: var(--c-blue);
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+}
+
+.win,
+.loss,
+.unknown {
+    stroke: var(--c-panel-solid);
+    stroke-width: 2;
+}
+
+.win {
+    fill: var(--c-win);
+}
+
+.loss {
+    fill: var(--c-loss);
+}
+
+.unknown {
+    fill: var(--c-text-dim);
+}
+
+.now {
+    fill: var(--c-text);
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+.cross {
+    stroke: #7a8494;
+}
+
+.tip {
+    position: absolute;
+    padding: 6px 10px;
+    border: 1px solid var(--c-line-strong);
+    background: #000;
+    font-size: 0.88rem;
+    line-height: 1.3;
+    pointer-events: none;
+    transform: translate(-50%, calc(-100% - 14px));
+    white-space: nowrap;
+}

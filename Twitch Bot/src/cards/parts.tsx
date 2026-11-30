@@ -1,8 +1,9 @@
 import type { JSX } from "react";
 import { Icon } from "../components/Icon";
 import type { IPlayed, IRankView, ISessionStats } from "../../shared/cards";
+import { TIER_DIVISIONS } from "../../shared/ranks";
 import { crest } from "./crests";
-import { DIVISIONS, fit, signed } from "./text";
+import { fit, signed } from "./text";
 import styles from "./cards.module.scss";
 
 /** Teile, aus denen die Karten bestehen. */
@@ -26,7 +27,7 @@ export function Pips({ view }: { readonly view: IRankView }): JSX.Element | null
 
     return (
         <div className={styles.pips}>
-            {DIVISIONS.map((name, index) => (
+            {TIER_DIVISIONS.map((name, index) => (
                 <i key={name} className={index <= division ? styles.on : undefined} />
             ))}
         </div>

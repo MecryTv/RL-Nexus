@@ -1,0 +1,31 @@
+.note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 13px;
+    padding: 12px 15px;
+    border: 1px solid rgb(0 175 255 / 35%);
+    background: rgb(0 175 255 / 8%);
+    color: #cdeeff;
+    font-size: 0.94rem;
+    line-height: 1.45;
+
+    > svg {
+        flex: none;
+        color: #5ccdff;
+    }
+
+    > div {
+        flex: 1 1 220px;
+    }
+}
+
+.warn {
+    border-color: rgb(255 197 61 / 45%);
+    background: rgb(255 197 61 / 8%);
+    color: #ffe9b3;
+
+    > svg {
+        color: var(--c-warn);
+    }
+}

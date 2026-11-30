@@ -7,6 +7,7 @@
  * Absichtlich ohne Test-Framework, wie im Admin Dashboard.
  */
 import { checkAccess } from "./checks/access.check.ts";
+import { checkActivity } from "./checks/activity.check.ts";
 import { checkApp } from "./checks/app.check.ts";
 import { checkAuth } from "./checks/auth.check.ts";
 import { checkCompare } from "./checks/compare.check.ts";
@@ -17,6 +18,7 @@ import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
 import { checkLoop } from "./checks/loop.check.ts";
 import { checkMe } from "./checks/me.check.ts";
+import { checkOverview } from "./checks/overview.check.ts";
 import { checkPrime } from "./checks/prime.check.ts";
 import { checkRanks } from "./checks/ranks.check.ts";
 import { checkRecheck } from "./checks/recheck.check.ts";
@@ -43,6 +45,8 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     stats: checkStats,
     sessions: checkTrackerSession,
     loop: checkLoop,
+    overview: checkOverview,
+    activity: checkActivity,
 };
 
 const wanted = process.argv.slice(2);

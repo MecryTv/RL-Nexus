@@ -58,7 +58,7 @@ const TIERS = [
 
 export const TOP_TIER = TIERS.length - 1;
 
-const DIVISIONS = ["I", "II", "III", "IV"] as const;
+export const TIER_DIVISIONS = ["I", "II", "III", "IV"] as const;
 
 /** MMR = Wert × 20 + 100, kaufmännisch gerundet. Beispiel: 62.4867 → 1350. */
 export function toMmr(value: number): number {
@@ -71,7 +71,7 @@ export function tierName(tier: number): string {
 
 /** „Div IV“. Unranked und Supersonic Legend haben keine Division. */
 export function divisionLabel(tier: number, division: number): string {
-    const name = DIVISIONS[division];
+    const name = TIER_DIVISIONS[division];
 
     return name && tier > 0 && tier < TOP_TIER ? `Div ${name}` : "";
 }

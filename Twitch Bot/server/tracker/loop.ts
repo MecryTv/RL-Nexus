@@ -43,6 +43,8 @@ export interface ITracker {
     live(userId: string): ILive | null;
     /** Hat Twitch im letzten Takt geantwortet? */
     twitchOk(): boolean;
+    /** Die Kategorie, die als Rocket League zählt. */
+    readonly gameId: string;
 }
 
 export function createTracker(deps: ITrackerDeps): ITracker {
@@ -230,5 +232,6 @@ export function createTracker(deps: ITrackerDeps): ITracker {
 
         live: (userId) => streams.get(userId) ?? null,
         twitchOk: () => twitchOk,
+        gameId: deps.gameId,
     };
 }

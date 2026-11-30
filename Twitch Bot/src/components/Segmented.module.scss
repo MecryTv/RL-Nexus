@@ -11,18 +11,24 @@
 .legend {
     float: left;
     width: 100%;
-    margin-bottom: var(--s-1);
+    margin-bottom: var(--s-2);
     padding: 0;
-    color: var(--c-text-dim);
+    font-weight: 600;
+}
 
-    @include label(0.75rem, 0.14em);
+.hidden {
+    @include sr;
 }
 
 .options {
-    display: flex;
+    display: inline-flex;
     clear: both;
     flex-wrap: wrap;
-    gap: var(--s-1);
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--c-line);
+    background: rgb(0 0 0 / 30%);
 }
 
 .option {
@@ -37,36 +43,37 @@
     span {
         display: inline-flex;
         align-items: center;
-        min-height: 36px;
-        padding: 0 var(--s-3);
-        border: 1px solid var(--c-line-strong);
+        min-height: 32px;
+        padding: 0 13px;
         color: var(--c-text-dim);
         cursor: pointer;
-        font-size: 0.875rem;
+        font-family: var(--f-label);
+        font-size: 0.91rem;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
         transition:
             background var(--t-fast),
-            color var(--t-fast),
-            border-color var(--t-fast);
+            color var(--t-fast);
 
         @include touch-target;
     }
 
     &:hover span {
-        color: var(--c-text);
+        color: #fff;
     }
 
     input:checked + span {
-        border-color: var(--c-red);
-        background: rgb(255 30 45 / 14%);
-        color: var(--c-text);
+        background: rgb(255 30 45 / 18%);
+        box-shadow: inset 0 0 0 1px rgb(255 30 45 / 50%);
+        color: #fff;
     }
 
     input:focus-visible + span {
-        @include focus-ring;
+        @include focus-inset;
     }
 
     input:disabled + span {
-        border-style: dashed;
         color: var(--c-text-faint);
         cursor: not-allowed;
     }

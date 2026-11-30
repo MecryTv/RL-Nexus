@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { IMe } from "../../shared/api.ts";
+import { forget } from "../activity.ts";
 import { createDiscord } from "../auth/discord.ts";
 import { readSession, revokeSession } from "../auth/require.ts";
 import type { IConfig } from "../config.ts";
@@ -53,6 +54,7 @@ export async function meRoutes(app: FastifyInstance, { config, deps }: { readonl
         const session = readSession(request, config, deps.now());
         if (session) revokeSession(session, deps.now());
         disconnect(request.streamer.userId);
+        forget(request.streamer.userId);
 
         return reply.header("Set-Cookie", clearCookie(SESSION_COOKIE, "/", config.secureCookies)).send({ ok: true });
     });

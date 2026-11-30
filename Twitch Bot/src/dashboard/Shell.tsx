@@ -4,12 +4,14 @@ import type { IMe } from "../../shared/api";
 import { useEvents, useLive } from "../api/useEvents";
 import { Backdrop } from "../components/Backdrop";
 import { useMedia } from "../components/useMedia";
+import { ActivityPage } from "./activity/ActivityPage";
 import { MeProvider } from "./me";
 import { OverviewPage } from "./overview/OverviewPage";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage } from "./settings/SettingsPage";
 import { Sidebar } from "./Sidebar";
 import { Soon } from "./Soon";
+import { StreamsPage } from "./streams/StreamsPage";
 import { Topbar } from "./Topbar";
 import styles from "./Shell.module.scss";
 
@@ -78,12 +80,12 @@ export function Shell(): JSX.Element {
                     <main className={styles.content}>
                         <Routes>
                             <Route path="/" element={<OverviewPage />} />
-                            <Route path="/aktivitaet" element={<Soon title="Aktivität" />} />
+                            <Route path="/aktivitaet" element={<ActivityPage />} />
                             <Route path="/overlays" element={<Soon title="Overlays" />} />
                             <Route path="/befehle" element={<Soon title="Befehle" />} />
                             <Route path="/befehle/platzhalter" element={<Soon title="Platzhalter" />} />
                             <Route path="/timer" element={<Soon title="Timer" />} />
-                            <Route path="/streams" element={<Soon title="Streams" />} />
+                            <Route path="/streams" element={<StreamsPage />} />
                             <Route path="/einstellungen" element={<SettingsPage />} />
                             <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>

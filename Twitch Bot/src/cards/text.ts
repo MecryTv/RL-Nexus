@@ -1,9 +1,7 @@
 import type { IRankView } from "../../shared/cards";
-import { PLACEMENT_MATCHES, type PlaylistKey } from "../../shared/ranks";
+import { PLACEMENT_MATCHES, TIER_DIVISIONS, type PlaylistKey } from "../../shared/ranks";
 
 /** Texte und Schriftgrößen der Karten. */
-
-export const DIVISIONS = ["I", "II", "III", "IV"] as const;
 
 /** Breite eines Zeichens im Verhältnis zur Schriftgröße, für lange Rangnamen. */
 const GLYPH = { display: 0.6, label: 0.5 } as const;
@@ -18,7 +16,7 @@ export function signed(value: number): string {
 }
 
 export function divisionText(view: IRankView): string {
-    return view.division === null ? "" : `Div ${DIVISIONS[view.division]}`;
+    return view.division === null ? "" : `Div ${TIER_DIVISIONS[view.division]}`;
 }
 
 /** Was unter der Zahl steht. In der Platzierung gibt es noch keine Zahl. */

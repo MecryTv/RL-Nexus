@@ -1,10 +1,29 @@
 /** Zeiten und Zahlen, wie sie im Dashboard stehen. */
 
-const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
-const date = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const ZONE = { timeZone: "Europe/Berlin" } as const;
+
+const time = new Intl.DateTimeFormat("de-DE", { ...ZONE, hour: "2-digit", minute: "2-digit" });
+const date = new Intl.DateTimeFormat("de-DE", { ...ZONE, day: "2-digit", month: "2-digit", year: "numeric" });
+const day = new Intl.DateTimeFormat("de-DE", { ...ZONE, weekday: "long", day: "2-digit", month: "2-digit" });
 
 export const formatTime = (at: number): string => time.format(at);
 export const formatDate = (at: number): string => date.format(at);
+
+const DAY = 24 * 60 * 60_000;
+
+function relative(at: number): "Heute" | "Gestern" | null {
+    const now = Date.now();
+
+    if (formatDate(at) === formatDate(now)) return "Heute";
+
+    return formatDate(at) === formatDate(now - DAY) ? "Gestern" : null;
+}
+
+/** „Heute“, „Gestern“, „Samstag, 28.11.“ */
+export const formatDay = (at: number): string => relative(at) ?? day.format(at);
+
+/** „Heute“, „Gestern“, „28.11.2026“ */
+export const formatDayShort = (at: number): string => relative(at) ?? formatDate(at);
 
 /** „2:14 Std.“, unter einer Stunde „14 Min.“ */
 export function formatDuration(ms: number): string {

@@ -1,4 +1,4 @@
-import type { Family, PlaylistKey } from "./ranks.ts";
+import { PLACEMENT_MATCHES, TOP_TIER, family, ranked, tierName, toMmr, type Family, type ISkill, type PlaylistKey } from "./ranks.ts";
 
 /** Die Karten fürs Overlay und was sie anzeigen. */
 
@@ -33,6 +33,14 @@ export interface IRankView {
     /** Platzierungsspiele, null wenn sie durch sind. */
     readonly placement: number | null;
     readonly family: Family;
+}
+
+/** Vor der zehnten Platzierung zeigt das Spiel weder Rang noch Zahl, also auch hier nicht. */
+export function rankView(skill: ISkill | null): IRankView | null {
+    if (!skill) return null;
+    if (!ranked(skill)) return { tier: 0, name: tierName(0), division: null, mmr: null, placement: skill.placement < PLACEMENT_MATCHES ? skill.placement : null, family: "unranked" };
+
+    return { tier: skill.tier, name: tierName(skill.tier), division: skill.tier === TOP_TIER ? null : skill.division, mmr: toMmr(skill.value), placement: null, family: family(skill.tier) };
 }
 
 export const CARD_IDS = ["band", "frame", "tiles", "badge", "ring", "cam", "flag", "plain"] as const;

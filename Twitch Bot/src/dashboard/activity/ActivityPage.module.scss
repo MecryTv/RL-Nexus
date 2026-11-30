@@ -1,0 +1,12 @@
+@use "mixins" as *;
+
+.panel {
+    padding: 6px 20px 14px;
+}
+
+.day {
+    padding: 18px 0 8px;
+    color: var(--c-text-faint);
+
+    @include label(0.78rem, 0.14em);
+}

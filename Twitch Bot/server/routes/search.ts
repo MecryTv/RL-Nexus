@@ -1,7 +1,27 @@
 import type { FastifyInstance } from "fastify";
 import type { ISearchEntry } from "../../shared/search.ts";
+import type { IDeps } from "../deps.ts";
+import { LIMITS } from "../limits.ts";
+import { readActivity, readStreams } from "./overview.ts";
 
 /** Was dem Streamer gehört und in der Suche stehen soll. Das Feste kennt die Seite selbst (src/dashboard/nav.ts). */
-export async function searchRoutes(app: FastifyInstance): Promise<void> {
-    app.get("/api/search", async (): Promise<readonly ISearchEntry[]> => []);
+
+const when = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+const signed = (value: number): string => (value > 0 ? "+" : value < 0 ? "−" : "±") + Math.abs(value);
+
+export async function searchRoutes(app: FastifyInstance, { deps }: { readonly deps: IDeps }): Promise<void> {
+    app.get("/api/search", async (request): Promise<readonly ISearchEntry[]> => {
+        const { userId } = request.streamer;
+        const [streams, activity] = await Promise.all([readStreams(deps, userId, LIMITS.keepDays), readActivity(deps, userId, null)]);
+
+        return [
+            ...streams.map(({ startedAt, trendPlaylist, playlists }): ISearchEntry => {
+                const most = trendPlaylist && playlists[trendPlaylist];
+
+                return { kind: "Stream", name: when.format(startedAt), sub: most ? `${most.wins} : ${most.losses}, ${signed(most.delta)}` : "", words: "stream", to: "/streams" };
+            }),
+            ...activity.map((entry): ISearchEntry => ({ kind: "Aktivität", name: entry.title, sub: [entry.sub, entry.delta === null ? "" : signed(entry.delta), when.format(entry.at)].filter(Boolean).join(", "), words: "", to: "/aktivitaet" })),
+        ];
+    });
 }

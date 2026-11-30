@@ -3,6 +3,8 @@ import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
 import type { IDeps } from "../deps.ts";
 import { loadConfig, type IConfig } from "../config.ts";
+import type { IHistory, IMatchRow, IRankRow, ISessionRow } from "../tracker/history.ts";
+import type { PlaylistKey } from "../../shared/ranks.ts";
 import { ENV } from "./harness.ts";
 
 /** Nachgestelltes Discord und Twitch auf der Ebene von fetch, dazu ein Speicher statt der Datenbank. */
@@ -87,6 +89,66 @@ export class MemoryStore implements IStreamerStore {
     async setChat(userId: string, on: boolean): Promise<void> {
         const row = this.rows.get(userId);
         if (row) this.rows.set(userId, { ...row, chatOn: on });
+    }
+}
+
+/** Ein gewonnenes Spiel im 2v2, Champion II. */
+export function game(change: Partial<IMatchRow> = {}): IMatchRow {
+    return { id: 1, sessionId: 1, playlist: "2v2", count: 1, outcome: "win", mmrBefore: 1300, mmrAfter: 1308, tierBefore: 17, tierAfter: 17, divisionAfter: 3, at: 1, ...change };
+}
+
+export function sessionRow(change: Partial<ISessionRow> = {}): ISessionRow {
+    return { id: 1, startedAt: 1, endedAt: null, lastSeenAt: 2, ...change };
+}
+
+interface IHistoryData {
+    readonly ranks: readonly IRankRow[];
+    readonly sessions: readonly ISessionRow[];
+    readonly starts: Readonly<Record<number, Partial<Record<PlaylistKey, number>>>>;
+    readonly matches: readonly IMatchRow[];
+}
+
+export class MemoryHistory implements IHistory {
+    private readonly data = new Map<string, IHistoryData>();
+    /** Für wen Ränge gelesen wurden. */
+    readonly asked: string[] = [];
+
+    add(userId: string, data: IHistoryData): void {
+        this.data.set(userId, data);
+    }
+
+    private of(userId: string): IHistoryData {
+        return this.data.get(userId) ?? { ranks: [], sessions: [], starts: {}, matches: [] };
+    }
+
+    async ranks(userId: string) {
+        this.asked.push(userId);
+
+        return this.of(userId).ranks;
+    }
+
+    async lastSession(userId: string) {
+        return this.of(userId).sessions.at(-1) ?? null;
+    }
+
+    async sessionsSince(userId: string, since: number) {
+        return this.of(userId)
+            .sessions.filter((session) => session.startedAt > since)
+            .toSorted((a, b) => b.startedAt - a.startedAt);
+    }
+
+    async starts(ids: readonly number[]) {
+        const all = Object.assign({}, ...[...this.data.values()].map((one) => one.starts)) as IHistoryData["starts"];
+
+        return new Map(ids.flatMap((id) => (all[id] ? [[id, all[id]] as const] : [])));
+    }
+
+    async matches(ids: readonly number[]) {
+        return [...this.data.values()].flatMap((one) => one.matches).filter((match) => ids.includes(match.sessionId));
+    }
+
+    async recentMatches(userId: string, limit: number) {
+        return this.of(userId).matches.slice(-limit);
     }
 }
 
@@ -193,8 +255,10 @@ export async function browser(config: IConfig = makeConfig()) {
         refresh: async (userId) => void tracked.refreshed.push(userId),
         live: () => null,
         twitchOk: () => tracked.twitchOk,
+        gameId: "30921",
     };
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker });
+    const history = new MemoryHistory();
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -219,5 +283,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, app, jar, get, send, through, state, config };
 }
