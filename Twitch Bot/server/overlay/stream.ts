@@ -4,7 +4,7 @@ import { note } from "../activity.ts";
 import { hasAccess } from "../auth/access.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
-import { onEvent, onTopic, publish, type Topic } from "../events.ts";
+import { ignoreErrors, onEvent, onTopic, publish, send, type Topic } from "../events.ts";
 import { LIMITS } from "../limits.ts";
 import type { TrackerEvent } from "../tracker/loop.ts";
 import { overlayState, type IOverlayInput } from "./state.ts";
@@ -60,7 +60,8 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
     const of = (userId: string): ILine[] => [...lines].filter((line) => line.userId === userId);
     const count = (overlayId: number): number => [...lines].filter((line) => line.overlay.id === overlayId).length;
 
-    const write = (line: ILine, event: "state" | "event", data: string): void => void line.reply.raw.write(`event: ${event}\ndata: ${data}\n\n`);
+    /** id ist die Uhrzeit des Servers, daran erkennt das Overlay, was liegen geblieben ist. */
+    const write = (line: ILine, event: "state" | "event", data: string): void => send(line.reply, `id: ${deps.now()}\nevent: ${event}\ndata: ${data}\n\n`);
 
     async function input(userId: string): Promise<IOverlayInput> {
         const streamer = await deps.streamers.find(userId);
@@ -143,7 +144,7 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
     });
 
     const alive = setInterval(() => {
-        for (const line of lines) line.reply.raw.write(": da\n\n");
+        for (const line of lines) send(line.reply, ": da\n\n");
     }, ALIVE_MS);
     alive.unref();
 
@@ -159,11 +160,18 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
 
             // Vor dem Antworten: Fehlt die Datenbank, gibt es eine 503 und OBS versucht es von selbst wieder.
             const state = JSON.stringify(overlayState(overlay, await input(overlay.userId)));
+            // Inzwischen getrennt: close kommt nicht noch einmal, die Leitung zählte für immer mit.
+            if (reply.raw.destroyed) {
+                reply.hijack();
+
+                return true;
+            }
             if (count(overlay.id) >= LIMITS.overlayConnections) return false;
 
             const line: ILine = { userId: overlay.userId, overlay, reply, sent: state };
 
             reply.hijack();
+            ignoreErrors(reply);
             reply.raw.writeHead(200, { ...reply.getHeaders(), "Content-Type": "text/event-stream", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Accel-Buffering": "no" } as Record<string, string>);
             reply.raw.write("retry: 3000\n\n");
             write(line, "state", state);

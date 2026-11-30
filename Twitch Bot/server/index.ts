@@ -4,7 +4,7 @@ import { databaseRecheck, startRecheck } from "./auth/recheck.ts";
 import { loadConfig, type IConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
 import { realDeps } from "./deps.ts";
-import { prepareDemo } from "./tracker/demo.ts";
+import { prepareDemo, removeDemo } from "./tracker/demo.ts";
 import { buildTracker, runDemo, runTracker } from "./tracker/start.ts";
 import { buildBot } from "./twitch/start.ts";
 
@@ -36,7 +36,7 @@ if (!config.primeToken && !config.demo) console.warn("⚠️  PRIME_API_TOKEN fe
 await connectDatabase(config.database).catch((error: unknown) => fail(new Error(`Datenbank ${config.database.name} nicht erreichbar: ${error instanceof Error ? error.message : String(error)}`)));
 console.log("🗄️  Datenbank verbunden");
 
-if (config.demo) await prepareDemo(Date.now());
+await (config.demo ? prepareDemo(Date.now()) : removeDemo());
 
 const tracker = await buildTracker(config);
 const deps = tracker ? { ...realDeps, tracker } : realDeps;

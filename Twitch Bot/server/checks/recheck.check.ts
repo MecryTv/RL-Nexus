@@ -151,7 +151,7 @@ export async function checkRecheck(): Promise<void> {
         assert.deepEqual([seen.refreshed.length, seen.saved[0]?.pausedAt], [0, NOW]);
     });
 
-    await check("Pause und Löschen melden sich, damit Dashboard und Overlay sofort nachziehen", async () => {
+    await check("Pause und Löschen melden sich, damit Dashboard, Overlay und Bot sofort nachziehen", async () => {
         const heard: string[] = [];
         const stop = onTopic((userId, topic) => void heard.push(`${userId} ${topic}`));
         const paused = fake([fresh()], "role");
@@ -162,7 +162,7 @@ export async function checkRecheck(): Promise<void> {
         await recheckRound(config, fine.deps);
         stop();
 
-        assert.deepEqual(heard, ["1001 me", "1001 me"]);
+        assert.deepEqual(heard, ["1001 me", "1001 commands", "1001 timers", "1001 me"]);
     });
 
     await check("Ein Fehler bei einem hält die anderen nicht auf", async () => {

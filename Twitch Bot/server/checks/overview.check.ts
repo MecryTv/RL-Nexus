@@ -90,6 +90,24 @@ export async function checkOverview(): Promise<void> {
         assert.deepEqual([at(MINUTE), at(6 * MINUTE)], [false, true]);
     });
 
+    await check("Nach dem Stream bleiben seine Zahlen stehen, auch wenn sich der Rang danach ändert", () => {
+        const ended = (value: number, matches = [game({ playlist: "2v2", mmrBefore: 1288, mmrAfter: 1315, at: 5 })]) =>
+            overview({ ranks: [{ skill: skill("2v2", { value }), peak: null, updatedAt: NOW }], session: sessionRow({ startedAt: 1, endedAt: 9 }), starts: { "2v2": 1288 }, matches, live: null, gameId: "30921", epic: true, now: NOW }).playlists["2v2"];
+
+        // Danach offline auf 1250 gefallen, oder ein anderes Epic-Konto mit 600.
+        for (const value of [57.5, 25]) assert.deepEqual([ended(value).stats.today, ended(value).end], [27, 1315]);
+        assert.deepEqual([ended(57.5, []).stats.today, ended(57.5, []).end], [0, 1288], "in dieser Playlist nicht gespielt");
+
+        const placing = overview({ ranks: [{ skill: skill("2v2", { placement: 3 }), peak: null, updatedAt: NOW }], session: sessionRow({ startedAt: 1, endedAt: 9 }), starts: { "2v2": 1288 }, matches: [game({ playlist: "2v2", mmrBefore: 1288, mmrAfter: 1315, at: 5 })], live: null, gameId: "30921", epic: true, now: NOW }).playlists["2v2"];
+        assert.deepEqual([placing.stats.today, placing.end], [null, null], "in der Platzierung keine Zahlen");
+    });
+
+    await check("Im laufenden Stream zählt der Rang von jetzt", () => {
+        const state = overview({ ranks: [{ skill: skill("2v2"), peak: null, updatedAt: NOW }], session: sessionRow({ startedAt: 1 }), starts: { "2v2": 1288 }, matches: [game({ playlist: "2v2", mmrBefore: 1288, mmrAfter: 1290 })], live: live(), gameId: "30921", epic: true, now: NOW });
+
+        assert.deepEqual([state.playlists["2v2"].stats.today, state.playlists["2v2"].end], [12, 1300]);
+    });
+
     await check("Über die Route: nur eigene Daten, offline mit dem letzten Stream", async () => {
         const b = await browser();
         assert.equal((await b.get("/api/overview")).statusCode, 401);

@@ -87,3 +87,8 @@ export async function prepareDemo(now: number): Promise<void> {
     const overlay = await databaseOverlays.create(DEMO_ID, "band", randomBytes(32).toString("base64url"), now);
     if (overlay !== "full") await databaseOverlays.update(DEMO_ID, overlay.id, { name: "Im Spiel" }, now);
 }
+
+/** Im echten Betrieb belegte er sonst einen Platz, und der Takt fragte Twitch nach ihm. */
+export async function removeDemo(): Promise<void> {
+    await query("DELETE FROM streamers WHERE user_id = ?", [DEMO_ID]);
+}

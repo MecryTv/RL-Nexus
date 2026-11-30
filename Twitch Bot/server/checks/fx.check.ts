@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { rankView, type IOverlayEvent } from "../../shared/cards.ts";
-import { FxQueue } from "../../shared/fx.ts";
+import { FxQueue, tooOld } from "../../shared/fx.ts";
 import type { PlaylistKey } from "../../shared/ranks.ts";
 import { check, section } from "./harness.ts";
 
@@ -16,6 +16,27 @@ function drain(queue: FxQueue): string[] {
 }
 
 export async function checkFx(): Promise<void> {
+    section("Alte Ereignisse");
+
+    await check("Nach dem Aufwachen spielt nichts Altes, auch wenn es über dieselbe Leitung kommt", () => {
+        const at = 1_800_000_000_000;
+
+        assert.equal(tooOld(at, at + 2000, 0), false);
+        assert.equal(tooOld(at, at + 60_000, 0), false);
+        assert.equal(tooOld(at, at + 60_001, 0), true);
+        assert.equal(tooOld(at, at + 10 * 60_000, 0), true);
+    });
+
+    await check("Eine falsch gehende Uhr am OBS-Rechner ändert nichts", () => {
+        const at = 1_800_000_000_000;
+        const behind = 10 * 60_000;
+
+        // Der Rechner geht zehn Minuten nach oder vor, der Abstand zum Server gleicht es aus.
+        assert.equal(tooOld(at, at - behind + 1000, behind), false);
+        assert.equal(tooOld(at, at + behind + 1000, -behind), false);
+        assert.equal(tooOld(at, at + behind + 90_000, -behind), true);
+    });
+
     section("Reihenfolge der Animationen");
 
     await check("Zwei Aufstiege laufen nacheinander", () => {

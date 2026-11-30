@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IOverlayEvent, IOverlayState } from "../../shared/cards";
-import { FxQueue } from "../../shared/fx";
+import { FxQueue, tooOld } from "../../shared/fx";
 
 /** Die Leitung zum Server und was gerade abgespielt wird. Fehler bleiben unsichtbar: Im Stream steht nie ein Text darüber. */
 
@@ -70,6 +70,8 @@ export function useOverlay(token: string): IOverlayView {
         let source: EventSource;
         let timer = 0;
         let stopped = false;
+        /** Wie weit die Uhr des Servers vor dieser geht, je Verbindung neu gemessen. */
+        let offset: number | null = null;
 
         const later = (ms: number): void => {
             if (!stopped) timer = window.setTimeout(connect, ms);
@@ -78,13 +80,19 @@ export function useOverlay(token: string): IOverlayView {
         function connect(): void {
             source = new EventSource(url);
 
+            source.onopen = () => {
+                offset = null;
+            };
+
             source.addEventListener("state", (message: MessageEvent<string>) => {
+                offset ??= Number(message.lastEventId) - Date.now();
                 latest.current = JSON.parse(message.data) as IOverlayState;
                 if (!hold.current) setState(latest.current);
             });
 
             source.addEventListener("event", (message: MessageEvent<string>) => {
                 const event = JSON.parse(message.data) as IOverlayEvent;
+                if (tooOld(event.at, Date.now(), offset ?? 0)) return;
 
                 if (isRank(event)) hold.current = true;
                 queue.current.push(event);

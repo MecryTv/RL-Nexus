@@ -40,6 +40,22 @@ export async function checkCommandsDb(): Promise<void> {
         assert.equal(await databaseCommands.remove(TEST_ID, made.id), true);
     });
 
+    await check("Umlaute sind eigene Buchstaben, bei Befehlen und Platzhaltern", async () => {
+        const made = [];
+        for (const name of ["schon", "schön", "strasse", "straße"]) made.push(await databaseCommands.create(TEST_ID, data(name)));
+        assert.ok(made.every((one) => typeof one === "object"), JSON.stringify(made));
+
+        await databaseCommands.savePlaceholder(TEST_ID, { name: "tur", kind: "text", value: "eins" });
+        await databaseCommands.savePlaceholder(TEST_ID, { name: "tür", kind: "text", value: "zwei" });
+        const values = (await databaseCommands.placeholders(TEST_ID)).filter((one) => one.name.startsWith("t")).map((one) => [one.name, one.value]);
+        assert.deepEqual(values, [
+            ["tur", "eins"],
+            ["tür", "zwei"],
+        ]);
+        for (const name of ["tur", "tür"]) await databaseCommands.removePlaceholder(TEST_ID, name);
+        for (const one of made) if (typeof one === "object") await databaseCommands.remove(TEST_ID, one.id);
+    });
+
     await check("Standard-Befehle lassen sich nicht löschen", async () => {
         const [rank] = await databaseCommands.list(TEST_ID);
 

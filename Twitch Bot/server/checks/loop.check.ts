@@ -409,6 +409,56 @@ export async function checkLoop(): Promise<void> {
         assert.deepEqual([w.store.people.get("1")?.login, w.store.people.get("1")?.name], ["neuername", "NeuerName"]);
     });
 
+    await check("Scheitert die Session bei einem, erfahren die anderen ihren Wechsel trotzdem", async () => {
+        const w = world(2);
+        w.state.live.set("2", live());
+        await w.tick();
+        w.state.events.length = 0;
+        const open = w.store.openSession.bind(w.store);
+        w.store.openSession = async (userId, ...rest) => {
+            if (userId === "1") throw new Error("Konto gerade gelöscht");
+
+            return open(userId, ...rest);
+        };
+        w.state.live.set("1", live()).set("2", live({ gameId: "509658" }));
+        await w.tick();
+
+        assert.ok(w.state.events.some(({ userId, event }) => userId === "2" && event.kind === "state"));
+        assert.equal(w.tracker.live("1"), null, "ohne Session gilt er noch nicht als live");
+
+        w.store.openSession = open;
+        await w.tick();
+        assert.ok(w.state.events.some(({ userId, event }) => userId === "1" && event.kind === "start"), "im nächsten Takt klappt es");
+    });
+
+    await check("Fällt die Datenbank einen Takt lang aus, kommt der Wechsel im nächsten an", async () => {
+        const w = world();
+        w.state.live.set("1", live());
+        await w.tick();
+        w.state.events.length = 0;
+        const sessions = w.store.sessions.bind(w.store);
+        w.store.sessions = async () => {
+            throw new Error("Datenbank weg");
+        };
+        w.state.live.set("1", live({ gameId: "509658" }));
+        await w.tick();
+        w.store.sessions = sessions;
+        await w.tick();
+
+        assert.ok(w.state.events.some(({ userId, event }) => userId === "1" && event.kind === "state"));
+    });
+
+    await check("Lässt sich ein neuer Name nicht speichern, läuft der Takt weiter", async () => {
+        const w = world();
+        w.state.live.set("1", live({ login: "neuername", name: "NeuerName" }));
+        w.store.rename = async () => {
+            throw new Error("kaputt");
+        };
+        await w.tick();
+
+        assert.equal(w.store.all.length, 1);
+    });
+
     await check("Ein Streamer mit kaputten Daten hält die anderen nicht auf", async () => {
         const w = world(2);
         w.state.live.set("1", live()).set("2", live());

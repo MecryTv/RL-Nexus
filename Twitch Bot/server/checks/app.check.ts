@@ -74,6 +74,29 @@ export async function checkApp(): Promise<void> {
         await fresh.close();
     });
 
+    await check("Verschlüsselt geschrieben zählt dieselbe Adresse genauso", async () => {
+        for (const url of ["/%61pi/gibtesnicht", "/%61pi/auth/state", "/api/auth/%73tate"]) {
+            const fresh = await buildApp(config);
+            let last = 0;
+
+            for (let index = 0; index < 121; index++) last = (await fresh.inject(url)).statusCode;
+
+            assert.equal(last, 429, url);
+            await fresh.close();
+        }
+    });
+
+    await check("Dateien der Oberfläche zählen nicht, kaputte Adressen schon", async () => {
+        const fresh = await buildApp(config);
+        let last = 0;
+
+        for (let index = 0; index < 140; index++) last = (await fresh.inject("/irgendwo/api/")).statusCode;
+        assert.notEqual(last, 429);
+        for (let index = 0; index < 121; index++) last = (await fresh.inject("/%zz")).statusCode;
+        assert.ok(last === 429 || last === 400, String(last));
+        await fresh.close();
+    });
+
     await check("Fehler: deutscher Satz, nichts Internes", () => {
         assert.deepEqual(errorResponse(new InvalidInput("Der Name fehlt.")), { status: 400, message: "Der Name fehlt.", log: false });
 

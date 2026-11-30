@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { FastifyReply } from "fastify";
-import { connections, publish, subscribe } from "../events.ts";
+import { connections, disconnect, publish, subscribe } from "../events.ts";
 import { check, section } from "./harness.ts";
 
 /** Eine Antwort, die mitschreibt statt zu senden. */
@@ -46,6 +46,29 @@ export async function checkEvents(): Promise<void> {
 
         assert.deepEqual(events(a.sent), []);
         assert.equal(connections("3"), 0);
+    });
+
+    await check("Ist der Browser beim Verbinden schon weg, bleibt nichts liegen", () => {
+        const a = fakeReply();
+        Object.assign(a.reply.raw, { destroyed: true });
+
+        subscribe("4", a.reply);
+
+        assert.equal(connections("4"), 0);
+    });
+
+    await check("Zwischen Ende und close wird nichts mehr geschrieben, das beendete den Server", () => {
+        const a = fakeReply();
+        // Noch kein close, aber schon beendet.
+        Object.assign(a.reply.raw, { end: () => Object.assign(a.reply.raw, { writableEnded: true }) });
+        subscribe("5", a.reply);
+        disconnect("5");
+        const before = a.sent.length;
+        publish("5", "me");
+
+        assert.equal(a.sent.length, before);
+        assert.ok(a.reply.raw.listenerCount("error") > 0, "ein Fehler auf der Leitung darf nicht hochkommen");
+        a.close();
     });
 
     await check("Mehr als acht Verbindungen: die älteste geht zu", () => {

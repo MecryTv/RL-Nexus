@@ -39,6 +39,8 @@ export async function connectDatabase(config: IDatabaseConfig): Promise<void> {
         bigIntAsNumber: true,
         insertIdAsNumber: true,
         timezone: "auto",
+        // Sonst stünden Overlay-Tokens und Namen aus dem Chat in Fehlermeldungen und damit im Log.
+        logParam: false,
     });
 }
 

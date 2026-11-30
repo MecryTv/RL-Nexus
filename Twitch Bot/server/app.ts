@@ -48,6 +48,17 @@ export function cacheControl(file: string): string {
     return file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache";
 }
 
+/** Der Router liest /%61pi/ wie /api/, also hier auch. Was sich nicht lesen lässt, zählt mit. */
+function isApi(request: FastifyRequest): boolean {
+    if (request.routeOptions.url?.startsWith("/api/")) return true;
+
+    try {
+        return decodeURIComponent(request.url.split("?")[0]).startsWith("/api/");
+    } catch {
+        return true;
+    }
+}
+
 /** Ändernde Anfragen nur von der eigenen Seite und nur als JSON. Zusammen mit SameSite=Lax reicht das gegen CSRF. */
 function guardWrites(config: IConfig) {
     return async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
@@ -85,7 +96,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         timeWindow: "1 minute",
         errorResponseBuilder: () => new PublicError(429, "Zu viele Anfragen auf einmal. Warte einen Moment."),
         // Die Dateien der Oberfläche zählen nicht.
-        allowList: (request) => !request.url.startsWith("/api/"),
+        allowList: (request) => !isApi(request),
     });
     app.addHook("onRequest", guardWrites(config));
 

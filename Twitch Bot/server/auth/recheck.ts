@@ -84,7 +84,6 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
     if (next.remove) {
         await deps.remove(streamer.userId);
         forget(streamer.userId);
-        publish(streamer.userId, "me");
         return;
     }
 

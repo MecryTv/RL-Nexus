@@ -87,7 +87,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
         const seen: number[] = [];
 
         // Auch Sessions von Leuten, die nicht mehr beobachtet werden: Sie laufen nach der Frist aus.
-        for (const userId of new Set([...people.map((one) => one.userId), ...open.keys()])) {
+        const one = async (userId: string): Promise<void> => {
             const session = open.get(userId) ?? null;
             const live = streams.get(userId) ?? null;
             const step = sessionStep(session, live, now, deps.gap);
@@ -108,6 +108,19 @@ export function createTracker(deps: ITrackerDeps): ITracker {
 
                 open.set(userId, { id, userId, startedAt: step.startedAt, lastSeenAt: now });
                 deps.emit(userId, { kind: "start" });
+            }
+        };
+
+        for (const userId of new Set([...people.map((person) => person.userId), ...open.keys()])) {
+            try {
+                await one(userId);
+            } catch (error) {
+                // Für diesen Streamer gilt der alte Stand, der nächste Takt versucht es noch einmal.
+                const old = before.get(userId);
+
+                if (old) streams.set(userId, old);
+                else streams.delete(userId);
+                log("Session", error);
             }
         }
 
@@ -190,10 +203,14 @@ export function createTracker(deps: ITrackerDeps): ITracker {
 
         for (const one of people) {
             const live = streams.get(one.userId);
-            if (live && live.login && (live.login !== one.login || live.name !== one.name)) await deps.store.rename(one.userId, live.login, live.name);
+            if (live && live.login && (live.login !== one.login || live.name !== one.name)) await deps.store.rename(one.userId, live.login, live.name).catch((error: unknown) => log("Name", error));
         }
 
-        const open = await updateSessions(people, before, deps.now());
+        const open = await updateSessions(people, before, deps.now()).catch((error: unknown) => {
+            // Sonst ginge verloren, dass sich etwas geändert hat.
+            streams = before;
+            throw error;
+        });
 
         if (skip > 0) skip -= 1;
         else await poll(people, open);

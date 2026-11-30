@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { IMe } from "../../shared/api.ts";
+import { onTopic } from "../events.ts";
 import { browser } from "./fakes.ts";
 import { check, section } from "./harness.ts";
 
@@ -62,6 +63,16 @@ export async function checkMe(): Promise<void> {
         assert.equal((await b.send("PATCH", "/api/me", undefined, { chatOn: "ja" })).statusCode, 400);
         assert.equal((await b.send("PATCH", "/api/me", "https://boese.test", { chatOn: false })).statusCode, 403);
         assert.equal(b.store.rows.get("1001")?.chatOn, true);
+    });
+
+    await check("Konto löschen meldet dem Bot, dass Befehle, Timer und Kanal weg sind", async () => {
+        const b = await signedIn();
+        const topics: string[] = [];
+        const stop = onTopic((userId, topic) => void topics.push(`${userId} ${topic}`));
+        await b.send("DELETE", "/api/me");
+        stop();
+
+        for (const topic of ["commands", "timers", "me"]) assert.ok(topics.includes(`1001 ${topic}`), topic);
     });
 
     await check("Ereignisse und Suche gibt es nur mit Sitzung", async () => {

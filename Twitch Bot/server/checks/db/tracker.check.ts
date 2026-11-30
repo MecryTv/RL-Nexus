@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { ISkill } from "../../../shared/ranks.ts";
 import { databaseStreamers } from "../../auth/store.ts";
 import { query } from "../../db.ts";
+import { DEMO_ID, prepareDemo, removeDemo } from "../../tracker/demo.ts";
 import { databaseTracker } from "../../tracker/store.ts";
 import { check, section } from "../harness.ts";
 import { TEST_ID } from "./schema.check.ts";
@@ -83,6 +84,15 @@ export async function checkTrackerDb(): Promise<void> {
         assert.equal((await databaseStreamers.find(TEST_ID))?.login, "neu");
         assert.deepEqual([(await databaseTracker.known([])).size, (await databaseTracker.started([])).size], [0, 0]);
     });
+
+    if ((await query<unknown[]>("SELECT 1 FROM streamers WHERE user_id = ?", [DEMO_ID])).length === 0) {
+        await check("Der Demo-Nutzer bleibt nicht im echten Betrieb stehen", async () => {
+            await prepareDemo(1000);
+            assert.ok(await databaseStreamers.find(DEMO_ID));
+            await removeDemo();
+            assert.equal(await databaseStreamers.find(DEMO_ID), null);
+        });
+    }
 
     await check("Aufräumen nimmt nur beendete, alte Sessions", async () => {
         const open = await databaseTracker.openSession(TEST_ID, "s9", 10, 10);

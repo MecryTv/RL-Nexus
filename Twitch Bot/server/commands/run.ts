@@ -233,8 +233,6 @@ export function createRunner(deps: IRunnerDeps): IRunner {
         if (special === "session" && (await deps.session(channelId)) === null) return "Gerade läuft kein Stream.";
         if (special === "cmd") return (await manage(channelId, args)) ?? cleanReply(command.answer);
         if (special === "counter") return (await counter(channelId, args)) ?? cleanReply(command.answer);
-        if (special === "vergissmich") await deps.viewers.forget(channelId, message.userId);
-
         if (special === "quote") {
             const quote = /^add\s+(.+)$/su.exec(args)?.[1].trim();
             if (quote && mayUse(levelOf(message.badges), "mod")) return addQuote(channelId, quote);
@@ -258,11 +256,18 @@ export function createRunner(deps: IRunnerDeps): IRunner {
         return text(command.answer, context(streamer, { id: message.userId, name: message.name }, args, { count: command.uses + 1, clip }), channelId);
     }
 
-    /** !vergissmich bleibt erreichbar, solange gezählt wird. */
-    function enabled(command: ICommandRow, all: readonly ICommandRow[]): boolean {
-        if (command.enabled || !command.builtin || command.name !== "vergissmich") return command.enabled;
+    /** !vergissmich löscht jeden, der es schreibt: ohne Stufe, Pause oder Zeit. Gebremst wird nur die Antwort. */
+    async function forgetViewer(command: ICommandRow, streamer: IStreamer, message: IChatMessage, all: readonly ICommandRow[]): Promise<void> {
+        const { channelId, userId } = message;
+        const counting = all.some((other) => other.builtin && other.enabled && (other.name === "watchtime" || other.name === "top"));
+        // Auch danach noch, solange etwas gespeichert ist.
+        if (!command.enabled && !counting && (await deps.viewers.minutes(channelId, userId)) === null) return;
 
-        return all.some((other) => other.builtin && other.enabled && (other.name === "watchtime" || other.name === "top"));
+        await deps.viewers.forget(channelId, userId);
+        if (!pauses.take(channelId, command.id, userId, deps.now(), command.cooldown, command.cooldownUser)) return;
+
+        const reply = await text(command.answer, context(streamer, { id: userId, name: message.name }, "", { count: command.uses + 1 }), channelId);
+        if (reply !== null) await deps.send(channelId, reply, message.messageId);
     }
 
     async function handle(message: IChatMessage): Promise<void> {
@@ -274,8 +279,9 @@ export function createRunner(deps: IRunnerDeps): IRunner {
 
         const { channelId } = message;
         const all = await list(channelId);
-        const command = all.find((one) => enabled(one, all) && (one.name === call.name || one.aliases.includes(call.name)));
-        if (!command) return;
+        const command = all.find((one) => one.name === call.name || one.aliases.includes(call.name));
+        if (command?.builtin && command.name === "vergissmich") return forgetViewer(command, streamer, message, all);
+        if (!command?.enabled) return;
 
         const live = deps.live(channelId) !== null;
         if ((command.when === "live" && !live) || (command.when === "offline" && live)) return;

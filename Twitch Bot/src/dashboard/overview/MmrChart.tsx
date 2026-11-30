@@ -42,8 +42,8 @@ export function MmrChart({ data, playlist }: { readonly data: IPlaylistOverview;
         );
     }
 
-    // Rückwärts vom letzten Wert: So endet die Linie immer genau beim Rang von jetzt.
-    const last = data.view?.mmr ?? (data.start ?? 0) + games.reduce((sum, game) => sum + game.delta, 0);
+    // Rückwärts vom letzten Wert: So endet die Linie immer genau beim Rang von jetzt oder am Ende des Streams.
+    const last = data.end ?? (data.start ?? 0) + games.reduce((sum, game) => sum + game.delta, 0);
     const points: IPoint[] = [];
     let mmr = last;
 

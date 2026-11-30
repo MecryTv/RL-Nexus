@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { get } from "node:http";
 import type { IOverlay } from "../../shared/api.ts";
 import { rankView, type IOverlayEvent, type IOverlayState } from "../../shared/cards.ts";
 import type { ISkill } from "../../shared/ranks.ts";
@@ -257,6 +258,48 @@ export async function checkOverlay(): Promise<void> {
         for (const line of [...lines, again]) line.close();
     });
 
+    await check("Trennt OBS, während die Datenbank noch sucht, bleibt keine tote Leitung", async () => {
+        const b = await signedIn();
+        const overlay = await b.create();
+        const path = `/api/overlay/${b.token(overlay)}/events`;
+        // Öffnet die Pipe.
+        (await sse(b.app, path)).close();
+        await until(() => b.app.overlays.count(overlay.id) === 0);
+
+        let go = (): void => undefined;
+        b.history.hold = new Promise((resolve) => (go = resolve));
+        const requests = Array.from({ length: LIMITS.overlayConnections }, () => {
+            const request = get({ socketPath: b.app.server.address() as string, path, agent: false });
+            request.on("error", () => undefined);
+
+            return request;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        for (const request of requests) request.destroy();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        go();
+        b.history.hold = null;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        assert.equal(b.app.overlays.count(overlay.id), 0);
+        const line = await sse(b.app, path);
+        assert.equal(line.status, 200);
+        line.close();
+    });
+
+    await check("Jede Nachricht trägt die Uhrzeit des Servers, damit das Overlay Altes erkennt", async () => {
+        const b = await signedIn();
+        const overlay = await b.create();
+        const line = await sse(b.app, `/api/overlay/${b.token(overlay)}/events`);
+        await until(() => line.messages.length === 1);
+        b.clock.now += 5000;
+        emitEvent("1001", { kind: "win", playlist: "2v2", before: skill(), after: skill({ value: 61 }), at: b.clock.now });
+        await until(() => line.messages.length === 2);
+
+        assert.deepEqual(line.ids, [b.clock.now - 5000, b.clock.now]);
+        line.close();
+    });
+
     await check("In OBS: verbunden steht in der Liste, im Konto und einmal in der Aktivität", async () => {
         forget("1001");
         const b = await signedIn();
@@ -309,6 +352,9 @@ export async function checkOverlay(): Promise<void> {
         const line = await sse(b.app, `/api/overlay/${b.token(overlay)}/events`);
         await until(() => line.messages.length === 1);
         await b.send("DELETE", "/api/me");
+        // Gleich danach kommt noch etwas: Auf der beendeten Leitung darf das den Server nicht beenden.
+        publish("1001", "overview");
+        emitEvent("1001", { kind: "win", playlist: "2v2", before: skill(), after: skill({ value: 61 }), at: 1 });
         await until(() => line.ended);
     });
 

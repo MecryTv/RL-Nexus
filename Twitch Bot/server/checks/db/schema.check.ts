@@ -54,4 +54,14 @@ export async function checkSchemaDb(database: IDatabaseConfig): Promise<void> {
         assert.equal((await query<unknown[]>("SELECT 1 FROM session_start WHERE session_id = ?", [session.insertId])).length, 0);
         assert.equal((await query<unknown[]>("SELECT 1 FROM command_uses WHERE session_id = ?", [session.insertId])).length, 0);
     });
+
+    await check("Fehler der Datenbank tragen keine Werte, sonst stünden Tokens und Namen im Log", async () => {
+        const error = await query("INSERT INTO overlays (user_id, token, name, card, created_at, updated_at) VALUES ('gibt-es-nicht', ?, 'x', 'band', 1, 1)", ["geheimer-token"]).then(
+            () => null,
+            (reason: unknown) => String(reason)
+        );
+
+        assert.ok(error);
+        assert.ok(!error.includes("geheimer-token"), error);
+    });
 }

@@ -28,3 +28,9 @@ export class FxQueue {
         return this.waiting.shift() ?? null;
     }
 }
+
+/** Älter spielt nichts mehr: Nach dem Ruhezustand kommt auf derselben Leitung noch an, was liegen geblieben ist. */
+const MAX_AGE = 60_000;
+
+/** offset: wie weit die Uhr des Servers vor der eigenen geht. */
+export const tooOld = (at: number, now: number, offset: number): boolean => now + offset - at > MAX_AGE;

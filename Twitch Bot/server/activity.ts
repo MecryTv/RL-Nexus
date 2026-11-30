@@ -27,8 +27,10 @@ export function recent(userId: string): readonly IActivity[] {
     return rings.get(userId) ?? [];
 }
 
+/** Das Konto ist gelöscht: Auch Befehle, Timer und Dashboard sollen nichts davon behalten. */
 export function forget(userId: string): void {
     rings.delete(userId);
+    for (const topic of ["commands", "timers", "me"] as const) publish(userId, topic);
 }
 
 const GROUPS: Readonly<Record<ActivityFilter, readonly IActivity["kind"][]>> = {

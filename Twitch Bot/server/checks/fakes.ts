@@ -374,7 +374,7 @@ let pipes = 0;
 const pipe = (): string => (process.platform === "win32" ? `\\\\.\\pipe\\ballcam-${process.pid}-${pipes++}` : path.join(tmpdir(), `ballcam-${process.pid}-${pipes++}.sock`));
 
 /** Eine echte Ereignisleitung. */
-export async function sse(app: FastifyInstance, route: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly messages: ISseMessage[]; readonly ended: boolean; close(): void }> {
+export async function sse(app: FastifyInstance, route: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly messages: ISseMessage[]; readonly ids: number[]; readonly ended: boolean; close(): void }> {
     if (!app.server.listening) {
         // Über eine Pipe hat niemand eine Adresse, im Betrieb immer.
         app.server.on("connection", (socket) => Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1" }));
@@ -385,7 +385,7 @@ export async function sse(app: FastifyInstance, route: string): Promise<{ readon
 
     return new Promise((resolve, reject) => {
         const request = get({ socketPath, path: route, agent: false }, (response) => {
-            const line = { status: response.statusCode ?? 0, headers: response.headers as Record<string, string>, messages: [] as ISseMessage[], ended: false, close: () => void request.destroy() };
+            const line = { status: response.statusCode ?? 0, headers: response.headers as Record<string, string>, messages: [] as ISseMessage[], ids: [] as number[], ended: false, close: () => void request.destroy() };
             let text = "";
 
             response.setEncoding("utf8");
@@ -402,7 +402,9 @@ export async function sse(app: FastifyInstance, route: string): Promise<{ readon
                             ?.slice(name.length + 2);
                     const data = field("data");
 
-                    if (data !== undefined) line.messages.push({ event: field("event") ?? "message", data: JSON.parse(data) });
+                    if (data === undefined) continue;
+                    line.messages.push({ event: field("event") ?? "message", data: JSON.parse(data) });
+                    line.ids.push(Number(field("id")));
                 }
             });
             response.on("close", () => (line.ended = true));
@@ -425,6 +427,8 @@ export class MemoryHistory implements IHistory {
     private readonly data = new Map<string, IHistoryData>();
     /** Für wen Ränge gelesen wurden. */
     readonly asked: string[] = [];
+    /** Hält das Lesen der Ränge auf. */
+    hold: Promise<void> | null = null;
 
     add(userId: string, data: IHistoryData): void {
         this.data.set(userId, data);
@@ -436,6 +440,7 @@ export class MemoryHistory implements IHistory {
 
     async ranks(userId: string) {
         this.asked.push(userId);
+        await this.hold;
 
         return this.of(userId).ranks;
     }

@@ -56,6 +56,8 @@ export interface IPlaylistOverview {
     readonly stats: ISessionStats;
     /** MMR beim Start der Session. */
     readonly start: number | null;
+    /** MMR jetzt, nach einem Stream der Stand an seinem Ende. */
+    readonly end: number | null;
     readonly peak: number | null;
 }
 

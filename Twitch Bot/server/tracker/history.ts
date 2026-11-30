@@ -68,8 +68,12 @@ export function overview({ ranks, session, starts, matches, live, gameId, epic, 
         const row = ranks.find((entry) => entry.skill.playlist === key);
         const view = rankView(row?.skill ?? null);
         const start = starts[key] ?? null;
+        const own = matches.filter((match) => match.playlist === key);
+        const now = view?.mmr ?? null;
+        // Nach dem Stream zählt sein Ende. Der Rang kann sich danach ändern, oder das Epic-Konto.
+        const end = now === null || session === null || session.endedAt === null ? now : (own.at(-1)?.mmrAfter ?? start);
 
-        return { view, stats: sessionStats(matches.filter((match) => match.playlist === key).map(toPlayed), start, view?.mmr ?? null), start, peak: row?.peak ?? null };
+        return { view, stats: sessionStats(own.map(toPlayed), start, end), start, end, peak: row?.peak ?? null };
     };
 
     return {

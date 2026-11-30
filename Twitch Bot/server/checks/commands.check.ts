@@ -19,7 +19,7 @@ const mod = { badges: ["moderator"], userId: "60", name: "ModName", login: "modn
 function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; live?: ILive | null; mod?: boolean; running?: boolean; placement?: number } = {}) {
     const commands = new MemoryCommands();
     const sent: { channel: string; text: string; reply: string | undefined }[] = [];
-    const log = { shoutouts: [] as string[], clips: 0, refreshed: [] as string[], forgotten: [] as string[], profile: 0, online: 0, notes: [] as string[] };
+    const log = { shoutouts: [] as string[], clips: 0, refreshed: [] as string[], forgotten: [] as string[], profile: 0, online: 0, notes: [] as string[], minutes: (38 * 60) as number | null };
     const clock = { now: T0 };
     const state = { send: "sent" as "sent" | "dropped" | "limited" | "offline", clip: "clips.twitch.tv/abc" as string | null, updatedAt: T0 };
     const person = streamer({ userId: "1001", chatOn: change.chatOn ?? true, pausedAt: change.paused ? 1 : null, accessOk: !change.paused, epicId: change.epic === false ? null : "a".repeat(32) });
@@ -37,9 +37,9 @@ function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; liv
             session: change.running === false ? null : { startedAt: T0 - 60 * 60_000, endedAt: null },
             shown: "2v2",
             playlists: {
-                "1v1": { view: null, stats: { wins: 0, losses: 0, streak: 0, today: null, games: [] }, start: null, peak: null },
-                "2v2": { view: rankView(skill), stats: { wins: 7, losses: 4, streak: 3, today: 27, games: [{ outcome: "win", count: 1, delta: 8, at: 1 }] }, start: 1288, peak: 1331 },
-                "3v3": { view: null, stats: { wins: 0, losses: 0, streak: 0, today: null, games: [] }, start: null, peak: null },
+                "1v1": { view: null, stats: { wins: 0, losses: 0, streak: 0, today: null, games: [] }, start: null, end: null, peak: null },
+                "2v2": { view: rankView(skill), stats: { wins: 7, losses: 4, streak: 3, today: 27, games: [{ outcome: "win", count: 1, delta: 8, at: 1 }] }, start: 1288, end: 1315, peak: 1331 },
+                "3v3": { view: null, stats: { wins: 0, losses: 0, streak: 0, today: null, games: [] }, start: null, end: null, peak: null },
             },
             updatedAt: state.updatedAt,
             stale: false,
@@ -61,7 +61,7 @@ function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; liv
             online: async () => ((log.online += 1), 142_380),
         },
         viewers: {
-            minutes: async () => 38 * 60,
+            minutes: async () => log.minutes,
             top: async () => [{ name: "a", minutes: 120 }],
             forget: async (_channel, viewer) => void log.forgotten.push(viewer),
         },
@@ -425,10 +425,50 @@ export async function checkCommands(): Promise<void> {
         assert.equal(await w.say("!quote add zu viel", mod), "Mehr als 200 Zitate gehen nicht.");
     });
 
+    await check("!vergissmich löscht jeden, auch in der Pause des Befehls. Nur die Antwort wird gebremst", async () => {
+        const w = world();
+        await w.set("watchtime", { enabled: true });
+        await w.say("!vergissmich", { userId: "50" });
+        w.sent.length = 0;
+        await w.runner.handle(message("!vergissmich", { userId: "51", at: w.clock.now + 1000 }));
+        await w.runner.handle(message("!vergissmich", { userId: "51", at: w.clock.now + 2000 }));
+
+        assert.deepEqual(w.log.forgotten, ["50", "51", "51"]);
+        assert.equal(w.sent.length, 0);
+    });
+
+    await check("!vergissmich hängt weder an der Stufe noch an live oder offline", async () => {
+        for (const patch of [{ level: "mod" }, { when: "offline" }, { when: "live" }] as const) {
+            const w = world();
+            await w.set("watchtime", { enabled: true });
+            await w.set("vergissmich", { enabled: true, ...patch });
+            await w.say("!vergissmich", { userId: "50" });
+
+            assert.deepEqual(w.log.forgotten, ["50"], JSON.stringify(patch));
+        }
+    });
+
+    await check("!vergissmich geht auch, wenn nicht mehr gezählt wird, aber noch etwas gespeichert ist", async () => {
+        const w = world();
+        assert.equal(await w.say("!vergissmich", { userId: "50" }), "Deine Zuschauzeit ist gelöscht und wird nicht mehr gezählt.");
+
+        w.log.minutes = null;
+        assert.equal(await w.say("!vergissmich", { userId: "51" }), null);
+        assert.deepEqual(w.log.forgotten, ["50"]);
+    });
+
+    await check("!vergissmich schweigt, wo der Bot aus ist", async () => {
+        const w = world({ chatOn: false });
+        await w.say("!vergissmich", { userId: "50" });
+        assert.deepEqual(w.log.forgotten, []);
+    });
+
     await check("!vergissmich geht, solange Zuschauzeit gezählt wird, auch wenn es aus ist", async () => {
         const w = world();
 
+        w.log.minutes = null;
         assert.equal(await w.say("!vergissmich"), null);
+        w.log.minutes = 38 * 60;
         await w.set("watchtime", { enabled: true });
         assert.equal(await w.say("!vergissmich"), "Deine Zuschauzeit ist gelöscht und wird nicht mehr gezählt.");
         assert.deepEqual(w.log.forgotten, ["50"]);

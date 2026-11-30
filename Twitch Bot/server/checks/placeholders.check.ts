@@ -8,7 +8,7 @@ import { check, section } from "./harness.ts";
 
 const NOW = Date.UTC(2026, 10, 30, 17, 26);
 const skill = (change: Partial<ISkill> = {}): ISkill => ({ playlist: "2v2", value: 60.75, tier: 17, division: 3, matches: 80, placement: 10, streak: 2, ...change });
-const data = (change: Partial<IPlaylistOverview> = {}): IPlaylistOverview => ({ view: rankView(skill()), stats: EMPTY_STATS, start: null, peak: null, ...change });
+const data = (change: Partial<IPlaylistOverview> = {}): IPlaylistOverview => ({ view: rankView(skill()), stats: EMPTY_STATS, start: null, end: null, peak: null, ...change });
 
 const state = (change: Partial<IOverview> = {}): IOverview => ({
     live: { since: NOW - 134 * 60_000, game: "Rocket League", rocketLeague: true },
