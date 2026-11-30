@@ -4,7 +4,8 @@ import { databaseRecheck, startRecheck } from "./auth/recheck.ts";
 import { loadConfig, type IConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
 import { realDeps } from "./deps.ts";
-import { buildTracker, runTracker } from "./tracker/start.ts";
+import { prepareDemo } from "./tracker/demo.ts";
+import { buildTracker, runDemo, runTracker } from "./tracker/start.ts";
 
 /**
  * Start des Servers: Einstellungen prüfen, Datenbank anbinden, lauschen.
@@ -28,11 +29,13 @@ const config: IConfig = (() => {
     }
 })();
 
-if (!config.epic) console.warn("⚠️  EPIC_CLIENT_ID oder EPIC_CLIENT_SECRET fehlt: Epic-Konten lassen sich nicht verbinden.");
-if (!config.primeToken) console.warn("⚠️  PRIME_API_TOKEN fehlt: keine Ränge.");
+if (!config.epic && !config.demo) console.warn("⚠️  EPIC_CLIENT_ID oder EPIC_CLIENT_SECRET fehlt: Epic-Konten lassen sich nicht verbinden.");
+if (!config.primeToken && !config.demo) console.warn("⚠️  PRIME_API_TOKEN fehlt: keine Ränge.");
 
 await connectDatabase(config.database).catch((error: unknown) => fail(new Error(`Datenbank ${config.database.name} nicht erreichbar: ${error instanceof Error ? error.message : String(error)}`)));
 console.log("🗄️  Datenbank verbunden");
+
+if (config.demo) await prepareDemo(Date.now());
 
 const tracker = await buildTracker(config);
 const app = await buildApp(config, tracker ? { ...realDeps, tracker } : realDeps);
@@ -43,8 +46,9 @@ console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${
 
 const stops: (() => void)[] = [];
 
-if (tracker) stops.push(runTracker(tracker));
-if (config.beta.on && config.discord) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
+if (tracker) stops.push(config.demo ? runDemo(tracker) : runTracker(tracker));
+// In der Demo bleibt alles auf der eigenen Maschine.
+if (config.beta.on && config.discord && !config.demo) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
 
 let stopping = false;
 

@@ -20,7 +20,7 @@ interface IClosed extends IOpenSession {
 }
 
 /** Der Speicher im Arbeitsspeicher, mit demselben Verhalten wie tracker/store.ts. */
-class MemoryTracker implements ITrackerStore {
+export class MemoryTracker implements ITrackerStore {
     readonly people = new Map<string, IStreamer>();
     readonly all: IClosed[] = [];
     readonly ranks = new Map<string, Map<PlaylistKey, ISkill>>();

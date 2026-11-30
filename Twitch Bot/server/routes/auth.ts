@@ -10,6 +10,7 @@ import { createTwitchAuth } from "../auth/twitch.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
 import { disconnect } from "../events.ts";
+import { DEMO_ID } from "../tracker/demo.ts";
 import { PASS_COOKIE, PASS_TTL, SESSION_COOKIE, STATE_COOKIE, clearCookie, open, parseCookies, seal, setCookie } from "../session.ts";
 
 /**
@@ -135,6 +136,10 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
             return away(reply, "unavailable");
         }
     });
+
+    if (config.demo) {
+        app.post("/api/auth/demo", LIMIT, async (_request, reply) => reply.header("Set-Cookie", sessionCookie(config, DEMO_ID, randomBytes(18).toString("base64url"), deps.now())).send({ ok: true }));
+    }
 
     app.post("/api/auth/forget", LIMIT, async (_request, reply) => reply.header("Set-Cookie", clear(PASS_COOKIE)).send({ ok: true }));
 

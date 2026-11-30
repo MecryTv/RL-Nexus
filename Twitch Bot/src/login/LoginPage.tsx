@@ -1,12 +1,14 @@
-import type { JSX, ReactNode } from "react";
+import { useState, type JSX, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AUTH_HINTS, type AuthProblem, type IAuthState } from "../../shared/api";
+import { ApiError, SIGNED_OUT, api } from "../api/client";
 import { Backdrop } from "../components/Backdrop";
 import { Brand } from "../components/Brand";
 import { LinkButton } from "../components/Button";
 import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
 import { Panel } from "../components/Panel";
+import { useToast } from "../components/Toast";
 import { ShowCase } from "./ShowCase";
 import styles from "./LoginPage.module.scss";
 
@@ -44,6 +46,36 @@ function Big({ kind, href, children }: { readonly kind: "discord" | "twitch"; re
             <Icon name={kind === "discord" ? "discord" : "twitchMark"} size={22} />
             {children}
         </a>
+    );
+}
+
+/** Nur mit npm run demo: hinein ohne Anmeldung. */
+function Demo(): JSX.Element {
+    const toast = useToast();
+    const [busy, setBusy] = useState(false);
+
+    const enter = (): void => {
+        setBusy(true);
+        api("/api/auth/demo", { method: "POST", body: {} })
+            .then(() => window.dispatchEvent(new Event(SIGNED_OUT)))
+            .catch((error: unknown) => {
+                setBusy(false);
+                toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error");
+            });
+    };
+
+    return (
+        <Panel as="section" className={`${styles.step} ${styles.active}`}>
+            <div className={styles.head}>
+                <h2>Demo</h2>
+            </div>
+            <p>Ein erfundener Stream, der sich alle anderthalb Minuten wiederholt. Ohne Discord, Twitch und Epic.</p>
+            <div className={styles.go}>
+                <button type="button" className={`${styles.big} ${styles.twitch}`} disabled={busy} onClick={enter}>
+                    Demo ansehen
+                </button>
+            </div>
+        </Panel>
     );
 }
 
@@ -91,7 +123,9 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
         </Step>
     );
 
-    const steps = !state.beta ? (
+    const steps = state.demo ? (
+        <Demo />
+    ) : !state.beta ? (
         <Panel as="section" className={`${styles.step} ${styles.active} ${styles.alone}`}>
             {twitchStep}
         </Panel>
@@ -140,7 +174,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
         </>
     );
 
-    const sub = state.beta && state.step === "twitch" ? "Discord passt. Jetzt noch dein Twitch-Konto." : problem ? "Fast geschafft." : "Melde dich an und bring Rang, Session und Chatbefehle in deinen Stream.";
+    const sub = !state.demo && state.beta && state.step === "twitch" ? "Discord passt. Jetzt noch dein Twitch-Konto." : problem ? "Fast geschafft." : "Melde dich an und bring Rang, Session und Chatbefehle in deinen Stream.";
 
     return (
         <>

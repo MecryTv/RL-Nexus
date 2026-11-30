@@ -26,6 +26,11 @@ export async function checkTrackerSession(): Promise<void> {
         assert.deepEqual(sessionStep({ lastSeenAt: START }, null, START + 15 * MINUTE), { kind: "close", endedAt: START });
     });
 
+    await check("Die Frist lässt sich für die Demo verkürzen", () => {
+        assert.deepEqual(sessionStep({ lastSeenAt: START }, null, START + 10_000, 10_000), { kind: "close", endedAt: START });
+        assert.deepEqual(sessionStep({ lastSeenAt: START }, null, START + 9_999, 10_000), { kind: "none" });
+    });
+
     await check("Offline ohne Session: nichts", () => assert.deepEqual(sessionStep(null, null, START), { kind: "none" }));
 
     await check("Über Mitternacht bleibt es eine Session", () => {

@@ -29,6 +29,8 @@ export interface ITrackerDeps {
     /** Nur wer live ist, Schlüssel ist die Twitch-ID. */
     live(ids: readonly string[]): Promise<Map<string, ILive>>;
     readonly gameId: string;
+    /** So lange darf ein Stream weg sein. Nur die Demo ändert das. */
+    readonly gap?: number;
     readonly store: ITrackerStore;
     allowed(streamer: IStreamer): boolean;
     now(): number;
@@ -88,7 +90,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
         for (const userId of new Set([...people.map((one) => one.userId), ...open.keys()])) {
             const session = open.get(userId) ?? null;
             const live = streams.get(userId) ?? null;
-            const step = sessionStep(session, live, now);
+            const step = sessionStep(session, live, now, deps.gap);
 
             if (step.kind === "seen" && session) seen.push(session.id);
 
