@@ -22,7 +22,8 @@
     @include bevel-diagonal(10px);
     @include touch-target;
 
-    &:disabled {
+    &:disabled,
+    &[aria-disabled="true"] {
         opacity: 0.5;
         cursor: not-allowed;
     }

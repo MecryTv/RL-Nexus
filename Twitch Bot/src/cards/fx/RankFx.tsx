@@ -2,11 +2,11 @@ import { useLayoutEffect, useRef, type JSX } from "react";
 import type { IOverlayEvent } from "../../../shared/cards";
 import { crest } from "../crests";
 import { fit } from "../text";
-import { FX_MS, playRank } from "./timeline";
+import { FX_MS, hold, playRank } from "./timeline";
 import styles from "./RankFx.module.scss";
 
 /** Aufstieg und Abstieg über die ganze Bühne, nach docs/entwurf/auf-und-abstieg.html. */
-export function RankFx({ event, onDone }: { readonly event: IOverlayEvent; readonly onDone: () => void }): JSX.Element {
+export function RankFx({ event, still = false, onDone }: { readonly event: IOverlayEvent; readonly still?: boolean; readonly onDone: () => void }): JSX.Element {
     const root = useRef<HTMLDivElement>(null);
     const up = event.kind === "up";
     const before = crest(event.from?.tier ?? 0);
@@ -26,13 +26,14 @@ export function RankFx({ event, onDone }: { readonly event: IOverlayEvent; reado
             },
             up,
         );
+        if (still) animations.forEach(hold);
         const timer = window.setTimeout(onDone, FX_MS);
 
         return () => {
             window.clearTimeout(timer);
             for (const animation of animations) animation.cancel();
         };
-    }, [event, onDone, up]);
+    }, [event, onDone, still, up]);
 
     return (
         <div ref={root} className={up ? styles.fx : `${styles.fx} ${styles.down}`} data-family={event.to.family}>

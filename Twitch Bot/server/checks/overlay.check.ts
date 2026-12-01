@@ -280,12 +280,13 @@ export async function checkOverlay(): Promise<void> {
         const [one, other] = [await b.create(), await b.create()];
         await b.send("PATCH", `/api/overlays/${one.id}`, undefined, { fxUp: false });
         const test = async (id: number, kind: unknown) => b.send("POST", `/api/overlays/${id}/test`, undefined, { kind });
-        assert.deepEqual((await test(one.id, "up")).json(), { obs: "closed" });
+        const closed = (await test(one.id, "up")).json() as { obs: string; event: IOverlayEvent };
+        assert.deepEqual([closed.obs, closed.event.kind, closed.event.playlist, closed.event.to.name], ["closed", "up", "2v2", "Champion II"], "mit dem Ereignis für die Vorschau");
 
         const lines = [await sse(b.app, `/api/overlay/${b.token(one)}/events`), await sse(b.app, `/api/overlay/${b.token(other)}/events`)];
         await until(() => lines.every((line) => line.messages.length === 1));
         forget("1001");
-        for (const kind of ["up", "down", "win", "loss"]) assert.deepEqual((await test(one.id, kind)).json(), { obs: "played" });
+        for (const kind of ["up", "down", "win", "loss"]) assert.equal((await test(one.id, kind)).json().obs, "played");
         await until(() => lines[0].messages.length === 5);
         await new Promise((resolve) => setTimeout(resolve, 40));
         for (const line of lines) line.close();
@@ -295,13 +296,35 @@ export async function checkOverlay(): Promise<void> {
         assert.deepEqual(recent("1001"), [], "nicht in der Aktivität");
     });
 
+    await check("Offline nimmt der Test die Playlist, die auch OBS zeigt, nicht die letzte gespielte", async () => {
+        const b = await signedIn();
+        b.history.add("1001", {
+            ranks: [
+                { skill: skill({ playlist: "1v1", matches: 3 }), peak: 1331, updatedAt: 5 },
+                { skill: skill({ matches: 80 }), peak: 1331, updatedAt: 5 },
+            ],
+            sessions: [sessionRow({ id: 1, startedAt: 1, endedAt: 2 })],
+            starts: {},
+            matches: [game({ sessionId: 1, playlist: "1v1" })],
+        });
+        const overlay = await b.create();
+        const line = await sse(b.app, `/api/overlay/${b.token(overlay)}/events`);
+        await until(() => line.messages.length === 1);
+        const { event } = (await b.send("POST", `/api/overlays/${overlay.id}/test`, undefined, { kind: "up" })).json() as { event: IOverlayEvent };
+        await until(() => line.messages.length === 2);
+        line.close();
+
+        assert.equal((line.messages[0].data as IOverlayState).shown, "2v2");
+        assert.deepEqual([event.playlist, (line.messages[1].data as IOverlayEvent).playlist], ["2v2", "2v2"]);
+    });
+
     await check("Ausgeblendet: gesagt statt gespielt", async () => {
         const b = await signedIn();
         const overlay = await b.create();
         await b.send("PATCH", `/api/overlays/${overlay.id}`, undefined, { visible: false });
         const line = await sse(b.app, `/api/overlay/${b.token(overlay)}/events`);
         await until(() => line.messages.length === 1);
-        assert.deepEqual((await b.send("POST", `/api/overlays/${overlay.id}/test`, undefined, { kind: "up" })).json(), { obs: "hidden" });
+        assert.equal((await b.send("POST", `/api/overlays/${overlay.id}/test`, undefined, { kind: "up" })).json().obs, "hidden");
         await new Promise((resolve) => setTimeout(resolve, 40));
         line.close();
         assert.equal(line.messages.length, 1);

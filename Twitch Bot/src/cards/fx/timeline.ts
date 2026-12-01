@@ -104,6 +104,24 @@ export function playRank({ band, ray, left, right, next, text }: IParts, up: boo
     ];
 }
 
+/** So weit läuft sie als Standbild: Das neue Abzeichen und die Schrift stehen. */
+export const STILL_AT = FX_MS * 0.6;
+
+/** Ohne Bewegung: an dieser Stelle stehen bleiben. */
+export function hold(animation: Animation): Animation {
+    animation.pause();
+    animation.currentTime = STILL_AT;
+
+    return animation;
+}
+
+/** Die Karte verschwindet unter der Animation und kommt am Ende wieder. */
+export function playCover(card: Element, still: boolean): Animation {
+    const cover = card.animate([{ opacity: 1 }, { opacity: 0, offset: 0.07 }, { opacity: 0, offset: 0.9 }, { opacity: 1 }], { duration: FX_MS, fill: "both" });
+
+    return still ? hold(cover) : cover;
+}
+
 /** Sieg oder Niederlage auf der Karte: Die Zahl hüpft, das Abzeichen nickt oder zittert. */
 export function playGame(card: Element, selectors: { readonly mmr: string; readonly crest: string }, won: boolean): void {
     card.querySelector(selectors.mmr)?.animate([{ transform: "none" }, { transform: `translateY(${won ? -10 : 10}px) scale(1.08)`, color: won ? "#35e07f" : "#ff5566", offset: 0.25 }, { transform: "none" }], { duration: 1100, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });

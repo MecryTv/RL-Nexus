@@ -78,12 +78,14 @@ export function OverviewPage(): JSX.Element {
     // null heißt ohne Epic, undefined lädt noch.
     const { me } = useMe();
     const wide = useMedia("(width >= 1900px)");
+    /** Hier, weil das Feld beim Wechsel der Spalten neu entsteht. */
+    const [message, setMessage] = useState("");
     const overview = useLive<IOverview>("/api/overview", "overview");
     const { data } = overview;
     const session = data?.session;
 
     const preview = (loaded: IOverview): JSX.Element => <OverlayPreview data={loaded} epic={me?.epic !== null} />;
-    const say = <SayBox className={styles.panel} />;
+    const say = <SayBox className={styles.panel} text={message} onText={setMessage} />;
     const timers = (loaded: IOverview): JSX.Element => <NextTimers live={loaded.live !== null} className={styles.panel} />;
 
     return (

@@ -157,7 +157,7 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
     });
 
     /** Was die Dashboards zuletzt wussten. */
-    let shown = false;
+    let shown: string | null = null;
     /** Mit diesem Konto hört er gerade zu. */
     let account: string | null = null;
 
@@ -171,9 +171,9 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             account = token.userId();
 
             await chat.sync(channels);
-            if (token.signedIn() === shown) return;
+            if (token.userId() === shown) return;
 
-            shown = token.signedIn();
+            shown = token.userId();
             for (const channelId of channels) publish(channelId, "me");
         } catch (error) {
             log(`Chat: ${error instanceof Error ? error.message : String(error)}`);

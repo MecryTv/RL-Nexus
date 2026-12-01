@@ -116,6 +116,9 @@ export async function checkCommands(): Promise<void> {
     await check("Zusammengesetzte Emoji bleiben ganz, sonst nichts Unsichtbares", () => {
         assert.equal(parse("!zitat add 👨‍👩‍👧 da 🏴󠁧󠁢󠁥󠁮󠁧󠁿!")?.args, "add 👨‍👩‍👧 da 🏴󠁧󠁢󠁥󠁮󠁧󠁿!");
         assert.equal(parse("!rank \u200D")?.args, "");
+        assert.equal(parse("!zitat add ❤️‍🔥 👩🏽‍💻")?.args, "add ❤️‍🔥 👩🏽‍💻");
+        assert.equal(parse("!zitat add a\u200D👍\u200Db")?.args, "add a👍b", "nur zwischen zwei Emoji");
+        for (const text of ["\u200D!rank", "!rank\u200D foo", "!rank\u{E0020}", "!ra\u200Dnk"]) assert.equal(parse(text)?.name, "rank", JSON.stringify(text));
         assert.equal(parse("!zitat add a\u202Eb\u200Bc\uE000")?.args, "add abc");
     });
 

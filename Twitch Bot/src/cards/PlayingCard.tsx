@@ -1,8 +1,8 @@
-import { useEffect, useRef, type JSX } from "react";
+import { useEffect, useLayoutEffect, useRef, type JSX } from "react";
 import { CARDS, type IOverlayEvent, type IOverlayState } from "../../shared/cards";
 import { Card } from "./Card";
 import { RankFx } from "./fx/RankFx";
-import { playGame } from "./fx/timeline";
+import { playCover, playGame } from "./fx/timeline";
 import cards from "./cards.module.scss";
 import styles from "./PlayingCard.module.scss";
 
@@ -22,6 +22,7 @@ export function PlayingCard({
     readonly still?: boolean;
     readonly onDone: () => void;
 }): JSX.Element {
+    const place = useRef<HTMLDivElement>(null);
     const card = useRef<HTMLDivElement>(null);
     const shown = useRef(state.shown);
     const { left, top } = CARDS[state.card];
@@ -35,16 +36,25 @@ export function PlayingCard({
         if (game && game.playlist === shown.current && card.current) playGame(card.current, { mmr: `.${cards.mmr}, .${cards.on} .${cards.num}`, crest: `.${cards.on} .${cards.crest}, .${cards.crest}` }, game.kind === "win");
     }, [game]);
 
+    // Unter der Animation ist die Karte weg. Folgt gleich die nächste, beginnt das von vorn.
+    useLayoutEffect(() => {
+        if (!rank || !place.current) return;
+
+        const cover = playCover(place.current, still);
+
+        return () => cover.cancel();
+    }, [rank, still]);
+
     return (
         <>
-            <div className={[styles.card, !state.visible && styles.gone, rank && styles.covered].filter(Boolean).join(" ")} style={{ left, top }}>
+            <div ref={place} className={state.visible ? styles.card : `${styles.card} ${styles.gone}`} style={{ left, top }}>
                 <div ref={card}>
                     <Card state={state} still={still} />
                 </div>
             </div>
             {rank && (
                 <div className={state.visible ? undefined : styles.hidden}>
-                    <RankFx key={rank.at} event={rank} onDone={onDone} />
+                    <RankFx key={rank.at} event={rank} still={still} onDone={onDone} />
                 </div>
             )}
         </>

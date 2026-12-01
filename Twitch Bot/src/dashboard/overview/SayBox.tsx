@@ -8,10 +8,9 @@ import { useMe } from "../me";
 import styles from "./SayBox.module.scss";
 
 /** Als Bot in den Chat schreiben. */
-export function SayBox({ className }: { readonly className: string }): JSX.Element {
+export function SayBox({ className, text, onText }: { readonly className: string; readonly text: string; readonly onText: (text: string) => void }): JSX.Element {
     const { me } = useMe();
     const toast = useToast();
-    const [text, setText] = useState("");
     const [busy, setBusy] = useState(false);
 
     const setup = me?.setup;
@@ -32,7 +31,7 @@ export function SayBox({ className }: { readonly className: string }): JSX.Eleme
         setBusy(true);
         api("/api/say", { method: "POST", body: { text } })
             .then(() => {
-                setText("");
+                onText("");
                 toast("Gesendet");
             })
             .catch((reason: unknown) => toast(reason instanceof ApiError ? reason.message : "Das hat nicht geklappt.", "error"))
@@ -53,7 +52,7 @@ export function SayBox({ className }: { readonly className: string }): JSX.Eleme
                     aria-describedby={blocked ? "schreiben-hint" : undefined}
                     autoComplete="off"
                     disabled={blocked !== null}
-                    onChange={(event) => setText(event.target.value)}
+                    onChange={(event) => onText(event.target.value)}
                 />
                 <Button type="submit" variant="primary" size="sm" busy={busy} disabled={blocked !== null}>
                     Senden

@@ -1,6 +1,6 @@
 import { useState, type JSX } from "react";
 import type { IOverlay, IOverview } from "../../../shared/api";
-import type { EventKind } from "../../../shared/cards";
+import type { EventKind, IOverlayEvent, ITested } from "../../../shared/cards";
 import { ApiError, api } from "../../api/client";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -14,9 +14,7 @@ const KINDS: readonly { readonly kind: EventKind; readonly label: string }[] = [
     { kind: "down", label: "Abstieg" },
 ];
 
-type Answer = "played" | "closed" | "hidden";
-
-const TOLD: Readonly<Record<Answer, string>> = {
+const TOLD: Readonly<Record<ITested["obs"], string>> = {
     played: "Läuft gerade in OBS",
     closed: "In OBS ist dieses Overlay nicht offen. Du siehst es hier in der Vorschau.",
     hidden: "In OBS ist es gerade ausgeblendet. Du siehst es hier in der Vorschau.",
@@ -28,33 +26,34 @@ export function TryOut({
     overview,
     running,
     onPlay,
-    onMissed,
 }: {
     readonly overlay: IOverlay;
     readonly overview: IOverview;
     /** In der Vorschau läuft gerade ein Aufstieg oder Abstieg. */
     readonly running: boolean;
-    readonly onPlay: (kind: EventKind) => void;
-    /** In OBS war nichts zu sehen, also die Vorschau zeigen. */
-    readonly onMissed: () => void;
+    /** missed: In OBS ist nichts zu sehen, also zur Vorschau. */
+    readonly onPlay: (event: IOverlayEvent, missed: boolean) => void;
 }): JSX.Element {
     const toast = useToast();
     const [asking, setAsking] = useState<EventKind | null>(null);
+    const [busy, setBusy] = useState(false);
 
     const play = (kind: EventKind): void => {
         setAsking(null);
-        onPlay(kind);
+        setBusy(true);
 
-        api<{ readonly obs: Answer }>(`/api/overlays/${overlay.id}/test`, { method: "POST", body: { kind } })
-            .then(({ obs }) => {
+        api<ITested>(`/api/overlays/${overlay.id}/test`, { method: "POST", body: { kind } })
+            .then(({ obs, event }) => {
                 toast(TOLD[obs]);
-                if (obs !== "played") onMissed();
+                onPlay(event, obs !== "played");
             })
-            .catch((error: unknown) => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error"));
+            .catch((error: unknown) => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error"))
+            .finally(() => setBusy(false));
     };
 
     // Live und zu sehen: Dann spielt es vor Zuschauern.
     const onAir = overview.live !== null && overlay.connected && overlay.visible && (overview.live.rocketLeague || !overlay.onlyRl);
+    const off = running || busy;
 
     return (
         <section className={styles.try} aria-labelledby="overlay-try">
@@ -62,7 +61,8 @@ export function TryOut({
             <p>Spielt einmal ab und zählt nicht. So siehst du vor dem Stream, ob alles sitzt.</p>
             <div>
                 {KINDS.map(({ kind, label }) => (
-                    <Button key={kind} size="sm" disabled={running} onClick={() => (onAir ? setAsking(kind) : play(kind))}>
+                    // Nicht disabled, sonst verlöre der gedrückte Knopf den Fokus.
+                    <Button key={kind} size="sm" aria-disabled={off || undefined} onClick={() => !off && (onAir ? setAsking(kind) : play(kind))}>
                         {label}
                     </Button>
                 ))}

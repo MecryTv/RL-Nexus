@@ -396,6 +396,14 @@ export async function checkChat(): Promise<void> {
         assert.equal(w.sockets.filter((socket) => !socket.closed).length, 1);
     });
 
+    await check("Ohne Kanäle geht die Leitung zu, statt jedes Abo einzeln zu beenden", async () => {
+        const w = world();
+        await w.chat.sync(["1001", "1002", "1003"]);
+        await w.welcome();
+        await w.chat.sync([]);
+        assert.deepEqual([w.state.unsubscribed, w.sockets[0].closed], [[], true]);
+    });
+
     await check("Wo er gebannt ist, hört er nicht zu und Timer laufen nicht", async () => {
         const w = world();
         assert.equal(w.chat.listens("1001"), false);

@@ -1,5 +1,5 @@
 import type { FastifyReply } from "fastify";
-import { rankView, testEvent, type EventKind, type IOverlayEvent, type IOverlayState } from "../../shared/cards.ts";
+import { rankView, testEvent, type EventKind, type IOverlayEvent, type ITested } from "../../shared/cards.ts";
 import { note } from "../activity.ts";
 import { hasAccess } from "../auth/access.ts";
 import type { IConfig } from "../config.ts";
@@ -35,8 +35,8 @@ interface ILine {
 export interface IOverlayHub {
     /** false: zu viele Verbindungen. */
     connect(overlay: IOverlayRow, reply: FastifyReply): Promise<boolean>;
-    /** Spielt einmal in diesem Overlay. closed: in OBS nicht offen. hidden: dort gerade ausgeblendet. */
-    test(overlayId: number, kind: EventKind): "played" | "closed" | "hidden";
+    /** Spielt einmal in diesem Overlay, falls es dort zu sehen ist. */
+    test(overlay: IOverlayRow, kind: EventKind): Promise<ITested>;
     count(overlayId: number): number;
     /** Ist irgendein Overlay des Streamers offen? */
     connected(userId: string): boolean;
@@ -197,17 +197,17 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
             return true;
         },
 
-        test(overlayId, kind) {
-            const open = [...lines].filter((line) => line.overlay.id === overlayId);
-            if (open.length === 0) return "closed";
+        async test(overlay, kind) {
+            const state = overlayState(overlay, await input(overlay.userId));
+            const event = testEvent(kind, state, deps.now());
+            const open = [...lines].filter((line) => line.overlay.id === overlay.id);
 
-            const state = JSON.parse(open[0].sent) as IOverlayState;
-            if (!state.visible) return "hidden";
+            if (open.length === 0) return { obs: "closed", event };
+            if (!state.visible) return { obs: "hidden", event };
 
-            const event = JSON.stringify(testEvent(kind, state, deps.now()));
-            for (const line of open) write(line, "event", event);
+            for (const line of open) write(line, "event", JSON.stringify(event));
 
-            return "played";
+            return { obs: "played", event };
         },
 
         count,

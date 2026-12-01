@@ -90,6 +90,12 @@ export interface IOverlayEvent {
     readonly at: number;
 }
 
+/** closed: in OBS nicht offen. hidden: dort gerade ausgeblendet. Das Ereignis ist für die Vorschau. */
+export interface ITested {
+    readonly obs: "played" | "closed" | "hidden";
+    readonly event: IOverlayEvent;
+}
+
 const plainRank = (tier: number): IRankView => ({ tier, name: tierName(tier), division: null, mmr: null, placement: null, family: family(tier) });
 
 /** Champion I, wenn es noch keinen Rang gibt oder keinen darunter. */

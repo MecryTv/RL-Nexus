@@ -13,23 +13,3 @@
 .hidden {
     display: none;
 }
-
-/* Unter der Animation ist die Karte weg und kommt am Ende wieder. */
-.covered {
-    animation: covered 5s both;
-}
-
-@keyframes covered {
-    0% {
-        opacity: 1;
-    }
-
-    7%,
-    90% {
-        opacity: 0;
-    }
-
-    100% {
-        opacity: 1;
-    }
-}

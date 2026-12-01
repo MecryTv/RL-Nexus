@@ -219,7 +219,9 @@ export function createChat(deps: IChatDeps): IChat {
         wanted = new Set(deps.signedIn() ? channelIds : []);
         for (const channelId of denied) if (!wanted.has(channelId)) denied.delete(channelId);
 
+        // Ganz von vorn: Mit der Leitung enden alle ihre Abos, einzeln dauerte das.
         if (wanted.size === 0) {
+            for (const line of [...lines]) remove(line);
             mods = new Set();
             modsAt = -Infinity;
         }

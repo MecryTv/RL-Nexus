@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import type { IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
-import { CARDS, CARD_IDS, testEvent, type CardId, type EventKind, type IOverlayEvent } from "../../../shared/cards";
-import { PLAYLIST_KEYS } from "../../../shared/ranks";
+import { CARDS, CARD_IDS, type CardId, type IOverlayEvent } from "../../../shared/cards";
+import { PLAYLIST_KEYS, type PlaylistKey } from "../../../shared/ranks";
 import { ApiError, api } from "../../api/client";
 import { CardThumb } from "../../cards/CardThumb";
 import { PlayingCard } from "../../cards/PlayingCard";
@@ -29,6 +29,10 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
     const [busy, setBusy] = useState(false);
     const [rank, setRank] = useState<IOverlayEvent | null>(null);
     const [game, setGame] = useState<IOverlayEvent | null>(null);
+    /** Bei „Automatisch“ die Playlist, die OBS zeigt. Sagt erst der Test. */
+    const [tested, setTested] = useState<PlaylistKey | null>(null);
+    /** Wie das Overlay heißt, so weit dieses Blatt es weiß. */
+    const known = useRef(overlay.name);
     const stage = useRef<HTMLDivElement>(null);
     const motion = useMedia("(prefers-reduced-motion: no-preference)");
     const done = useCallback(() => setRank(null), []);
@@ -36,17 +40,25 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
     const failed = (error: unknown): void => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error");
 
     /** Speichert sofort, in OBS ist es im selben Augenblick zu sehen. */
-    const save = (change: IOverlayChange): void => {
+    const save = (change: IOverlayChange, undo?: () => void): void => {
         api(`/api/overlays/${overlay.id}`, { method: "PATCH", body: change })
             .then(() => {
                 onChanged();
                 toast("Gespeichert");
             })
-            .catch(failed);
+            .catch((error: unknown) => {
+                undo?.();
+                failed(error);
+            });
     };
 
+    // Verglichen mit dem Namen beim Öffnen: Wurde woanders umbenannt, überschreibt dieses Blatt das nicht.
     const saveName = (): void => {
-        if (name.trim() !== "" && name.trim() !== overlay.name) save({ name });
+        const before = known.current;
+        if (name.trim() === "" || name.trim() === before) return;
+
+        known.current = name.trim();
+        save({ name }, () => (known.current = before));
     };
 
     // Escape schließt das Blatt, ohne dass das Feld den Fokus verliert.
@@ -65,7 +77,6 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
                 toast(done);
                 if (method !== "DELETE") return;
 
-                setName(overlay.name);
                 leave.current = () => undefined;
                 onClose();
             })
@@ -73,21 +84,23 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
             .finally(() => setBusy(false));
     };
 
-    const play = (kind: EventKind): void => {
-        if (!overview) return;
+    const play = (event: IOverlayEvent, missed: boolean): void => {
+        // Erst hin, dann los: Ein Sieg ist nach einer Sekunde vorbei.
+        if (missed) stage.current?.scrollIntoView({ block: "nearest" });
 
-        const event = testEvent(kind, previewState(overview, overlay.card, overlay.playlist), Date.now());
-
-        if (kind === "up" || kind === "down") setRank(event);
+        setTested(event.playlist);
+        if (event.kind === "up" || event.kind === "down") setRank(event);
         else setGame(event);
     };
 
+    const preview = overview && previewState(overview, overlay.card, overlay.playlist);
+
     return (
         <>
-            {overview && (
+            {preview && (
                 <div ref={stage}>
                     <Stage label="Vorschau auf der Bühne von OBS">
-                        <PlayingCard state={previewState(overview, overlay.card, overlay.playlist)} rank={rank} game={game} still={!motion} onDone={done} />
+                        <PlayingCard state={overlay.playlist === "auto" && tested ? { ...preview, shown: tested } : preview} rank={rank} game={game} still={!motion} onDone={done} />
                     </Stage>
                 </div>
             )}
@@ -120,7 +133,7 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
                 <Switch label="Nur bei Rocket League zeigen" checked={overlay.onlyRl} onChange={(onlyRl) => save({ onlyRl })} />
             </div>
 
-            {overview && <TryOut overlay={overlay} overview={overview} running={rank !== null} onPlay={play} onMissed={() => stage.current?.scrollIntoView({ block: "nearest", behavior: motion ? "smooth" : "auto" })} />}
+            {overview && <TryOut overlay={overlay} overview={overview} running={rank !== null} onPlay={play} />}
 
             <div className={styles.link}>
                 <b>Link für OBS</b>
