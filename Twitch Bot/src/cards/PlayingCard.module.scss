@@ -10,6 +10,22 @@
     transform: translateX(-80px);
 }
 
+.gone[data-enter="fade"] {
+    transform: none;
+}
+
+.gone[data-enter="right"] {
+    transform: translateX(80px);
+}
+
+.gone[data-enter="up"] {
+    transform: translateY(-80px);
+}
+
+.gone[data-enter="down"] {
+    transform: translateY(80px);
+}
+
 .hidden {
     display: none;
 }

@@ -47,7 +47,7 @@ export async function checkSchemaDb(database: IDatabaseConfig): Promise<void> {
 
         await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);
 
-        for (const table of ["ranks", "sessions", "matches", "overlays", "categories", "commands", "placeholders", "quotes", "timers", "viewers"]) {
+        for (const table of ["ranks", "sessions", "matches", "overlays", "cards", "card_images", "categories", "commands", "placeholders", "quotes", "timers", "viewers"]) {
             const rows = await query<unknown[]>(`SELECT 1 FROM ${table} WHERE user_id = ?`, [TEST_ID]);
             assert.equal(rows.length, 0, `${table} ist nicht leer`);
         }

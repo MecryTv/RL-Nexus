@@ -11,6 +11,8 @@ export interface IOverlayRow {
     readonly token: string;
     readonly name: string;
     readonly card: CardId;
+    /** Eine eigene Karte, sie geht vor. */
+    readonly cardId: number | null;
     readonly playlist: PlaylistChoice;
     readonly fxUp: boolean;
     readonly fxDown: boolean;
@@ -34,6 +36,7 @@ interface IDb {
     token: string;
     name: string;
     card: CardId;
+    card_id: number | null;
     playlist: PlaylistChoice;
     fx_up: number;
     fx_down: number;
@@ -41,10 +44,10 @@ interface IDb {
     visible: number;
 }
 
-const COLUMNS = "id, user_id, token, name, card, playlist, fx_up, fx_down, only_rl, visible";
+const COLUMNS = "id, user_id, token, name, card, card_id, playlist, fx_up, fx_down, only_rl, visible";
 
 /** Welche Spalte zu welchem Feld gehört. Nur diese lassen sich ändern. */
-const FIELDS: Readonly<Record<keyof IOverlayChange, string>> = { name: "name", card: "card", playlist: "playlist", fxUp: "fx_up", fxDown: "fx_down", onlyRl: "only_rl", visible: "visible" };
+const FIELDS: Readonly<Record<keyof IOverlayChange, string>> = { name: "name", card: "card", cardId: "card_id", playlist: "playlist", fxUp: "fx_up", fxDown: "fx_down", onlyRl: "only_rl", visible: "visible" };
 
 const toRow = (row: IDb): IOverlayRow => ({
     id: row.id,
@@ -52,6 +55,7 @@ const toRow = (row: IDb): IOverlayRow => ({
     token: row.token,
     name: row.name,
     card: row.card,
+    cardId: row.card_id,
     playlist: row.playlist,
     fxUp: row.fx_up === 1,
     fxDown: row.fx_down === 1,

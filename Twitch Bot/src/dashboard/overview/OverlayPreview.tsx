@@ -1,6 +1,7 @@
 import type { JSX } from "react";
-import type { IOverlay, IOverview } from "../../../shared/api";
-import { CARDS, type IOverlayState } from "../../../shared/cards";
+import type { ICard, IOverlay, IOverview } from "../../../shared/api";
+import type { IOverlayState } from "../../../shared/cards";
+import { cardCorner } from "../../../shared/studio";
 import { ApiError, api } from "../../api/client";
 import { useLive } from "../../api/useEvents";
 import { Card } from "../../cards/Card";
@@ -11,16 +12,15 @@ import { Stage } from "../../components/Stage";
 import { Switch } from "../../components/Switch";
 import { useMedia } from "../../components/useMedia";
 import { useToast } from "../../components/Toast";
-import { previewState } from "./preview";
+import { ownDoc, previewState } from "./preview";
 import styles from "./OverviewPage.module.scss";
 
 /** Eine Karte an ihrem Platz auf der Bühne. */
 export function PlacedCard({ state, hidden = false }: { readonly state: IOverlayState; readonly hidden?: boolean }): JSX.Element {
     const motion = useMedia("(prefers-reduced-motion: no-preference)");
-    const { left, top } = CARDS[state.card];
 
     return (
-        <div className={hidden ? `${styles.placed} ${styles.gone}` : styles.placed} style={{ left, top }}>
+        <div className={hidden ? `${styles.placed} ${styles.gone}` : styles.placed} style={cardCorner(state)}>
             <Card state={state} still={!motion} />
         </div>
     );
@@ -29,6 +29,7 @@ export function PlacedCard({ state, hidden = false }: { readonly state: IOverlay
 /** Das Overlay, das gerade läuft: das in OBS geöffnete, sonst das erste. */
 export function OverlayPreview({ data, epic }: { readonly data: IOverview; readonly epic: boolean }): JSX.Element {
     const overlays = useLive<readonly IOverlay[]>("/api/overlays", "overlays");
+    const cards = useLive<readonly ICard[]>("/api/cards", "cards");
     const toast = useToast();
     const overlay = overlays.data?.find((one) => one.connected) ?? overlays.data?.[0];
     // Live in einer anderen Kategorie blendet das Overlay von selbst aus.
@@ -58,7 +59,7 @@ export function OverlayPreview({ data, epic }: { readonly data: IOverview; reado
                         </label>
                     )}
                 </div>
-                <Stage label="Vorschau des Overlays über einem Standbild aus dem Spiel">{epic && <PlacedCard state={previewState(data, overlay?.card ?? "band", overlay?.playlist ?? "auto")} hidden={overlay !== undefined && (!overlay.visible || away)} />}</Stage>
+                <Stage label="Vorschau des Overlays über einem Standbild aus dem Spiel">{epic && <PlacedCard state={previewState(data, overlay?.card ?? "band", overlay?.playlist ?? "auto", ownDoc(cards.data, overlay?.cardId))} hidden={overlay !== undefined && (!overlay.visible || away)} />}</Stage>
                 {overlays.data?.length === 0 && (
                     <div className={styles.none}>
                         <p>Du hast noch kein Overlay angelegt.</p>

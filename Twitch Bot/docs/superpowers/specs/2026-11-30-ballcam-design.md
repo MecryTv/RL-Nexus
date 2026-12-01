@@ -25,13 +25,12 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 3. Epic-Konto, Tracker, Übersicht, Streams.
 4. Overlay-Seite mit Karten und Animationen, Overlays im Dashboard anlegen und Karte wählen.
 5. Chat: Befehle, Timer, Aktivität.
-6. **Später mit eigenem Entwurf:** Studio zum Einstellen der Karten (Position, Größe, Farbe, Anzeigen; erster Entwurf liegt als Dash1 vor) und der Karten-Editor (W-0159). Bis dahin gelten je Karte feste Werte.
+6. Karten-Studio für eigene Karten (W-0159, siehe „Karten-Studio“). Die acht fertigen Karten bleiben, wie sie sind **(Nutzer)**.
 
 ## Nicht in dieser Fassung
 
 - eine eigene Webseite: die Adresse führt direkt zur Anmeldung und ins Dashboard **(Nutzer)**
 - Einstellungen im Admin Dashboard und die Gruppe Beta Tester dort (W-0160, später **(Nutzer)**)
-- Studio und eigene Karten (siehe Reihenfolge, W-0159)
 - Ränge von Zuschauern, `!rank <name>` für Fremde: nur der Streamer wird getrackt **(Nutzer)**. Die Zuschauzeit ist davon ausgenommen, weil `!watchtime` gewünscht ist **(Nutzer)**
 - andere Playlists als 1v1, 2v2 und 3v3 **(Vorschlag)**
 - Spamfilter, Zugang für Moderatoren zum Dashboard, Gewinnspiele, Vorhersagen, Clips, Stream-Markierungen, Umfragen, Kanalpunkte, Töne, Verbindung zum Discord Bot (Reihenfolge danach entscheidet der Nutzer)
@@ -231,10 +230,21 @@ Nur wenn der Streamer `!watchtime` oder `!top` einschaltet und der Bot Moderator
 - `/o/<token>`: durchsichtige Seite für eine Browserquelle mit 1920 × 1080. Token 32 Zufallsbytes, im Dashboard erneuerbar. Wer ihn hat, sieht das Overlay, sonst nichts. Keine Cookies, `Referrer-Policy: no-referrer`, der Token erscheint in keinem Log.
 - `GET /api/overlay/<token>/events` (SSE): beim Verbinden der ganze Zustand, danach `state` bei Änderungen und `event` bei Sieg, Niederlage, Aufstieg, Abstieg. Ein Wechsel der Karte kommt sofort an, ohne OBS neu zu laden. Alle 25 Sekunden ein Kommentar gegen Abbrüche.
 - **Acht Karten:** Band (Standard **(Nutzer)**), Rahmen, Kacheln, Spielerkarte, Ring, Kamerarahmen, Fahne, Schlicht. Aussehen nach Entwurf, jede ein React-Baustein mit fester Größe.
-- **In dieser Fassung einstellbar je Overlay:** Name, Karte, Playlist (Automatisch, 1v1, 2v2, 3v3), Aufstieg und Abstieg an oder aus, nur bei Rocket League zeigen. Auf der Übersicht lässt sich das Overlay sofort ausblenden und wieder zeigen. Position und Größe sind je Karte fest (Band unten links, Kamerarahmen oben links, Fahne und Spielerkarte links mittig, sonst unten links). Alles Weitere kommt mit dem Studio.
+- **In dieser Fassung einstellbar je Overlay:** Name, Karte, Playlist (Automatisch, 1v1, 2v2, 3v3), Aufstieg und Abstieg an oder aus, nur bei Rocket League zeigen. Auf der Übersicht lässt sich das Overlay sofort ausblenden und wieder zeigen. Position und Größe sind je Karte fest (Band unten links, Kamerarahmen oben links, Fahne und Spielerkarte links mittig, sonst unten links). Eigene Karten kommen aus dem Studio.
 - **Sichtbar** ist die Karte, wenn der Streamer nicht live ist (zum Einrichten in OBS) oder live in Rocket League. Live in einer anderen Kategorie blendet sie aus, sofern die Option an ist.
 - Aufstieg und Abstieg wie in Runde 2 **(Nutzer: gefallen)**, Dauer 5 Sekunden. Kommen zwei kurz nacheinander, läuft die zweite danach. `prefers-reduced-motion` gilt im Dashboard und auf der Anmeldeseite, nicht im Overlay (OBS).
 - Kein Wert vorhanden: „Unranked“ mit „Platzierung 3/10“ oder ohne Zahl, nie 0 MMR.
+
+### Karten-Studio (W-0159)
+
+Entwurf K2 **(Nutzer, 01.12.2026)**: große Bühne mit Standbild, Bausteine unten als Dock (Rang, Stream, Text, Fläche, Bild, Ebenen, Vorlagen), Inspektor schwebt rechts, am Handy als Blatt unter der Bühne. Einstieg auf der Seite Overlays unter „Eigene Karten“, aus einer leeren Bühne oder den Vorlagen Leiste, Kasten, Hochkant, Nur Text.
+
+- **Bausteine:** Abzeichen, Rangname, MMR (zählt hoch), Division (Text oder Balken), Playlist, Höchststand, Siege, Niederlagen, MMR heute, Serie, Letzte Spiele, Siegquote, Text, Fläche, Bild. Je Baustein Platz, Größe, Drehung, Deckkraft, Schrift, Farbe (drei Töne des Rangs oder eigene), feste Playlist oder „wie im Overlay“, ohne Wert „–“ oder ausgeblendet, hüpft bei Sieg und Niederlage oder nicht. Die Karte selbst: wie sie kommt und geht.
+- **Bedienen:** Ziehen rastet an Rand, Mitte und anderen Bausteinen, Alt schaltet das ab. Ein zweiter Klick nimmt, was darunter liegt. Tasten: Pfeile 1 px, mit Umschalt 10 px, Entf, Strg+D, Strg+Z, Strg+Y, Strg+S, Escape. Vorschau mit dem eigenen Rang oder Beispielen, auch ohne Werte.
+- **Speichern** mit dem Knopf. Erst dann ändert sich die Karte in OBS. Verlassen, Zurück und Neuladen fragen nach. Wurde die Karte in einem anderen Tab gespeichert, fragt das Studio, bevor es überschreibt (`rev`).
+- **In OBS:** Ein Overlay zeigt entweder eine fertige Karte oder eine eigene. Wird die eigene gelöscht, gilt sofort wieder die fertige.
+- **Daten:** Eine Karte ist eine Beschreibung als JSON (`shared/studio.ts`), auf dem Server bei jedem Speichern streng geprüft: unbekannte Felder, Zahlen außerhalb der Grenzen, fremde Bilder und mehr als 30 Bausteine gehen nicht. Nichts davon wird als HTML oder CSS eingesetzt.
+- **Bilder:** PNG, JPEG, WebP, an den ersten Bytes erkannt, höchstens 1 MB und 4096 Pixel, zehn je Streamer. Größere verkleinert der Browser vor dem Hochladen. OBS hat keine Sitzung, deshalb liegen sie unter `/api/images/<32 Hex-Zeichen>`, nicht zu erraten, mit festem Typ, `nosniff` und eigener CSP.
 
 ### Dashboard
 
@@ -263,7 +273,9 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 | `sessions` | id, user_id, stream_id, started_at, last_seen_at, ended_at |
 | `session_start` | session_id + playlist: mmr, matches |
 | `matches` | id, session_id, user_id, playlist, count, win (leer = unbekannt), mmr_before, mmr_after, tier_before, tier_after, division_after, played_at |
-| `overlays` | id, user_id, token (eindeutig), name, card, playlist, fx_up, fx_down, only_rl, visible, created_at, updated_at |
+| `cards` | id, user_id, name, doc (JSON), rev, created_at, updated_at |
+| `card_images` | image_key (eindeutig), user_id, name, type, width, height, bytes, created_at |
+| `overlays` | id, user_id, token (eindeutig), name, card, card_id, playlist, fx_up, fx_down, only_rl, visible, created_at, updated_at |
 | `commands` | id, user_id, name, aliases, builtin, answer, level, cooldown_s, cooldown_user_s, when_live, uses, enabled |
 | `command_uses` | session_id + command_id: count |
 | `placeholders` | user_id + name: kind (Text, Zähler), value |
@@ -275,7 +287,7 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 
 ### Grenzen (Vorschlag, in `server/limits.ts`, später im Admin Dashboard)
 
-Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 50 (Vorlagen zählen mit), Kategorien 15 mit 1 bis 30 Zeichen, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
+Beta-Plätze 20, Overlays je Streamer 5, eigene Karten 5 mit je 30 Bausteinen, Bilder 10 mit je 1 MB, eigene Befehle 50 (Vorlagen zählen mit), Kategorien 15 mit 1 bis 30 Zeichen, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
 
 ### Sicherheit
 

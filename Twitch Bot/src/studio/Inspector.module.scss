@@ -1,0 +1,226 @@
+@use "../styles/families" as *;
+@use "../styles/mixins" as *;
+
+.panel {
+    position: absolute;
+    z-index: 2;
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    overflow-y: auto;
+    width: 296px;
+    border: 1px solid var(--c-line-strong);
+    background: rgb(8 13 18 / 97%);
+    box-shadow: 0 14px 40px rgb(0 0 0 / 50%);
+
+    > header {
+        position: sticky;
+        z-index: 1;
+        top: 0;
+        display: flex;
+        align-items: center;
+        min-height: 52px;
+        padding: 0 6px 0 16px;
+        border-bottom: 1px solid var(--c-line);
+        background: #080d12;
+        gap: 10px;
+
+        b {
+            margin-right: auto;
+            font-size: 1.08rem;
+        }
+
+        small {
+            padding-right: 10px;
+            color: var(--c-text-faint);
+        }
+
+        button {
+            display: grid;
+            width: 44px;
+            height: 44px;
+            color: var(--c-text-dim);
+            place-items: center;
+
+            &:hover {
+                color: #fff;
+            }
+
+            &:focus-visible {
+                @include focus-inset;
+            }
+        }
+    }
+
+    section {
+        display: grid;
+        min-width: 0;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--c-line);
+        gap: 10px;
+        grid-template-columns: minmax(0, 1fr);
+
+        > button {
+            justify-self: start;
+        }
+
+        &:last-child {
+            border-bottom: 0;
+        }
+
+        > p {
+            color: var(--c-text-dim);
+            font-size: 0.92rem;
+        }
+    }
+
+    h3 {
+        color: var(--c-text-faint);
+
+        @include label(0.82rem, 0.12em);
+    }
+
+    /* Auf schmalen Schirmen ein Blatt unter der Bühne. */
+    @include below(1023px) {
+        position: relative;
+        width: 100%;
+        max-height: 34dvh;
+        border-inline: 0;
+        box-shadow: none;
+        inset: auto;
+    }
+}
+
+.keys {
+    dl {
+        display: grid;
+        font-size: 0.9rem;
+        gap: 6px 12px;
+        grid-template-columns: auto 1fr;
+    }
+
+    dt {
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    dd {
+        color: var(--c-text-dim);
+    }
+
+    @include below(1023px) {
+        display: none !important;
+    }
+}
+
+.four {
+    display: grid;
+    gap: 7px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.two {
+    display: grid;
+    align-items: end;
+    gap: 7px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.number,
+.text {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+
+    small {
+        color: var(--c-text-faint);
+        font: 600 0.82rem/1 var(--f-label);
+    }
+
+    input,
+    select {
+        min-width: 0;
+        padding-left: 8px;
+        font-size: 0.9rem;
+        font-weight: 600;
+    }
+}
+
+.number input {
+    padding-right: 4px;
+    appearance: textfield;
+
+    &::-webkit-inner-spin-button {
+        display: none;
+    }
+}
+
+.range {
+    display: grid;
+    min-height: 34px;
+    align-items: center;
+    font-size: 0.92rem;
+    gap: 8px;
+    grid-template-columns: 88px minmax(0, 1fr) 48px;
+
+    @include touch-target;
+
+    span {
+        color: var(--c-text-dim);
+    }
+
+    output {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        text-align: right;
+    }
+
+    input {
+        width: 100%;
+        accent-color: var(--c-red);
+    }
+}
+
+.color {
+    @include families;
+
+    display: grid;
+    gap: 10px;
+}
+
+.swatches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+}
+
+.swatch {
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--c-line-strong);
+
+    &[aria-pressed="true"] {
+        box-shadow:
+            0 0 0 2px #080d12,
+            0 0 0 4px var(--c-red);
+    }
+
+    &:focus-visible {
+        @include focus-ring;
+    }
+
+    @media (pointer: coarse) {
+        width: 38px;
+        height: 38px;
+    }
+}
+
+.picker {
+    width: 32px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--c-line-strong);
+    background: none;
+    cursor: pointer;
+}

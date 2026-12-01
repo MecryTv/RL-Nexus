@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import type { IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
+import type { ICard, IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
 import { CARDS, CARD_IDS, type CardId, type IOverlayEvent } from "../../../shared/cards";
 import { PLAYLIST_KEYS, type PlaylistKey } from "../../../shared/ranks";
 import { ApiError, api } from "../../api/client";
 import { CardThumb } from "../../cards/CardThumb";
 import { PlayingCard } from "../../cards/PlayingCard";
-import { Button } from "../../components/Button";
+import { Button, LinkButton } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyText } from "../../components/CopyText";
 import { Field } from "../../components/Field";
@@ -16,13 +16,13 @@ import { Stage } from "../../components/Stage";
 import { Switch } from "../../components/Switch";
 import { useMedia } from "../../components/useMedia";
 import { useToast } from "../../components/Toast";
-import { previewState } from "../overview/preview";
+import { ownDoc, previewState } from "../overview/preview";
 import { TryOut } from "./TryOut";
 import styles from "./OverlayPanel.module.scss";
 
 const PLAYLISTS: readonly { readonly value: PlaylistChoice; readonly label: string }[] = [{ value: "auto", label: "Automatisch" }, ...PLAYLIST_KEYS.map((value) => ({ value, label: value }))];
 
-function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOverlay; readonly overview: IOverview | null; readonly onClose: () => void; readonly onChanged: () => void }): JSX.Element {
+function Form({ overlay, cards, overview, onClose, onChanged }: { readonly overlay: IOverlay; readonly cards: readonly ICard[] | null; readonly overview: IOverview | null; readonly onClose: () => void; readonly onChanged: () => void }): JSX.Element {
     const toast = useToast();
     const [name, setName] = useState(overlay.name);
     const [asking, setAsking] = useState<"link" | "delete" | null>(null);
@@ -93,7 +93,7 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
         else setGame(event);
     };
 
-    const preview = overview && previewState(overview, overlay.card, overlay.playlist);
+    const preview = overview && previewState(overview, overlay.card, overlay.playlist, ownDoc(cards, overlay.cardId));
 
     return (
         <>
@@ -112,9 +112,18 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
             <fieldset className={styles.cards}>
                 <legend>Karte</legend>
                 <div>
+                    {cards?.map((card) => (
+                        <label key={card.id}>
+                            <input type="radio" name="karte" checked={overlay.cardId === card.id} onChange={() => save({ cardId: card.id })} />
+                            <span>
+                                {overview && <CardThumb state={previewState(overview, overlay.card, overlay.playlist, card.doc)} height={74} />}
+                                <b>{card.name}</b>
+                            </span>
+                        </label>
+                    ))}
                     {CARD_IDS.map((card: CardId) => (
                         <label key={card}>
-                            <input type="radio" name="karte" checked={overlay.card === card} onChange={() => save({ card })} />
+                            <input type="radio" name="karte" checked={overlay.cardId === null && overlay.card === card} onChange={() => save({ card })} />
                             <span>
                                 {overview && <CardThumb state={previewState(overview, card, overlay.playlist)} height={74} />}
                                 <b>{CARDS[card].name}</b>
@@ -123,6 +132,14 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
                     ))}
                 </div>
             </fieldset>
+
+            {overlay.cardId !== null && (
+                <div className={styles.studio}>
+                    <LinkButton size="sm" href={`/karten/${overlay.cardId}`}>
+                        Im Studio bearbeiten
+                    </LinkButton>
+                </div>
+            )}
 
             <Segmented name="overlay-playlist" legend="Playlist" options={PLAYLISTS} value={overlay.playlist} onChange={(playlist) => save({ playlist })} />
 
@@ -163,10 +180,22 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
 }
 
 /** Ein Overlay einstellen, im Seitenblatt neben der Liste. */
-export function OverlayPanel({ overlay, overview, onClose, onChanged }: { readonly overlay: IOverlay | null; readonly overview: IOverview | null; readonly onClose: () => void; readonly onChanged: () => void }): JSX.Element {
+export function OverlayPanel({
+    overlay,
+    cards,
+    overview,
+    onClose,
+    onChanged,
+}: {
+    readonly overlay: IOverlay | null;
+    readonly cards: readonly ICard[] | null;
+    readonly overview: IOverview | null;
+    readonly onClose: () => void;
+    readonly onChanged: () => void;
+}): JSX.Element {
     return (
         <SidePanel open={overlay !== null} title={overlay?.name ?? "Overlay"} onClose={onClose}>
-            {overlay && <Form key={overlay.id} overlay={overlay} overview={overview} onClose={onClose} onChanged={onChanged} />}
+            {overlay && <Form key={overlay.id} overlay={overlay} cards={cards} overview={overview} onClose={onClose} onChanged={onChanged} />}
         </SidePanel>
     );
 }

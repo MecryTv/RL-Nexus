@@ -1,0 +1,211 @@
+@use "../styles/mixins" as *;
+
+.area {
+    position: absolute;
+    padding: 50px 36px 28px;
+    background:
+        radial-gradient(60% 60% at 50% 45%, rgb(255 255 255 / 4%), transparent 70%),
+        repeating-conic-gradient(#0a0d11 0 25%, #080b0f 0 50%) 0 0 / 22px 22px;
+    inset: 0 328px 104px 0;
+
+    @include below(1023px) {
+        position: relative;
+        padding: 14px;
+        inset: auto;
+    }
+}
+
+.fit {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+}
+
+.frame {
+    position: relative;
+    box-shadow:
+        0 0 0 1px var(--c-line-strong),
+        0 20px 60px rgb(0 0 0 / 60%);
+}
+
+.clip {
+    position: absolute;
+    overflow: hidden;
+    background: linear-gradient(150deg, #0b3a5c, #10141b 48%, #4a0f17);
+    inset: 0;
+}
+
+.game {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    inset: 0;
+    object-fit: cover;
+}
+
+.stage,
+.hits {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1920px;
+    height: 1080px;
+    transform-origin: 0 0;
+}
+
+.hits {
+    pointer-events: none;
+}
+
+.hit {
+    position: absolute;
+    padding: 0;
+    cursor: move;
+    pointer-events: auto;
+    touch-action: none;
+
+    &:hover {
+        box-shadow: 0 0 0 2px rgb(0 175 255 / 45%);
+    }
+
+    /* Wo man ist, zeigt die Auswahl. */
+    &:focus-visible {
+        outline: none;
+    }
+}
+
+.locked {
+    cursor: default;
+    pointer-events: none;
+}
+
+.guide {
+    position: absolute;
+    background: #ff3cac;
+    pointer-events: none;
+}
+
+.pick {
+    position: absolute;
+    box-shadow: 0 0 0 2px var(--c-blue);
+    pointer-events: none;
+}
+
+.still {
+    box-shadow: 0 0 0 2px var(--c-text-faint);
+}
+
+.handle {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--c-blue);
+    background: #fff;
+    pointer-events: auto;
+    touch-action: none;
+
+    /* Größer zum Treffen als zum Ansehen. */
+    &::after {
+        position: absolute;
+        content: "";
+        inset: -8px;
+    }
+
+    &[data-handle*="n"] {
+        top: -6px;
+    }
+
+    &[data-handle*="s"] {
+        bottom: -6px;
+    }
+
+    &[data-handle*="w"] {
+        left: -6px;
+    }
+
+    &[data-handle*="e"] {
+        right: -6px;
+    }
+
+    &[data-handle="n"],
+    &[data-handle="s"] {
+        left: calc(50% - 6px);
+        cursor: ns-resize;
+    }
+
+    &[data-handle="e"],
+    &[data-handle="w"] {
+        top: calc(50% - 6px);
+        cursor: ew-resize;
+    }
+
+    &[data-handle="nw"],
+    &[data-handle="se"] {
+        cursor: nwse-resize;
+    }
+
+    &[data-handle="ne"],
+    &[data-handle="sw"] {
+        cursor: nesw-resize;
+    }
+}
+
+.turn {
+    position: absolute;
+    bottom: -32px;
+    left: calc(50% - 7px);
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--c-blue);
+    border-radius: 50%;
+    background: #fff;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+
+    &::before {
+        position: absolute;
+        bottom: 12px;
+        left: 4px;
+        width: 2px;
+        height: 14px;
+        background: var(--c-blue);
+        content: "";
+        pointer-events: none;
+    }
+
+    &::after {
+        position: absolute;
+        content: "";
+        inset: -9px;
+    }
+}
+
+.bar {
+    position: absolute;
+    display: flex;
+    border: 1px solid var(--c-line-strong);
+    background: var(--c-panel-solid);
+
+    button {
+        display: grid;
+        width: 38px;
+        height: 36px;
+        color: var(--c-text-dim);
+        place-items: center;
+
+        &:hover:not(:disabled) {
+            color: #fff;
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+    }
+}

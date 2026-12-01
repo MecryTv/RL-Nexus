@@ -41,6 +41,8 @@ Solange etwas fehlt, läuft der Rest: ohne `EPIC_*` lässt sich kein Epic-Konto 
 
 Im Dashboard unter Overlays eine Karte anlegen, den Link kopieren und in OBS als Browserquelle einfügen, Breite 1920 und Höhe 1080. Auf einer anderen Leinwand die Quelle auswählen und mit Strg+F anpassen. Wer den Link hat, sieht das Overlay. „Neuer Link“ macht den alten ungültig. Mit „In OBS ausprobieren“ spielen Sieg, Niederlage, Aufstieg und Abstieg einmal ab.
 
+Eigene Karten entstehen im Studio (Overlays, „Eigene Karten“). Im Overlay wählst du sie wie eine fertige Karte aus, jedes Speichern ist in OBS sofort zu sehen.
+
 ## Aufbau
 
 ```
@@ -51,14 +53,14 @@ server/
   epic/            Epic-Anmeldung
   prime/           Ränge
   tracker/         Minutentakt: live, Session, Vergleich zweier Stände, Demo
-  overlay/         Overlays und die Leitung nach OBS
+  overlay/         Overlays, eigene Karten und die Leitung nach OBS
   commands/        Befehle, Platzhalter, Timer, Zuschauzeit
   twitch/          Twitch-API, Bot-Anmeldung, EventSub, Chat
   routes/          die API des Dashboards
   checks/          Prüfungen, darunter db/ mit Datenbank
   migrations/      Tabellen, laufen beim Start
 shared/            Typen und Listen für Server und Oberfläche
-src/               Oberfläche: login/, dashboard/, overlay/, cards/
+src/               Oberfläche: login/, dashboard/, studio/, overlay/, cards/
 docs/              Spezifikation, Plan, Entwürfe
 ```
 
@@ -66,7 +68,7 @@ Jede Minute fragt der Takt Twitch, wer live ist, und für alle mit Rocket League
 
 ## Was gespeichert wird
 
-Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der letzten 180 Tage, Overlays, Befehle und ihre Kategorien, Timer, Zitate. Namen aus dem Chat stehen nur im Arbeitsspeicher. Ausnahme ist die Zuschauzeit, und die nur, wenn der Streamer `!watchtime` oder `!top` einschaltet. Nach `!vergissmich` bleibt je Kanal die Twitch-ID mit dem Vermerk, dass diese Person nicht gezählt werden will.
+Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der letzten 180 Tage, Overlays, eigene Karten und Bilder, Befehle und ihre Kategorien, Timer, Zitate. Namen aus dem Chat stehen nur im Arbeitsspeicher. Ausnahme ist die Zuschauzeit, und die nur, wenn der Streamer `!watchtime` oder `!top` einschaltet. Nach `!vergissmich` bleibt je Kanal die Twitch-ID mit dem Vermerk, dass diese Person nicht gezählt werden will.
 
 ## Vor dem Ausrollen
 
@@ -75,5 +77,5 @@ Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der 
 - Erlaubnis für die Clips auf der Anmeldeseite (Dateien „Apoaz“) und die Regeln von Epic zu Spielaufnahmen.
 - Datenschutzerklärung: Zuschauzeit und der Vermerk nach `!vergissmich`.
 - Wer pausiert ist, kommt nicht ins Dashboard und kann sein Konto deshalb nicht selbst löschen. Nach 90 Tagen geschieht es von allein.
-- Rückadressen bei Twitch, Discord und Epic mit `https://twitch.nexus-emb.de`, Dockerfile, Compose-Eintrag und nginx.
+- Rückadressen bei Twitch, Discord und Epic mit `https://twitch.nexus-emb.de`, Dockerfile, Compose-Eintrag und nginx (`client_max_body_size` mindestens 2 MB, sonst scheitert das Hochladen von Bildern).
 - Mehr als 100 Kanäle ohne Moderator-Status oder mehr als 900 insgesamt schafft diese Verbindung nicht. Dann Conduits mit App-Token.

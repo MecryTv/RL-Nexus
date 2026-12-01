@@ -2,6 +2,7 @@
 
 import type { CardId, IRankView, ISessionStats } from "./cards.ts";
 import type { PlaylistKey } from "./ranks.ts";
+import type { ICardDoc } from "./studio.ts";
 
 export type AuthProblem = "guild" | "role" | "full" | "taken" | "cancelled" | "unavailable";
 
@@ -119,6 +120,8 @@ export interface IOverlay {
     readonly id: number;
     readonly name: string;
     readonly card: CardId;
+    /** Eine eigene Karte, sie geht vor. */
+    readonly cardId: number | null;
     readonly playlist: PlaylistChoice;
     readonly fxUp: boolean;
     readonly fxDown: boolean;
@@ -132,4 +135,22 @@ export interface IOverlay {
 }
 
 /** Was sich an einem Overlay ändern lässt. */
-export type IOverlayChange = Partial<Pick<IOverlay, "name" | "card" | "playlist" | "fxUp" | "fxDown" | "onlyRl" | "visible">>;
+export type IOverlayChange = Partial<Pick<IOverlay, "name" | "card" | "cardId" | "playlist" | "fxUp" | "fxDown" | "onlyRl" | "visible">>;
+
+/** Eine eigene Karte aus dem Studio. */
+export interface ICard {
+    readonly id: number;
+    readonly name: string;
+    readonly doc: ICardDoc;
+    /** Steigt mit jedem Speichern. */
+    readonly rev: number;
+    readonly updatedAt: number;
+}
+
+export interface ICardImage {
+    readonly key: string;
+    readonly name: string;
+    readonly width: number;
+    readonly height: number;
+    readonly size: number;
+}

@@ -111,3 +111,103 @@
     display: block;
     height: 130px;
 }
+
+.own {
+    margin-bottom: 30px;
+    scroll-margin-top: 80px;
+
+    > header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 14px;
+        gap: 6px 12px;
+
+        h2 {
+            font-size: 1.25rem;
+        }
+
+        span {
+            color: var(--c-text-faint);
+        }
+
+        button {
+            margin-left: auto;
+
+            span {
+                color: inherit;
+            }
+        }
+    }
+}
+
+.card {
+    position: relative;
+    border: 1px solid var(--c-line-strong);
+    background: var(--c-panel-solid);
+    transition: border-color var(--t-fast);
+
+    &:hover {
+        border-color: var(--c-blue);
+    }
+
+    > a {
+        display: block;
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+    }
+
+    .label {
+        padding-right: 100px;
+
+        b {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+
+    > div {
+        position: absolute;
+        right: 6px;
+        bottom: 10px;
+        display: flex;
+
+        button {
+            display: grid;
+            width: 44px;
+            height: 44px;
+            color: var(--c-text-dim);
+            place-items: center;
+
+            &:hover:not(:disabled) {
+                color: #fff;
+            }
+
+            &:focus-visible {
+                @include focus-inset;
+            }
+
+            &:disabled {
+                opacity: 0.35;
+                cursor: not-allowed;
+            }
+        }
+    }
+}
+
+.new {
+    display: grid;
+    height: 100%;
+    min-height: 150px;
+    align-content: center;
+    color: var(--c-text-dim);
+    gap: 8px;
+    justify-items: center;
+
+    &:hover {
+        color: #fff;
+    }
+}

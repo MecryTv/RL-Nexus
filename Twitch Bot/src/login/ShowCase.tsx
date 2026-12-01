@@ -22,7 +22,7 @@ const EXAMPLES: readonly (readonly [card: CardId, tier: number, division: number
 function example([card, tier, division, mmr]: (typeof EXAMPLES)[number]): IOverlayState {
     const view: IRankView = { tier, name: tierName(tier), division, mmr, placement: null, family: family(tier) };
 
-    return { visible: true, card, shown: "2v2", fixed: false, ranks: { "1v1": null, "2v2": view, "3v3": null }, session: { "1v1": EMPTY_STATS, "2v2": STATS, "3v3": EMPTY_STATS }, fx: { up: false, down: false } };
+    return { visible: true, card, own: null, shown: "2v2", fixed: false, ranks: { "1v1": null, "2v2": view, "3v3": null }, peaks: { "1v1": null, "2v2": null, "3v3": null }, session: { "1v1": EMPTY_STATS, "2v2": STATS, "3v3": EMPTY_STATS }, fx: { up: false, down: false } };
 }
 
 const STATES = EXAMPLES.map(example);

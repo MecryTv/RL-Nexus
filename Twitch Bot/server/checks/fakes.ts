@@ -14,6 +14,7 @@ import type { SendResult } from "../commands/run.ts";
 import type { ITimerRow, ITimerStore } from "../commands/timers.ts";
 import { DatabaseUnavailable } from "../db.ts";
 import { LIMITS } from "../limits.ts";
+import type { ICardRow, ICardStore, IImageData } from "../overlay/cards.ts";
 import type { IOverlayRow, IOverlayStore } from "../overlay/store.ts";
 import type { ILive } from "../twitch/helix.ts";
 import type { IHistory, IMatchRow, IRankRow, ISessionRow } from "../tracker/history.ts";
@@ -389,7 +390,7 @@ export class MemoryOverlays implements IOverlayStore {
     async create(...[userId, card, token]: Parameters<IOverlayStore["create"]>) {
         if (this.rows.filter((row) => row.userId === userId).length >= LIMITS.overlays) return "full" as const;
 
-        const row: IOverlayRow = { id: this.next++, userId, token, name: CARDS[card].name, card, playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true };
+        const row: IOverlayRow = { id: this.next++, userId, token, name: CARDS[card].name, card, cardId: null, playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true };
         this.rows.push(row);
 
         return row;
@@ -418,6 +419,83 @@ export class MemoryOverlays implements IOverlayStore {
         this.rows = this.rows.filter((row) => !(row.id === id && row.userId === userId));
 
         return this.rows.length < before;
+    }
+
+    /** Was in der Datenbank ON DELETE SET NULL macht. */
+    forgetCard(cardId: number): void {
+        this.rows = this.rows.map((row) => (row.cardId === cardId ? { ...row, cardId: null } : row));
+    }
+}
+
+/** Ein echter Dateikopf, 2 × 3 Pixel. */
+export const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000020000000308060000000000000000000000", "hex");
+
+export class MemoryCards implements ICardStore {
+    private rows: (ICardRow & { readonly userId: string })[] = [];
+    private files: (IImageData & { readonly userId: string })[] = [];
+    private next = 1;
+    private readonly overlays: MemoryOverlays;
+
+    constructor(overlays: MemoryOverlays) {
+        this.overlays = overlays;
+    }
+
+    private show({ id, name, doc, rev, updatedAt }: ICardRow): ICardRow {
+        return { id, name, doc, rev, updatedAt };
+    }
+
+    async list(userId: string) {
+        return this.rows.filter((row) => row.userId === userId).map((row) => this.show(row));
+    }
+
+    async create(...[userId, name, doc, now]: Parameters<ICardStore["create"]>) {
+        if (this.rows.filter((row) => row.userId === userId).length >= LIMITS.cards) return "full" as const;
+
+        const row = { id: this.next++, userId, name, doc, rev: 1, updatedAt: now };
+        this.rows.push(row);
+
+        return this.show(row);
+    }
+
+    async update(...[userId, id, rev, { name, doc }, now]: Parameters<ICardStore["update"]>) {
+        const row = this.rows.find((one) => one.id === id && one.userId === userId);
+        if (!row) return "missing" as const;
+        if (row.rev !== rev) return "stale" as const;
+
+        const next = { ...row, name: name ?? row.name, doc: doc ?? row.doc, rev: rev + 1, updatedAt: now };
+        this.rows = this.rows.map((one) => (one === row ? next : one));
+
+        return this.show(next);
+    }
+
+    async remove(userId: string, id: number) {
+        const before = this.rows.length;
+        this.rows = this.rows.filter((row) => !(row.id === id && row.userId === userId));
+        if (this.rows.length < before) this.overlays.forgetCard(id);
+
+        return this.rows.length < before;
+    }
+
+    async images(userId: string) {
+        return this.files.filter((file) => file.userId === userId).map(({ key, name, width, height, bytes }) => ({ key, name, width, height, size: bytes.length }));
+    }
+
+    async addImage(userId: string, image: IImageData, _now: number) {
+        if (this.files.filter((file) => file.userId === userId).length >= LIMITS.images) return "full" as const;
+        this.files.push({ ...image, userId });
+
+        return "ok" as const;
+    }
+
+    async image(key: string) {
+        return this.files.find((file) => file.key === key) ?? null;
+    }
+
+    async removeImage(userId: string, key: string) {
+        const before = this.files.length;
+        this.files = this.files.filter((file) => !(file.key === key && file.userId === userId));
+
+        return this.files.length < before;
     }
 }
 
@@ -634,6 +712,7 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const history = new MemoryHistory();
     const overlays = new MemoryOverlays();
+    const cards = new MemoryCards(overlays);
     const commands = new MemoryCommands();
     const timers = new MemoryTimers();
     /** Der Bot im Chat. */
@@ -654,7 +733,7 @@ export async function browser(config: IConfig = makeConfig()) {
             return talk.result;
         },
     };
-    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, commands, timers, talk: chat });
+    const app = await buildApp(config, { fetch: web.fetch, streamers: store, now: () => clock.now, tracker, history, overlays, cards, commands, timers, talk: chat });
     const jar = new CookieJar();
 
     const get = async (url: string, cookies = jar) => {
@@ -679,5 +758,5 @@ export async function browser(config: IConfig = makeConfig()) {
     };
     const state = async () => (await get("/api/auth/state")).json() as IAuthState;
 
-    return { web, store, clock, tracked, history, overlays, commands, timers, talk, app, jar, get, send, through, state, config };
+    return { web, store, clock, tracked, history, overlays, cards, commands, timers, talk, app, jar, get, send, through, state, config };
 }

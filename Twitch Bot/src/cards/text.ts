@@ -11,9 +11,7 @@ export function fit(text: string, size: number, width: number, font: keyof typeo
     return Math.min(size, Math.floor(width / (text.length * GLYPH[font])));
 }
 
-export function signed(value: number): string {
-    return (value > 0 ? "+" : value < 0 ? "−" : "±") + Math.abs(value);
-}
+export { signed } from "../../shared/cards";
 
 export function divisionText(view: IRankView): string {
     return view.division === null ? "" : `Div ${TIER_DIVISIONS[view.division]}`;

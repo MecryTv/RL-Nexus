@@ -68,7 +68,7 @@ export async function checkOverlay(): Promise<void> {
         const b = await signedIn();
         const overlay = await b.create({ card: "ring" });
 
-        assert.deepEqual({ ...overlay, link: "", id: 0 }, { id: 0, name: "Ring", card: "ring", playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true, link: "", connected: false });
+        assert.deepEqual({ ...overlay, link: "", id: 0 }, { id: 0, name: "Ring", card: "ring", cardId: null, playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true, link: "", connected: false });
         assert.match(overlay.link, /^http:\/\/localhost:5178\/o\/[A-Za-z0-9_-]{43}$/);
         assert.equal((await b.list()).length, 1);
     });
@@ -248,9 +248,11 @@ export async function checkOverlay(): Promise<void> {
     const shownState = (own: ISkill | null): IOverlayState => ({
         visible: true,
         card: "band",
+        own: null,
         shown: "2v2",
         fixed: false,
         ranks: { "1v1": null, "2v2": rankView(own), "3v3": null },
+        peaks: { "1v1": null, "2v2": null, "3v3": null },
         session: { "1v1": EMPTY_STATS, "2v2": EMPTY_STATS, "3v3": EMPTY_STATS },
         fx: { up: true, down: true },
     });

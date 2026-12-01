@@ -11,6 +11,7 @@ import { closeAll } from "./events.ts";
 import { LIMITS } from "./limits.ts";
 import { createOverlayHub, type IOverlayHub } from "./overlay/stream.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { cardRoutes, imageRoutes } from "./routes/cards.ts";
 import { commandRoutes } from "./routes/commands.ts";
 import { epicRoutes } from "./routes/epic.ts";
 import { meRoutes } from "./routes/me.ts";
@@ -112,6 +113,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
 
     await app.register(authRoutes, { config, deps });
     await app.register(overlayStreamRoutes, { deps });
+    await app.register(imageRoutes, { deps });
     await app.register(epicRoutes, { config, deps });
 
     // Alles hier drin braucht eine Sitzung, der Zugang wird bei jeder Anfrage geprüft.
@@ -120,6 +122,7 @@ export async function buildApp(config: IConfig, deps: IDeps = realDeps): Promise
         await api.register(meRoutes, { config, deps });
         await api.register(overviewRoutes, { deps });
         await api.register(overlayRoutes, { config, deps });
+        await api.register(cardRoutes, { deps });
         await api.register(commandRoutes, { deps });
         await api.register(talkRoutes, { deps });
         await api.register(timerRoutes, { deps });

@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, type JSX } from "react";
-import { CARDS, type IOverlayEvent, type IOverlayState } from "../../shared/cards";
+import type { IOverlayEvent, IOverlayState } from "../../shared/cards";
+import { cardCorner } from "../../shared/studio";
 import { Card } from "./Card";
 import { RankFx } from "./fx/RankFx";
-import { playCover, playGame } from "./fx/timeline";
+import { playCover, playGame, playOwn } from "./fx/timeline";
 import cards from "./cards.module.scss";
 import styles from "./PlayingCard.module.scss";
 
@@ -12,6 +13,7 @@ export function PlayingCard({
     rank,
     game,
     still = false,
+    editing = false,
     onDone,
 }: {
     readonly state: IOverlayState;
@@ -20,20 +22,27 @@ export function PlayingCard({
     /** Der letzte Sieg oder die letzte Niederlage. */
     readonly game: IOverlayEvent | null;
     readonly still?: boolean;
+    /** Im Studio. */
+    readonly editing?: boolean;
     readonly onDone: () => void;
 }): JSX.Element {
     const place = useRef<HTMLDivElement>(null);
     const card = useRef<HTMLDivElement>(null);
     const shown = useRef(state.shown);
-    const { left, top } = CARDS[state.card];
+    const own = useRef(state.own !== null);
 
     useEffect(() => {
         shown.current = state.shown;
+        own.current = state.own !== null;
     }, [state]);
 
     // Sieg oder Niederlage nur, wenn die Karte diese Playlist auch zeigt.
     useEffect(() => {
-        if (game && game.playlist === shown.current && card.current) playGame(card.current, { mmr: `.${cards.mmr}, .${cards.on} .${cards.num}`, crest: `.${cards.on} .${cards.crest}, .${cards.crest}` }, game.kind === "win");
+        if (!game || !card.current) return;
+
+        // Auf einer eigenen Karte hat jeder Baustein seine Playlist.
+        if (own.current) playOwn(card.current, game.playlist, game.kind === "win");
+        else if (game.playlist === shown.current) playGame(card.current, { mmr: `.${cards.mmr}, .${cards.on} .${cards.num}`, crest: `.${cards.on} .${cards.crest}, .${cards.crest}` }, game.kind === "win");
     }, [game]);
 
     // Unter der Animation ist die Karte weg. Folgt gleich die nächste, beginnt das von vorn.
@@ -47,9 +56,9 @@ export function PlayingCard({
 
     return (
         <>
-            <div ref={place} className={state.visible ? styles.card : `${styles.card} ${styles.gone}`} style={{ left, top }}>
+            <div ref={place} className={state.visible ? styles.card : `${styles.card} ${styles.gone}`} data-enter={state.own?.enter} style={cardCorner(state)}>
                 <div ref={card}>
-                    <Card state={state} still={still} />
+                    <Card state={state} still={still} editing={editing} />
                 </div>
             </div>
             {rank && (

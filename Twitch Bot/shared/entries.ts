@@ -19,6 +19,7 @@ export function staticEntries(pages: readonly { readonly to: string; readonly na
         entry("Aktion", "Neuer Timer", "/timer?neu", "", "anlegen erstellen"),
         entry("Aktion", "Overlay ausblenden oder zeigen", "/#overlay"),
         entry("Aktion", "Bot stumm schalten", "/einstellungen#bot", "", "ausschalten chat"),
+        entry("Aktion", "Eigene Karte bauen", "/overlays#eigene", "", "studio neue karte"),
         entry("Aktion", "OBS-Link kopieren", "/overlays", "", "browserquelle adresse"),
         entry("Aktion", "Als Bot schreiben", "/#schreiben", "", "nachricht chat"),
 
@@ -48,6 +49,7 @@ export function staticEntries(pages: readonly { readonly to: string; readonly na
         ...(
             [
                 ["Overlay in OBS einfügen", "/overlays"],
+                ["Wie baue ich eine eigene Karte?", "/overlays#eigene"],
                 ["Bot zum Moderator machen", "/einstellungen#bot"],
                 ["Wie zählt die Session?", "/"],
                 ["Welche Platzhalter gibt es?", "/befehle/platzhalter"],

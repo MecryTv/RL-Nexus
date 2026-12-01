@@ -6,7 +6,7 @@ import type { TrackerEvent } from "./tracker/loop.ts";
  * geht nur das Thema, die Daten holt die Seite selbst.
  */
 
-export type Topic = "overview" | "activity" | "overlays" | "commands" | "timers" | "streams" | "me";
+export type Topic = "overview" | "activity" | "overlays" | "cards" | "commands" | "timers" | "streams" | "me";
 
 /** Mehr Tabs hat niemand offen. Ist es voll, geht der älteste zu. */
 const PER_USER = 8;

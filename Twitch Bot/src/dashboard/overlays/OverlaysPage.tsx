@@ -1,6 +1,6 @@
 import { useState, type JSX } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { IOverlay, IOverview } from "../../../shared/api";
+import type { ICard, IOverlay, IOverview } from "../../../shared/api";
 import { CARDS, CARD_IDS, type CardId } from "../../../shared/cards";
 import { ApiError, api } from "../../api/client";
 import { useLive } from "../../api/useEvents";
@@ -12,8 +12,9 @@ import { Panel } from "../../components/Panel";
 import { useToast } from "../../components/Toast";
 import { Loading } from "../Loading";
 import { PageHead } from "../PageHead";
-import { previewState } from "../overview/preview";
+import { ownDoc, previewState } from "../overview/preview";
 import { OverlayPanel } from "./OverlayPanel";
+import { OwnCards } from "./OwnCards";
 import styles from "./OverlaysPage.module.scss";
 
 const LIMIT = 5;
@@ -21,6 +22,7 @@ const LIMIT = 5;
 /** Die Overlays für OBS und darunter die Karten zum Aussuchen. */
 export function OverlaysPage(): JSX.Element {
     const overlays = useLive<readonly IOverlay[]>("/api/overlays", "overlays");
+    const cards = useLive<readonly ICard[]>("/api/cards", "cards");
     const overview = useLive<IOverview>("/api/overview", "overview");
     const toast = useToast();
     const [params, setParams] = useSearchParams();
@@ -70,7 +72,7 @@ export function OverlaysPage(): JSX.Element {
                             {list.map((overlay) => (
                                 <li key={overlay.id}>
                                     <Panel className={styles.overlay}>
-                                        {overview.data && <CardThumb state={previewState(overview.data, overlay.card, overlay.playlist)} height={190} dim={!overlay.visible} />}
+                                        {overview.data && <CardThumb state={previewState(overview.data, overlay.card, overlay.playlist, ownDoc(cards.data, overlay.cardId))} height={190} dim={!overlay.visible} />}
                                         <div className={styles.body}>
                                             <div className={styles.name}>
                                                 <h2>{overlay.name}</h2>
@@ -92,8 +94,10 @@ export function OverlaysPage(): JSX.Element {
                 }
             </Loading>
 
+            <OwnCards cards={cards} overlays={list} overview={overview.data} />
+
             <section id="karten" className={styles.cards}>
-                <h2>Karten</h2>
+                <h2>Fertige Karten</h2>
                 <ul className={styles.shelf}>
                     {CARD_IDS.map((card) => (
                         <li key={card}>
@@ -109,7 +113,7 @@ export function OverlaysPage(): JSX.Element {
                 </ul>
             </section>
 
-            <OverlayPanel overlay={editing} overview={overview.data} onClose={() => edit(null)} onChanged={overlays.reload} />
+            <OverlayPanel overlay={editing} cards={cards.data} overview={overview.data} onClose={() => edit(null)} onChanged={overlays.reload} />
         </>
     );
 }

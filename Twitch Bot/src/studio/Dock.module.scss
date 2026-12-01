@@ -1,0 +1,334 @@
+@use "../styles/mixins" as *;
+
+.root {
+    position: absolute;
+    z-index: 3;
+    bottom: 18px;
+    left: calc((100% - 328px) / 2);
+    display: grid;
+    width: max-content;
+    max-width: calc(100% - 348px);
+    gap: 10px;
+    justify-items: center;
+    transform: translateX(-50%);
+
+    @include below(1023px) {
+        position: relative;
+        bottom: auto;
+        left: auto;
+        width: 100%;
+        max-width: none;
+        transform: none;
+    }
+}
+
+.dock {
+    display: flex;
+    overflow-x: auto;
+    max-width: 100%;
+    gap: 2px;
+    padding: 6px;
+    border: 1px solid var(--c-line-strong);
+    background: rgb(8 13 18 / 97%);
+    box-shadow: 0 14px 40px rgb(0 0 0 / 60%);
+
+    hr {
+        width: 1px;
+        flex: none;
+        margin: 6px 4px;
+        border: 0;
+        background: var(--c-line);
+    }
+
+    @include below(1023px) {
+        width: 100%;
+        padding-bottom: max(6px, env(safe-area-inset-bottom));
+        border-inline: 0;
+        border-bottom: 0;
+    }
+}
+
+.tab {
+    display: grid;
+    min-width: 74px;
+    min-height: 54px;
+    flex: 1 0 auto;
+    padding: 8px;
+    color: var(--c-text-dim);
+    font: 600 0.84rem/1 var(--f-label);
+    gap: 5px;
+    place-items: center;
+
+    &:hover:not(:disabled) {
+        color: #fff;
+    }
+
+    &[aria-expanded="true"] {
+        background: rgb(255 30 45 / 18%);
+        color: #fff;
+    }
+
+    &:focus-visible {
+        @include focus-inset;
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    @include below(560px) {
+        min-width: 62px;
+    }
+}
+
+.pop {
+    overflow: auto;
+    width: 500px;
+    max-width: 100%;
+    max-height: min(420px, 54dvh);
+    padding: 14px;
+    border: 1px solid var(--c-line-strong);
+    background: rgb(8 13 18 / 98%);
+    box-shadow: 0 14px 40px rgb(0 0 0 / 60%);
+
+    h2 {
+        margin-bottom: 10px;
+        color: var(--c-text-faint);
+
+        @include label(0.82rem, 0.12em);
+
+        small {
+            float: right;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+    }
+
+    > p {
+        margin-top: 10px;
+        color: var(--c-text-dim);
+        font-size: 0.9rem;
+    }
+
+    @include below(1023px) {
+        position: absolute;
+        bottom: 100%;
+        width: 100%;
+        border-inline: 0;
+    }
+}
+
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 8px;
+
+    button {
+        display: grid;
+        min-width: 0;
+        height: 82px;
+        align-content: space-between;
+        padding: 10px;
+        border: 1px solid var(--c-line);
+        background: rgb(255 255 255 / 2.5%);
+        color: var(--c-text-dim);
+        font: 600 0.87rem/1.1 var(--f-label);
+        justify-items: start;
+        text-align: left;
+
+        &:hover:not(:disabled) {
+            border-color: var(--c-line-strong);
+            color: #fff;
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+    }
+
+    em {
+        overflow: hidden;
+        max-width: 100%;
+        color: #fff;
+        font: 700 1.1rem/1.2 var(--f-display);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    img {
+        height: 36px;
+    }
+}
+
+.images {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+
+    ul {
+        display: grid;
+        width: 100%;
+        grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+        gap: 8px;
+    }
+
+    li {
+        position: relative;
+    }
+
+    > p,
+    > small {
+        color: var(--c-text-dim);
+        font-size: 0.87rem;
+    }
+}
+
+.picture {
+    display: block;
+    width: 100%;
+    height: 74px;
+    padding: 6px;
+    border: 1px solid var(--c-line);
+    background: repeating-conic-gradient(#1a2028 0 25%, #12171d 0 50%) 0 0 / 14px 14px;
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    &:hover {
+        border-color: var(--c-blue);
+    }
+
+    &:focus-visible {
+        @include focus-inset;
+    }
+
+    &[aria-pressed="true"] {
+        border-color: var(--c-red);
+        box-shadow: inset 0 0 0 1px var(--c-red);
+    }
+}
+
+.remove {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    width: 28px;
+    height: 28px;
+    background: rgb(5 6 8 / 85%);
+    color: var(--c-text-dim);
+    place-items: center;
+
+    &:hover {
+        color: var(--c-loss);
+    }
+
+    &:focus-visible {
+        @include focus-inset;
+    }
+}
+
+.layers {
+    display: grid;
+    gap: 4px;
+
+    li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) repeat(4, 36px);
+        border: 1px solid var(--c-line);
+    }
+
+    .on {
+        border-color: var(--c-blue);
+    }
+
+    button {
+        display: grid;
+        min-height: 40px;
+        color: var(--c-text-dim);
+        place-items: center;
+
+        &:hover:not(:disabled) {
+            color: #fff;
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+
+        &:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+
+        &[aria-pressed="true"] {
+            color: var(--c-warn);
+        }
+    }
+
+    .layer {
+        display: flex;
+        align-items: center;
+        padding: 0 10px;
+        gap: 10px;
+        text-align: left;
+
+        svg {
+            flex: none;
+        }
+
+        span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+}
+
+.dim {
+    opacity: 0.45;
+}
+
+.templates {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+
+    button {
+        padding: 0;
+        border: 1px solid var(--c-line);
+        background: rgb(255 255 255 / 2.5%);
+        text-align: left;
+
+        &:hover {
+            border-color: var(--c-line-strong);
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+    }
+
+    b {
+        display: block;
+        padding: 8px 10px;
+        font-size: 0.9rem;
+        font-weight: 600;
+    }
+}
+
+.empty {
+    display: grid;
+    height: 84px;
+    color: var(--c-text-faint);
+    place-items: center;
+}

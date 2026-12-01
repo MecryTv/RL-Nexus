@@ -16,6 +16,7 @@ import { checkCommands } from "./checks/commands.check.ts";
 import { checkConfig } from "./checks/config.check.ts";
 import { checkCooldown } from "./checks/cooldown.check.ts";
 import { checkDemo } from "./checks/demo.check.ts";
+import { checkEditor } from "./checks/editor.check.ts";
 import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
 import { checkEventsub } from "./checks/eventsub.check.ts";
@@ -34,6 +35,7 @@ import { checkRecheck } from "./checks/recheck.check.ts";
 import { checkSearch } from "./checks/search.check.ts";
 import { checkSession } from "./checks/session.check.ts";
 import { checkStats } from "./checks/stats.check.ts";
+import { checkStudio } from "./checks/studio.check.ts";
 import { checkToken } from "./checks/token.check.ts";
 import { checkTimers } from "./checks/timers.check.ts";
 import { checkTrackerSession } from "./checks/tracker-session.check.ts";
@@ -61,6 +63,8 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     activity: checkActivity,
     format: checkFormat,
     overlay: checkOverlay,
+    studio: checkStudio,
+    editor: checkEditor,
     fx: checkFx,
     demo: checkDemo,
     placeholders: checkPlaceholders,

@@ -21,7 +21,7 @@ const ALIVE_MS = 25_000;
 const NOTE_EVERY = 10 * 60_000;
 
 /** Bei diesen Themen kann sich eine Karte geändert haben. */
-const TOPICS: readonly Topic[] = ["overview", "overlays", "me"];
+const TOPICS: readonly Topic[] = ["overview", "overlays", "cards", "me"];
 
 interface ILine {
     readonly userId: string;
@@ -67,7 +67,7 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
 
     async function input(userId: string): Promise<IOverlayInput> {
         const streamer = await deps.streamers.find(userId);
-        const [ranks, session] = await Promise.all([deps.history.ranks(userId), deps.history.lastSession(userId)]);
+        const [ranks, session, cards] = await Promise.all([deps.history.ranks(userId), deps.history.lastSession(userId), deps.cards.list(userId)]);
         const ids = session && session.endedAt === null ? [session.id] : [];
         const [starts, matches] = await Promise.all([deps.history.starts(ids), deps.history.matches(ids)]);
 
@@ -80,6 +80,7 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
             matches,
             live: deps.tracker.live(userId),
             gameId: deps.tracker.gameId,
+            cards: new Map(cards.map((card) => [card.id, card.doc])),
         };
     }
 

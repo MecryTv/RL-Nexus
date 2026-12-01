@@ -14,6 +14,7 @@ import { SettingsPage } from "./settings/SettingsPage";
 import { Sidebar } from "./Sidebar";
 import { StreamsPage } from "./streams/StreamsPage";
 import { TimersPage } from "./timers/TimersPage";
+import { StudioPage } from "../studio/StudioPage";
 import { Topbar } from "./Topbar";
 import styles from "./Shell.module.scss";
 
@@ -71,6 +72,18 @@ export function Shell(): JSX.Element {
 
     const openSearch = useCallback(() => setSearch(true), []);
     const closeSearch = useCallback(() => setSearch(false), []);
+
+    // Das Studio braucht den ganzen Schirm.
+    if (pathname.startsWith("/karten/")) {
+        return (
+            <MeProvider me={me.data} reload={me.reload}>
+                <Routes>
+                    <Route path="/karten/:id" element={<StudioPage />} />
+                    <Route path="*" element={<Navigate to="/overlays" replace />} />
+                </Routes>
+            </MeProvider>
+        );
+    }
 
     return (
         <MeProvider me={me.data} reload={me.reload}>

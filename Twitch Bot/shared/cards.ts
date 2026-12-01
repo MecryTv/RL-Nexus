@@ -1,4 +1,5 @@
 import { PLACEMENT_MATCHES, TOP_TIER, family, ranked, tierName, toMmr, type Family, type ISkill, type PlaylistKey } from "./ranks.ts";
+import type { ICardDoc } from "./studio.ts";
 
 /** Die Karten fürs Overlay und was sie anzeigen. */
 
@@ -22,6 +23,11 @@ export interface ISessionStats {
 }
 
 export const EMPTY_STATS: ISessionStats = { wins: 0, losses: 0, streak: 0, today: null, games: [] };
+
+/** Mit echtem Minuszeichen. */
+export function signed(value: number): string {
+    return (value > 0 ? "+" : value < 0 ? "−" : "±") + Math.abs(value);
+}
 
 export interface IRankView {
     readonly tier: number;
@@ -51,7 +57,7 @@ export interface ICardInfo {
     readonly hint: string;
     readonly w: number;
     readonly h: number;
-    /** Linke obere Ecke auf der Bühne 1920 × 1080. Feste Werte, bis das Studio kommt. */
+    /** Linke obere Ecke auf der Bühne 1920 × 1080. */
     readonly left: number;
     readonly top: number;
 }
@@ -71,10 +77,14 @@ export const CARDS: Readonly<Record<CardId, ICardInfo>> = {
 export interface IOverlayState {
     readonly visible: boolean;
     readonly card: CardId;
+    /** Eine Karte aus dem Studio, sie geht vor. */
+    readonly own: ICardDoc | null;
     readonly shown: PlaylistKey;
     /** Fest gewählte Playlist statt „Automatisch“. */
     readonly fixed: boolean;
     readonly ranks: Readonly<Record<PlaylistKey, IRankView | null>>;
+    /** Höchste MMR, die Ballcam gesehen hat. */
+    readonly peaks: Readonly<Record<PlaylistKey, number | null>>;
     readonly session: Readonly<Record<PlaylistKey, ISessionStats>>;
     readonly fx: { readonly up: boolean; readonly down: boolean };
 }

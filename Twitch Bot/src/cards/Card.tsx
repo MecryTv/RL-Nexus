@@ -1,6 +1,7 @@
 import type { CSSProperties, JSX } from "react";
 import { CARDS, type CardId, type IOverlayState, type IRankView, type ISessionStats } from "../../shared/cards";
 import { PLACEMENT_MATCHES, PLAYLIST_KEYS, tierName, type PlaylistKey } from "../../shared/ranks";
+import { OwnCard } from "./OwnCard";
 import { Crest, Games, Mmr, Pips, RankName, Score, Streak, Today } from "./parts";
 import { divisionText, fit, signed, unitText } from "./text";
 import styles from "./cards.module.scss";
@@ -265,8 +266,10 @@ function Plain({ playlist, view, stats }: ILayout): JSX.Element {
 
 const LAYOUTS: Readonly<Record<CardId, (layout: ILayout) => JSX.Element>> = { band: Band, frame: Frame, tiles: Tiles, badge: Badge, ring: Ring, cam: Cam, flag: Flag, plain: Plain };
 
-/** Eine Karte in ihrer festen Größe. `still` ohne Bewegung, für Vorschauen. */
-export function Card({ state, still = false }: { readonly state: IOverlayState; readonly still?: boolean }): JSX.Element {
+/** Eine Karte in ihrer festen Größe, eine eigene so groß wie die Bühne. `still` ohne Bewegung, für Vorschauen. */
+export function Card({ state, still = false, editing = false }: { readonly state: IOverlayState; readonly still?: boolean; readonly editing?: boolean }): JSX.Element {
+    if (state.own) return <OwnCard doc={state.own} state={state} editing={editing} />;
+
     const view = state.ranks[state.shown] ?? NONE;
     const Layout = LAYOUTS[state.card];
     const { w, h } = CARDS[state.card];

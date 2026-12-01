@@ -3,7 +3,7 @@ import { api } from "./client";
 import { useApi, type IApiState } from "./useApi";
 
 /** Was sich auf dem Server geändert hat, siehe server/events.ts. */
-export type Topic = "overview" | "activity" | "overlays" | "commands" | "timers" | "streams" | "me";
+export type Topic = "overview" | "activity" | "overlays" | "cards" | "commands" | "timers" | "streams" | "me";
 
 const EVENT = "ballcam:topic";
 const RETRY_MS = 5000;

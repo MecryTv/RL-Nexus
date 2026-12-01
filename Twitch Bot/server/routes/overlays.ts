@@ -8,8 +8,9 @@ import type { IDeps } from "../deps.ts";
 import { PublicError } from "../errors.ts";
 import { publish } from "../events.ts";
 import { LIMITS } from "../limits.ts";
+import type { ICardRow } from "../overlay/cards.ts";
 import type { IOverlayRow } from "../overlay/store.ts";
-import { body, flag, id, oneOf, text } from "../validate.ts";
+import { body, flag, id, integer, oneOf, text } from "../validate.ts";
 
 const PLAYLISTS: readonly PlaylistChoice[] = ["auto", ...PLAYLIST_KEYS];
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -21,7 +22,9 @@ const newToken = (): string => randomBytes(32).toString("base64url");
 function change(raw: Record<string, unknown>): IOverlayChange {
     return {
         ...(raw.name === undefined ? {} : { name: text(raw.name, "Der Name", { min: 1, max: 40 }) }),
-        ...(raw.card === undefined ? {} : { card: oneOf(raw.card, CARD_IDS, "Die Karte") }),
+        // Eine fertige Karte löst die eigene ab, außer sie steht ausdrücklich dabei.
+        ...(raw.card === undefined ? {} : { card: oneOf(raw.card, CARD_IDS, "Die Karte"), cardId: null }),
+        ...(raw.cardId === undefined ? {} : { cardId: raw.cardId === null ? null : integer(raw.cardId, "Die Karte", 1, 4_294_967_295) }),
         ...(raw.playlist === undefined ? {} : { playlist: oneOf(raw.playlist, PLAYLISTS, "Die Playlist") }),
         ...(raw.fxUp === undefined ? {} : { fxUp: flag(raw.fxUp, "Aufstieg") }),
         ...(raw.fxDown === undefined ? {} : { fxDown: flag(raw.fxDown, "Abstieg") }),
@@ -32,10 +35,11 @@ function change(raw: Record<string, unknown>): IOverlayChange {
 
 /** Die Overlays des Streamers. Liegt hinter requireStreamer. */
 export async function overlayRoutes(app: FastifyInstance, { config, deps }: { readonly config: IConfig; readonly deps: IDeps }): Promise<void> {
-    const show = ({ id: overlayId, name, card, playlist, fxUp, fxDown, onlyRl, visible, token }: IOverlayRow): IOverlay => ({
+    const show = ({ id: overlayId, name, card, cardId, playlist, fxUp, fxDown, onlyRl, visible, token }: IOverlayRow): IOverlay => ({
         id: overlayId,
         name,
         card,
+        cardId,
         playlist,
         fxUp,
         fxDown,
@@ -51,12 +55,23 @@ export async function overlayRoutes(app: FastifyInstance, { config, deps }: { re
         return row;
     };
 
+    /** Die eigene Karte muss dem Streamer gehören. */
+    const ownCard = async (userId: string, cardId: number): Promise<ICardRow> => {
+        const card = (await deps.cards.list(userId)).find((one) => one.id === cardId);
+        if (!card) throw new PublicError(404, "Diese Karte gibt es nicht oder nicht mehr.");
+
+        return card;
+    };
+
     app.get("/api/overlays", async (request): Promise<IOverlay[]> => (await deps.overlays.list(request.streamer.userId)).map(show));
 
     app.post("/api/overlays", async (request): Promise<IOverlay> => {
         const { userId } = request.streamer;
-        const row = await deps.overlays.create(userId, oneOf(body(request.body).card, CARD_IDS, "Die Karte"), newToken(), deps.now());
-        if (row === "full") throw new PublicError(409, `Mehr als ${LIMITS.overlays} Overlays gehen nicht. Lösch erst eins.`);
+        const raw = body(request.body);
+        const own = raw.cardId === undefined ? null : await ownCard(userId, integer(raw.cardId, "Die Karte", 1, 4_294_967_295));
+        const made = await deps.overlays.create(userId, own ? CARD_IDS[0] : oneOf(raw.card, CARD_IDS, "Die Karte"), newToken(), deps.now());
+        if (made === "full") throw new PublicError(409, `Mehr als ${LIMITS.overlays} Overlays gehen nicht. Lösch erst eins.`);
+        const row = own ? found(await deps.overlays.update(userId, made.id, { name: own.name, cardId: own.id }, deps.now())) : made;
 
         publish(userId, "overlays");
         publish(userId, "me");
@@ -66,7 +81,9 @@ export async function overlayRoutes(app: FastifyInstance, { config, deps }: { re
 
     app.patch("/api/overlays/:id", async (request): Promise<IOverlay> => {
         const { userId } = request.streamer;
-        const row = found(await deps.overlays.update(userId, id((request.params as { id: string }).id), change(body(request.body)), deps.now()));
+        const changes = change(body(request.body));
+        if (changes.cardId != null) await ownCard(userId, changes.cardId);
+        const row = found(await deps.overlays.update(userId, id((request.params as { id: string }).id), changes, deps.now()));
 
         publish(userId, "overlays");
 

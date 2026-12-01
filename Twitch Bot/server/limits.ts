@@ -1,6 +1,11 @@
 /** Die Grenzen von Ballcam. Später stellt sie das Admin Dashboard (W-0160). */
 export const LIMITS = {
     overlays: 5,
+    /** Eigene Karten aus dem Studio. */
+    cards: 5,
+    images: 10,
+    imageBytes: 1024 * 1024,
+    imageSide: 4096,
     /** Eigene Befehle, eingerichtete Vorlagen zählen mit. */
     commands: 50,
     categories: 15,

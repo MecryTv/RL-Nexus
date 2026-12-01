@@ -3,6 +3,7 @@ import { databaseStreamers, type IStreamerStore } from "./auth/store.ts";
 import type { SendResult } from "./commands/run.ts";
 import { databaseCommands, type ICommandStore } from "./commands/store.ts";
 import { databaseTimers, type ITimerStore } from "./commands/timers.ts";
+import { databaseCards, type ICardStore } from "./overlay/cards.ts";
 import { databaseOverlays, type IOverlayStore } from "./overlay/store.ts";
 import { databaseHistory, type IHistory } from "./tracker/history.ts";
 import { RL_GAME_ID, type ITracker } from "./tracker/loop.ts";
@@ -26,6 +27,7 @@ export interface IDeps {
     readonly now: () => number;
     readonly history: IHistory;
     readonly overlays: IOverlayStore;
+    readonly cards: ICardStore;
     readonly commands: ICommandStore;
     readonly timers: ITimerStore;
     readonly tracker: Pick<ITracker, "refresh" | "live" | "twitchOk" | "gameId">;
@@ -38,6 +40,7 @@ export const realDeps: IDeps = {
     now: Date.now,
     history: databaseHistory,
     overlays: databaseOverlays,
+    cards: databaseCards,
     commands: databaseCommands,
     timers: databaseTimers,
     // index.ts setzt die echten ein.

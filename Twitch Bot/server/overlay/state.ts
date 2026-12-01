@@ -1,5 +1,6 @@
 import { EMPTY_STATS, rankView, type IOverlayState, type IRankView, type ISessionStats } from "../../shared/cards.ts";
 import type { PlaylistKey } from "../../shared/ranks.ts";
+import type { ICardDoc } from "../../shared/studio.ts";
 import type { IMatchRow, IRankRow, ISessionRow, Starts } from "../tracker/history.ts";
 import { toPlayed } from "../tracker/history.ts";
 import { sessionStats, shownPlaylist } from "../tracker/stats.ts";
@@ -33,6 +34,8 @@ export interface IOverlayInput {
     readonly matches: readonly IMatchRow[];
     readonly live: ILive | null;
     readonly gameId: string;
+    /** Die eigenen Karten des Streamers. */
+    readonly cards: ReadonlyMap<number, ICardDoc>;
 }
 
 const each = <T>(value: (key: PlaylistKey) => T): Record<PlaylistKey, T> => ({ "1v1": value("1v1"), "2v2": value("2v2"), "3v3": value("3v3") });
@@ -50,9 +53,11 @@ export function overlayState(row: IOverlayRow, input: IOverlayInput): IOverlaySt
     return {
         visible: overlayVisible({ access: input.access, epic: input.epic, shown: row.visible, live: input.live !== null, inRocketLeague: input.live?.gameId === input.gameId, onlyRl: row.onlyRl }),
         card: row.card,
+        own: (row.cardId !== null && input.cards.get(row.cardId)) || null,
         shown: shownPlaylist(row.playlist, matches.at(-1)?.playlist ?? null, Object.fromEntries(ranks.map((one) => [one.skill.playlist, one.skill]))),
         fixed: row.playlist !== "auto",
         ranks: views,
+        peaks: each((key) => ranks.find((one) => one.skill.playlist === key)?.peak ?? null),
         session,
         fx: { up: row.fxUp, down: row.fxDown },
     };

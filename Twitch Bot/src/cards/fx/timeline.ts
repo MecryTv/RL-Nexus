@@ -122,13 +122,28 @@ export function playCover(card: Element, still: boolean): Animation {
     return still ? hold(cover) : cover;
 }
 
-/** Sieg oder Niederlage auf der Karte: Die Zahl hüpft, das Abzeichen nickt oder zittert. */
-export function playGame(card: Element, selectors: { readonly mmr: string; readonly crest: string }, won: boolean): void {
-    card.querySelector(selectors.mmr)?.animate([{ transform: "none" }, { transform: `translateY(${won ? -10 : 10}px) scale(1.08)`, color: won ? "#35e07f" : "#ff5566", offset: 0.25 }, { transform: "none" }], { duration: 1100, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
-    card.querySelector(selectors.crest)?.animate(
+/** Eine Zahl hüpft und wird kurz grün oder rot. */
+function bounce(element: Element | null, won: boolean): void {
+    element?.animate([{ transform: "none" }, { transform: `translateY(${won ? -10 : 10}px) scale(1.08)`, color: won ? "#35e07f" : "#ff5566", offset: 0.25 }, { transform: "none" }], { duration: 1100, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+}
+
+/** Ein Abzeichen nickt oder zittert. */
+function nod(element: Element | null, won: boolean): void {
+    element?.animate(
         won
             ? [{ transform: "none" }, { transform: "scale(1.1)", offset: 0.3 }, { transform: "none" }]
             : [{ transform: "none" }, { transform: "translateX(-7px)", offset: 0.2 }, { transform: "translateX(6px)", offset: 0.4 }, { transform: "translateX(-4px)", offset: 0.6 }, { transform: "none" }],
         { duration: 620, easing: "ease-out" },
     );
+}
+
+/** Sieg oder Niederlage auf einer fertigen Karte. */
+export function playGame(card: Element, selectors: { readonly mmr: string; readonly crest: string }, won: boolean): void {
+    bounce(card.querySelector(selectors.mmr), won);
+    nod(card.querySelector(selectors.crest), won);
+}
+
+/** Sieg oder Niederlage auf einer eigenen Karte: was im Studio dafür eingestellt ist und diese Playlist zeigt. */
+export function playOwn(card: Element, playlist: string, won: boolean): void {
+    for (const element of card.querySelectorAll<HTMLElement>(`[data-playlist="${playlist}"] > [data-motion]`)) (element.dataset.motion === "nod" ? nod : bounce)(element, won);
 }

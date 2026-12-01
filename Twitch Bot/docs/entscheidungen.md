@@ -99,6 +99,12 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - **Ausprobieren:** Die Knöpfe ruhen, solange in der Vorschau ein Aufstieg oder Abstieg läuft — sonst überlagern sich zwei — fünf Sekunden.
 - **Breite:** „Als Bot schreiben“ steht in der breiten Übersicht unter dem Overlay statt in der mittleren Spalte wie im Bild — dort war Platz — eine Zeile CSS zurück.
 
+- **Studio:** Bilder liegen in der Datenbank, nicht auf der Platte — ein Ort für Sicherung und „Konto löschen“ — bis zu 10 MB je Streamer.
+- **Studio:** Hochladen als JSON mit Base64 statt roher Datei — der Schutz „ändernde Anfragen nur als JSON“ bleibt ohne Ausnahme — ein Drittel mehr Daten beim Hochladen.
+- **Studio:** Kein Mehrfachauswählen, kein Zoom, keine mehrzeiligen Texte — reicht für 30 Bausteine — lässt sich nachrüsten.
+- **Studio:** Beim Aufstieg verschwindet die ganze eigene Karte unter der Animation, auch was weiter weg steht — wie bei den fertigen Karten — fünf Sekunden.
+- **Studio:** Ein Text, der nicht in seinen Kasten passt, wird kleiner statt abgeschnitten — „Grand Champion III“ ist dreimal so lang wie „Gold I“.
+
 ## Behoben nach dem Review
 
 - I1 Overlay sperrt sich nach Abbruch beim Verbinden aus — „Trennt OBS, während die Datenbank noch sucht …“ und „Ist der Browser beim Verbinden schon weg …“ RED→GREEN, suite grün

@@ -28,7 +28,7 @@ export async function checkOverlayDb(): Promise<void> {
     await check("Anlegen, finden, auflisten", async () => {
         const row = await create("a");
 
-        assert.deepEqual(row, { id: row.id, userId: TEST_ID, token: token("a"), name: "Band", card: "band", playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true });
+        assert.deepEqual(row, { id: row.id, userId: TEST_ID, token: token("a"), name: "Band", card: "band", cardId: null, playlist: "auto", fxUp: true, fxDown: true, onlyRl: true, visible: true });
         assert.deepEqual(await databaseOverlays.byToken(token("a")), row);
         assert.deepEqual(await databaseOverlays.list(TEST_ID), [row]);
         assert.equal(await databaseOverlays.byToken(token("A")), null, "Groß und klein ist nicht dasselbe");
