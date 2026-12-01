@@ -158,7 +158,7 @@ export const TEMPLATES: readonly IStandard[] = [
         aliases: ["shoutout"],
         cooldown: 30,
         needs: "mod",
-        info: "Schickt dazu den Shoutout von Twitch. Den erlaubt Twitch alle zwei Minuten.",
+        info: "Schickt dazu den Shoutout von Twitch. Den gibt es nur, während du live bist, und höchstens alle zwei Minuten.",
     }),
     standard("clip", "Moderation", "Clip ist da: {clip.url}", { ...mods, cooldown: 30, needs: "mod" }),
     standard("cmd", "Moderation", "!cmd add, edit, del: eigene Befehle direkt im Chat", { ...mods, cooldown: 5, modOnly: true }),

@@ -522,7 +522,8 @@ export async function checkChat(): Promise<void> {
 
         assert.equal(await w.api.followers("1001"), 1204);
         assert.equal(await w.api.followedAt("1001", "50"), Date.UTC(2025, 7, 15, 10));
-        assert.equal(await w.api.shoutout("1001", "2002"), true);
+        assert.equal(await w.api.shoutout("1001", "2002"), "sent");
+        assert.match(w.calls.find((call) => call.includes("shoutouts"))!, /from_broadcaster_id=1001&to_broadcaster_id=2002&moderator_id=777/);
         assert.equal(await w.api.clip("1001"), "clips.twitch.tv/AbcDef");
         assert.equal(await w.api.chatterCount("1001"), 96);
     });
@@ -531,9 +532,19 @@ export async function checkChat(): Promise<void> {
         const w = apiWorld({ "GET /channels/followers": ok({ total: 5, data: [] }), "POST /chat/shoutouts": ok({}, 429), "POST /clips": ok({}, 403), "GET /chat/chatters": ok({}, 403) });
 
         assert.equal(await w.api.followedAt("1001", "50"), null);
-        assert.equal(await w.api.shoutout("1001", "2002"), false);
+        assert.equal(await w.api.shoutout("1001", "2002"), "limited");
         assert.equal(await w.api.clip("1001"), null);
         assert.equal(await w.api.chatterCount("1001"), null);
+    });
+
+    await check("Shoutout: warum Twitch ihn nicht schickt", async () => {
+        const result = async (status: number, message: string) => apiWorld({ "POST /chat/shoutouts": ok({ message }, status) }).api.shoutout("1001", "2002");
+
+        assert.equal(await result(400, "The broadcaster is not streaming live or does not have one or more viewers."), "offline");
+        assert.equal(await result(400, "The broadcaster may not give themselves a Shoutout."), "failed");
+        assert.equal(await result(429, ""), "limited");
+        assert.equal(await result(403, "x"), "failed");
+        assert.equal(await result(500, "streaming live"), "failed");
     });
 
     section("Wo der Bot zuhört");

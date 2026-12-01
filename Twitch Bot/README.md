@@ -39,7 +39,7 @@ Solange etwas fehlt, läuft der Rest: ohne `EPIC_*` lässt sich kein Epic-Konto 
 
 ## Overlay in OBS
 
-Im Dashboard unter Overlays eine Karte anlegen, den Link kopieren und in OBS als Browserquelle einfügen, Breite 1920 und Höhe 1080. Wer den Link hat, sieht das Overlay. „Neuer Link“ macht den alten ungültig.
+Im Dashboard unter Overlays eine Karte anlegen, den Link kopieren und in OBS als Browserquelle einfügen, Breite 1920 und Höhe 1080. Auf einer anderen Leinwand die Quelle auswählen und mit Strg+F anpassen. Wer den Link hat, sieht das Overlay. „Neuer Link“ macht den alten ungültig.
 
 ## Aufbau
 

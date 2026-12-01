@@ -93,7 +93,7 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
 
             <div className={styles.link}>
                 <b>Link für OBS</b>
-                <p>Füg ihn in OBS als Browserquelle ein, Breite 1920 und Höhe 1080. Wer den Link hat, sieht das Overlay, also zeig ihn nicht im Stream.</p>
+                <p>Füg ihn in OBS als Browserquelle ein, Breite 1920 und Höhe 1080. Passt das nicht auf deine Leinwand, wähl die Quelle aus und drück Strg+F. Wer den Link hat, sieht das Overlay, also zeig ihn nicht im Stream.</p>
                 <div>
                     <CopyText variant="primary" text={overlay.link} label="Link kopieren" done="Link kopiert" />
                     <Button size="sm" onClick={() => setAsking("link")}>

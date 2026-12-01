@@ -1,4 +1,5 @@
 import { ProviderUnavailable, call, type Fetch } from "../auth/oauth.ts";
+import type { Shoutout } from "../commands/run.ts";
 import type { IBotToken } from "./token.ts";
 
 /** Die Twitch-API mit dem Bot-Konto: lesen, schreiben und was er als Moderator darf. */
@@ -25,7 +26,7 @@ export interface IBotApi {
     chatterCount(channelId: string): Promise<number | null>;
     followers(channelId: string): Promise<number | null>;
     followedAt(channelId: string, userId: string): Promise<number | null>;
-    shoutout(channelId: string, targetId: string): Promise<boolean>;
+    shoutout(channelId: string, targetId: string): Promise<Shoutout>;
     /** Der Link ohne https. */
     clip(channelId: string): Promise<string | null>;
 }
@@ -141,7 +142,18 @@ export function createBotApi({ clientId, token, fetch: fetcher }: IBotApiDeps): 
             return Number.isNaN(at) ? null : at;
         },
 
-        shoutout: async (channelId, targetId) => (await request("POST", "/chat/shoutouts", { from_broadcaster_id: channelId, to_broadcaster_id: targetId, moderator_id: me() })).ok,
+        async shoutout(channelId, targetId) {
+            const response = await request("POST", "/chat/shoutouts", { from_broadcaster_id: channelId, to_broadcaster_id: targetId, moderator_id: me() });
+            if (response.ok) return "sent";
+            if (response.status === 429) return "limited";
+
+            const why = text((((await response.json().catch(() => null)) ?? {}) as Row).message);
+            if (response.status === 400 && /streaming live/i.test(why)) return "offline";
+
+            console.error(`❌ Shoutout: Twitch antwortet mit ${response.status}. ${why}`);
+
+            return "failed";
+        },
 
         async clip(channelId) {
             const response = await request("POST", "/clips", { broadcaster_id: channelId });

@@ -19,6 +19,16 @@ const FRESH_FOR = 10 * 60_000;
 
 export type SendResult = "sent" | "dropped" | "limited" | "offline";
 
+/** offline: Twitch schickt ihn nur während eines Streams. unknown: Den Kanal gibt es nicht. */
+export type Shoutout = "sent" | "offline" | "limited" | "unknown" | "failed";
+
+const NO_SHOUTOUT: Readonly<Record<Exclude<Shoutout, "sent">, string>> = {
+    offline: "Den gibt es nur, während du live bist.",
+    limited: "Erlaubt ist einer alle zwei Minuten, für denselben Kanal einer je Stunde.",
+    unknown: "Diesen Kanal gibt es nicht.",
+    failed: "Twitch hat ihn abgelehnt.",
+};
+
 /** Was Twitch zu einem Kanal oder Zuschauer weiß. null: nicht zu bekommen. */
 export interface ITwitchInfo {
     channel(channelId: string): Promise<{ readonly title: string; readonly game: string } | null>;
@@ -26,7 +36,7 @@ export interface ITwitchInfo {
     chatters(channelId: string): Promise<number | null>;
     followedAt(channelId: string, userId: string): Promise<number | null>;
     createdAt(userId: string): Promise<number | null>;
-    shoutout(channelId: string, login: string): Promise<boolean>;
+    shoutout(channelId: string, login: string): Promise<Shoutout>;
     /** Der Link ohne https, null wenn es nicht ging. */
     clip(channelId: string): Promise<string | null>;
 }
@@ -241,8 +251,8 @@ export function createRunner(deps: IRunnerDeps): IRunner {
             const target = TARGET.exec(args.split(/\s+/)[0] ?? "")?.[1];
             if (!target) return null;
 
-            // Der Shoutout von Twitch darf scheitern, der Text geht trotzdem raus.
-            void deps.twitch.shoutout(channelId, target.toLowerCase()).catch(() => false);
+            // Darf scheitern, der Text geht trotzdem raus.
+            void shoutout(channelId, target.toLowerCase());
         }
 
         if (special === "clip") {
@@ -253,6 +263,12 @@ export function createRunner(deps: IRunnerDeps): IRunner {
         if (needsRanks(command.answer)) await freshen(streamer);
 
         return text(command.answer, context(streamer, { id: message.userId, name: message.name }, args, { count: command.uses + 1, clip }), channelId);
+    }
+
+    /** Schickt Twitch keinen, steht der Grund in der Aktivität. */
+    async function shoutout(channelId: string, login: string): Promise<void> {
+        const result = await deps.twitch.shoutout(channelId, login).catch((): Shoutout => "failed");
+        if (result !== "sent") deps.note(channelId, { kind: "system", title: "Kein Shoutout von Twitch", sub: NO_SHOUTOUT[result], delta: null, at: deps.now() });
     }
 
     /** !vergissmich löscht jeden, der es schreibt: ohne Stufe, Pause oder Zeit. Gebremst wird nur die Antwort. */

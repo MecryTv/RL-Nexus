@@ -95,7 +95,7 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             async shoutout(channelId, login) {
                 const [target] = await helix.usersByLogin([login]);
 
-                return target ? api.shoutout(channelId, target.id) : false;
+                return target ? api.shoutout(channelId, target.id) : "unknown";
             },
             clip: api.clip,
         },

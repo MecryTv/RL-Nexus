@@ -23,7 +23,7 @@ function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; liv
     const sent: { channel: string; text: string; reply: string | undefined }[] = [];
     const log = { shoutouts: [] as string[], clips: 0, refreshed: [] as string[], forgotten: [] as string[], profile: 0, online: 0, notes: [] as string[], minutes: (38 * 60) as number | null };
     const clock = { now: T0 };
-    const state = { send: "sent" as "sent" | "dropped" | "limited" | "offline", clip: "clips.twitch.tv/abc" as string | null, updatedAt: T0 };
+    const state = { send: "sent" as "sent" | "dropped" | "limited" | "offline", clip: "clips.twitch.tv/abc" as string | null, shoutout: "sent" as Awaited<ReturnType<IRunnerDeps["twitch"]["shoutout"]>> | "kaputt", updatedAt: T0 };
     const person = streamer({ userId: "1001", chatOn: change.chatOn ?? true, pausedAt: change.paused ? 1 : null, accessOk: !change.paused, epicId: change.epic === false ? null : "a".repeat(32) });
     const skill = { playlist: "2v2", value: 60.75, tier: 17, division: 3, matches: 80, placement: change.placement ?? 10, streak: 2 } as const;
 
@@ -55,7 +55,12 @@ function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; liv
             chatters: async () => 96,
             followedAt: async () => Date.UTC(2025, 7, 15),
             createdAt: async () => Date.UTC(2022, 10, 1),
-            shoutout: async (_channel, login) => (log.shoutouts.push(login), true),
+            shoutout: async (_channel, login) => {
+                log.shoutouts.push(login);
+                if (state.shoutout === "kaputt") throw new Error("Netz");
+
+                return state.shoutout;
+            },
             clip: async () => ((log.clips += 1), state.clip),
         },
         prime: {
@@ -382,6 +387,25 @@ export async function checkCommands(): Promise<void> {
         assert.deepEqual(w.log.shoutouts, ["freund_1"]);
         assert.equal(await w.say("!so", mod), null);
         assert.equal(await w.say("!so Freund_1"), null, "nur Mods");
+    });
+
+    await check("!so: Der Text kommt immer, schickt Twitch keinen Shoutout, steht der Grund in der Aktivität", async () => {
+        const w = world();
+        const notes = async (result: typeof w.state.shoutout) => {
+            w.state.shoutout = result;
+            w.log.notes.length = 0;
+            assert.ok(await w.say("!so Freund_1", mod));
+            await new Promise((done) => setImmediate(done));
+
+            return w.log.notes.filter((note) => note.startsWith("Kein Shoutout"));
+        };
+
+        assert.deepEqual(await notes("sent"), []);
+        assert.deepEqual(await notes("offline"), ["Kein Shoutout von Twitch Den gibt es nur, während du live bist."]);
+        assert.deepEqual(await notes("limited"), ["Kein Shoutout von Twitch Erlaubt ist einer alle zwei Minuten, für denselben Kanal einer je Stunde."]);
+        assert.deepEqual(await notes("unknown"), ["Kein Shoutout von Twitch Diesen Kanal gibt es nicht."]);
+        assert.deepEqual(await notes("failed"), ["Kein Shoutout von Twitch Twitch hat ihn abgelehnt."]);
+        assert.deepEqual(await notes("kaputt"), ["Kein Shoutout von Twitch Twitch hat ihn abgelehnt."]);
     });
 
     await check("!clip: Link oder ein ehrlicher Satz", async () => {

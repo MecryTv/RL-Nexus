@@ -203,7 +203,7 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 | Rocket League | `!rank !mmr !session !last !peak !reward !stats !online` | Epic-Konto. `!reward` und `!stats` holen `GetFullProfile` (höchstens alle 10 Minuten), `!online` `Population/GetPopulation` (höchstens alle 5 Minuten, für alle zusammen) |
 | Zuschauer | `!top`, dazu die Standard-Befehle `!watchtime !followage !accountage` | Bot als Moderator für alle außer `!accountage` (`moderator:read:chatters`, `moderator:read:followers`) |
 | Stream | `!title !game !followers`, dazu der Standard-Befehl `!uptime` | nichts |
-| Moderation | `!so !clip !cmd !counter` | Bot als Moderator für `!so` (`moderator:manage:shoutouts`, Twitch erlaubt einen alle 2 Minuten, denselben Kanal alle 60), `clips:edit` für `!clip` |
+| Moderation | `!so !clip !cmd !counter` | Bot als Moderator für `!so` (`moderator:manage:shoutouts`, Twitch erlaubt einen alle 2 Minuten, denselben Kanal alle 60, und nur während eines Streams. Schickt Twitch keinen, steht der Grund in der Aktivität), `clips:edit` für `!clip` |
 | Chat | `!lurk !quote !roll`, dazu der Standard-Befehl `!commands` | nichts |
 
   `!cmd` und `!counter` gehen immer nur für Mods. `!cmd add|edit|del <name> <text>` verwaltet eigene Befehle im Chat. `!quote add <text>` ebenso, höchstens 200 Zitate. Ändern von Titel und Kategorie per Befehl ist nicht dabei, dafür müsste der Streamer Rechte geben.
