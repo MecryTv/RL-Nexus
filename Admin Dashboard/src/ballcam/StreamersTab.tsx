@@ -32,16 +32,16 @@ const BOT = { mod: "Moderator", on: "an, kein Mod", off: "aus" } as const;
 type Action = "hold" | "resume" | "block" | "unblock" | "delete" | "allow";
 
 const ASK: Readonly<Record<Exclude<Action, "allow">, { readonly title: (name: string) => string; readonly text: string; readonly label: string; readonly danger?: boolean; readonly done: (name: string) => string }>> = {
-    hold: { title: (name) => `${name} pausieren?`, text: "Dashboard, Overlay und Bot gehen nach spätestens 15 Sekunden aus. Die Daten bleiben 90 Tage, danach löscht Ballcam sie.", label: "Pausieren", done: (name) => `${name} ist pausiert.` },
+    hold: { title: (name) => `${name} pausieren?`, text: "Dashboard, Overlay und Bot gehen nach spätestens 15 Sekunden aus. Die Daten bleiben 90 Tage, danach löscht Ballcam sie. Wer sein Konto selbst löscht, kann mit Rolle neu anfangen. Um jemanden fernzuhalten, sperr das Konto.", label: "Pausieren", done: (name) => `${name} ist pausiert.` },
     resume: { title: (name) => `${name} fortsetzen?`, text: "Alles läuft weiter wie vorher.", label: "Fortsetzen", done: (name) => `${name} läuft wieder.` },
     block: { title: (name) => `${name} sperren?`, text: "Kanal und Discord-Konto kommen nicht mehr hinein, auch nicht mit Rolle. Die Daten bleiben, bis jemand sie löscht.", label: "Sperren", danger: true, done: (name) => `${name} ist gesperrt.` },
-    unblock: { title: (name) => `${name} entsperren?`, text: "Danach zählt wieder, ob die Rolle da ist.", label: "Entsperren", done: (name) => `${name} ist entsperrt.` },
+    unblock: { title: (name) => `${name} entsperren?`, text: "Danach zählt wieder, ob die Rolle da ist. War das Konto vorher pausiert, beginnen die 90 Tage neu.", label: "Entsperren", done: (name) => `${name} ist entsperrt.` },
     delete: { title: (name) => `Konto von ${name} löschen?`, text: "Overlays, Karten, Befehle, Timer, Streams und Ränge sind danach weg. Das lässt sich nicht zurücknehmen. Eine Sperre bleibt bestehen.", label: "Löschen", danger: true, done: (name) => `Das Konto von ${name} ist gelöscht.` },
 };
 
 function Access({ streamer }: { readonly streamer: IBallcamStreamer }): JSX.Element {
     const { state, access, note, since, heldBy } = streamer;
-    const role = access === null ? "ohne Discord" : access === "von Hand" ? access : `@${access}`;
+    const role = access === null ? (streamer.discordId === null ? "ohne Discord" : "noch nicht geprüft") : access === "von Hand" ? access : `@${access}`;
     const small = [state === "held" && since !== null ? `angehalten am ${dayOf(since)}${heldBy ? `, ${heldBy}` : ""}` : "", state === "paused" && since !== null ? `seit ${dayOf(since)}` : "", note ? `„${note}“` : ""].filter(Boolean).join(", ");
 
     return (
@@ -83,6 +83,8 @@ export function StreamersTab({ view, reload }: { readonly view: IBallcamView; re
             notify(ASK[action].done(streamer.name));
             setAsking(null);
             reload();
+            // Der gedrückte Knopf verschwindet mit dem neuen Stand.
+            setTimeout(() => (document.getElementById(`ballcam-${streamer.id}`) ?? document.getElementById("ballcam-suche"))?.focus(), 50);
         } catch (failure) {
             notify(messageOf(failure), "danger");
         } finally {
@@ -173,7 +175,7 @@ export function StreamersTab({ view, reload }: { readonly view: IBallcamView; re
                                                 </span>
                                             )}
                                             <span>
-                                                <a className={styles.channel} href={`https://www.twitch.tv/${one.login}`} target="_blank" rel="noreferrer">
+                                                <a id={`ballcam-${one.id}`} className={styles.channel} href={`https://www.twitch.tv/${one.login}`} target="_blank" rel="noreferrer">
                                                     {one.name}
                                                 </a>
                                                 {one.live && <Badge tone="danger" className={styles.live}>Live</Badge>}

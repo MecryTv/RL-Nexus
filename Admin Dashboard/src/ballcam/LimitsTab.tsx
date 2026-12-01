@@ -43,7 +43,7 @@ export function LimitsTab({ view, reload }: { readonly view: IBallcamView; reado
                     <div className={styles.rows}>
                         {BALLCAM_LIMIT_KEYS.filter((key) => BALLCAM_LIMITS[key].group === group.id).map((key) => (
                             <div key={key} className={styles.row}>
-                                <NumberField key={settings.limits[key]} id={`ballcam-${key}`} label={BALLCAM_LIMITS[key].name} value={settings.limits[key]} min={BALLCAM_LIMITS[key].min} max={BALLCAM_LIMITS[key].max} busy={busy === key} onSave={(value) => void save(key, value)} />
+                                <NumberField id={`ballcam-${key}`} label={BALLCAM_LIMITS[key].name} value={settings.limits[key]} min={BALLCAM_LIMITS[key].min} max={BALLCAM_LIMITS[key].max} busy={busy === key} onSave={(value) => void save(key, value)} />
                             </div>
                         ))}
                     </div>

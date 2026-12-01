@@ -133,17 +133,19 @@ export async function ballcamRoutes(app: FastifyInstance, { config }: { config: 
         const { settings, guildId } = await ballcam.read();
         if (!settings) throw new PublicError(409, "Ballcam lief noch nie. Starte es einmal, danach lässt es sich hier einstellen.");
 
-        const next: IBallcamSettings = {
-            mode: change.mode ?? settings.mode,
-            seats: change.seats ?? settings.seats,
-            roles: change.roles ? await namedRoles(change.roles, settings.roles, guildId) : settings.roles,
-            limits: { ...settings.limits, ...change.limits },
-        };
+        const roles = change.roles ? await namedRoles(change.roles, settings.roles, guildId) : null;
+        // Auf den Stand in diesem Augenblick, sonst überschriebe eine zweite Änderung zugleich die erste.
+        const { before, after } = await ballcam.changeSettings(
+            settings,
+            (current) => ({ mode: change.mode ?? current.mode, seats: change.seats ?? current.seats, roles: roles ?? current.roles, limits: { ...current.limits, ...change.limits } }),
+            actor.name,
+            Date.now()
+        );
 
-        await ballcam.saveSettings(next, actor.name, Date.now());
+        const detail = changeText(before, after);
+        if (detail === "") return { ok: true };
 
-        const detail = changeText(settings, next);
-        if (detail !== "") await audit(actor, "ballcam.settings", null, detail);
+        await audit(actor, "ballcam.settings", null, detail);
         publish("ballcam");
 
         return { ok: true };
@@ -158,8 +160,8 @@ export async function ballcamRoutes(app: FastifyInstance, { config }: { config: 
         const [refs, { streamers }] = await Promise.all([userRefs(config, [discordId]), ballcam.read()]);
         const own = streamers.find((one) => one.discordId === discordId);
 
-        await ballcam.savePerson({ kind, discordId, twitchId: kind === "blocked" ? (own?.id ?? null) : null, name: refs.get(discordId)?.name ?? own?.name ?? discordId, note }, actor.name, Date.now());
-        await audit(actor, kind === "allowed" ? "ballcam.allow" : "ballcam.block", discordId, note || null);
+        const { unblocked } = await ballcam.savePerson({ kind, discordId, twitchId: kind === "blocked" ? (own?.id ?? null) : null, name: refs.get(discordId)?.name ?? own?.name ?? discordId, note }, actor.name, Date.now());
+        await audit(actor, kind === "allowed" ? "ballcam.allow" : "ballcam.block", discordId, [unblocked ? "Sperre aufgehoben" : "", note].filter(Boolean).join(": ") || null);
         publish("ballcam");
 
         return { ok: true };
@@ -169,7 +171,7 @@ export async function ballcamRoutes(app: FastifyInstance, { config }: { config: 
         const actor = accessOf(request);
         const personId = id((request.params as { id?: string }).id);
         const person = await ballcam.person(personId);
-        if (!person || !(await ballcam.removePerson(personId))) throw new PublicError(404, "Diesen Eintrag gibt es nicht mehr.");
+        if (!person || !(await ballcam.removePerson(personId, Date.now()))) throw new PublicError(404, "Diesen Eintrag gibt es nicht mehr.");
 
         await audit(actor, person.kind === "allowed" ? "ballcam.disallow" : "ballcam.unblock", person.discordId ?? person.twitchId, person.name);
         publish("ballcam");
@@ -218,7 +220,7 @@ export async function ballcamRoutes(app: FastifyInstance, { config }: { config: 
         const entries = people.filter((one) => one.kind === "blocked" && (one.twitchId === streamer.id || (one.discordId !== null && one.discordId === streamer.discordId)));
         if (entries.length === 0) throw new PublicError(409, `${streamer.name} ist nicht gesperrt.`);
 
-        for (const entry of entries) await ballcam.removePerson(entry.id);
+        for (const entry of entries) await ballcam.removePerson(entry.id, Date.now());
         await audit(actor, "ballcam.unblock", streamer.discordId ?? streamer.id, streamer.name);
         publish("ballcam");
 

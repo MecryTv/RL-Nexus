@@ -1,6 +1,6 @@
-import { BALLCAM_KEEP_MS, BALLCAM_LIMITS, BALLCAM_LIMIT_KEYS, BALLCAM_MODES, entryOf, stateOf, type BallcamKind, type BallcamLimits, type IBallcamPerson, type IBallcamPulse, type IBallcamRole, type IBallcamSettings, type IBallcamStreamer } from "../../shared/ballcam.ts";
+import { BALLCAM_KEEP_MS, BALLCAM_LIMITS, BALLCAM_LIMIT_KEYS, BALLCAM_MODES, BALLCAM_SEATS, entryOf, stateOf, type BallcamKind, type BallcamLimits, type IBallcamPerson, type IBallcamPulse, type IBallcamRole, type IBallcamSettings, type IBallcamStreamer } from "../../shared/ballcam.ts";
 import type { IConfig } from "../config.ts";
-import { DatabaseUnavailable, databaseReady, query, withTransaction } from "../db.ts";
+import { DatabaseUnavailable, databaseReady, query, withTransaction, type TransactionQuery } from "../db.ts";
 import { PublicError } from "../errors.ts";
 
 /**
@@ -112,6 +112,13 @@ interface ISettingsRow {
     readonly updated_at: number;
 }
 
+const toSettings = (row: ISettingsRow, base: IBallcamSettings | null): IBallcamSettings => ({
+    mode: BALLCAM_MODES.find((one) => one === row.mode) ?? "closed",
+    seats: row.seats,
+    roles: toRoles(parse(row.roles)),
+    limits: toLimits(parse(row.limits), base?.limits ?? null),
+});
+
 const toPerson = (row: IPersonRow): Omit<IBallcamPerson, "avatar"> => ({ id: row.id, kind: row.kind, discordId: row.discord_id, twitchId: row.twitch_id, name: row.name, note: row.note, byName: row.by_name, at: row.at });
 
 export function createBallcam(config: Pick<IConfig, "database">) {
@@ -125,10 +132,27 @@ export function createBallcam(config: Pick<IConfig, "database">) {
         try {
             return await run();
         } catch (error) {
-            if (MISSING.has(String((error as { code?: unknown }).code))) throw new BallcamUnavailable(database);
+            const code = String((error as { code?: unknown }).code);
+
+            if (MISSING.has(code)) throw new BallcamUnavailable(database);
+            if (code === "ER_LOCK_DEADLOCK") throw new PublicError(409, "Gerade hat jemand anderes gespeichert. Versuch es noch einmal.");
             throw error;
         }
     }
+
+    /** Eine Änderung nach der anderen: Die Zeile des Herzschlags gibt es, sobald Ballcam einmal lief, sie dient als Schloss. */
+    const alone = <T>(work: (run: TransactionQuery) => Promise<T>): Promise<T> =>
+        guarded(() =>
+            withTransaction(async (run) => {
+                await run(`SELECT 1 FROM ${table("heartbeat")} WHERE id = 1 FOR UPDATE`);
+
+                return work(run);
+            })
+        );
+
+    /** Solange jemand gesperrt ist, ruhen die 90 Tage. Danach fangen sie von vorn an, sonst löschte Ballcam das Konto gleich. */
+    const restart = (run: TransactionQuery, block: Pick<IPersonRow, "discord_id" | "twitch_id">, now: number): Promise<unknown> =>
+        run(`UPDATE ${table("streamers")} SET paused_at = IF(paused_at IS NULL, NULL, ?), held_at = IF(held_at IS NULL, NULL, ?) WHERE user_id = ? OR discord_id = ?`, [now, now, block.twitch_id, block.discord_id]);
 
     const changed = async (sql: string, values: readonly unknown[]): Promise<boolean> => guarded(async () => (await query<{ affectedRows: number }>(sql, values)).affectedRows > 0);
 
@@ -151,8 +175,8 @@ export function createBallcam(config: Pick<IConfig, "database">) {
                 const [row] = settings;
                 // Was Ballcam zuletzt als gültig gemeldet hat. Ohne eigene Zeile ist das, was in seiner .env steht.
                 const reported = pulse ? object(parse(pulse.settings)) : null;
-                const base = reported ? { mode: BALLCAM_MODES.find((one) => one === reported.mode) ?? "closed", seats: Number(reported.seats) || 1, roles: toRoles(reported.roles), limits: toLimits(reported.limits, null) } : null;
-                const current: IBallcamSettings | null = row ? { mode: BALLCAM_MODES.find((one) => one === row.mode) ?? "closed", seats: row.seats, roles: toRoles(parse(row.roles)), limits: toLimits(parse(row.limits), base?.limits ?? null) } : base;
+                const base = reported ? { mode: BALLCAM_MODES.find((one) => one === reported.mode) ?? "closed", seats: Math.min(BALLCAM_SEATS, Number(reported.seats) || 1), roles: toRoles(reported.roles), limits: toLimits(reported.limits, null) } : null;
+                const current: IBallcamSettings | null = row ? toSettings(row, base) : base;
                 const mods = pulse ? parse(pulse.mods) : [];
                 const all = people.map(toPerson);
 
@@ -196,26 +220,49 @@ export function createBallcam(config: Pick<IConfig, "database">) {
             });
         },
 
-        async saveSettings({ mode, seats, roles, limits }: IBallcamSettings, by: string, now: number): Promise<void> {
-            await guarded(() =>
-                query(
+        /**
+         * Ändert die Einstellungen und gibt den Stand davor und danach zurück. base gilt, solange hier noch nie
+         * gespeichert wurde. Ändert sich nichts, bleibt auch das so.
+         */
+        async changeSettings(base: IBallcamSettings, merge: (current: IBallcamSettings) => IBallcamSettings, by: string, now: number): Promise<{ readonly before: IBallcamSettings; readonly after: IBallcamSettings }> {
+            return alone(async (run) => {
+                const [row] = await run<ISettingsRow[]>(`SELECT mode, seats, roles, limits, updated_by, updated_at FROM ${table("beta_settings")} WHERE id = 1 FOR UPDATE`);
+                const before = row ? toSettings(row, base) : base;
+                const after = merge(before);
+                const { mode, seats, roles, limits } = after;
+
+                if (JSON.stringify(after) === JSON.stringify(before)) return { before, after };
+
+                await run(
                     `INSERT INTO ${table("beta_settings")} (id, mode, seats, roles, limits, updated_by, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?)
                      ON DUPLICATE KEY UPDATE mode = VALUES(mode), seats = VALUES(seats), roles = VALUES(roles), limits = VALUES(limits), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
                     [mode, seats, JSON.stringify(roles), JSON.stringify(limits), by.slice(0, 100), now]
-                )
-            );
+                );
+                // Bei „Offen“ war die Pause außer Kraft. Ihre 90 Tage fangen jetzt erst an.
+                if (before.mode === "open" && mode !== "open") await run(`UPDATE ${table("streamers")} SET paused_at = ? WHERE paused_at IS NOT NULL`, [now]);
+
+                return { before, after };
+            });
         },
 
-        /** Freigeben oder sperren. Was es zu dieser Person schon gab, gilt danach nicht mehr. */
-        async savePerson(person: { readonly kind: BallcamKind; readonly discordId: string | null; readonly twitchId: string | null; readonly name: string; readonly note: string }, by: string, now: number): Promise<void> {
-            const { kind, discordId, twitchId, name, note } = person;
+        /** Freigeben oder sperren. Was es zu dieser Person schon gab, geht darin auf. Zurück kommt, ob dabei eine Sperre fiel. */
+        async savePerson(person: { readonly kind: BallcamKind; readonly discordId: string | null; readonly twitchId: string | null; readonly name: string; readonly note: string }, by: string, now: number): Promise<{ readonly unblocked: boolean }> {
+            const { kind, discordId, name, note } = person;
 
-            await guarded(() =>
-                withTransaction(async (run) => {
-                    await run(`DELETE FROM ${table("beta_people")} WHERE (discord_id IS NOT NULL AND discord_id = ?) OR (twitch_id IS NOT NULL AND twitch_id = ?)`, [discordId, twitchId]);
-                    await run(`INSERT INTO ${table("beta_people")} (kind, discord_id, twitch_id, name, note, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)`, [kind, discordId, twitchId, name.slice(0, 64), note, by.slice(0, 100), now]);
-                })
-            );
+            return alone(async (run) => {
+                const match = "(discord_id IS NOT NULL AND discord_id = ?) OR (twitch_id IS NOT NULL AND twitch_id = ?)";
+                const old = await run<IPersonRow[]>(`SELECT id, kind, discord_id, twitch_id, name, note, by_name, at FROM ${table("beta_people")} WHERE ${match}`, [discordId, person.twitchId]);
+                const blocks = old.filter((one) => one.kind === "blocked");
+                // Das Konto kann schon gelöscht sein, der gesperrte Kanal soll es trotzdem bleiben.
+                const twitchId = kind === "blocked" ? (person.twitchId ?? blocks.find((one) => one.twitch_id !== null)?.twitch_id ?? null) : null;
+
+                if (kind === "allowed") for (const block of blocks) await restart(run, block, now);
+
+                await run(`DELETE FROM ${table("beta_people")} WHERE ${match}`, [discordId, twitchId ?? person.twitchId]);
+                await run(`INSERT INTO ${table("beta_people")} (kind, discord_id, twitch_id, name, note, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)`, [kind, discordId, twitchId, name.slice(0, 64), note, by.slice(0, 100), now]);
+
+                return { unblocked: kind === "allowed" && blocks.length > 0 };
+            });
         },
 
         async person(id: number): Promise<Omit<IBallcamPerson, "avatar"> | null> {
@@ -224,7 +271,17 @@ export function createBallcam(config: Pick<IConfig, "database">) {
             return row ? toPerson(row) : null;
         },
 
-        removePerson: (id: number): Promise<boolean> => changed(`DELETE FROM ${table("beta_people")} WHERE id = ?`, [id]),
+        async removePerson(id: number, now: number): Promise<boolean> {
+            return alone(async (run) => {
+                const [row] = await run<IPersonRow[]>(`SELECT id, kind, discord_id, twitch_id, name, note, by_name, at FROM ${table("beta_people")} WHERE id = ?`, [id]);
+                if (!row) return false;
+
+                if (row.kind === "blocked") await restart(run, row, now);
+                await run(`DELETE FROM ${table("beta_people")} WHERE id = ?`, [id]);
+
+                return true;
+            });
+        },
 
         /** Nur wer noch nicht angehalten ist. */
         hold: (userId: string, by: string, now: number): Promise<boolean> => changed(`UPDATE ${table("streamers")} SET held_at = ?, held_by = ? WHERE user_id = ? AND held_at IS NULL`, [now, by.slice(0, 100), userId]),

@@ -21,9 +21,9 @@ const MODE_TEXT: Readonly<Record<BallcamMode, string>> = {
 };
 
 const MODE_ASK: Readonly<Record<BallcamMode, string>> = {
-    closed: "Danach zählt wieder die Rolle. Ballcam prüft gleich alle nach, wer keine hat, wird pausiert.",
+    closed: "Danach zählt wieder die Rolle. Ballcam prüft alle nach, etwa eine Person je Sekunde. Wer keine hat oder ohne Discord dazukam, wird pausiert, die Daten bleiben 90 Tage.",
     locked: "Neue Anmeldungen gehen danach nicht mehr, auch nicht für Freigegebene. Für alle, die schon drin sind, ändert sich nichts.",
-    open: "Danach kommt jeder mit einem Twitch-Konto hinein, solange Plätze frei sind. Gesperrte und Pausierte bleiben draußen.",
+    open: "Danach kommt jeder mit einem Twitch-Konto hinein, solange Plätze frei sind. Wer nur pausiert war, weil die Rolle fehlt, ist wieder drin. Gesperrte und von Hand Pausierte bleiben draußen.",
 };
 
 type Asking = { readonly kind: "mode"; readonly mode: BallcamMode } | { readonly kind: "role"; readonly role: IBallcamRole } | { readonly kind: "person"; readonly person: IBallcamPerson };
@@ -79,9 +79,9 @@ export function AccessTab({ view, reload }: { readonly view: IBallcamView; reado
             : asking.kind === "mode"
               ? MODE_ASK[asking.mode]
               : asking.kind === "role"
-                ? "Ballcam prüft gleich alle nach. Wer nur über diese Rolle drin ist, wird pausiert, die Daten bleiben 90 Tage."
+                ? "Ballcam prüft alle nach, etwa eine Person je Sekunde. Wer nur über diese Rolle drin ist, wird pausiert, die Daten bleiben 90 Tage."
                 : asking.person.kind === "allowed"
-                  ? "Danach zählt die Rolle. Fehlt sie, wird der Zugang gleich pausiert."
+                  ? "Danach zählt die Rolle. Fehlt sie, pausiert Ballcam den Zugang bei der nächsten Prüfung, meist nach wenigen Sekunden."
                   : "Danach kommt die Person wieder hinein, wenn sie eine der Rollen hat.";
 
     return (
@@ -92,7 +92,7 @@ export function AccessTab({ view, reload }: { readonly view: IBallcamView; reado
                 <div className={styles.two}>
                     <Panel className={shop.box}>
                         <h2 className={shop.boxTitle}>Wer sich anmelden darf</h2>
-                        <p className={shop.fact}>Gilt nach spätestens 15 Sekunden, auch für alle, die schon drin sind.</p>
+                        <p className={shop.fact}>Ballcam übernimmt das nach spätestens 15 Sekunden und prüft dann alle nach, die schon drin sind.</p>
                         <fieldset className={styles.modes}>
                             <legend className={shop.srOnly}>Wer sich anmelden darf</legend>
                             {BALLCAM_MODES.map((mode) => (
@@ -106,7 +106,7 @@ export function AccessTab({ view, reload }: { readonly view: IBallcamView; reado
                             ))}
                         </fieldset>
                         <div className={styles.row}>
-                            <NumberField key={settings.seats} id="ballcam-plaetze" label="Plätze" value={settings.seats} min={1} max={BALLCAM_SEATS} busy={busy} onSave={(seats) => void save({ seats }, `${seats} Plätze.`)} />
+                            <NumberField id="ballcam-plaetze" label="Plätze" value={settings.seats} min={1} max={BALLCAM_SEATS} busy={busy} onSave={(seats) => void save({ seats }, `${seats} Plätze.`)} />
                         </div>
                         {saved && <p className={shop.fact}>{`Zuletzt geändert am ${dayOf(saved.at)}${saved.by ? ` von ${saved.by}` : ""}.`}</p>}
                     </Panel>

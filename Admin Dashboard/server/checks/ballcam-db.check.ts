@@ -152,6 +152,68 @@ export async function checkBallcamDb(config: IConfig, http: IHttp): Promise<void
             assert.deepEqual([(await mine(0))?.state, (await audits("ballcam.hold"))[0]?.detail], ["active", "Check 0"]);
         });
 
+        await check("„Ändern“ an einer Sperre behält den Kanal, auch wenn das Konto schon gelöscht ist", async () => {
+            await add(2);
+            await act(2, "block", { note: "eins" });
+            await write("DELETE", `/api/ballcam/streamers/${STREAMERS[2]}`);
+            await write("POST", "/api/ballcam/people", { kind: "blocked", discordId: DISCORD[2], note: "zwei" });
+            const entry = await person(2);
+
+            assert.deepEqual([entry?.kind, entry?.twitchId, entry?.note, entry?.name], ["blocked", STREAMERS[2], "zwei", "nutzer3"]);
+            await write("POST", "/api/ballcam/people", { kind: "allowed", discordId: DISCORD[2], note: "" });
+            assert.match((await audits("ballcam.allow"))[0].detail ?? "", /Sperre aufgehoben/);
+            await write("DELETE", `/api/ballcam/people/${(await person(2))?.id}`);
+        });
+
+        await check("Entsperren beginnt die 90 Tage neu, sonst wäre das Konto gleich weg", async () => {
+            const old = Date.now() - 100 * 86_400_000;
+
+            for (const undo of [async () => act(1, "unblock"), async () => (await write("DELETE", `/api/ballcam/people/${(await person(1))?.id}`)).statusCode, async () => (await write("POST", "/api/ballcam/people", { kind: "allowed", discordId: DISCORD[1], note: "" })).statusCode]) {
+                await query(`UPDATE ${table("streamers")} SET paused_at = ?, held_at = ? WHERE user_id = ?`, [old, old, STREAMERS[1]]);
+                await act(1, "block");
+                assert.equal(await undo(), 200);
+                const [row] = await query<{ paused_at: number; held_at: number }[]>(`SELECT paused_at, held_at FROM ${table("streamers")} WHERE user_id = ?`, [STREAMERS[1]]);
+                assert.ok(row.paused_at > old + 1000 && row.held_at > old + 1000, "die Uhr läuft ab jetzt");
+            }
+
+            await query(`UPDATE ${table("streamers")} SET held_at = NULL WHERE user_id = ?`, [STREAMERS[1]]);
+            await write("DELETE", `/api/ballcam/people/${(await person(1))?.id}`);
+        });
+
+        await check("Von Offen zurück: Die 90 Tage beginnen neu, Angehaltene laufen weiter", async () => {
+            const old = Date.now() - 100 * 86_400_000;
+            await put({ mode: "open" });
+            await query(`UPDATE ${table("streamers")} SET paused_at = ? WHERE user_id = ?`, [old, STREAMERS[1]]);
+            await query(`UPDATE ${table("streamers")} SET held_at = 5 WHERE user_id = ?`, [STREAMERS[0]]);
+            await put({ seats: 21 });
+            assert.equal((await query<{ paused_at: number }[]>(`SELECT paused_at FROM ${table("streamers")} WHERE user_id = ?`, [STREAMERS[1]]))[0].paused_at, old, "nur beim Verlassen von Offen");
+            await put({ mode: "closed", seats: 20 });
+            const [row] = await query<{ paused_at: number }[]>(`SELECT paused_at FROM ${table("streamers")} WHERE user_id = ?`, [STREAMERS[1]]);
+            const [held] = await query<{ held_at: number }[]>(`SELECT held_at FROM ${table("streamers")} WHERE user_id = ?`, [STREAMERS[0]]);
+            assert.ok(row.paused_at > old + 1000);
+            assert.equal(held.held_at, 5);
+            await query(`UPDATE ${table("streamers")} SET held_at = NULL WHERE user_id = ?`, [STREAMERS[0]]);
+        });
+
+        await check("Gleichzeitig gespeichert: Nichts geht verloren", async () => {
+            const answers = await Promise.all([put({ limits: { overlays: 8 } }), put({ limits: { cards: 9 } }), put({ seats: 44 }), put({ limits: { timers: 12 } })]);
+            assert.deepEqual(answers.map((one) => one.statusCode), [200, 200, 200, 200]);
+            const { settings } = await view();
+            assert.deepEqual([settings?.limits.overlays, settings?.limits.cards, settings?.seats, settings?.limits.timers], [8, 9, 44, 12]);
+            const people = await Promise.all(DISCORD.map((discordId) => write("POST", "/api/ballcam/people", { kind: "blocked", discordId, note: "" })));
+            assert.deepEqual(people.map((one) => one.statusCode), [200, 200, 200]);
+            for (const index of [0, 1, 2]) await write("DELETE", `/api/ballcam/people/${(await person(index))?.id}`);
+        });
+
+        await check("Nichts geändert: keine Zeile, kein Protokoll", async () => {
+            await query(`DELETE FROM ${table("beta_settings")}`);
+            const before = (await audits("ballcam.settings")).length;
+            assert.equal((await put({ seats: 20 })).statusCode, 200);
+            assert.deepEqual([(await view()).saved, (await audits("ballcam.settings")).length], [null, before]);
+            await put({ seats: 25 });
+            assert.equal((await view()).settings?.seats, 25);
+        });
+
         await check("Plätze zählen wie in Ballcam: ohne Pausierte, Angehaltene und Gesperrte", async () => {
             const before = (await view()).seatsUsed;
             await add(2);

@@ -15,7 +15,7 @@ Ballcam ist unser Dienst für Streamer, die Rocket League spielen. Er zeigt Rän
 - **Was du einstellst:** Overlays, eigene Karten und die Bilder dafür, Befehle, Timer, Platzhalter, Zitate. Bilder sind über eine Adresse erreichbar, die sich nicht erraten lässt, damit OBS sie ohne Anmeldung laden kann.
 - **Freigaben und Sperren:** Geben wir dich von Hand frei oder sperren dich, steht bei uns deine Discord-ID, gegebenenfalls deine Twitch-ID, dein Name, eine kurze Notiz, und wer das wann eingetragen hat. Eine Sperre bleibt auch, wenn das Konto gelöscht ist, sonst ließe sie sich durch Löschen umgehen.
 
-Dein Konto löschst du in den Einstellungen. Hast du gerade keinen Zugang, geht es auf der Anmeldeseite. Dann ist alles oben Genannte weg, außer einer Sperre. Verlierst du den Zugang, löschen wir deine Daten nach 90 Tagen.
+Dein Konto löschst du in den Einstellungen. Hast du gerade keinen Zugang, geht es auf der Anmeldeseite. Dann ist alles oben Genannte weg, außer einem Eintrag, mit dem wir dich von Hand freigegeben oder gesperrt haben. Verlierst du den Zugang, löschen wir deine Daten nach 90 Tagen. Sperren wir dich, bleiben sie, bis du oder wir sie löschen.
 
 Ballcam setzt ein Cookie für die Anmeldung, es gilt zwölf Stunden.
 
