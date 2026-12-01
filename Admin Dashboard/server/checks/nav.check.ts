@@ -132,7 +132,7 @@ export async function checkNav(): Promise<void> {
     await check("Ein Admin sieht keinen Bereich Developer, und die Suche findet keine Developer-Seite", () => {
         assert.deepEqual(
             visibleAreas("admin").map((area) => area.id),
-            ["start", "bot", "shop", "webseite", "datenschutz", "sicherheit"]
+            ["start", "bot", "ballcam", "shop", "webseite", "datenschutz", "sicherheit"]
         );
 
         const developer = visibleAreas("developer");
@@ -143,8 +143,8 @@ export async function checkNav(): Promise<void> {
 
         const entries = navEntries("admin");
 
-        // W-0064: Server-Freigaben kam dazu, W-0057 der Bereich Sicherheit mit drei Seiten, W-0058 Nachrichten, W-0062 News und Partner/Sponsorings, W-0131 Module, W-0138 Aktivität.
-        assert.equal(entries.length, 26);
+        // W-0064: Server-Freigaben kam dazu, W-0057 der Bereich Sicherheit mit drei Seiten, W-0058 Nachrichten, W-0062 News und Partner/Sponsorings, W-0131 Module, W-0138 Aktivität, W-0160 Ballcam.
+        assert.equal(entries.length, 27);
         assert.ok(entries.every((hit) => !hit.href.startsWith("/dev")));
     });
 

@@ -25,7 +25,7 @@ export interface INavPage {
 }
 
 export interface INavArea {
-    readonly id: "start" | "bot" | "shop" | "webseite" | "datenschutz" | "sicherheit" | "dev";
+    readonly id: "start" | "bot" | "ballcam" | "shop" | "webseite" | "datenschutz" | "sicherheit" | "dev";
     readonly label: string;
     /** Unter dem Symbol in der Leiste, 74 px breit. */
     readonly short: string;
@@ -60,6 +60,13 @@ export const AREAS: readonly INavArea[] = [
             { to: "/meldungen", label: "Meldungen", icon: "bell", description: "Nachrichten an das Postfach im Bot-Dashboard." },
             { to: "/status", label: "Status", icon: "pulse", description: "Zustand der Dienste, Störungen und Statusseite." },
         ],
+    },
+    {
+        id: "ballcam",
+        label: "Ballcam",
+        short: "Ballcam",
+        icon: "camera",
+        pages: [{ to: "/ballcam", label: "Closed Beta", icon: "sparkle", description: "Wer Ballcam benutzt und wer hineindarf." }],
     },
     {
         id: "shop",

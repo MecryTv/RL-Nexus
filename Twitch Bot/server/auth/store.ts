@@ -132,7 +132,10 @@ export const databaseStreamers: IStreamerStore = {
 
                 if (!old) {
                     // Sperrt die gezählten Zeilen, damit zwei gleichzeitige Anmeldungen nicht beide den letzten Platz bekommen.
-                    const [{ count }] = await run<{ count: number }[]>("SELECT COUNT(*) AS count FROM streamers WHERE paused_at IS NULL AND held_at IS NULL FOR UPDATE");
+                    const [{ count }] = await run<{ count: number }[]>(
+                        `SELECT COUNT(*) AS count FROM streamers s WHERE s.paused_at IS NULL AND s.held_at IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM beta_people p WHERE p.kind = 'blocked' AND (p.twitch_id = s.user_id OR p.discord_id = s.discord_id)) FOR UPDATE`
+                    );
                     if (count >= seats) return "full";
                 }
 

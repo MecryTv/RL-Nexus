@@ -43,6 +43,10 @@ Im Dashboard unter Overlays eine Karte anlegen, den Link kopieren und in OBS als
 
 Eigene Karten entstehen im Studio (Overlays, „Eigene Karten“). Im Overlay wählst du sie wie eine fertige Karte aus, jedes Speichern ist in OBS sofort zu sehen.
 
+## Closed Beta
+
+Wer hineindarf, Plätze und Grenzen stellt das Admin Dashboard unter Ballcam → Closed Beta ein. Ballcam liest das alle 15 Sekunden aus der Datenbank. `BETA`, `BETA_ROLE_IDS` und `BETA_SEATS` aus der `.env` gelten nur, bis dort zum ersten Mal gespeichert wurde.
+
 ## Aufbau
 
 ```
@@ -50,6 +54,7 @@ server/
   index.ts         Start: Einstellungen, Datenbank, Takt, Bot
   app.ts           Fastify: Sicherheit, Routen, Auslieferung von dist/
   auth/            Discord, Twitch, Zugang zur Closed Beta, Nachprüfen
+  beta.ts          Einstellungen aus dem Admin Dashboard und der Herzschlag
   epic/            Epic-Anmeldung
   prime/           Ränge
   tracker/         Minutentakt: live, Session, Vergleich zweier Stände, Demo
@@ -75,7 +80,7 @@ Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der 
 - Wie schnell Prime nach einem Spiel nachzieht, ist noch offen (`npm run prime:measure`, Spielende notieren). Dass die Serie ein Vorzeichen trägt, ist gemessen (`STREAK_SIGNED`).
 - Spielerkennung, Aufstieg und Abstieg in einem Stream mit Rocket League prüfen, dazu Timer und `!clip` (ob `clips:edit` des Bots reicht, zeigt erst der Versuch).
 - Erlaubnis für die Clips auf der Anmeldeseite (Dateien „Apoaz“) und die Regeln von Epic zu Spielaufnahmen.
-- Datenschutzerklärung: Zuschauzeit und der Vermerk nach `!vergissmich`.
-- Wer pausiert ist, kommt nicht ins Dashboard und kann sein Konto deshalb nicht selbst löschen. Nach 90 Tagen geschieht es von allein.
+- Datenschutzerklärung: Der Entwurf liegt in `docs/datenschutz-entwurf.md`, drei Punkte darin sind offen.
+- Das Admin Dashboard braucht auf der Datenbank dieselben Rechte wie Ballcam (`GRANT` auf `rlnexus_twitch` für seinen Nutzer), sonst zeigt seine Seite nur einen Hinweis.
 - Rückadressen bei Twitch, Discord und Epic mit `https://twitch.nexus-emb.de`, Dockerfile, Compose-Eintrag und nginx (`client_max_body_size` mindestens 2 MB, sonst scheitert das Hochladen von Bildern).
 - Mehr als 100 Kanäle ohne Moderator-Status oder mehr als 900 insgesamt schafft diese Verbindung nicht. Dann Conduits mit App-Token.

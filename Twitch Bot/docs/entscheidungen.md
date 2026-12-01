@@ -105,6 +105,13 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - **Studio:** Beim Aufstieg verschwindet die ganze eigene Karte unter der Animation, auch was weiter weg steht — wie bei den fertigen Karten — fünf Sekunden.
 - **Studio:** Ein Text, der nicht in seinen Kasten passt, wird kleiner statt abgeschnitten — „Grand Champion III“ ist dreimal so lang wie „Gold I“.
 
+- **Beta:** Plätze zählen auch bei offener Beta — sonst gäbe es bei „Offen“ keine Grenze für die Anfragen an Prime — bisher zählten sie nur mit Discord.
+- **Beta:** „Geschlossen“ lässt auch Freigegebene nicht neu hinein — so steht es an der Auswahl — wer jemanden einzeln dazuholen will, stellt kurz um.
+- **Beta:** Wer die Rolle verloren hat, bekommt im Admin Dashboard „Freigeben“ statt „Fortsetzen“ wie im Bild — Fortsetzen allein brächte die Rolle nicht zurück — ein Wort.
+- **Beta:** Konten löscht das Admin Dashboard nur, wenn sie nicht aktiv sind — gegen Versehen — erst anhalten oder sperren.
+- **Beta:** Beim Löschen im Admin Dashboard bleibt die Verbindung bei Discord bestehen — der Schlüssel ist mit dem Geheimnis von Ballcam versiegelt — trennen kann sie die Person selbst.
+- **Beta:** Gesperrte behalten ihre Daten, bis jemand löscht — sonst verschwände der Grund mit — sie können selbst löschen, die Sperre bleibt.
+
 ## Behoben nach dem Review
 
 - I1 Overlay sperrt sich nach Abbruch beim Verbinden aus — „Trennt OBS, während die Datenbank noch sucht …“ und „Ist der Browser beim Verbinden schon weg …“ RED→GREEN, suite grün
@@ -125,7 +132,6 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 Am 01.12.2026 nach und nach erledigt, jeder Punkt mit einer Prüfung, die vorher scheiterte: „Gestern“ rund um die Zeitumstellung, Timer beim Feuern gelöscht, Abgleich des Chats zusammengefasst, Antworten von !cmd und !counter über 400 Zeichen, Zähler in Schritten, 422 und 429 von Twitch, keine Timer in gebannten Kanälen, anderes Konto ohne Neustart, Löschen nach 90 Tagen gegen neue Anmeldung, Name eines Overlays nach Escape, Mod ändert oder löscht den offenen Befehl, zusammengesetzte Emoji, Moderator-Status nach einer Minute, Node 24.16 in package.json. Beim Zurücksetzen nennt die Meldung den vergebenen Namen. Dazu „Epic-Konto fehlt“ beim Laden und die Sperre, einen Streamer als Bot anzumelden.
 
 - Wer pausiert war und zurückkommt, behält seinen Platz, auch wenn die 20 voll sind. So gewollt: Er hatte ihn schon, und die Rolle vergibt der Betreiber.
-- Pausierte können ihr Konto nicht selbst löschen. Vor dem Ausrollen klären.
 
 ## Abnahme
 

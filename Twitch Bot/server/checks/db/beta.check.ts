@@ -71,6 +71,21 @@ export async function checkBetaDb(): Promise<void> {
         await databaseStreamers.remove(other.id);
     });
 
+    await check("Gesperrte belegen keinen Platz, weder über den Kanal noch über Discord", async () => {
+        await query("UPDATE streamers SET held_at = NULL WHERE user_id = ?", [TEST_ID]);
+        const other = { id: `${TEST_ID}-2`, login: "x", name: "x", avatar: null };
+        const [{ count }] = await query<{ count: number }[]>("SELECT COUNT(*) AS count FROM streamers WHERE paused_at IS NULL AND held_at IS NULL");
+
+        for (const [discord, twitch] of [[DISCORD, null], [null, TEST_ID]]) {
+            await query("DELETE FROM beta_people WHERE discord_id = ? OR twitch_id = ?", [DISCORD, TEST_ID]);
+            await query("INSERT INTO beta_people (kind, discord_id, twitch_id, name, by_name, at) VALUES ('allowed', ?, ?, 'x', 'y', 1)", [discord, twitch]);
+            assert.equal(await databaseStreamers.saveLogin(other, null, 1000, count), "full", "freigegeben zählt");
+            await query("UPDATE beta_people SET kind = 'blocked' WHERE discord_id <=> ? AND twitch_id <=> ?", [discord, twitch]);
+            assert.equal(await databaseStreamers.saveLogin(other, null, 1000, count), "ok");
+            await databaseStreamers.remove(other.id);
+        }
+    });
+
     await check("Der Herzschlag überschreibt sich selbst", async () => {
         await databaseBeta.beat(beat());
         await databaseBeta.beat(beat({ at: 2000, primeOk: true, botLogin: null, mods: [] }));

@@ -30,7 +30,6 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 ## Nicht in dieser Fassung
 
 - eine eigene Webseite: die Adresse führt direkt zur Anmeldung und ins Dashboard **(Nutzer)**
-- Einstellungen im Admin Dashboard und die Gruppe Beta Tester dort (W-0160, später **(Nutzer)**)
 - Ränge von Zuschauern, `!rank <name>` für Fremde: nur der Streamer wird getrackt **(Nutzer)**. Die Zuschauzeit ist davon ausgenommen, weil `!watchtime` gewünscht ist **(Nutzer)**
 - andere Playlists als 1v1, 2v2 und 3v3 **(Vorschlag)**
 - Spamfilter, Zugang für Moderatoren zum Dashboard, Gewinnspiele, Vorhersagen, Clips, Stream-Markierungen, Umfragen, Kanalpunkte, Töne, Verbindung zum Discord Bot (Reihenfolge danach entscheidet der Nutzer)
@@ -126,7 +125,7 @@ Anmeldeseite nach Entwurf 5, geteilt **(Nutzer: „der Hammer“)**. Links läuf
 
 **Herkunft des Materials:** geschnitten aus `D:/Videos/Cinematik/Rocket League` (Clips `Apoaz_RocketLeague_…`). Vor dem Ausrollen bestätigt der Nutzer, dass er die Clips öffentlich zeigen darf; sonst nimmt er eigene Aufnahmen aus dem Wiederholungsmodus. Der Build tauscht nur die Datei. Die Regeln von Epic zu Spielaufnahmen waren nicht lesbar und sind vor dem Ausrollen zu prüfen.
 
-**Solange die Beta läuft** (`BETA=1`, Standard) sind es zwei Schritte **(Nutzer)**:
+**Solange die Beta läuft** (Art „Closed Beta“ oder „Geschlossen“, siehe „Beta im Admin Dashboard“) sind es zwei Schritte **(Nutzer)**:
 
 1. **Discord:** OAuth mit den Scopes `identify guilds.members.read`. Der Server liest die eigene Mitgliedschaft auf dem Support Discord `1547258700480253982` (`GET /users/@me/guilds/{id}/member`). Zugang hat, wer **mindestens eine** dieser Rollen trägt: Admin `1548701400031297619`, Developer `1548701516418912370`, Beta Tester `1576886628688072755`. Die IDs stehen als Vorgabe im Code und lassen sich in der `.env` überschreiben (`BETA_GUILD_ID`, `BETA_ROLE_IDS`). Es braucht keinen Bot-Token und keine Änderung am Discord Bot.
 2. **Twitch:** Authorization Code Flow **ohne Scopes**, erst nach bestandenem Schritt 1. Der Server holt Nutzer-ID, Login, Anzeigename und Bild, dann widerruft er den Token.
@@ -144,7 +143,21 @@ Bei den unteren drei wird nichts gespeichert. Das Ergebnis von Schritt 1 steht v
 
 Ein Discord-Konto gehört genau einem Twitch-Konto, damit eine Beta-Rolle nicht mehrere Kanäle freischaltet **(Vorschlag)**. Plätze: 20, danach „Die Beta ist gerade voll“ **(Vorschlag)**.
 
-Ohne Beta (`BETA=0`) entfällt Schritt 1 samt Nachprüfen. Später kommt die Freigabe aus der Gruppe Beta Tester im Admin Dashboard (W-0160) **(Nutzer)**; dafür gibt es genau eine Stelle im Code (`server/auth/access.ts`, `hasAccess`).
+Bei offener Beta (`BETA=0` oder Art „Offen“) entfällt Schritt 1 samt Nachprüfen. Wer darf, entscheidet genau eine Stelle im Code (`server/auth/access.ts`).
+
+**Ohne Zugang (02.12.2026):** Wer abgelehnt, pausiert, angehalten oder gesperrt ist, sieht auf der Anmeldeseite den Grund. Gibt es zu dem Discord-Konto oder der Sitzung ein Konto, lässt es sich dort löschen, ohne dass sich sonst etwas öffnet.
+
+### Beta im Admin Dashboard (W-0160)
+
+Entwurf A1 **(Nutzer, 01.12.2026)**: Bereich „Ballcam“, Seite „Closed Beta“ mit den Reitern Streamer, Zugang und Grenzen. Zugang über Rollen und eine Liste von Hand **(Nutzer)**.
+
+- **Weg:** Das Admin Dashboard schreibt in die Datenbank von Ballcam (`beta_settings`, `beta_people`, `streamers.held_at`), Ballcam liest alle 15 Sekunden (`server/beta.ts`) und schreibt dabei auf, dass es läuft und was gilt (`heartbeat`). Ohne Zeile in `beta_settings` gilt, was in der `.env` und in `limits.ts` steht. Fällt die Datenbank aus oder ist die Zeile unlesbar, gilt der letzte Stand.
+- **Art:** Closed Beta (Rolle oder von Hand), Geschlossen (niemand Neues, auch nicht von Hand; wer drin ist, bleibt), Offen (jeder mit Twitch). Plätze 1 bis 500, sie zählen in jeder Art. Pausierte, Angehaltene und Gesperrte belegen keinen.
+- **Reihenfolge:** gesperrt, dann angehalten, dann von Hand freigegeben, dann die Rollen. Gesperrt wird über Twitch- und Discord-ID, freigegeben über die Discord-ID. Keine Rolle eingestellt lässt niemanden hinein.
+- **Wirkt** spätestens nach 15 Sekunden: Dashboard zu, Overlay aus, Bot still. Ändert sich, wer darf, prüft Ballcam gleich alle nach.
+- **Daten:** pausiert und angehalten 90 Tage, gesperrt bis jemand löscht. Löschen im Admin Dashboard geht nur, wenn das Konto nicht aktiv ist. Eine Sperre bleibt.
+- **Grenzen** je Streamer: Overlays, eigene Karten, Bilder, eigene Befehle, Timer, Kategorien, eigene Platzhalter, Zitate. Was schon da ist, bleibt auch darüber. Das Dashboard bekommt sie über `/api/me`.
+- **Protokoll:** Jede Änderung steht im Protokoll des Admin Dashboards. Schlüssel, Tokens, Epic-Kennung und Daten von Zuschauern liest es nie.
 
 Sitzung als versiegeltes Cookie (AES-256-GCM wie `Admin Dashboard/server/session.ts`, eigener Schlüssel-Präfix), 12 Stunden, HttpOnly, SameSite=Lax, im Betrieb Secure. Jede Anfrage prüft, ob der Zugang noch gilt.
 
@@ -267,12 +280,15 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 
 | Tabelle | Inhalt |
 |---|---|
-| `streamers` | user_id, login, name, avatar, chat_on, discord_id (eindeutig), discord_name, discord_refresh (verschlüsselt), access_ok, access_checked_at, paused_at, epic_account_id (eindeutig), epic_name, epic_linked_at, created_at, last_login_at |
+| `streamers` | user_id, login, name, avatar, chat_on, discord_id (eindeutig), discord_name, discord_refresh (verschlüsselt), access_ok, access_role, access_checked_at, paused_at, held_at, held_by, epic_account_id (eindeutig), epic_name, epic_linked_at, created_at, last_login_at |
 | `bot_token` | eine Zeile: user_id, login, Token und Refresh-Token verschlüsselt, scopes |
 | `ranks` | user_id + playlist: mu, mmr, tier, division, matches, placement, streak, peak_mmr, updated_at |
 | `sessions` | id, user_id, stream_id, started_at, last_seen_at, ended_at |
 | `session_start` | session_id + playlist: mmr, matches |
 | `matches` | id, session_id, user_id, playlist, count, win (leer = unbekannt), mmr_before, mmr_after, tier_before, tier_after, division_after, played_at |
+| `beta_settings` | eine Zeile: mode, seats, roles, limits (JSON), updated_by, updated_at |
+| `beta_people` | id, kind (allowed, blocked), discord_id, twitch_id (beide eindeutig), name, note, by_name, at |
+| `heartbeat` | eine Zeile: at, started_at, version, settings (JSON), bot_login, twitch_ok, prime_ok, mods |
 | `cards` | id, user_id, name, doc (JSON), rev, created_at, updated_at |
 | `card_images` | image_key (eindeutig), user_id, name, type, width, height, bytes, created_at |
 | `overlays` | id, user_id, token (eindeutig), name, card, card_id, playlist, fx_up, fx_down, only_rl, visible, created_at, updated_at |
@@ -285,7 +301,7 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 
 „Konto löschen“ entfernt alle Zeilen des Nutzers und widerruft den Discord-Token. Streams und Spiele werden nach 180 Tagen gelöscht **(Vorschlag)**.
 
-### Grenzen (Vorschlag, in `server/limits.ts`, später im Admin Dashboard)
+### Grenzen (Vorschlag, in `server/limits.ts`, die meisten stellt das Admin Dashboard ein)
 
 Beta-Plätze 20, Overlays je Streamer 5, eigene Karten 5 mit je 30 Bausteinen, Bilder 10 mit je 1 MB, eigene Befehle 50 (Vorlagen zählen mit), Kategorien 15 mit 1 bis 30 Zeichen, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
 

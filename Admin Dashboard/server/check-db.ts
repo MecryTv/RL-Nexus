@@ -35,6 +35,7 @@ import { loadRevoked, readSession, revokeSession } from "./access.ts";
 import { buildApp } from "./app.ts";
 import { checkActivityDb } from "./checks/activity-db.check.ts";
 import { checkBackupsDb } from "./checks/backups-db.check.ts";
+import { checkBallcamDb } from "./checks/ballcam-db.check.ts";
 import { checkBetaDb } from "./checks/beta-db.check.ts";
 import { checkModulesDb } from "./checks/modules-db.check.ts";
 import { checkServersDb } from "./checks/servers-db.check.ts";
@@ -4230,6 +4231,7 @@ try {
 
     await checkBackupsDb(config, http());
     await checkBetaDb(config, http());
+    await checkBallcamDb(config, http());
     await checkModulesDb(config, http());
     await checkServersDb(config);
     await checkSecurityDb(config);

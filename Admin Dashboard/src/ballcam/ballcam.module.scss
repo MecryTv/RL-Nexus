@@ -1,0 +1,336 @@
+@use "mixins" as *;
+
+/* Ballcam → Closed Beta (W-0160, Entwurf A1). Tabellen, Kästen und Filter kommen aus shop.module.scss. */
+
+.reason {
+    padding: var(--s-4);
+    color: var(--c-text-dim);
+
+    p {
+        margin: 0;
+        max-width: 70ch;
+        line-height: 1.5;
+    }
+}
+
+.metrics {
+    display: grid;
+    gap: var(--s-3);
+    margin-bottom: var(--s-4);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+
+    @include below(1199px) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @include below(599px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.ok {
+    color: var(--c-win) !important;
+}
+
+.bad {
+    color: var(--c-loss);
+}
+
+.quiet {
+    color: var(--c-text-dim);
+    font-size: 1rem;
+}
+
+/* Sonst ragt die unsichtbare Überschrift der letzten Spalte aus der Seite. */
+.frame {
+    position: relative;
+}
+
+.table {
+    min-width: 1000px;
+
+    td:nth-child(2) {
+        min-width: 150px;
+    }
+
+    tbody tr {
+        cursor: default;
+    }
+
+    td small {
+        display: block;
+        color: var(--c-text-faint);
+        font-size: 0.75rem;
+    }
+}
+
+.people {
+    min-width: 760px;
+}
+
+.avatar {
+    flex-shrink: 0;
+    border-radius: 50%;
+}
+
+.channel {
+    color: var(--c-text);
+    font-weight: 600;
+
+    &:hover {
+        color: var(--c-blue);
+    }
+}
+
+.live {
+    margin-left: var(--s-2);
+}
+
+.when {
+    white-space: nowrap;
+}
+
+.note {
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.actions {
+    width: 1%;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.danger {
+    color: var(--c-loss);
+}
+
+/* Am Handy je Zeile eine Karte, sonst lägen die Knöpfe außerhalb. */
+@include below(759px) {
+    .table {
+        min-width: 0;
+
+        thead {
+            @include sr;
+        }
+
+        tbody,
+        tr,
+        td {
+            display: block;
+        }
+
+        tbody tr {
+            padding: var(--s-3);
+            border-bottom: 1px solid var(--c-line-strong);
+        }
+
+        td {
+            width: auto;
+            height: auto;
+            max-width: none;
+            padding: var(--s-1) 0;
+            border: 0;
+            white-space: normal;
+        }
+
+        td[data-label] {
+            display: flex;
+            justify-content: space-between;
+            gap: var(--s-3);
+            text-align: right;
+
+            &::before {
+                content: attr(data-label);
+                color: var(--c-text-faint);
+                text-align: left;
+            }
+        }
+
+        .actions {
+            padding-top: var(--s-2);
+        }
+    }
+}
+
+.two {
+    display: grid;
+    gap: var(--s-4);
+    align-items: start;
+    margin-bottom: var(--s-4);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    @include below(899px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.modes {
+    display: grid;
+    gap: var(--s-2);
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    label {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--s-3);
+        padding: var(--s-3);
+        border: 1px solid var(--c-line);
+        cursor: pointer;
+
+        &:hover {
+            border-color: var(--c-line-strong);
+        }
+
+        &:has(input:checked) {
+            border-color: var(--c-red);
+            background: rgb(255 30 45 / 8%);
+        }
+
+        &:has(input:focus-visible) {
+            @include focus-ring;
+        }
+    }
+
+    input {
+        width: 18px;
+        height: 18px;
+        margin: 2px 0 0;
+        accent-color: var(--c-red);
+    }
+
+    b,
+    small {
+        display: block;
+    }
+
+    small {
+        color: var(--c-text-dim);
+        font-size: 0.875rem;
+    }
+}
+
+.rows {
+    display: grid;
+}
+
+.row {
+    padding: var(--s-2) 0;
+    border-bottom: 1px solid var(--c-line);
+
+    &:last-child {
+        border-bottom: 0;
+    }
+}
+
+.number {
+    display: grid;
+    align-items: center;
+    gap: 2px var(--s-3);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+
+    label {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    > button {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    small {
+        grid-column: 1;
+        grid-row: 2;
+        color: var(--c-text-faint);
+        font-size: 0.75rem;
+    }
+}
+
+.stepper {
+    display: inline-flex;
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    border: 1px solid var(--c-line-strong);
+
+    button {
+        width: 40px;
+        min-height: 40px;
+        color: var(--c-text-dim);
+        font-size: 1.1rem;
+
+        @include touch-target;
+
+        &:hover:not(:disabled) {
+            color: var(--c-text);
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+    }
+
+    input {
+        width: 64px;
+        padding: 0;
+        border: 0;
+        border-inline: 1px solid var(--c-line-strong);
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.roles {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--s-2);
+        min-height: 44px;
+        border-bottom: 1px solid var(--c-line);
+
+        > span {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--s-2);
+        }
+    }
+}
+
+.add {
+    display: flex;
+    gap: var(--s-2);
+
+    input {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.form {
+    display: grid;
+    gap: var(--s-3);
+    width: 100%;
+}
+
+.hint {
+    margin: 0;
+    color: var(--c-text-dim);
+    font-size: 0.875rem;
+}
