@@ -13,7 +13,7 @@ const NOW = 1_800_000_000_000;
 const fresh = (change: Partial<IStreamer> = {}): IStreamer => streamer({ accessCheckedAt: NOW - 7 * HOUR, discordRefresh: seal("alt", SECRET), ...change });
 
 function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "member-down" | "revoked") {
-    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null }[], removed: [] as string[], waits: 0 };
+    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null }[], removed: [] as string[], removedWas: [] as (string | null)[], waits: 0 };
     const deps: IRecheckDeps = {
         now: () => NOW,
         wait: async () => {
@@ -36,8 +36,9 @@ function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "mem
         save: async (id, state) => {
             seen.saved.push({ id, ...state });
         },
-        remove: async (id) => {
+        remove: async (id, was) => {
             seen.removed.push(id);
+            seen.removedWas.push(was);
         },
     };
 
@@ -142,6 +143,7 @@ export async function checkRecheck(): Promise<void> {
         const late = fake([fresh({ accessOk: false, pausedAt: NOW - 91 * DAY, accessCheckedAt: NOW - 98 * DAY })], "revoked");
         await recheckRound(config, late.deps);
         assert.deepEqual(late.seen.removed, ["1001"]);
+        assert.equal(open(late.seen.removedWas[0]!, SECRET), "alt", "nur, wenn sich inzwischen niemand neu angemeldet hat");
     });
 
     await check("Wer sich ohne Beta angemeldet hat und keinen Discord-Schlüssel hat, wird nach sieben Tagen pausiert", async () => {

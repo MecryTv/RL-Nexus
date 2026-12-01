@@ -9,11 +9,14 @@ import { EVENTSUB_URL, backoff, newSocket, onFrame, onSilence, silenceIn, type I
 
 /** Mehr Abos nimmt Twitch je Verbindung nicht. ponytail: Es gehen drei Verbindungen, also 900 Kanäle. Danach Conduits. */
 export const CHANNELS_PER_LINE = 300;
-const MODS_EVERY = 60_000;
+/** Etwas unter dem Takt von einer Minute, sonst fällt jede zweite Runde aus. */
+const MODS_EVERY = 50_000;
 
 export interface IChat {
     send(channelId: string, text: string, replyTo?: string): Promise<SendResult>;
     modIn(channelId: string): boolean;
+    /** Hier ist er im Chat, also nicht gebannt. */
+    listens(channelId: string): boolean;
     /** Genau in diesen Kanälen zuhören. */
     sync(channelIds: readonly string[]): Promise<void>;
     stop(): void;
@@ -51,6 +54,7 @@ interface ILine {
 }
 
 const DROPPED: Readonly<Record<string, string>> = {
+    too_long: "Die Nachricht ist zu lang für Twitch.",
     msg_duplicate: "Dieselbe Nachricht stand gerade schon da.",
     slow_mode: "Der Chat ist im langsamen Modus.",
     automod_held: "AutoMod hält die Nachricht zurück.",
@@ -215,6 +219,11 @@ export function createChat(deps: IChatDeps): IChat {
         wanted = new Set(deps.signedIn() ? channelIds : []);
         for (const channelId of denied) if (!wanted.has(channelId)) denied.delete(channelId);
 
+        if (wanted.size === 0) {
+            mods = new Set();
+            modsAt = -Infinity;
+        }
+
         for (const line of [...lines]) {
             for (const [channelId, sub] of [...line.channels].map((one) => [one, line.subs.get(one)] as const)) {
                 if (wanted.has(channelId)) continue;
@@ -254,6 +263,7 @@ export function createChat(deps: IChatDeps): IChat {
             try {
                 const { sent, reason } = await deps.api.send(channelId, text, replyTo);
                 if (sent) return "sent";
+                if (reason === "rate_limited") return "limited";
 
                 system(channelId, "Nachricht nicht gesendet", DROPPED[reason ?? ""] ?? "Twitch hat sie nicht angenommen.");
 
@@ -266,6 +276,7 @@ export function createChat(deps: IChatDeps): IChat {
         },
 
         modIn: (channelId) => mods.has(channelId),
+        listens: (channelId) => [...lines].some((line) => line.channels.has(channelId)),
         sync: (channelIds) => inTurn(() => apply(channelIds)),
 
         stop() {

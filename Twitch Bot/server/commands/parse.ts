@@ -17,8 +17,11 @@ const COMMAND = /^!([\p{L}\p{N}_]{1,25})(?:\s+(.*))?$/su;
 
 /** „!rank foo“ → rank, foo. Nur am Anfang der Nachricht. */
 export function parse(text: string): { readonly name: string; readonly args: string } | null {
-    // Manche Programme hängen Unsichtbares an, damit dieselbe Nachricht zweimal geht.
-    const clean = text.replace(/[\p{Cf}\p{Cn}\p{Co}]+/gu, "").trim();
+    // Manche Programme hängen Unsichtbares an, damit dieselbe Nachricht zweimal geht. Was Emoji zusammenhält, bleibt.
+    const clean = text
+        .replace(/(?![\u200D\u{E0020}-\u{E007F}])[\p{Cf}\p{Cn}\p{Co}]/gu, "")
+        .replace(/[\s\u200D]+$/u, "")
+        .trim();
     const match = COMMAND.exec(clean);
 
     return match ? { name: match[1].toLowerCase(), args: (match[2] ?? "").trim() } : null;

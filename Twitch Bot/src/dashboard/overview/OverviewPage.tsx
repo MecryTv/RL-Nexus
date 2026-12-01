@@ -74,6 +74,7 @@ function headTag(data: IOverview | null): JSX.Element | null {
 
 /** Die Startseite. */
 export function OverviewPage(): JSX.Element {
+    // null heißt ohne Epic, undefined lädt noch.
     const { me } = useMe();
     const overview = useLive<IOverview>("/api/overview", "overview");
     const { data } = overview;
@@ -106,10 +107,10 @@ export function OverviewPage(): JSX.Element {
                                     Letzter Stream am {formatDate(session.startedAt)}, {formatDuration(session.endedAt - session.startedAt)}
                                 </p>
                             )}
-                            <RankTiles data={loaded} epic={me?.epic != null} />
+                            <RankTiles data={loaded} epic={me?.epic !== null} />
                             <div className={styles.grid}>
                                 <div className={styles.column}>
-                                    <OverlayPreview data={loaded} epic={me?.epic != null} />
+                                    <OverlayPreview data={loaded} epic={me?.epic !== null} />
                                     <ChartPanel data={loaded} />
                                     <CommandUse data={loaded} className={styles.panel} />
                                 </div>

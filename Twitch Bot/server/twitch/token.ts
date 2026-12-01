@@ -208,8 +208,11 @@ export function databaseBot(secret: string): IBotStore {
     };
 }
 
-/** Nach der Anmeldung: dieses Konto ist ab jetzt der Bot. */
+/** Nach der Anmeldung: dieses Konto ist ab jetzt der Bot. Ein Streamer geht nicht, seine eigenen Nachrichten würde der Bot überhören. */
 export async function replaceBot(row: IBotRow, secret: string): Promise<void> {
+    const streamers = await query<unknown[]>("SELECT 1 FROM streamers WHERE user_id = ?", [row.userId]);
+    if (streamers.length > 0) throw new Error(`„${row.login}“ ist bei Ballcam als Streamer angemeldet. Der Bot braucht ein eigenes Twitch-Konto.`);
+
     await query("REPLACE INTO bot_token (id, user_id, login, access, refresh, scopes) VALUES (1, ?, ?, ?, ?, ?)", [
         row.userId,
         row.login,

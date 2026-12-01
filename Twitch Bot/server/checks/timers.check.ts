@@ -209,6 +209,19 @@ export async function checkTimers(): Promise<void> {
         assert.equal(w.store.asked, 2);
     });
 
+    await check("Genau beim Feuern gelöscht: Er kommt nicht wieder", async () => {
+        const w = world();
+        const fired = w.store.fired.bind(w.store);
+        w.store.fired = async (...at: Parameters<typeof fired>) => {
+            await fired(...at);
+            w.store.rows.set("1001", []);
+            w.engine.forget("1001");
+        };
+        await w.pass(65);
+
+        assert.equal(w.state.sent.length, 1);
+    });
+
     await check("Twitch nimmt sie nicht, kein Text übrig oder ein Fehler: kein Dauerversuch, kein Eintrag", async () => {
         for (const change of [{ result: "dropped" }, { result: "limited" }, { rendered: () => null }, { fails: true }] as const) {
             const w = world();

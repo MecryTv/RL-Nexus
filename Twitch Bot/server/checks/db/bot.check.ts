@@ -48,8 +48,15 @@ export async function checkBotDb(): Promise<void> {
             assert.equal((await query<unknown[]>("SELECT 1 FROM bot_token")).length, 1);
         });
 
+        await check("Ein Streamer-Konto wird nicht zum Bot: Er würde die Befehle des Streamers überhören", async () => {
+            await query("INSERT INTO streamers (user_id, login, name, created_at, last_login_at) VALUES ('check-bot-3', 'mecry', 'Mecry', 1, 1)");
+            await assert.rejects(replaceBot({ ...ROW, userId: "check-bot-3", login: "mecry" }, SECRET), /eigenes Twitch-Konto/);
+            assert.equal((await store.load())?.userId, "check-bot-2", "das alte bleibt");
+        });
+
         await check("Mit anderem Geheimnis ist niemand angemeldet", async () => assert.equal(await databaseBot("x".repeat(40)).load(), null));
     } finally {
-        await query("DELETE FROM bot_token WHERE user_id IN ('check-bot', 'check-bot-2')");
+        await query("DELETE FROM bot_token WHERE user_id IN ('check-bot', 'check-bot-2', 'check-bot-3')");
+        await query("DELETE FROM streamers WHERE user_id = 'check-bot-3'");
     }
 }

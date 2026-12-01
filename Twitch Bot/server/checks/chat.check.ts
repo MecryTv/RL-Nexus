@@ -3,7 +3,7 @@ import type { IChatMessage } from "../commands/parse.ts";
 import { createBotApi, type IBotApi } from "../twitch/botapi.ts";
 import { CHANNELS_PER_LINE, createChat } from "../twitch/chat.ts";
 import { EVENTSUB_URL } from "../twitch/eventsub.ts";
-import { chatChannels } from "../twitch/start.ts";
+import { bundle, chatChannels } from "../twitch/start.ts";
 import { browser, makeConfig, streamer } from "./fakes.ts";
 import { check, section } from "./harness.ts";
 
@@ -378,10 +378,32 @@ export async function checkChat(): Promise<void> {
         w.state.mods = ["1001"];
         await w.chat.sync(["1001", "1002"]);
         assert.equal(w.chat.modIn("1001"), false);
-        w.state.now += 60_000;
+        // Der Takt ist eine Minute, aber nie auf die Millisekunde.
+        w.state.now += 59_900;
         await w.chat.sync(["1001", "1002"]);
         assert.equal(w.chat.modIn("1001"), true);
         assert.deepEqual(w.state.changed, ["1001"]);
+    });
+
+    await check("Nach einem Abgleich ohne Kanäle beginnt alles neu, auch der Moderator-Status", async () => {
+        const w = world(["1001"]);
+        await w.chat.sync(["1001"]);
+        await w.chat.sync([]);
+        assert.equal(w.chat.modIn("1001"), false);
+        w.state.mods = ["1001"];
+        await w.chat.sync(["1001"]);
+        assert.equal(w.chat.modIn("1001"), true, "ohne eine Minute zu warten");
+        assert.equal(w.sockets.filter((socket) => !socket.closed).length, 1);
+    });
+
+    await check("Wo er gebannt ist, hört er nicht zu und Timer laufen nicht", async () => {
+        const w = world();
+        assert.equal(w.chat.listens("1001"), false);
+        await w.chat.sync(["1001", "1002"]);
+        assert.equal(w.chat.listens("1001"), true);
+        w.state.subscribe = "forbidden";
+        await w.welcome();
+        assert.deepEqual([w.chat.listens("1001"), w.chat.listens("1002")], [false, false]);
     });
 
     await check("Lässt sich der Moderator-Status nicht holen, gilt der letzte", async () => {
@@ -418,6 +440,19 @@ export async function checkChat(): Promise<void> {
         assert.equal(await w.chat.send("1001", "Hallo"), "dropped");
         assert.equal(w.state.notes.length, 1);
         assert.match(w.state.notes[0], /Nachricht nicht gesendet/);
+    });
+
+    await check("Zu lang steht in der Aktivität, zu schnell sagt es nur dem Absender", async () => {
+        const w = world();
+        await w.chat.sync(["1001"]);
+        w.state.send = { sent: false, reason: "too_long" };
+        assert.equal(await w.chat.send("1001", "Hallo"), "dropped");
+        assert.match(w.state.notes[0], /zu lang/);
+
+        w.state.now += 5_000;
+        w.state.send = { sent: false, reason: "rate_limited" };
+        assert.equal(await w.chat.send("1001", "Hallo"), "limited");
+        assert.equal(w.state.notes.length, 1);
     });
 
     await check("Fehler beim Senden: kein Absturz, kein Eintrag", async () => {
@@ -468,6 +503,10 @@ export async function checkChat(): Promise<void> {
 
         const banned = apiWorld({ "POST /chat/messages": ok({ message: "The sender is not permitted" }, 403) });
         assert.deepEqual(await banned.api.send("1001", "Hallo"), { sent: false, reason: "user_banned" });
+
+        assert.deepEqual(await apiWorld({ "POST /chat/messages": ok({}, 422) }).api.send("1001", "Hallo"), { sent: false, reason: "too_long" });
+        assert.deepEqual(await apiWorld({ "POST /chat/messages": ok({}, 429) }).api.send("1001", "Hallo"), { sent: false, reason: "rate_limited" });
+        await assert.rejects(apiWorld({ "POST /chat/messages": ok({}, 500) }).api.send("1001", "Hallo"));
     });
 
     await check("401: einmal erneuern und wiederholen, danach aufgeben", async () => {
@@ -548,6 +587,24 @@ export async function checkChat(): Promise<void> {
     });
 
     section("Wo der Bot zuhört");
+
+    await check("Viele Meldungen auf einmal: ein Abgleich", () => {
+        const waiting: (() => void)[] = [];
+        let runs = 0;
+        const soon = bundle(
+            () => (runs += 1),
+            (_ms, run) => (waiting.push(run), () => undefined),
+        );
+
+        soon();
+        soon();
+        soon();
+        assert.deepEqual([waiting.length, runs], [1, 0]);
+        waiting.shift()!();
+        assert.equal(runs, 1);
+        soon();
+        assert.equal(waiting.length, 1, "danach wieder");
+    });
 
     await check("Nur eingeschaltet, mit Zugang und nicht pausiert", () => {
         const on = { chatOn: true, accessOk: true, pausedAt: null };

@@ -215,6 +215,20 @@ export async function commandRoutes(app: FastifyInstance, { deps }: { readonly d
         return placeholder;
     });
 
+    /** Eins mehr oder weniger. Mit PUT ginge verloren, was der Chat gerade gezählt hat. */
+    app.post("/api/placeholders/:name/count", async (request): Promise<IOwnPlaceholder> => {
+        const { userId } = request.streamer;
+        const name = (request.params as { name: string }).name.toLowerCase();
+        const add = integer(body(request.body).add, "Der Schritt", -1, 1);
+        if (add === 0) throw new InvalidInput("Der Schritt ist 1 oder -1.");
+
+        const value = await store.count(userId, name, { add });
+        if (value === null) throw new PublicError(404, "Diesen Zähler gibt es nicht oder nicht mehr.");
+        publish(userId, "commands");
+
+        return { name, kind: "count", value: String(value) };
+    });
+
     app.delete("/api/placeholders/:name", async (request) => {
         const { userId } = request.streamer;
         const removed = await store.removePlaceholder(userId, (request.params as { name: string }).name.toLowerCase());

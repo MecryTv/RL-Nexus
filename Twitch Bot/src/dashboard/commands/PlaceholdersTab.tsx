@@ -54,7 +54,7 @@ export function PlaceholdersTab({
                                 <li key={item.key}>
                                     <code>{`{${item.key}}`}</code>
                                     <span className={styles.label}>
-                                        {item.label} <NeedsChip needs={item.needs} epic={me?.epic != null} />
+                                        {item.label} <NeedsChip needs={item.needs} epic={me?.epic !== null} />
                                     </span>
                                     <span className={styles.sample}>{item.sample}</span>
                                     <button type="button" aria-label={`{${item.key}} kopieren`} onClick={() => copy(`{${item.key}}`)}>

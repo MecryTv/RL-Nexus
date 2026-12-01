@@ -14,8 +14,7 @@ export function PageHead({ title, text, tag, children }: { readonly title: strin
                 {text && <p>{text}</p>}
             </div>
             {tag}
-            <span className={styles.space} />
-            {children}
+            {children && <div className={styles.actions}>{children}</div>}
         </header>
     );
 }

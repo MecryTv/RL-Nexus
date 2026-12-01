@@ -135,6 +135,8 @@ export function OwnPlaceholders({ placeholders: { own, reload }, counter }: { re
     const put = ({ name, kind, value }: IOwnPlaceholder, then?: () => void): void =>
         run(api(`/api/placeholders/${encodeURIComponent(name)}`, { method: "PUT", body: { kind, value } }), "Gespeichert", then);
 
+    const step = ({ name }: IOwnPlaceholder, add: 1 | -1): void => run(api(`/api/placeholders/${encodeURIComponent(name)}/count`, { method: "POST", body: { add } }), "Gespeichert");
+
     return (
         <Panel as="section" className={styles.panel}>
             <div className={styles.head}>
@@ -163,11 +165,11 @@ export function OwnPlaceholders({ placeholders: { own, reload }, counter }: { re
                         </button>
                         {one.kind === "count" ? (
                             <div className={styles.count}>
-                                <button type="button" aria-label={`${one.name} weniger`} disabled={busy} onClick={() => put({ ...one, value: String(Number(one.value) - 1) })}>
+                                <button type="button" aria-label={`${one.name} weniger`} disabled={busy} onClick={() => step(one, -1)}>
                                     −
                                 </button>
                                 <b>{one.value}</b>
-                                <button type="button" aria-label={`${one.name} mehr`} disabled={busy} onClick={() => put({ ...one, value: String(Number(one.value) + 1) })}>
+                                <button type="button" aria-label={`${one.name} mehr`} disabled={busy} onClick={() => step(one, 1)}>
                                     +
                                 </button>
                                 <span>{counter ? `im Chat !${counter} ${one.name} +` : "im Chat mit der Vorlage !counter"}</span>

@@ -5,7 +5,7 @@
     "description": "Ballcam, der Twitch Bot von RL Nexus für Rocket-League-Streamer",
     "type": "module",
     "engines": {
-        "node": ">=24"
+        "node": ">=24.16"
     },
     "scripts": {
         "dev": "vite",

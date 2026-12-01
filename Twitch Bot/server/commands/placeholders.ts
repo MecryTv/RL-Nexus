@@ -241,6 +241,20 @@ export async function fill(text: string, values: Values, own: Readonly<Record<st
 
 const graphemes = new Intl.Segmenter("de", { granularity: "grapheme" });
 
+/** Kürzt, ohne ein Zeichen zu zerschneiden. */
+export function cut(text: string, max: number): string {
+    if (text.length <= max) return text;
+
+    let short = "";
+
+    for (const { segment } of graphemes.segment(text)) {
+        if (short.length + segment.length > max) break;
+        short += segment;
+    }
+
+    return short.trimEnd();
+}
+
 /** Fertig zum Senden, oder null. Mit / oder . am Anfang wäre es ein Befehl an Twitch. */
 export function cleanReply(text: string): string | null {
     const clean = smooth(
@@ -251,15 +265,5 @@ export function cleanReply(text: string): string | null {
             .replace(/^[\s\p{Cf}]+/u, "")
     );
 
-    if (clean === "" || clean.startsWith("/") || clean.startsWith(".")) return null;
-    if (clean.length <= MAX) return clean;
-
-    let cut = "";
-
-    for (const { segment } of graphemes.segment(clean)) {
-        if (cut.length + segment.length > MAX) break;
-        cut += segment;
-    }
-
-    return cut.trimEnd();
+    return clean === "" || clean.startsWith("/") || clean.startsWith(".") ? null : cut(clean, MAX);
 }

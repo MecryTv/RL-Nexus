@@ -1,4 +1,4 @@
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import type { IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
 import { CARDS, CARD_IDS, type CardId } from "../../../shared/cards";
 import { PLAYLIST_KEYS } from "../../../shared/ranks";
@@ -42,6 +42,13 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
         if (name.trim() !== "" && name.trim() !== overlay.name) save({ name });
     };
 
+    // Escape schließt das Blatt, ohne dass das Feld den Fokus verliert.
+    const leave = useRef(saveName);
+    useEffect(() => {
+        leave.current = saveName;
+    });
+    useEffect(() => () => leave.current(), []);
+
     const act = (path: string, method: "POST" | "DELETE", done: string): void => {
         setBusy(true);
         api(path, { method, body: method === "POST" ? {} : undefined })
@@ -49,7 +56,11 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
                 setAsking(null);
                 onChanged();
                 toast(done);
-                if (method === "DELETE") onClose();
+                if (method !== "DELETE") return;
+
+                setName(overlay.name);
+                leave.current = () => undefined;
+                onClose();
             })
             .catch(failed)
             .finally(() => setBusy(false));

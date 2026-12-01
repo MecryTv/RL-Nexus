@@ -183,9 +183,8 @@ function Panel({
         }
 
         const { level, when, enabled } = draft;
-        const body = {
+        const all = {
             ...(builtin ? {} : { name: commandName(draft.name), category: category === "" ? null : Number(category) }),
-            ...(template ? { template: template.name } : {}),
             aliases: splitNames(draft.aliases),
             answer: draft.answer,
             level,
@@ -194,6 +193,9 @@ function Panel({
             cooldown: Number(draft.cooldown),
             cooldownUser: Number(draft.cooldownUser),
         };
+        // Nur was hier geändert wurde. Das andere kann ein Mod inzwischen im Chat geändert haben.
+        const changed = Object.fromEntries(Object.entries(all).filter(([key]) => draft[key as keyof IDraft] !== start[key as keyof IDraft]));
+        const body = command ? changed : { ...all, ...(template ? { template: template.name } : {}) };
 
         setBusy("save");
         api<ICommand>(command ? `/api/commands/${command.id}` : "/api/commands", { method: command ? "PATCH" : "POST", body })

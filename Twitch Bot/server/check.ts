@@ -19,6 +19,7 @@ import { checkDemo } from "./checks/demo.check.ts";
 import { checkEpic } from "./checks/epic.check.ts";
 import { checkEvents } from "./checks/events.check.ts";
 import { checkEventsub } from "./checks/eventsub.check.ts";
+import { checkFormat } from "./checks/format.check.ts";
 import { checkFx } from "./checks/fx.check.ts";
 import { finish } from "./checks/harness.ts";
 import { checkHelix } from "./checks/helix.check.ts";
@@ -58,6 +59,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     loop: checkLoop,
     overview: checkOverview,
     activity: checkActivity,
+    format: checkFormat,
     overlay: checkOverlay,
     fx: checkFx,
     demo: checkDemo,

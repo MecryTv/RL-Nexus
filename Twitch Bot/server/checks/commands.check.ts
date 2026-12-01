@@ -113,6 +113,12 @@ export async function checkCommands(): Promise<void> {
 
     await check("Twitch hängt manchmal ein unsichtbares Zeichen an", () => assert.deepEqual(parse("!rank 󠀀"), { name: "rank", args: "" }));
 
+    await check("Zusammengesetzte Emoji bleiben ganz, sonst nichts Unsichtbares", () => {
+        assert.equal(parse("!zitat add 👨‍👩‍👧 da 🏴󠁧󠁢󠁥󠁮󠁧󠁿!")?.args, "add 👨‍👩‍👧 da 🏴󠁧󠁢󠁥󠁮󠁧󠁿!");
+        assert.equal(parse("!rank \u200D")?.args, "");
+        assert.equal(parse("!zitat add a\u202Eb\u200Bc\uE000")?.args, "add abc");
+    });
+
     await check("Abzeichen: Moderatoren und der Streamer dürfen alles, alle anderen sind User", () => {
         assert.deepEqual([levelOf(["broadcaster"]), levelOf(["moderator", "subscriber"]), levelOf(["lead_moderator"]), levelOf(["vip"]), levelOf(["subscriber"]), levelOf([])], ["mod", "mod", "mod", "all", "all", "all"]);
         assert.deepEqual([mayUse("all", "all"), mayUse("all", "mod"), mayUse("mod", "all"), mayUse("mod", "mod")], [true, false, true, true]);
@@ -455,6 +461,23 @@ export async function checkCommands(): Promise<void> {
         assert.equal((await w.row("uptime"))?.answer, findTemplate("uptime")?.answer);
     });
 
+    await check("!cmd und !counter: Antworten passen in eine Nachricht, Emoji am Ende bleiben ganz", async () => {
+        const w = world();
+        await w.set("counter", { enabled: true });
+        const long = "x".repeat(470);
+
+        for (const text of [`!cmd del ${long}`, `!counter ${long} +`]) assert.ok((await w.say(text, mod))!.length <= 400, text.slice(0, 12));
+
+        assert.equal(await w.say(`!cmd add lang ${"x".repeat(399)}👍`, mod), "!lang ist angelegt.");
+        assert.equal((await w.row("lang"))?.answer, "x".repeat(399));
+        assert.equal(await w.say(`!cmd edit lang ${"y".repeat(398)}👨‍👩‍👧`, mod), "!lang ist geändert.");
+        assert.equal((await w.row("lang"))?.answer, "y".repeat(398));
+
+        await w.set("quote", { enabled: true });
+        await w.say(`!quote add ${"z".repeat(299)}👍`, mod);
+        assert.equal(w.commands.quoteList.at(-1)?.text, "z".repeat(299));
+    });
+
     await check("!cmd: der 51. eigene wird abgelehnt, Vorlagen zählen mit", async () => {
         const w = world();
         for (let index = TEMPLATES.length; index < 50; index++) await w.say(`!cmd add eigen${index} x`, mod);
@@ -761,6 +784,15 @@ export async function checkCommands(): Promise<void> {
         for (let index = 0; index < 18; index++) await put(`eigen${index}`, { kind: "text", value: "" });
         assert.equal((await put("zuviel", { kind: "text", value: "x" })).statusCode, 409);
         assert.equal((await put("discord", { kind: "text", value: "geht noch" })).statusCode, 200);
+        const count = async (name: string, add: unknown) => b.send("POST", `/api/placeholders/${encodeURIComponent(name)}/count`, undefined, { add });
+        await put("zähler", { kind: "count", value: "7" });
+        assert.equal((await count("zähler", 1)).json().value, "8");
+        assert.equal((await count("zähler", -1)).json().value, "7");
+        assert.deepEqual(await Promise.all([count("zähler", 1), count("zähler", 1)].map(async (one) => (await one).statusCode)), [200, 200]);
+        assert.equal((await list()).find((one) => one.name === "zähler")?.value, "9", "zugleich geht keiner verloren");
+        assert.equal((await count("discord", 1)).statusCode, 404, "kein Zähler");
+        assert.equal((await count("nix", 1)).statusCode, 404);
+        for (const bad of [0, 2, "1", 1.5, undefined]) assert.equal((await count("zähler", bad)).statusCode, 400, String(bad));
         assert.equal((await b.send("DELETE", "/api/placeholders/discord")).statusCode, 200);
         assert.equal((await b.send("DELETE", "/api/placeholders/discord")).statusCode, 404);
     });

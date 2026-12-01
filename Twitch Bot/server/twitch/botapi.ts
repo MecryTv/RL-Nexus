@@ -116,6 +116,8 @@ export function createBotApi({ clientId, token, fetch: fetcher }: IBotApiDeps): 
         async send(channelId, message, replyTo) {
             const response = await request("POST", "/chat/messages", {}, { broadcaster_id: channelId, sender_id: me(), message, ...(replyTo ? { reply_parent_message_id: replyTo } : {}) });
             if (response.status === 403) return { sent: false, reason: "user_banned" };
+            if (response.status === 422) return { sent: false, reason: "too_long" };
+            if (response.status === 429) return { sent: false, reason: "rate_limited" };
 
             const [row] = (await read(need(response))).rows;
             const sent = row?.is_sent === true;

@@ -33,5 +33,12 @@ export async function checkRecheckDb(): Promise<void> {
         assert.deepEqual([row?.accessOk, row?.pausedAt, row?.accessCheckedAt, row?.discordRefresh], [true, null, 9000, "neu"]);
     });
 
+    await check("Löschen nach 90 Tagen trifft niemanden, der sich gerade neu angemeldet hat", async () => {
+        await deps.remove(TEST_ID, "alt");
+        assert.ok(await databaseStreamers.find(TEST_ID));
+        await deps.remove(TEST_ID, "neu");
+        assert.equal(await databaseStreamers.find(TEST_ID), null);
+    });
+
     await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);
 }

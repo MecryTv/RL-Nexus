@@ -56,7 +56,8 @@ export interface IRecheckDeps {
     readonly discord: Pick<IDiscordApi, "refresh" | "member">;
     /** was: der versiegelte Schlüssel beim Lesen. Hat sich jemand währenddessen neu angemeldet, gilt seine Anmeldung. */
     save(userId: string, state: ISavedAccess, was: string | null): Promise<void>;
-    remove(userId: string): Promise<void>;
+    /** was: wie bei save. */
+    remove(userId: string, was: string | null): Promise<void>;
 }
 
 async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer): Promise<void> {
@@ -82,7 +83,7 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
     const next = nextStep(streamer, result, deps.now());
 
     if (next.remove) {
-        await deps.remove(streamer.userId);
+        await deps.remove(streamer.userId, streamer.discordRefresh);
         forget(streamer.userId);
         return;
     }
@@ -124,8 +125,8 @@ export function databaseRecheck(discord: Pick<IDiscordApi, "refresh" | "member">
                 [state.accessOk ? 1 : 0, state.pausedAt, state.checkedAt, state.refresh, userId, was]
             );
         },
-        async remove(userId) {
-            await query("DELETE FROM streamers WHERE user_id = ?", [userId]);
+        async remove(userId, was) {
+            await query("DELETE FROM streamers WHERE user_id = ? AND discord_refresh <=> ?", [userId, was]);
         },
     };
 }

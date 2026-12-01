@@ -7,7 +7,7 @@ import type { IPrimeProfile } from "../prime/client.ts";
 import type { ILive } from "../twitch/helix.ts";
 import { Cooldowns } from "./cooldown.ts";
 import { levelOf, mayUse, parse, type IChatMessage } from "./parse.ts";
-import { cleanReply, createValues, fill, type IValueContext } from "./placeholders.ts";
+import { cleanReply, cut, createValues, fill, type IValueContext } from "./placeholders.ts";
 import type { ICommandRow, ICommandStore } from "./store.ts";
 
 /** Beantwortet Befehle im Chat. Scheitert etwas, bleibt der Bot still. */
@@ -185,7 +185,7 @@ export function createRunner(deps: IRunnerDeps): IRunner {
             if (!COMMAND_NAME.test(name)) return "So kann ein Befehl nicht heißen: 2 bis 25 Buchstaben, Ziffern oder _.";
             if (cleanReply(answer) === null) return "Die Antwort darf nicht mit / oder . beginnen.";
 
-            const result = await deps.store.create(channelId, { name, aliases: [], template: null, category: null, answer: answer.slice(0, LIMITS.answerMax), level: "all", cooldown: LIMITS.cooldown, cooldownUser: 30, when: "always", enabled: true });
+            const result = await deps.store.create(channelId, { name, aliases: [], template: null, category: null, answer: cut(answer, LIMITS.answerMax), level: "all", cooldown: LIMITS.cooldown, cooldownUser: 30, when: "always", enabled: true });
             if (result === "taken" || result === "twice") return takenError(name);
             if (result === "full") return `Mehr als ${LIMITS.commands} eigene Befehle gehen nicht.`;
 
@@ -205,7 +205,7 @@ export function createRunner(deps: IRunnerDeps): IRunner {
         }
 
         if (cleanReply(answer) === null) return "Die Antwort darf nicht mit / oder . beginnen.";
-        await deps.store.update(channelId, old.id, { answer: answer.slice(0, LIMITS.answerMax) });
+        await deps.store.update(channelId, old.id, { answer: cut(answer, LIMITS.answerMax) });
         changed();
 
         return `!${name} ist geändert.`;
@@ -227,7 +227,7 @@ export function createRunner(deps: IRunnerDeps): IRunner {
     }
 
     async function addQuote(channelId: string, quote: string): Promise<string> {
-        const result = await deps.store.addQuote(channelId, quote.slice(0, 300), deps.now());
+        const result = await deps.store.addQuote(channelId, cut(quote, 300), deps.now());
 
         return result === "full" ? `Mehr als ${LIMITS.quotes} Zitate gehen nicht.` : `Zitat ${result} ist gespeichert.`;
     }
@@ -240,8 +240,8 @@ export function createRunner(deps: IRunnerDeps): IRunner {
 
         if (findTemplate(special)?.needs === "epic" && streamer.epicId === null) return `${streamer.name} hat noch kein Epic-Konto verbunden.`;
         if (special === "session" && (await deps.session(channelId)) === null) return "Gerade läuft kein Stream.";
-        if (special === "cmd") return (await manage(channelId, args)) ?? cleanReply(command.answer);
-        if (special === "counter") return (await counter(channelId, args)) ?? cleanReply(command.answer);
+        if (special === "cmd") return cleanReply((await manage(channelId, args)) ?? command.answer);
+        if (special === "counter") return cleanReply((await counter(channelId, args)) ?? command.answer);
         if (special === "quote") {
             const quote = /^add\s+(.+)$/su.exec(args)?.[1].trim();
             if (quote && mayUse(levelOf(message.badges), "mod")) return addQuote(channelId, quote);

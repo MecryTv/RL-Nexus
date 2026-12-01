@@ -42,18 +42,22 @@ export function CommandsPage({ page = "befehle" }: { readonly page?: "befehle" |
     const placeholders = usePlaceholders();
     const [busy, setBusy] = useState(false);
     const [tracking, setTracking] = useState<ICommand | null>(null);
+    /** Der zuletzt geöffnete. Löscht ihn ein Mod im Chat, bleibt das Blatt samt Eingabe stehen. */
+    const [opened, setOpened] = useState<ICommand | null>(null);
 
     const commands = state.data?.commands ?? [];
     const categories = state.data?.categories ?? [];
     const own = commands.filter((command) => !command.builtin);
     const full = own.length >= LIMIT;
-    const epic = me?.epic != null;
+    const epic = me?.epic !== null;
 
     const wantedTemplate = params.get("einrichten");
     const template = wantedTemplate === null ? null : (TEMPLATES.find((one) => one.name === wantedTemplate) ?? null);
     const creating = params.has("neu") || template !== null;
     // Ist die Vorlage schon eingerichtet, führt der Weg aus der Suche zum Befehl.
-    const editing = commands.find((command) => String(command.id) === params.get("bearbeiten") || (template !== null && command.template === template.name)) ?? null;
+    const found = commands.find((command) => String(command.id) === params.get("bearbeiten") || (template !== null && command.template === template.name));
+    const editing = found ?? (opened && String(opened.id) === params.get("bearbeiten") ? opened : null);
+    if (found && found !== opened) setOpened(found);
     const query = params.get("suche") ?? "";
     const wanted = query.trim().toLowerCase();
     const tab: TabId = page !== "befehle" ? page : params.get("reiter") === "eigene" || creating || (editing !== null && !editing.builtin) ? "eigene" : "standard";

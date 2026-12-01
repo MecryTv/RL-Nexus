@@ -15,6 +15,9 @@
     }
 }
 
-.space {
-    margin-right: auto;
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    margin-left: auto;
 }

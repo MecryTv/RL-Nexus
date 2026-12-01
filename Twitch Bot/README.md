@@ -70,8 +70,8 @@ Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der 
 
 ## Vor dem Ausrollen
 
-- Messlauf mit einem echten Ranked-Spiel (`npm run prime:measure`): wie schnell Prime nachzieht und ob die Serie ein Vorzeichen trägt (`STREAK_SIGNED` in `server/tracker/compare.ts`).
-- Das Overlay in einem echten OBS und den Bot in einem echten Chat prüfen, auch `!clip` (ob `clips:edit` des Bots reicht, zeigt erst der Versuch).
+- Wie schnell Prime nach einem Spiel nachzieht, ist noch offen (`npm run prime:measure`, Spielende notieren). Dass die Serie ein Vorzeichen trägt, ist gemessen (`STREAK_SIGNED`).
+- Spielerkennung, Aufstieg und Abstieg in einem Stream mit Rocket League prüfen, dazu Timer und `!clip` (ob `clips:edit` des Bots reicht, zeigt erst der Versuch).
 - Erlaubnis für die Clips auf der Anmeldeseite (Dateien „Apoaz“) und die Regeln von Epic zu Spielaufnahmen.
 - Datenschutzerklärung: Zuschauzeit und der Vermerk nach `!vergissmich`.
 - Wer pausiert ist, kommt nicht ins Dashboard und kann sein Konto deshalb nicht selbst löschen. Nach 90 Tagen geschieht es von allein.

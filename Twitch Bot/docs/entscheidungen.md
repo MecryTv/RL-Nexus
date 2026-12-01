@@ -112,18 +112,14 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 
 ## Aufgeschoben
 
-- „Gestern“ in der Aktivität ist in der Stunde nach der Zeitumstellung falsch (src/format.ts)
-- ein Timer, der genau im Moment seines Feuerns gelöscht oder geändert wird, läuft bis zur nächsten Änderung weiter (server/commands/timers.ts)
-- jede Meldung „me“ stößt einen Abgleich des Chats an, besser zusammenfassen, bevor mehr als eine Handvoll Streamer dazukommt (server/twitch/start.ts)
-- Antworten von !cmd und !counter können länger als 400 Zeichen werden, ein Emoji am Ende kann zerschnitten werden
-- + und − am Zähler schicken absolute Werte, gleichzeitige Änderungen aus dem Chat gehen verloren (OwnPlaceholders.tsx)
-- lehnt Twitch eine Nachricht mit 422 oder 429 ab, steht das nur im Log; gebannte Kanäle bekommen weiter Timer-Versuche (server/twitch/chat.ts)
-- nach bot:login mit einem anderen Konto ist ein Neustart nötig
-- Nachprüfen kann ein in derselben Sekunde neu angemeldetes Konto nach 90 Tagen Pause löschen (server/auth/recheck.ts)
-- Name eines Overlays getippt und sofort Escape: die Eingabe geht verloren (OverlayPanel.tsx)
-- löscht oder ändert ein Mod im Chat den Befehl, der gerade im Seitenblatt offen ist, geht die Eingabe verloren oder überschreibt seine (CommandsPage.tsx)
-- Zurücksetzen scheitert, wenn ein eigener Befehl einen Standard-Namen belegt, ohne zu sagen welcher
-- zusammengesetzte Emoji zerfallen in Zitaten und in !cmd (server/commands/parse.ts)
-- Moderator-Status kommt manchmal erst nach zwei Minuten (MODS_EVERY gleich dem Takt)
-- engines in package.json nennt Node 24, nötig ist 24.16
-- wer pausiert war und zurückkommt, wird nicht gegen die 20 Plätze gezählt
+Am 01.12.2026 nach und nach erledigt, jeder Punkt mit einer Prüfung, die vorher scheiterte: „Gestern“ rund um die Zeitumstellung, Timer beim Feuern gelöscht, Abgleich des Chats zusammengefasst, Antworten von !cmd und !counter über 400 Zeichen, Zähler in Schritten, 422 und 429 von Twitch, keine Timer in gebannten Kanälen, anderes Konto ohne Neustart, Löschen nach 90 Tagen gegen neue Anmeldung, Name eines Overlays nach Escape, Mod ändert oder löscht den offenen Befehl, zusammengesetzte Emoji, Moderator-Status nach einer Minute, Node 24.16 in package.json. Beim Zurücksetzen nennt die Meldung den vergebenen Namen. Dazu „Epic-Konto fehlt“ beim Laden und die Sperre, einen Streamer als Bot anzumelden.
+
+- Wer pausiert war und zurückkommt, behält seinen Platz, auch wenn die 20 voll sind. So gewollt: Er hatte ihn schon, und die Rolle vergibt der Betreiber.
+- Pausierte können ihr Konto nicht selbst löschen. Vor dem Ausrollen klären.
+
+## Abnahme
+
+- 30.11.2026: Anmeldungen, Epic, Prime, Bot-Konto, !rank im Chat.
+- 01.12.2026, OBS 33.0.3: Overlay als Browserquelle, Karten wechseln, aus- und einblenden, Neuverbinden nach Serverneustart. Auf einer Leinwand mit 1680 x 1050 ragt die Quelle über, Strg+F passt sie an.
+- 01.12.2026, Teststream: Stream sofort erkannt, echter Shoutout (nur live). Prime trägt die Serie mit Vorzeichen (−1 → 1 → 2 nach zwei Siegen), STREAK_SIGNED = true stimmt.
+- Offen: übrige Befehle im Chat, Timer, Spielerkennung und Aufstieg im Stream (Kategorie Rocket League), wie schnell Prime nachzieht.

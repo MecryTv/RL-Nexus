@@ -19,6 +19,8 @@ import { createBotToken, databaseBot } from "./token.ts";
 
 const EVERY = 60_000;
 const TICK = 10_000;
+/** So lange sammeln sich Meldungen, bevor abgeglichen wird. */
+const SOON = 300;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 /** So viele nennt !top. */
@@ -50,6 +52,21 @@ function later(ms: number, run: () => void): () => void {
     const timer = setTimeout(run, ms);
 
     return () => clearTimeout(timer);
+}
+
+/** Mehrere Aufrufe kurz hintereinander werden einer. */
+export function bundle(run: () => void, wait: typeof later): () => void {
+    let waiting = false;
+
+    return () => {
+        if (waiting) return;
+        waiting = true;
+
+        wait(SOON, () => {
+            waiting = false;
+            run();
+        });
+    };
 }
 
 /** null ohne Twitch-Zugang. */
@@ -111,7 +128,7 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
         random: Math.random,
     });
 
-    const listening = (): readonly string[] => (token.signedIn() ? channels : []);
+    const listening = (): readonly string[] => (token.signedIn() ? channels.filter(chat.listens) : []);
 
     const timers = createTimers({
         store: deps.timers,
@@ -141,11 +158,17 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
 
     /** Was die Dashboards zuletzt wussten. */
     let shown = false;
+    /** Mit diesem Konto hört er gerade zu. */
+    let account: string | null = null;
 
     async function sync(): Promise<void> {
         try {
             await token.load();
             channels = chatChannels(await listStreamers(), config);
+
+            // Nach bot:login mit einem anderen Konto: alte Abos weg, dann mit dem neuen von vorn.
+            if (account !== null && account !== token.userId()) await chat.sync([]);
+            account = token.userId();
 
             await chat.sync(channels);
             if (token.signedIn() === shown) return;
@@ -156,6 +179,8 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             log(`Chat: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
+
+    const soon = bundle(() => void sync(), later);
 
     return {
         signedIn: token.signedIn,
@@ -174,8 +199,8 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
             const quiet = onTopic((userId, topic) => {
                 if (topic === "commands") runner.forget(userId);
                 else if (topic === "timers") timers.forget(userId);
-                // Ein- und Ausschalten wirkt sofort, nicht erst zur nächsten Minute.
-                else if (topic === "me") void sync();
+                // Ein- und Ausschalten wirkt gleich, nicht erst zur nächsten Minute.
+                else if (topic === "me") soon();
             });
 
             void sync().then(() => token.validate());

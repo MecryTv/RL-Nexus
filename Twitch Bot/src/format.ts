@@ -11,19 +11,24 @@ export const formatDate = (at: number): string => date.format(at);
 
 const DAY = 24 * 60 * 60_000;
 
-function relative(at: number): "Heute" | "Gestern" | null {
-    const now = Date.now();
+/** Der wievielte Tag. Über das Datum gerechnet, denn zweimal im Jahr hat ein Tag keine 24 Stunden. */
+function dayNumber(at: number): number {
+    const [dayOfMonth, month, year] = formatDate(at).split(".").map(Number);
 
-    if (formatDate(at) === formatDate(now)) return "Heute";
+    return Date.UTC(year, month - 1, dayOfMonth) / DAY;
+}
 
-    return formatDate(at) === formatDate(now - DAY) ? "Gestern" : null;
+function relative(at: number, now: number): "Heute" | "Gestern" | null {
+    const days = dayNumber(now) - dayNumber(at);
+
+    return days === 0 ? "Heute" : days === 1 ? "Gestern" : null;
 }
 
 /** „Heute“, „Gestern“, „Samstag, 28.11.“ */
-export const formatDay = (at: number): string => relative(at) ?? day.format(at);
+export const formatDay = (at: number, now = Date.now()): string => relative(at, now) ?? day.format(at);
 
 /** „Heute“, „Gestern“, „28.11.2026“ */
-export const formatDayShort = (at: number): string => relative(at) ?? formatDate(at);
+export const formatDayShort = (at: number, now = Date.now()): string => relative(at, now) ?? formatDate(at);
 
 /** „2:14 Std.“, unter einer Stunde „14 Min.“ */
 export function formatDuration(ms: number): string {

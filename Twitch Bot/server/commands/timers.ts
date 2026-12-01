@@ -112,13 +112,15 @@ export function createTimers(deps: ITimerDeps): ITimers {
         if (liveSince === null) return;
 
         const now = deps.now();
-        const rows = await list(channelId);
+        const listed = list(channelId);
+        const rows = await listed;
         const timer = dueTimer(rows, { messagesSince: messages }, liveSince, now);
         if (!timer) return;
 
         // Erst merken, dann schreiben: Lieber einmal zu wenig als jede Runde noch einmal.
         await deps.store.fired(channelId, timer.id, now);
-        lists.set(channelId, Promise.resolve(rows.map((row) => (row === timer ? { ...row, lastAt: now } : row))));
+        // Wurde inzwischen etwas geändert, liest die nächste Runde neu.
+        if (lists.get(channelId) === listed) lists.set(channelId, Promise.resolve(rows.map((row) => (row === timer ? { ...row, lastAt: now } : row))));
         mark(channelId, timer.id);
         deps.changed(channelId);
 
