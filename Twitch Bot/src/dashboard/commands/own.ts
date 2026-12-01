@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { IMe } from "../../../shared/api";
-import type { ICommand, IOwnPlaceholder } from "../../../shared/commands";
+import { tracksTime, type ICommand, type IOwnPlaceholder } from "../../../shared/commands";
 import { PLACEHOLDER_GROUPS, baseKey, preview, type IPlaceholderGroup } from "../../../shared/placeholders";
 import { useLive } from "../../api/useEvents";
 import { useMe } from "../me";
@@ -43,11 +43,9 @@ export function filterGroups(groups: readonly IPlaceholderGroup[], text: string)
         .filter((group) => group.items.length > 0);
 }
 
-const tracks = (command: ICommand): boolean => command.builtin && (command.name === "watchtime" || command.name === "top");
-
 /** Beginnt mit diesem Befehl das Zählen der Zuschauzeit? Nur beim ersten der beiden. */
-export function asksForTracking(command: ICommand, commands: readonly ICommand[]): boolean {
-    return tracks(command) && !command.enabled && !commands.some((other) => other.enabled && tracks(other));
+export function asksForTracking(command: Pick<ICommand, "template" | "enabled">, commands: readonly ICommand[]): boolean {
+    return tracksTime(command) && !command.enabled && !commands.some((other) => other.enabled && tracksTime(other));
 }
 
 /** Braucht der Text den Bot als Moderator? */

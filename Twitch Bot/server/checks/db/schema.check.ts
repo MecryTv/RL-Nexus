@@ -5,7 +5,7 @@ import { check, section } from "../harness.ts";
 
 export const TEST_ID = "check-db-streamer";
 
-const TABLES = ["streamers", "bot_token", "ranks", "sessions", "session_start", "matches", "overlays", "commands", "command_uses", "placeholders", "quotes", "timers", "viewers"];
+const TABLES = ["streamers", "bot_token", "ranks", "sessions", "session_start", "matches", "overlays", "categories", "commands", "command_uses", "placeholders", "quotes", "timers", "viewers"];
 
 export async function checkSchemaDb(database: IDatabaseConfig): Promise<void> {
     section("Tabellen");

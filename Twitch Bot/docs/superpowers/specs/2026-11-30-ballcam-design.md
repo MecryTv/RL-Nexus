@@ -15,7 +15,7 @@ Zuerst läuft alles lokal mit dem Konto des Nutzers, danach als Closed Beta mit 
 1. Wer Zugang zur Beta hat, meldet sich mit Discord und Twitch im Dashboard an, verbindet sein Epic-Konto per Epic-Anmeldung und bekommt ohne Programm und ohne Mod ein Overlay und einen Chatbot. Auch auf der Konsole. Abgenommen wird mit dem Konto des Nutzers.
 2. Das Overlay zeigt Rang, Division, MMR, Siege, Niederlagen, Serie und MMR des laufenden Streams und spielt beim Aufstieg und Abstieg die gewählten Animationen.
 3. Die Session zählt von allein ab Streamstart.
-4. Im Chat antworten 25 Standard-Befehle (Rang, Session, Zuschauzeit, Follow, Uptime, Shoutout, Clip und mehr) und eigene Befehle mit Platzhaltern, dazu schreiben Timer **(Nutzer)**.
+4. Im Chat antworten fünf Standard-Befehle und alles, was der Streamer selbst einrichtet: aus 19 Vorlagen (Rang, Session, Shoutout, Clip und mehr) oder leer, mit Platzhaltern. Dazu schreiben Timer **(Nutzer)**.
 5. Das Dashboard orientiert sich an Moobot, Nightbot, StreamElements und Co, nur deutlich besser und moderner **(Nutzer)**, in den Farben von Webseite und Bot-Dashboard **(Nutzer)**.
 
 ## Reihenfolge (Nutzer: erst die Seite, dann der Builder)
@@ -195,19 +195,22 @@ Transport nach `Discord Bot/src/services/PrimeService.ts`: eine HTTP/2-Verbindun
 
 - Das Bot-Konto wird einmal angemeldet: `npm run bot:login` (Device Code Flow, Scopes `user:read:chat user:write:chat user:read:moderated_channels moderator:read:chatters moderator:read:followers moderator:manage:shoutouts clips:edit`; der Streamer selbst gibt weiter keine Rechte). Laut Twitch-Doku reicht der Nutzertoken des Bots, wenn er im Kanal Moderator ist; ob `clips:edit` dafür genügt, zeigt erst der Test. Token und Refresh-Token liegen verschlüsselt in der Datenbank, werden bei 401 erneuert und stündlich geprüft (Vorschrift von Twitch). Ist der Refresh-Token ungültig, läuft alles außer dem Chat weiter und das Dashboard meldet „Bot gerade nicht angemeldet“.
 - Je Streamer mit eingeschaltetem Bot ein Abo `channel.chat.message`. Verbindungsverlust, `session_reconnect` und Keepalive nach Twitch-Doku. Nachrichten während eines Verbindungsverlusts gehen verloren, das ist hinnehmbar.
-- **Standard-Befehle (Nutzer), von Anfang an da, Text änderbar, abschaltbar, zurücksetzbar:**
+- **Standard-Befehle (Nutzer, 30.11.2026):** `!watchtime` (anfangs aus), `!followage`, `!accountage`, `!uptime`, `!commands`. Von Anfang an da, Text änderbar, abschaltbar, zurücksetzbar.
+- **Vorlagen (Nutzer): alles andere richtet der Streamer selbst ein**, je Befehl für „User“ oder „Nur Mods“. Jede Vorlage höchstens einmal. Ein eingerichteter Befehl ist ein eigener: Name, Text, für wen und Kategorie lassen sich ändern. Was er kann (Shoutout, Clip, Zitate, Zähler, Zuschauzeit), hängt an der Vorlage, nicht am Namen.
 
 | Gruppe | Befehle | braucht |
 |---|---|---|
 | Rocket League | `!rank !mmr !session !last !peak !reward !stats !online` | Epic-Konto. `!reward` und `!stats` holen `GetFullProfile` (höchstens alle 10 Minuten), `!online` `Population/GetPopulation` (höchstens alle 5 Minuten, für alle zusammen) |
-| Zuschauer | `!watchtime !top !followage !accountage !vergissmich` | Bot als Moderator für die ersten drei (`moderator:read:chatters`, `moderator:read:followers`) |
-| Stream | `!uptime !title !game !followers` | nichts |
-| Mods | `!so !clip !cmd !counter` | Bot als Moderator für `!so` (`moderator:manage:shoutouts`, Twitch erlaubt einen alle 2 Minuten, denselben Kanal alle 60), `clips:edit` für `!clip` |
-| Chat | `!commands !lurk !quote !roll` | nichts |
+| Zuschauer | `!top`, dazu die Standard-Befehle `!watchtime !followage !accountage` | Bot als Moderator für alle außer `!accountage` (`moderator:read:chatters`, `moderator:read:followers`) |
+| Stream | `!title !game !followers`, dazu der Standard-Befehl `!uptime` | nichts |
+| Moderation | `!so !clip !cmd !counter` | Bot als Moderator für `!so` (`moderator:manage:shoutouts`, Twitch erlaubt einen alle 2 Minuten, denselben Kanal alle 60), `clips:edit` für `!clip` |
+| Chat | `!lurk !quote !roll`, dazu der Standard-Befehl `!commands` | nichts |
 
-  An sind am Anfang Rocket League ohne `!online`, Stream, `!followage`, `!so`, `!cmd`, `!commands` **(Vorschlag)**. `!cmd add|edit|del <name> <text>` verwaltet eigene Befehle im Chat, nur für Mods. `!quote add <text>` ebenso, höchstens 200 Zitate. Ändern von Titel und Kategorie per Befehl ist nicht dabei, dafür müsste der Streamer Rechte geben.
+  `!cmd` und `!counter` gehen immer nur für Mods. `!cmd add|edit|del <name> <text>` verwaltet eigene Befehle im Chat. `!quote add <text>` ebenso, höchstens 200 Zitate. Ändern von Titel und Kategorie per Befehl ist nicht dabei, dafür müsste der Streamer Rechte geben.
+- **Kategorien (Nutzer):** Eigene Befehle liegen in Kategorien. Am Anfang Rocket League, Zuschauer, Stream, Moderation und Chat, eine Vorlage landet in ihrer. Anlegen, umbenennen und löschen geht immer, die Befehle einer gelöschten stehen danach unter „Ohne Kategorie“. Groß und klein ist derselbe Name.
+- **`!vergissmich`** hat keine Zeile und lässt sich nicht abschalten. Es antwortet, solange die Zuschauzeit läuft oder von der Person etwas gespeichert ist. Der Name ist vergeben.
 - **Fehlt dem Bot der Moderator-Status,** sind die betroffenen Befehle im Dashboard mit „Bot als Mod“ gekennzeichnet, schweigen im Chat und die Übersicht weist darauf hin.
-- **Je Befehl einstellbar:** Name, weitere Namen (höchstens 5), Antwort, wer darf (Alle, Abos, VIPs, Mods, nur ich; aus den `badges` der Nachricht, jede Stufe schließt die höheren ein), Pause für alle, Pause je Person, immer / nur live / nur offline, an oder aus. Bei eingebauten ist der Name fest. Die Liste zeigt, wie oft ein Befehl benutzt wurde. „Im Chat testen“ schickt die Antwort als Bot in den eigenen Chat.
+- **Je Befehl einstellbar:** Name, weitere Namen (höchstens 5), Antwort, für wen (User: jeder im Chat; Nur Mods: Moderatoren und der Streamer, aus den `badges` der Nachricht), Kategorie, Pause für alle, Pause je Person, immer / nur live / nur offline, an oder aus. Bei den fünf Standard-Befehlen ist der Name fest. Die Liste zeigt, wie oft ein Befehl benutzt wurde. „Im Chat testen“ schickt die Antwort als Bot in den eigenen Chat.
 - **Timer:** Name, Text mit denselben Platzhaltern, alle 5 bis 120 Minuten, erst ab einer Zahl neuer Nachrichten im Chat (0 bis 100) seit dem letzten Mal, immer nur live. Höchstens einer je Minute und Kanal, der am längsten fällige zuerst.
 - **Als Bot schreiben** und **Bot im Chat** (aus heißt: schreibt nichts, Befehle und Timer ruhen) im Dashboard.
 - Antworten als Antwort auf die Nachricht. Je Befehl und Kanal eine Pause, dazu eine Sendebremse (20 je 30 s über alle Kanäle, als Mod in diesem Kanal 100). Was darüber liegt, entfällt ohne Nachholen.
@@ -240,7 +243,7 @@ Nach Entwurf 5. Angesehen wurden Nightbot, StreamElements und Fossabot (Anleitun
 - **Gerüst:** Seitenleiste (Live: Übersicht, Aktivität; Overlays; Chat: Befehle, Timer; Auswertung: Streams; Kanal: Einstellungen), schmal klappbar, unten „Bot im Chat“. Oben Suche über alles **(Nutzer)** und Zustand von Rängen, OBS, Epic, Twitch.
 - **Suche:** rechte Umschalttaste **(Nutzer)**, `/` oder Strg+K. Findet Seiten, Aktionen, Befehle samt Text und weiteren Namen, Platzhalter, Timer, Overlays, Karten, einzelne Einstellungen, Streams, Aktivität und Hilfe, nach Arten gruppiert, mehrere Wörter in beliebiger Reihenfolge. Das meiste sucht der Browser, Streams der Server.
 - **Epic fehlt (Nutzer):** Solange kein Epic-Konto verbunden ist, steht auf der Übersicht ganz oben ein Hinweis mit „Bei Epic anmelden“, auch während des Streams. Die drei Rangfelder sind grau, oben steht „Epic fehlt“, an Einstellungen ein Punkt, das Overlay bleibt leer. Ebenso, kleiner, wenn der Bot nicht Moderator, nicht eingeschaltet oder nicht angemeldet ist.
-- **Befehle:** Reiter Standard, Eigene, Platzhalter. Der Reiter Platzhalter ist die Info-Seite **(Nutzer)**: alle mit Beschreibung, Beispiel und Kopieren, daneben die eigenen.
+- **Befehle (Entwurf `docs/entwurf/befehle-2.html`):** Reiter Standard, Eigene, Vorlagen, Platzhalter. „Eigene“ zeigt die Kategorien, dazu Suche und Filter Alle, User, Nur Mods. „Vorlagen“ zeigt je Zeile, was der Bot antworten würde, und „Einrichten“ oder „Eingerichtet“. Schaltet eine Vorlage die Zuschauzeit ein, kommt die Rückfrage beim Einrichten. Der Reiter Platzhalter ist die Info-Seite **(Nutzer)**: alle mit Beschreibung, Beispiel und Kopieren, daneben die eigenen.
 - **Übersicht:** alle drei Playlists nebeneinander **(Nutzer)**, jede mit Rang, Division, MMR, MMR heute, Siegen, Niederlagen, Serie und Höchststand, die zuletzt gespielte größer und mit den letzten Spielen, am Handy oben; Vorschau des Overlays über einem Standbild aus dem Spiel; MMR-Verlauf des Streams je Playlist; die letzten acht Einträge der Aktivität ohne eigenen Rollbalken, mit Verweis auf die ganze Seite; Als Bot schreiben; Befehle in diesem Stream; nächste Timer. Offline: letzter Stream und „Gerade nicht live“. Neu angemeldet: Checkliste mit vier Schritten, sonst nichts Leeres.
 - **Aktivität:** Spiele, Aufstiege, Befehle, Timer, Overlay-Verbindungen, Störungen, mit Filter und nach Tagen getrennt. Namen von Zuschauern stehen hier nur im Arbeitsspeicher (die letzten 200 Einträge) und außer der Zuschauzeit nie in der Datenbank **(Vorschlag)**; nach einem Neustart fehlen die Chat-Zeilen.
 - **Overlays, Befehle, Timer, Streams, Einstellungen** wie im Entwurf. Änderungen speichern sofort oder mit „Speichern“ im Seitenblatt, mit kurzer Bestätigung. Bei Fehlern bleibt das Eingegebene stehen.
@@ -270,7 +273,7 @@ Datenbank `rlnexus_twitch`, Migrationen in `migrations`:
 
 ### Grenzen (Vorschlag, in `server/limits.ts`, später im Admin Dashboard)
 
-Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 25, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
+Beta-Plätze 20, Overlays je Streamer 5, eigene Befehle 50 (Vorlagen zählen mit), Kategorien 15 mit 1 bis 30 Zeichen, eigene Platzhalter 20, Zitate 200, Timer 10, Befehlsname 2 bis 25 Zeichen (Buchstaben, Ziffern, `_`), Antwort 400 Zeichen, Pause 5 bis 600 s (Standard 10), SSE-Verbindungen je Overlay 5, API 120 Anfragen je Minute und IP.
 
 ### Sicherheit
 

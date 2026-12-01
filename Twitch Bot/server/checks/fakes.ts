@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { loadConfig, type IConfig } from "../config.ts";
-import type { IOwnPlaceholder, IQuote } from "../../shared/commands.ts";
-import { clashes, createDefaults, type ICommandData, type ICommandRow, type ICommandStore } from "../commands/store.ts";
+import { TEMPLATES, type ICategory, type IOwnPlaceholder, type IQuote } from "../../shared/commands.ts";
+import { DEFAULT_CATEGORIES, clashes, createDefaults, fromTemplate, type ICommandData, type ICommandRow, type ICommandStore } from "../commands/store.ts";
 import type { SendResult } from "../commands/run.ts";
 import type { ITimerRow, ITimerStore } from "../commands/timers.ts";
 import { DatabaseUnavailable } from "../db.ts";
@@ -116,6 +116,7 @@ export function sessionRow(change: Partial<ISessionRow> = {}): ISessionRow {
 
 export class MemoryCommands implements ICommandStore {
     private readonly rows = new Map<string, ICommandRow[]>();
+    private readonly groups = new Map<string, ICategory[]>();
     private next = 1;
     readonly own = new Map<string, IOwnPlaceholder[]>();
     /** Für alle Kanäle zusammen. */
@@ -135,8 +136,63 @@ export class MemoryCommands implements ICommandStore {
 
         const fresh = createDefaults().map((one) => ({ ...one, id: this.next++, builtin: true, uses: 0 }));
         this.rows.set(userId, fresh);
+        this.groups.set(
+            userId,
+            DEFAULT_CATEGORIES.map((name) => ({ id: this.next++, name }))
+        );
 
         return fresh;
+    }
+
+    /** Richtet alle Vorlagen ein, sieben davon ausgeschaltet. */
+    install(userId: string): void {
+        const off = ["online", "top", "clip", "counter", "lurk", "quote", "roll"];
+        const rows = TEMPLATES.map((one) => ({ ...fromTemplate(one), enabled: !off.includes(one.name), id: this.next++, builtin: false, uses: 0 }));
+
+        this.rows.set(userId, [...this.of(userId), ...rows]);
+    }
+
+    async categories(userId: string) {
+        this.of(userId);
+
+        return this.groups.get(userId) ?? [];
+    }
+
+    async createCategory(userId: string, name: string) {
+        const all = await this.categories(userId);
+        if (all.some((one) => one.name.toLowerCase() === name.toLowerCase())) return "taken" as const;
+        if (all.length >= LIMITS.categories) return "full" as const;
+
+        const made = { id: this.next++, name };
+        this.groups.set(userId, [...all, made]);
+
+        return made;
+    }
+
+    async renameCategory(userId: string, id: number, name: string) {
+        const all = await this.categories(userId);
+        if (!all.some((one) => one.id === id)) return "missing" as const;
+        if (all.some((one) => one.id !== id && one.name.toLowerCase() === name.toLowerCase())) return "taken" as const;
+        this.groups.set(
+            userId,
+            all.map((one) => (one.id === id ? { id, name } : one))
+        );
+
+        return { id, name };
+    }
+
+    async removeCategory(userId: string, id: number) {
+        const all = await this.categories(userId);
+        this.groups.set(
+            userId,
+            all.filter((one) => one.id !== id)
+        );
+        this.rows.set(
+            userId,
+            this.of(userId).map((row) => (row.category === id ? { ...row, category: null } : row))
+        );
+
+        return all.some((one) => one.id === id);
     }
 
     patch(userId: string, id: number, change: Partial<ICommandRow>): void {
@@ -155,6 +211,7 @@ export class MemoryCommands implements ICommandStore {
     async create(userId: string, data: ICommandData) {
         const rows = this.of(userId);
         if (clashes(rows, null, [data.name, ...data.aliases])) return "taken" as const;
+        if (data.template !== null && rows.some((row) => row.template === data.template)) return "twice" as const;
         if (rows.filter((row) => !row.builtin).length >= LIMITS.commands) return "full" as const;
 
         const row: ICommandRow = { ...data, id: this.next++, builtin: false, uses: 0 };

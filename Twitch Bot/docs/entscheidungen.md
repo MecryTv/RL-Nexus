@@ -89,6 +89,12 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - **Abschluss:** abgemeldete Sitzungen nur im Speicher, Pausierte können ihr Konto nicht selbst löschen — Letzteres vor dem Ausrollen klären (steht im README) — bis dahin löscht der Betreiber von Hand.
 - **Abschluss:** Rechtliches (Clips, Regeln von Epic, Datenschutztext) liegt beim Nutzer.
 
+- **Befehle 2:** Standard sind nur fünf, der Rest sind Vorlagen, Stufen nur User und Nur Mods, Kategorien (Nutzer, Entwurf E6) — Abos, VIPs und „nur ich“ gibt es nicht mehr, Migration 003 macht daraus User und Nur Mods.
+- **Befehle 2:** Kategorien haben auch „Löschen“ — sonst bleiben leere stehen — die Befehle darin bleiben.
+- **Befehle 2:** Migration 003 löscht die alten Standard-Zeilen außer den fünf, auch geänderte — sie stehen als Vorlage bereit — eigene Texte daran gehen verloren (bisher nur der Nutzer selbst).
+- **Befehle 2:** !vergissmich ohne Zeile und ohne Schalter — das Recht auf Löschen soll niemand abschalten können — der Text ist fest.
+- **Befehle 2:** Reiter Standard ohne Suche — fünf Zeilen — die Suche oben findet sie trotzdem.
+
 ## Behoben nach dem Review
 
 - I1 Overlay sperrt sich nach Abbruch beim Verbinden aus — „Trennt OBS, während die Datenbank noch sucht …“ und „Ist der Browser beim Verbinden schon weg …“ RED→GREEN, suite grün
@@ -108,7 +114,6 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - „Gestern“ in der Aktivität ist in der Stunde nach der Zeitumstellung falsch (src/format.ts)
 - ein Timer, der genau im Moment seines Feuerns gelöscht oder geändert wird, läuft bis zur nächsten Änderung weiter (server/commands/timers.ts)
 - jede Meldung „me“ stößt einen Abgleich des Chats an, besser zusammenfassen, bevor mehr als eine Handvoll Streamer dazukommt (server/twitch/start.ts)
-- stellt ein Streamer !cmd auf „Alle“, legt jeder Zuschauer Befehle an (server/commands/run.ts)
 - Antworten von !cmd und !counter können länger als 400 Zeichen werden, ein Emoji am Ende kann zerschnitten werden
 - + und − am Zähler schicken absolute Werte, gleichzeitige Änderungen aus dem Chat gehen verloren (OwnPlaceholders.tsx)
 - lehnt Twitch eine Nachricht mit 422 oder 429 ab, steht das nur im Log; gebannte Kanäle bekommen weiter Timer-Versuche (server/twitch/chat.ts)

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { CARDS } from "../../shared/cards.ts";
+import { TEMPLATES } from "../../shared/commands.ts";
 import type { ISearchEntry } from "../../shared/search.ts";
 import type { IDeps } from "../deps.ts";
 import { LIMITS } from "../limits.ts";
@@ -25,6 +26,7 @@ export async function searchRoutes(app: FastifyInstance, { deps }: { readonly de
 
         return [
             ...commands.map((command): ISearchEntry => ({ kind: "Befehl", name: `!${command.name}`, sub: command.answer, words: command.aliases.join(" "), to: `/befehle?bearbeiten=${command.id}` })),
+            ...TEMPLATES.filter((one) => !commands.some((command) => command.template === one.name)).map((one): ISearchEntry => ({ kind: "Befehl", name: `!${one.name}`, sub: `Vorlage: ${one.answer}`, words: one.aliases.join(" "), to: `/befehle/vorlagen?einrichten=${one.name}` })),
             ...own.map((one): ISearchEntry => ({ kind: "Platzhalter", name: `{my.${one.name}}`, sub: one.kind === "count" ? "Dein Zähler" : "Dein Text", words: one.value, to: `/befehle/platzhalter?suche=${encodeURIComponent(one.name)}` })),
             ...timers.map((timer): ISearchEntry => ({ kind: "Timer", name: timer.name, sub: timer.text, words: "timer", to: `/timer?bearbeiten=${timer.id}` })),
             ...overlays.map((overlay): ISearchEntry => ({ kind: "Overlay", name: overlay.name, sub: `Karte ${CARDS[overlay.card].name}`, words: "", to: `/overlays?bearbeiten=${overlay.id}` })),

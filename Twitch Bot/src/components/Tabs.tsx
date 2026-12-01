@@ -1,4 +1,4 @@
-import { useId, useRef, type JSX, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type JSX, type KeyboardEvent, type ReactNode } from "react";
 import styles from "./Tabs.module.scss";
 
 export interface ITab<T extends string> {
@@ -23,6 +23,13 @@ export function Tabs<T extends string>({
 }): JSX.Element {
     const id = useId();
     const list = useRef<HTMLDivElement>(null);
+
+    // Am Handy passen nicht alle nebeneinander. Nur die Leiste rollt, nicht die Seite.
+    useEffect(() => {
+        const bar = list.current;
+        const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (bar && tab) bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+    }, [value]);
 
     const move = (event: KeyboardEvent): void => {
         const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

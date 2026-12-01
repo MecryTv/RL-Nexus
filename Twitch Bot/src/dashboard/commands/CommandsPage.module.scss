@@ -1,15 +1,23 @@
 @use "mixins" as *;
 
 .tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
     margin-bottom: 14px;
 
-    input {
+    input[type="search"] {
         max-width: 290px;
 
         @include below(520px) {
             max-width: none;
         }
     }
+}
+
+.push {
+    margin-left: auto;
 }
 
 .panel {
@@ -25,6 +33,10 @@
         margin-bottom: 8px;
         color: var(--c-text);
         font-size: 1.25rem;
+    }
+
+    div {
+        margin-top: 18px;
     }
 }
 
@@ -51,7 +63,7 @@
         @include label(0.78rem, 0.12em);
     }
 
-    tbody tr:not(.group) {
+    tbody tr:not(.group, .none) {
         cursor: pointer;
         transition: background var(--t-fast);
 
@@ -65,7 +77,7 @@
         border-top: 1px solid var(--c-line);
     }
 
-    tbody th button {
+    tbody tr:not(.group) th button {
         display: block;
         padding: 2px 0;
         font-size: 1.06rem;
@@ -95,6 +107,52 @@
     small {
         margin-left: 8px;
     }
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 16px;
+
+        > :first-child {
+            margin-right: auto;
+            overflow-wrap: anywhere;
+        }
+    }
+}
+
+.actions {
+    display: flex;
+    gap: 14px;
+
+    @include below(760px) {
+        flex-basis: 100%;
+    }
+
+    button {
+        padding: 4px 0;
+        color: #5ccdff;
+        font-family: var(--f-label);
+        font-size: 0.92rem;
+        font-weight: 600;
+
+        @include touch-target;
+
+        &:hover {
+            color: #fff;
+        }
+
+        &:focus-visible {
+            @include focus-ring;
+        }
+    }
+}
+
+.none td {
+    padding-top: 4px;
+    padding-bottom: 16px;
+    border-top: 0 !important;
+    color: var(--c-text-faint);
 }
 
 .on {
@@ -138,7 +196,7 @@
             @include sr;
         }
 
-        tbody tr:not(.group) {
+        tbody tr:not(.group, .none) {
             display: grid;
             grid-template-columns: minmax(0, 1fr) auto;
             gap: 6px 14px;
@@ -146,7 +204,7 @@
             border-top: 1px solid var(--c-line);
         }
 
-        tbody tr:not(.group) > * {
+        tbody tr:not(.group, .none) > * {
             padding: 0;
             border: 0;
         }
@@ -170,6 +228,15 @@
             &::before {
                 content: attr(data-label) " ";
             }
+        }
+
+        .none,
+        .none td {
+            display: block;
+        }
+
+        .none td {
+            padding: 0 20px 14px;
         }
 
         .group {

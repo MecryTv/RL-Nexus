@@ -1,14 +1,16 @@
-import { STANDARD, USER_COOLDOWN, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type IStandard, type Level, type When } from "../../shared/commands.ts";
+import { COMMAND_GROUPS, STANDARD, USER_COOLDOWN, findTemplate, type ICategory, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type IStandard, type Level, type When } from "../../shared/commands.ts";
 import { query, withTransaction, type TransactionQuery } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 
-/** Befehle, eigene Platzhalter und Zitate in der Datenbank. */
+/** Befehle, Kategorien, eigene Platzhalter und Zitate in der Datenbank. */
 
 export interface ICommandRow {
     readonly id: number;
     readonly name: string;
     readonly aliases: readonly string[];
     readonly builtin: boolean;
+    readonly template: string | null;
+    readonly category: number | null;
     readonly answer: string;
     readonly level: Level;
     readonly cooldown: number;
@@ -21,9 +23,10 @@ export interface ICommandRow {
 export type ICommandData = Omit<ICommandRow, "id" | "builtin" | "uses">;
 
 export interface ICommandStore {
-    /** Legt fehlende Standard-Befehle an. */
+    /** Legt fehlende Standard-Befehle an, beim ersten Mal auch die Kategorien. */
     list(userId: string): Promise<readonly ICommandRow[]>;
-    create(userId: string, data: ICommandData): Promise<ICommandRow | "full" | "taken">;
+    /** twice: Diese Vorlage gibt es in dem Kanal schon. */
+    create(userId: string, data: ICommandData): Promise<ICommandRow | "full" | "taken" | "twice">;
     update(userId: string, id: number, change: ICommandChange): Promise<ICommandRow | "taken" | "missing">;
     /** Nur eigene. */
     remove(userId: string, id: number): Promise<boolean>;
@@ -31,6 +34,12 @@ export interface ICommandStore {
     used(userId: string, id: number, sessionId: number | null): Promise<void>;
     /** Die meistbenutzten Befehle eines Streams. */
     usedInSession(sessionId: number): Promise<readonly { readonly name: string; readonly count: number }[]>;
+
+    categories(userId: string): Promise<readonly ICategory[]>;
+    createCategory(userId: string, name: string): Promise<ICategory | "full" | "taken">;
+    renameCategory(userId: string, id: number, name: string): Promise<ICategory | "taken" | "missing">;
+    /** Die Befehle darin bleiben, ohne Kategorie. */
+    removeCategory(userId: string, id: number): Promise<boolean>;
 
     placeholders(userId: string): Promise<readonly IOwnPlaceholder[]>;
     savePlaceholder(userId: string, placeholder: IOwnPlaceholder): Promise<"ok" | "full">;
@@ -44,19 +53,23 @@ export interface ICommandStore {
     removeQuote(userId: string, id: number): Promise<boolean>;
 }
 
-function toDefault(one: IStandard): ICommandData {
-    return { name: one.name, aliases: one.aliases, answer: one.answer, level: one.level, cooldown: one.cooldown, cooldownUser: USER_COOLDOWN, when: "always", enabled: one.enabled };
+/** Ein Befehl, so wie ihn Standard oder Vorlage vorgibt. */
+export function fromTemplate(one: IStandard): ICommandData {
+    return { name: one.name, aliases: one.aliases, template: one.name, category: null, answer: one.answer, level: one.level, cooldown: one.cooldown, cooldownUser: USER_COOLDOWN, when: "always", enabled: one.enabled };
 }
 
 /** Was jeder Kanal am Anfang hat. */
-export const createDefaults = (): readonly ICommandData[] => STANDARD.map(toDefault);
+export const createDefaults = (): readonly ICommandData[] => STANDARD.map(fromTemplate);
+
+/** Womit jeder Kanal beginnt. Gelöschte kommen nicht zurück. */
+export const DEFAULT_CATEGORIES: readonly string[] = COMMAND_GROUPS.map((group) => group.name);
 
 /** Auf Werk zurück, an oder aus bleibt. */
 export function defaultsOf(name: string): ICommandChange | null {
     const one = STANDARD.find((entry) => entry.name === name);
     if (!one) return null;
 
-    const { aliases, answer, level, cooldown, cooldownUser, when } = toDefault(one);
+    const { aliases, answer, level, cooldown, cooldownUser, when } = fromTemplate(one);
 
     return { aliases, answer, level, cooldown, cooldownUser, when };
 }
@@ -79,9 +92,9 @@ export function clashes(rows: readonly Pick<ICommandRow, "id" | "name" | "aliase
 }
 
 export function toCommand(row: ICommandRow): ICommand {
-    const standard = row.builtin ? STANDARD.find((one) => one.name === row.name) : undefined;
+    const template = findTemplate(row.template);
 
-    return { ...row, group: standard?.group ?? null, needs: standard?.needs ?? null, info: standard?.info ?? "" };
+    return { ...row, group: row.builtin ? (template?.group ?? null) : null, needs: template?.needs ?? null, modOnly: template?.modOnly ?? false, info: template?.info ?? "" };
 }
 
 interface IDb {
@@ -89,6 +102,8 @@ interface IDb {
     name: string;
     aliases: string;
     builtin: number;
+    template: string | null;
+    category_id: number | null;
     answer: string;
     level: Level;
     cooldown_s: number;
@@ -98,13 +113,15 @@ interface IDb {
     enabled: number;
 }
 
-const COLUMNS = "id, name, aliases, builtin, answer, level, cooldown_s, cooldown_user_s, when_live, uses, enabled";
+const COLUMNS = "id, name, aliases, builtin, template, category_id, answer, level, cooldown_s, cooldown_user_s, when_live, uses, enabled";
 
 const toRow = (row: IDb): ICommandRow => ({
     id: row.id,
     name: row.name,
     aliases: row.aliases === "" ? [] : row.aliases.split(","),
     builtin: row.builtin === 1,
+    template: row.template,
+    category: row.category_id,
     answer: row.answer,
     level: row.level,
     cooldown: row.cooldown_s,
@@ -119,11 +136,13 @@ async function read(run: TransactionQuery, userId: string): Promise<ICommandRow[
 }
 
 async function insert(run: TransactionQuery, userId: string, data: ICommandData, builtin: boolean): Promise<number> {
-    const { insertId } = await run<{ insertId: number }>("INSERT INTO commands (user_id, name, aliases, builtin, answer, level, cooldown_s, cooldown_user_s, when_live, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+    const { insertId } = await run<{ insertId: number }>("INSERT INTO commands (user_id, name, aliases, builtin, template, category_id, answer, level, cooldown_s, cooldown_user_s, when_live, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
         userId,
         data.name,
         data.aliases.join(","),
         builtin ? 1 : 0,
+        data.template,
+        data.category,
         data.answer,
         data.level,
         data.cooldown,
@@ -135,12 +154,19 @@ async function insert(run: TransactionQuery, userId: string, data: ICommandData,
     return insertId;
 }
 
+async function categories(run: TransactionQuery, userId: string): Promise<readonly ICategory[]> {
+    return run<ICategory[]>("SELECT id, name FROM categories WHERE user_id = ? ORDER BY id", [userId]);
+}
+
+/** Groß und klein ist bei Kategorien dasselbe. */
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
 /** Sperrt den Streamer, damit zwei Änderungen zugleich weder Namen noch Grenzen doppelt vergeben. false: gibt es nicht. */
 async function lock(run: TransactionQuery, userId: string): Promise<boolean> {
     return (await run<unknown[]>("SELECT 1 FROM streamers WHERE user_id = ? FOR UPDATE", [userId])).length > 0;
 }
 
-const FIELDS: Readonly<Record<keyof ICommandChange, string>> = { name: "name", aliases: "aliases", answer: "answer", level: "level", cooldown: "cooldown_s", cooldownUser: "cooldown_user_s", when: "when_live", enabled: "enabled" };
+const FIELDS: Readonly<Record<keyof ICommandChange, string>> = { name: "name", aliases: "aliases", answer: "answer", level: "level", cooldown: "cooldown_s", cooldownUser: "cooldown_user_s", when: "when_live", enabled: "enabled", category: "category_id" };
 
 export const databaseCommands: ICommandStore = {
     async list(userId) {
@@ -150,7 +176,11 @@ export const databaseCommands: ICommandStore = {
         return withTransaction(async (run) => {
             if (!(await lock(run, userId))) return [];
 
-            for (const one of missingDefaults(await read(run, userId))) await insert(run, userId, one, true);
+            const before = await read(run, userId);
+
+            // Nur ganz am Anfang: Wer eine Kategorie löscht, will sie nicht wieder haben.
+            if (before.length === 0 && (await categories(run, userId)).length === 0) for (const name of DEFAULT_CATEGORIES) await run("INSERT INTO categories (user_id, name) VALUES (?, ?)", [userId, name]);
+            for (const one of missingDefaults(before)) await insert(run, userId, one, true);
 
             return read(run, userId);
         });
@@ -159,11 +189,12 @@ export const databaseCommands: ICommandStore = {
     async create(userId, data) {
         await this.list(userId);
 
-        return withTransaction<ICommandRow | "full" | "taken">(async (run) => {
+        return withTransaction<ICommandRow | "full" | "taken" | "twice">(async (run) => {
             if (!(await lock(run, userId))) return "full";
 
             const rows = await read(run, userId);
             if (clashes(rows, null, [data.name, ...data.aliases])) return "taken";
+            if (data.template !== null && rows.some((row) => row.template === data.template)) return "twice";
             if (rows.filter((row) => !row.builtin).length >= LIMITS.commands) return "full";
 
             return { ...data, id: await insert(run, userId, data, false), builtin: false, uses: 0 };
@@ -194,6 +225,44 @@ export const databaseCommands: ICommandStore = {
 
     async remove(userId, id) {
         return (await query<{ affectedRows: number }>("DELETE FROM commands WHERE id = ? AND user_id = ? AND builtin = 0", [id, userId])).affectedRows > 0;
+    },
+
+    async categories(userId) {
+        return categories(query, userId);
+    },
+
+    async createCategory(userId, name) {
+        await this.list(userId);
+
+        return withTransaction<ICategory | "full" | "taken">(async (run) => {
+            if (!(await lock(run, userId))) return "full";
+
+            const all = await categories(run, userId);
+            if (all.some((one) => same(one.name, name))) return "taken";
+            if (all.length >= LIMITS.categories) return "full";
+
+            const { insertId } = await run<{ insertId: number }>("INSERT INTO categories (user_id, name) VALUES (?, ?)", [userId, name]);
+
+            return { id: insertId, name };
+        });
+    },
+
+    async renameCategory(userId, id, name) {
+        return withTransaction<ICategory | "taken" | "missing">(async (run) => {
+            await lock(run, userId);
+
+            const all = await categories(run, userId);
+            if (!all.some((one) => one.id === id)) return "missing";
+            if (all.some((one) => one.id !== id && same(one.name, name))) return "taken";
+
+            await run("UPDATE categories SET name = ? WHERE id = ? AND user_id = ?", [name, id, userId]);
+
+            return { id, name };
+        });
+    },
+
+    async removeCategory(userId, id) {
+        return (await query<{ affectedRows: number }>("DELETE FROM categories WHERE id = ? AND user_id = ?", [id, userId])).affectedRows > 0;
     },
 
     async used(userId, id, sessionId) {

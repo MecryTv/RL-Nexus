@@ -33,7 +33,7 @@ export async function checkMe(): Promise<void> {
             live: null,
             ranksAt: null,
             twitchOk: true,
-            counts: { overlays: 0, commands: 15, timers: 0 },
+            counts: { overlays: 0, commands: 4, timers: 0 },
         });
     });
 
@@ -50,7 +50,7 @@ export async function checkMe(): Promise<void> {
         assert.deepEqual(me.epic, { name: "Mecry", linkedAt: 5 });
         assert.equal(me.setup.epic, true);
         assert.equal(me.twitchOk, false);
-        assert.deepEqual([me.live, me.hadStream, me.ranksAt, me.counts], [7, true, 10, { overlays: 2, commands: 15, timers: 1 }]);
+        assert.deepEqual([me.live, me.hadStream, me.ranksAt, me.counts], [7, true, 10, { overlays: 2, commands: 4, timers: 1 }]);
         assert.ok(!response.body.includes("a".repeat(32)));
         assert.ok(!response.body.includes("refresh"));
     });

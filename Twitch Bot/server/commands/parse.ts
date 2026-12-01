@@ -25,15 +25,10 @@ export function parse(text: string): { readonly name: string; readonly args: str
 }
 
 export function levelOf(badges: readonly string[]): Level {
-    if (badges.includes("broadcaster")) return "owner";
-    if (badges.includes("moderator") || badges.includes("lead_moderator")) return "mod";
-    if (badges.includes("vip")) return "vip";
-    if (badges.includes("subscriber") || badges.includes("founder")) return "sub";
-
-    return "all";
+    return ["broadcaster", "moderator", "lead_moderator"].some((badge) => badges.includes(badge)) ? "mod" : "all";
 }
 
-/** Jede Stufe schließt die höheren ein. */
+/** Mods dürfen auch, was alle dürfen. */
 export function mayUse(own: Level, needed: Level): boolean {
     return LEVELS.indexOf(own) >= LEVELS.indexOf(needed);
 }

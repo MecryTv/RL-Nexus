@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { STANDARD } from "../../../shared/commands.ts";
 import { databaseStreamers } from "../../auth/store.ts";
-import { databaseCommands, type ICommandData } from "../../commands/store.ts";
+import { DEFAULT_CATEGORIES, databaseCommands, type ICommandData, type ICommandRow } from "../../commands/store.ts";
 import { query } from "../../db.ts";
 import { LIMITS } from "../../limits.ts";
 import { databaseTracker } from "../../tracker/store.ts";
@@ -9,7 +9,7 @@ import { check, section } from "../harness.ts";
 import { TEST_ID } from "./schema.check.ts";
 
 const OTHER = `${TEST_ID}-2`;
-const data = (name: string, change: Partial<ICommandData> = {}): ICommandData => ({ name, aliases: [], answer: "Hallo", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true, ...change });
+const data = (name: string, change: Partial<ICommandData> = {}): ICommandData => ({ name, aliases: [], template: null, category: null, answer: "Hallo", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true, ...change });
 
 async function clean(): Promise<void> {
     await query("DELETE FROM streamers WHERE user_id IN (?, ?)", [TEST_ID, OTHER]);
@@ -31,9 +31,9 @@ export async function checkCommandsDb(): Promise<void> {
     await check("Eigenen Befehl anlegen, ändern, löschen", async () => {
         const made = await databaseCommands.create(TEST_ID, data("dc", { aliases: ["discord", "server"], answer: "Grüße 👋" }));
         if (typeof made === "string") throw new Error(made);
-        const changed = await databaseCommands.update(TEST_ID, made.id, { answer: "Neu", aliases: [], enabled: false, cooldownUser: 60, when: "live", level: "vip" });
+        const changed = await databaseCommands.update(TEST_ID, made.id, { answer: "Neu", aliases: [], enabled: false, cooldownUser: 60, when: "live", level: "mod" });
 
-        assert.deepEqual(changed, { ...made, answer: "Neu", aliases: [], enabled: false, cooldownUser: 60, when: "live", level: "vip" });
+        assert.deepEqual(changed, { ...made, answer: "Neu", aliases: [], enabled: false, cooldownUser: 60, when: "live", level: "mod" });
         assert.deepEqual((await databaseCommands.list(TEST_ID)).find((row) => row.id === made.id), changed);
         assert.equal(await databaseCommands.update(OTHER, made.id, { answer: "x" }), "missing");
         assert.equal(await databaseCommands.remove(OTHER, made.id), false);
@@ -57,17 +57,77 @@ export async function checkCommandsDb(): Promise<void> {
     });
 
     await check("Standard-Befehle lassen sich nicht löschen", async () => {
-        const [rank] = await databaseCommands.list(TEST_ID);
+        const [first] = await databaseCommands.list(TEST_ID);
 
-        assert.equal(await databaseCommands.remove(TEST_ID, rank.id), false);
+        assert.equal(await databaseCommands.remove(TEST_ID, first.id), false);
+    });
+
+    await check("Vorlage einrichten, jede nur einmal", async () => {
+        const made = await databaseCommands.create(TEST_ID, data("rank", { template: "rank" }));
+        if (typeof made === "string") throw new Error(made);
+
+        assert.equal((await databaseCommands.list(TEST_ID)).find((row) => row.id === made.id)?.template, "rank");
+        assert.equal(await databaseCommands.create(TEST_ID, data("rang", { template: "rank" })), "twice");
+        assert.notEqual(await databaseCommands.create(OTHER, data("rank", { template: "rank" })), "twice");
+        await databaseCommands.remove(TEST_ID, made.id);
+    });
+
+    await check("Kategorien: ab Werk einmal, anlegen, umbenennen, nur beim Besitzer", async () => {
+        const first = await databaseCommands.categories(TEST_ID);
+        assert.deepEqual(first.map((one) => one.name), DEFAULT_CATEGORIES);
+
+        const links = await databaseCommands.createCategory(TEST_ID, "Links");
+        if (typeof links === "string") throw new Error(links);
+        assert.equal(await databaseCommands.createCategory(TEST_ID, "LINKS"), "taken");
+        assert.notEqual(await databaseCommands.createCategory(OTHER, "Links"), "taken");
+        assert.notEqual(await databaseCommands.createCategory(TEST_ID, "Linkß"), "taken");
+        assert.deepEqual(await databaseCommands.renameCategory(TEST_ID, links.id, "Mehr"), { id: links.id, name: "Mehr" });
+        assert.equal(await databaseCommands.renameCategory(TEST_ID, links.id, "Chat"), "taken");
+        assert.deepEqual(await databaseCommands.renameCategory(TEST_ID, links.id, "MEHR"), { id: links.id, name: "MEHR" });
+        assert.equal(await databaseCommands.renameCategory(OTHER, links.id, "x"), "missing");
+        assert.equal(await databaseCommands.removeCategory(OTHER, links.id), false);
+
+        const made = await databaseCommands.create(TEST_ID, data("dc", { category: links.id }));
+        if (typeof made === "string") throw new Error(made);
+        assert.equal(made.category, links.id);
+        assert.equal((await databaseCommands.update(TEST_ID, made.id, { category: first[0].id }) as ICommandRow).category, first[0].id);
+        assert.equal((await databaseCommands.update(TEST_ID, made.id, { answer: "Neu" }) as ICommandRow).category, first[0].id);
+        assert.equal(await databaseCommands.removeCategory(TEST_ID, first[0].id), true);
+        assert.equal((await databaseCommands.list(TEST_ID)).find((row) => row.id === made.id)?.category, null);
+        assert.equal((await databaseCommands.categories(TEST_ID)).some((one) => one.name === "Rocket League"), false, "kommt nicht zurück");
+        await databaseCommands.remove(TEST_ID, made.id);
+    });
+
+    await check("Hat ein Kanal schon Kategorien, aber noch keine Befehle, werden sie nicht doppelt", async () => {
+        const before = await databaseCommands.categories(OTHER);
+        await query("DELETE FROM commands WHERE user_id = ?", [OTHER]);
+        await databaseCommands.list(OTHER);
+
+        assert.deepEqual(await databaseCommands.categories(OTHER), before);
+    });
+
+    await check("Kommt ein Standard-Befehl dazu, kommen gelöschte Kategorien nicht zurück", async () => {
+        for (const one of await databaseCommands.categories(OTHER)) await databaseCommands.removeCategory(OTHER, one.id);
+        await query("DELETE FROM commands WHERE user_id = ? AND name = 'uptime'", [OTHER]);
+
+        assert.ok((await databaseCommands.list(OTHER)).some((row) => row.name === "uptime"));
+        assert.deepEqual(await databaseCommands.categories(OTHER), []);
+    });
+
+    await check("Die Grenze der Kategorien gilt auch bei gleichzeitigen Anfragen", async () => {
+        const have = (await databaseCommands.categories(OTHER)).length;
+        for (let index = have; index < LIMITS.categories - 1; index++) await databaseCommands.createCategory(OTHER, `K${index}`);
+        const all = await Promise.all(Array.from({ length: 6 }, (_, index) => databaseCommands.createCategory(OTHER, `Viele ${index}`)));
+
+        assert.equal(all.filter((one) => one === "full").length, 5);
     });
 
     await check("Vergebene Namen, auch als weiterer Name und nur im eigenen Kanal", async () => {
-        assert.equal(await databaseCommands.create(TEST_ID, data("rank")), "taken");
-        assert.equal(await databaseCommands.create(TEST_ID, data("neu", { aliases: ["elo"] })), "taken");
+        assert.equal(await databaseCommands.create(TEST_ID, data("uptime")), "taken");
+        assert.equal(await databaseCommands.create(TEST_ID, data("neu", { aliases: ["zeit"] })), "taken");
         const mine = await databaseCommands.create(TEST_ID, data("gruss"));
         if (typeof mine === "string") throw new Error(mine);
-        assert.equal(await databaseCommands.update(TEST_ID, mine.id, { name: "mmr" }), "taken");
+        assert.equal(await databaseCommands.update(TEST_ID, mine.id, { name: "commands" }), "taken");
         assert.notEqual(await databaseCommands.create(OTHER, data("gruss")), "taken");
         await databaseCommands.remove(TEST_ID, mine.id);
     });
@@ -88,7 +148,7 @@ export async function checkCommandsDb(): Promise<void> {
 
         const after = await databaseCommands.list(TEST_ID);
         assert.deepEqual([after[0].uses, after[1].uses], [2, 2]);
-        assert.deepEqual((await databaseCommands.usedInSession(session)).map((row) => [row.name, row.count]), [["rank", 2], ["mmr", 1]]);
+        assert.deepEqual((await databaseCommands.usedInSession(session)).map((row) => [row.name, row.count]), [["watchtime", 2], ["followage", 1]]);
     });
 
     await check("Eigene Platzhalter und Zähler", async () => {

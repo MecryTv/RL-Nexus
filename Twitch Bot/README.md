@@ -17,7 +17,7 @@ Der Twitch Bot von RL Nexus für Rocket-League-Streamer: Rang live in OBS und im
 5. **Discord:** wie beim Discord Bot. Lokal mit `--dev` gelten `DEV_CLIENT_ID` und `DEV_CLIENT_SECRET`, im Betrieb `CLIENT_ID` und `CLIENT_SECRET`, dieselben Werte wie in seiner `.env`. Rückadresse bei der Dev-Application: `http://localhost:5178/api/auth/discord/callback`, bei der echten `https://twitch.nexus-emb.de/api/auth/discord/callback`.
 6. **Epic-Client** im Developer Portal: Rückadresse `http://localhost:5178/api/link/epic/callback` beim bestehenden Client ergänzen.
 7. **Bot-Konto.** Ein eigenes Twitch-Konto für den Bot anlegen, dann `npm run bot:login`. Das Programm zeigt eine Adresse und einen Code, angemeldet wird im Browser mit dem Konto des Bots. Danach erneuert sich die Anmeldung selbst. Ein laufender Server merkt sie innerhalb einer Minute.
-8. **Im eigenen Kanal** den Bot im Dashboard einschalten und mit `/mod <Name des Bots>` zum Moderator machen. Ohne Moderator schweigen `!watchtime`, `!top`, `!followage`, `!so` und `!clip`.
+8. **Im eigenen Kanal** den Bot im Dashboard einschalten und mit `/mod <Name des Bots>` zum Moderator machen. Ohne Moderator schweigen `!watchtime` und `!followage`, von den Vorlagen `!top`, `!so` und `!clip`.
 
 Solange etwas fehlt, läuft der Rest: ohne `EPIC_*` lässt sich kein Epic-Konto verbinden, ohne `PRIME_API_TOKEN` gibt es keine Ränge, ohne Bot-Konto bleibt der Chat still.
 
@@ -66,7 +66,7 @@ Jede Minute fragt der Takt Twitch, wer live ist, und für alle mit Rocket League
 
 ## Was gespeichert wird
 
-Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der letzten 180 Tage, Overlays, Befehle, Timer, Zitate. Namen aus dem Chat stehen nur im Arbeitsspeicher. Ausnahme ist die Zuschauzeit, und die nur, wenn der Streamer `!watchtime` oder `!top` einschaltet. Nach `!vergissmich` bleibt je Kanal die Twitch-ID mit dem Vermerk, dass diese Person nicht gezählt werden will.
+Streamer mit Twitch-, Discord- und Epic-Kennung, Ränge, Streams und Spiele der letzten 180 Tage, Overlays, Befehle und ihre Kategorien, Timer, Zitate. Namen aus dem Chat stehen nur im Arbeitsspeicher. Ausnahme ist die Zuschauzeit, und die nur, wenn der Streamer `!watchtime` oder `!top` einschaltet. Nach `!vergissmich` bleibt je Kanal die Twitch-ID mit dem Vermerk, dass diese Person nicht gezählt werden will.
 
 ## Vor dem Ausrollen
 

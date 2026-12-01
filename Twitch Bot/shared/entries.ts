@@ -12,6 +12,7 @@ export function staticEntries(pages: readonly { readonly to: string; readonly na
 
     return [
         ...pages.map((page) => entry("Seite", page.name, page.to)),
+        entry("Seite", "Vorlagen", "/befehle/vorlagen", "Befehle"),
         entry("Seite", "Platzhalter", "/befehle/platzhalter", "Befehle"),
 
         entry("Aktion", "Neuer Befehl", "/befehle?neu", "", "anlegen erstellen"),

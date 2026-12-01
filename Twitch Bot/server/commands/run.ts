@@ -1,5 +1,5 @@
 import type { IActivity, IOverview } from "../../shared/api.ts";
-import { COMMAND_NAME, STANDARD } from "../../shared/commands.ts";
+import { COMMAND_NAME, FORGET, FORGET_ANSWER, USER_COOLDOWN, findTemplate, tracksTime } from "../../shared/commands.ts";
 import type { IStreamer } from "../auth/store.ts";
 import { publish } from "../events.ts";
 import { LIMITS } from "../limits.ts";
@@ -175,8 +175,10 @@ export function createRunner(deps: IRunnerDeps): IRunner {
             if (!COMMAND_NAME.test(name)) return "So kann ein Befehl nicht heißen: 2 bis 25 Buchstaben, Ziffern oder _.";
             if (cleanReply(answer) === null) return "Die Antwort darf nicht mit / oder . beginnen.";
 
-            const result = await deps.store.create(channelId, { name, aliases: [], answer: answer.slice(0, LIMITS.answerMax), level: "all", cooldown: LIMITS.cooldown, cooldownUser: 30, when: "always", enabled: true });
-            if (result === "taken") return `!${name} gibt es schon.`;
+            if (name === FORGET) return `!${name} gibt es schon.`;
+
+            const result = await deps.store.create(channelId, { name, aliases: [], template: null, category: null, answer: answer.slice(0, LIMITS.answerMax), level: "all", cooldown: LIMITS.cooldown, cooldownUser: 30, when: "always", enabled: true });
+            if (result === "taken" || result === "twice") return `!${name} gibt es schon.`;
             if (result === "full") return `Mehr als ${LIMITS.commands} eigene Befehle gehen nicht.`;
 
             changed();
@@ -225,11 +227,10 @@ export function createRunner(deps: IRunnerDeps): IRunner {
     /** Die fertige Antwort, null: still bleiben. */
     async function answer(command: ICommandRow, streamer: IStreamer, message: IChatMessage, args: string): Promise<string | null> {
         const channelId = streamer.userId;
-        const special = command.builtin ? command.name : "";
-        const standard = command.builtin ? STANDARD.find((one) => one.name === command.name) : undefined;
+        const special = command.template;
         let clip: string | null = null;
 
-        if (standard?.needs === "epic" && streamer.epicId === null) return `${streamer.name} hat noch kein Epic-Konto verbunden.`;
+        if (findTemplate(special)?.needs === "epic" && streamer.epicId === null) return `${streamer.name} hat noch kein Epic-Konto verbunden.`;
         if (special === "session" && (await deps.session(channelId)) === null) return "Gerade läuft kein Stream.";
         if (special === "cmd") return (await manage(channelId, args)) ?? cleanReply(command.answer);
         if (special === "counter") return (await counter(channelId, args)) ?? cleanReply(command.answer);
@@ -257,17 +258,13 @@ export function createRunner(deps: IRunnerDeps): IRunner {
     }
 
     /** !vergissmich löscht jeden, der es schreibt: ohne Stufe, Pause oder Zeit. Gebremst wird nur die Antwort. */
-    async function forgetViewer(command: ICommandRow, streamer: IStreamer, message: IChatMessage, all: readonly ICommandRow[]): Promise<void> {
+    async function forgetViewer(message: IChatMessage, all: readonly ICommandRow[]): Promise<void> {
         const { channelId, userId } = message;
-        const counting = all.some((other) => other.builtin && other.enabled && (other.name === "watchtime" || other.name === "top"));
-        // Auch danach noch, solange etwas gespeichert ist.
-        if (!command.enabled && !counting && (await deps.viewers.minutes(channelId, userId)) === null) return;
+        // Auch wenn nicht mehr gezählt wird, solange etwas gespeichert ist.
+        if (!all.some((command) => command.enabled && tracksTime(command)) && (await deps.viewers.minutes(channelId, userId)) === null) return;
 
         await deps.viewers.forget(channelId, userId);
-        if (!pauses.take(channelId, command.id, userId, deps.now(), command.cooldown, command.cooldownUser)) return;
-
-        const reply = await text(command.answer, context(streamer, { id: userId, name: message.name }, "", { count: command.uses + 1 }), channelId);
-        if (reply !== null) await deps.send(channelId, reply, message.messageId);
+        if (pauses.take(channelId, 0, userId, deps.now(), LIMITS.cooldown, USER_COOLDOWN)) await deps.send(channelId, FORGET_ANSWER, message.messageId);
     }
 
     async function handle(message: IChatMessage): Promise<void> {
@@ -279,18 +276,18 @@ export function createRunner(deps: IRunnerDeps): IRunner {
 
         const { channelId } = message;
         const all = await list(channelId);
+        if (call.name === FORGET) return forgetViewer(message, all);
+
         const command = all.find((one) => one.name === call.name || one.aliases.includes(call.name));
-        if (command?.builtin && command.name === "vergissmich") return forgetViewer(command, streamer, message, all);
         if (!command?.enabled) return;
 
         const live = deps.live(channelId) !== null;
         if ((command.when === "live" && !live) || (command.when === "offline" && live)) return;
 
-        const level = message.userId === channelId ? "owner" : levelOf(message.badges);
-        if (!mayUse(level, command.level)) return;
-
-        const standard = command.builtin ? STANDARD.find((one) => one.name === command.name) : undefined;
-        if (standard?.needs === "mod" && !deps.modIn(channelId)) return;
+        const template = findTemplate(command.template);
+        const level = message.userId === channelId ? "mod" : levelOf(message.badges);
+        if (!mayUse(level, template?.modOnly ? "mod" : command.level)) return;
+        if (template?.needs === "mod" && !deps.modIn(channelId)) return;
 
         if (!pauses.take(channelId, command.id, message.userId, deps.now(), command.cooldown, mayUse(level, "mod") ? 0 : command.cooldownUser)) return;
 

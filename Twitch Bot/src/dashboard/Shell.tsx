@@ -85,7 +85,8 @@ export function Shell(): JSX.Element {
                             <Route path="/aktivitaet" element={<ActivityPage />} />
                             <Route path="/overlays" element={<OverlaysPage />} />
                             <Route path="/befehle" element={<CommandsPage />} />
-                            <Route path="/befehle/platzhalter" element={<CommandsPage placeholders />} />
+                            <Route path="/befehle/vorlagen" element={<CommandsPage page="vorlagen" />} />
+                            <Route path="/befehle/platzhalter" element={<CommandsPage page="platzhalter" />} />
                             <Route path="/timer" element={<TimersPage />} />
                             <Route path="/streams" element={<StreamsPage />} />
                             <Route path="/einstellungen" element={<SettingsPage />} />

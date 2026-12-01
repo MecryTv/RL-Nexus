@@ -74,7 +74,7 @@ export const PLACEHOLDER_GROUPS: readonly IPlaceholderGroup[] = [
         name: "Allgemein",
         hint: "Für alles andere",
         items: [
-            { key: "commands", label: "Alle Befehle, die gerade an sind", sample: "!rank !mmr !session !peak" },
+            { key: "commands", label: "Alle Befehle, die gerade an sind", sample: "!followage !uptime !rank !session" },
             { key: "quote", label: "Ein zufälliges Zitat", sample: "„Der Pfosten war schuld“" },
             { key: "watchtime.top", label: "Die ersten fünf nach Zuschauzeit", sample: "zuschauer_2 61 Std., zuschauer_1 38 Std.", needs: "mod" },
             { key: "clip.url", label: "Link zum Clip, nur in !clip", sample: "clips.twitch.tv/beispiel", needs: "mod" },

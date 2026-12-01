@@ -1,3 +1,4 @@
+import { tracksTime } from "../../shared/commands.ts";
 import { query } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 import type { IChatter } from "../twitch/botapi.ts";
@@ -67,7 +68,7 @@ export function createWatch(deps: IWatchDeps): IWatch {
     async function count(channelId: string): Promise<void> {
         if (!deps.live(channelId) || !deps.modIn(channelId)) return;
 
-        const wanted = (await deps.commands.list(channelId)).some((command) => command.builtin && command.enabled && (command.name === "watchtime" || command.name === "top"));
+        const wanted = (await deps.commands.list(channelId)).some((command) => command.enabled && tracksTime(command));
         if (!wanted) return;
 
         const people = (await deps.chatters(channelId)).filter(({ id, login }) => id !== channelId && id !== deps.botId() && !BOTS.has(login));

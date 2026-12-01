@@ -56,6 +56,7 @@ export async function checkViewers(): Promise<void> {
     await check("Mit !watchtime oder !top: fünf Minuten für alle im Chat, ohne Bot und Streamer", async () => {
         for (const name of ["watchtime", "top"]) {
             const w = world();
+            w.commands.install("1001");
             await w.enable(name);
             await w.watch.round();
             assert.deepEqual(w.state.added, [["1001", ["50", "51"], 5, T0]], name);
@@ -64,9 +65,7 @@ export async function checkViewers(): Promise<void> {
 
     await check("Ein eigener Befehl namens top reicht nicht", async () => {
         const w = world();
-        await w.enable("top", "1001", false);
-        const top = (await w.commands.list("1001")).find((command) => command.name === "top")!;
-        w.commands.patch("1001", top.id, { builtin: false, enabled: true });
+        await w.commands.create("1001", { name: "top", aliases: [], template: null, category: null, answer: "x", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true });
         await w.watch.round();
         assert.deepEqual(w.state.added, []);
     });

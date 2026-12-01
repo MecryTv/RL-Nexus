@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { COMMAND_NAME, STANDARD, commandErrors, splitNames, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
+import { COMMAND_GROUPS, COMMAND_NAME, STANDARD, TEMPLATES, commandErrors, findTemplate, splitNames, type ICategory, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
 import { rankView } from "../../shared/cards.ts";
 import { baseKey, PLACEHOLDER_GROUPS, TOKEN } from "../../shared/placeholders.ts";
 import type { ILive } from "../twitch/helix.ts";
@@ -18,6 +18,8 @@ const mod = { badges: ["moderator"], userId: "60", name: "ModName", login: "modn
 
 function world(change: { epic?: boolean; chatOn?: boolean; paused?: boolean; live?: ILive | null; mod?: boolean; running?: boolean; placement?: number } = {}) {
     const commands = new MemoryCommands();
+    // Alle Vorlagen eingerichtet, so wie ein Streamer sie haben könnte.
+    commands.install("1001");
     const sent: { channel: string; text: string; reply: string | undefined }[] = [];
     const log = { shoutouts: [] as string[], clips: 0, refreshed: [] as string[], forgotten: [] as string[], profile: 0, online: 0, notes: [] as string[], minutes: (38 * 60) as number | null };
     const clock = { now: T0 };
@@ -106,9 +108,9 @@ export async function checkCommands(): Promise<void> {
 
     await check("Twitch hängt manchmal ein unsichtbares Zeichen an", () => assert.deepEqual(parse("!rank 󠀀"), { name: "rank", args: "" }));
 
-    await check("Abzeichen und Stufen, jede schließt die höheren ein", () => {
-        assert.deepEqual([levelOf(["broadcaster"]), levelOf(["moderator", "subscriber"]), levelOf(["vip"]), levelOf(["founder"]), levelOf(["subscriber"]), levelOf(["premium"]), levelOf([])], ["owner", "mod", "vip", "sub", "sub", "all", "all"]);
-        assert.deepEqual([mayUse("all", "all"), mayUse("sub", "vip"), mayUse("vip", "sub"), mayUse("mod", "vip"), mayUse("mod", "owner"), mayUse("owner", "owner")], [true, false, true, true, false, true]);
+    await check("Abzeichen: Moderatoren und der Streamer dürfen alles, alle anderen sind User", () => {
+        assert.deepEqual([levelOf(["broadcaster"]), levelOf(["moderator", "subscriber"]), levelOf(["lead_moderator"]), levelOf(["vip"]), levelOf(["subscriber"]), levelOf([])], ["mod", "mod", "mod", "all", "all", "all"]);
+        assert.deepEqual([mayUse("all", "all"), mayUse("all", "mod"), mayUse("mod", "all"), mayUse("mod", "mod")], [true, false, true, true]);
     });
 
     section("Eingaben im Seitenblatt");
@@ -136,26 +138,31 @@ export async function checkCommands(): Promise<void> {
 
     section("Standard-Befehle");
 
-    await check("25 Stück, gültige Namen, keiner doppelt, nur bekannte Platzhalter", () => {
-        const names = STANDARD.flatMap((one) => [one.name, ...one.aliases]);
+    await check("Fünf Standard-Befehle, 19 Vorlagen, gültige Namen, keiner doppelt, nur bekannte Platzhalter", () => {
+        const all = [...STANDARD, ...TEMPLATES];
+        const names = all.flatMap((one) => [one.name, ...one.aliases]);
         const known = new Set(PLACEHOLDER_GROUPS.flatMap((group) => group.items.map((item) => baseKey(item.key))));
 
-        assert.equal(STANDARD.length, 25);
+        assert.deepEqual(STANDARD.map((one) => one.name), ["watchtime", "followage", "accountage", "uptime", "commands"]);
+        assert.equal(TEMPLATES.length, 19);
         assert.equal(new Set(names).size, names.length);
+        assert.ok(!names.includes("vergissmich"));
         for (const name of names) assert.match(name, COMMAND_NAME);
-        for (const one of STANDARD) {
+        for (const one of all) {
+            assert.equal(findTemplate(one.name), one);
+            assert.ok(COMMAND_GROUPS.some((group) => group.name === one.group));
             assert.ok(one.answer.length <= 400 && one.cooldown >= 5 && one.cooldown <= 600);
             for (const [, key] of one.answer.matchAll(TOKEN)) assert.ok(known.has(key), `${one.name}: ${key}`);
         }
     });
 
-    await check("Am Anfang an: Rocket League ohne online, Stream, followage, so, cmd, commands", () => {
+    await check("Am Anfang an: alle außer watchtime, denn das speichert etwas", () => {
         assert.deepEqual(
             createDefaults()
                 .filter((one) => one.enabled)
                 .map((one) => one.name)
                 .toSorted(),
-            ["cmd", "commands", "followage", "followers", "game", "last", "mmr", "peak", "rank", "reward", "session", "so", "stats", "title", "uptime"]
+            ["accountage", "commands", "followage", "uptime"]
         );
     });
 
@@ -172,7 +179,7 @@ export async function checkCommands(): Promise<void> {
         assert.equal(await w.say("!stats"), "Karriere: 6.118 Tore, 4.399 Paraden");
         assert.equal(await w.say("!followage"), "Zuschauer_1 folgt seit 1 Jahr 3 Monaten");
         assert.equal(await w.say("!followers"), "MecryTv hat 1.204 Follower");
-        assert.equal(await w.say("!commands"), "!rank !mmr !session !last !peak !reward !stats !followage !uptime !title !game !followers !commands", "nur was an ist und jeder darf");
+        assert.equal(await w.say("!commands"), "!followage !accountage !uptime !commands !rank !mmr !session !last !peak !reward !stats !title !game !followers", "nur was an ist und jeder darf");
     });
 
     await check("Die Antwort geht als Antwort auf die Nachricht in den richtigen Kanal", async () => {
@@ -210,14 +217,41 @@ export async function checkCommands(): Promise<void> {
         assert.equal(await world().say("!rank", { userId: BOT }), null);
     });
 
-    await check("Rechte: nur ab der eingestellten Stufe", async () => {
+    await check("Rechte: „Nur Mods“ heißt Moderatoren und der Streamer", async () => {
         const w = world();
-        await w.set("rank", { level: "vip" });
+        await w.set("rank", { level: "mod" });
 
         assert.equal(await w.say("!rank"), null);
-        assert.equal(await w.say("!rank", { badges: ["subscriber"] }), null);
-        assert.ok(await w.say("!rank", { badges: ["vip"] }));
+        assert.equal(await w.say("!rank", { badges: ["subscriber", "vip"] }), null);
+        assert.ok(await w.say("!rank", mod));
         assert.ok(await w.say("!rank", { badges: ["broadcaster"] }));
+        assert.ok(await w.say("!rank", { userId: "1001" }), "auch ohne Abzeichen");
+    });
+
+    await check("!cmd und !counter bleiben bei den Mods, auch wenn die Zeile etwas anderes sagt", async () => {
+        const w = world();
+        await w.set("cmd", { level: "all" });
+        await w.set("counter", { level: "all", enabled: true });
+
+        assert.equal(await w.say("!cmd add boese x"), null);
+        assert.equal(await w.say("!counter tode +"), null);
+        assert.ok(await w.say("!cmd", mod));
+    });
+
+    await check("Umbenannt behält eine Vorlage, was sie kann", async () => {
+        const w = world();
+        await w.set("so", { name: "shout", aliases: [] });
+
+        assert.equal(await w.say("!shout @Freund_1", mod), "Schaut bei Freund_1 vorbei: twitch.tv/Freund_1");
+        assert.deepEqual(w.log.shoutouts, ["freund_1"]);
+    });
+
+    await check("Ein leerer Befehl namens so macht keinen Shoutout", async () => {
+        const w = world();
+        await w.set("so", { template: null, level: "all" });
+
+        assert.ok(await w.say("!so @Freund_1"));
+        assert.deepEqual(w.log.shoutouts, []);
     });
 
     await check("Nur live und nur offline", async () => {
@@ -343,9 +377,9 @@ export async function checkCommands(): Promise<void> {
         const w = world();
         await w.set("clip", { enabled: true });
 
-        assert.equal(await w.say("!clip", { badges: ["vip"] }), "Clip ist da: clips.twitch.tv/abc");
+        assert.equal(await w.say("!clip", mod), "Clip ist da: clips.twitch.tv/abc");
         w.state.clip = null;
-        assert.equal(await w.say("!clip", { badges: ["vip"] }), "Der Clip hat nicht geklappt.");
+        assert.equal(await w.say("!clip", mod), "Der Clip hat nicht geklappt.");
         assert.equal(w.log.clips, 2);
     });
 
@@ -353,7 +387,7 @@ export async function checkCommands(): Promise<void> {
         const w = world({ live: null });
         await w.set("clip", { enabled: true });
 
-        assert.equal(await w.say("!clip", { badges: ["vip"] }), "Der Clip hat nicht geklappt.");
+        assert.equal(await w.say("!clip", mod), "Der Clip hat nicht geklappt.");
         assert.equal(w.log.clips, 0);
     });
 
@@ -374,21 +408,23 @@ export async function checkCommands(): Promise<void> {
     await check("!cmd fasst Standard-Befehle nie an und prüft Namen und Text", async () => {
         const w = world();
 
-        assert.equal(await w.say("!cmd add rank x", mod), "!rank gibt es schon.");
-        assert.equal(await w.say("!cmd add elo x", mod), "!elo gibt es schon.");
-        assert.equal(await w.say("!cmd edit rank x", mod), "!rank ist ein Standard-Befehl. Den änderst du im Dashboard.");
-        assert.equal(await w.say("!cmd del rank", mod), "!rank ist ein Standard-Befehl. Den änderst du im Dashboard.");
+        assert.equal(await w.say("!cmd add uptime x", mod), "!uptime gibt es schon.");
+        assert.equal(await w.say("!cmd add zeit x", mod), "!zeit gibt es schon.");
+        assert.equal(await w.say("!cmd add vergissmich x", mod), "!vergissmich gibt es schon.");
+        assert.equal(await w.say("!cmd edit uptime x", mod), "!uptime ist ein Standard-Befehl. Den änderst du im Dashboard.");
+        assert.equal(await w.say("!cmd del uptime", mod), "!uptime ist ein Standard-Befehl. Den änderst du im Dashboard.");
+        assert.equal(await w.say("!cmd edit rank Neu", mod), "!rank ist geändert.", "eingerichtete Vorlagen sind eigene Befehle");
         assert.equal(await w.say("!cmd edit nix x", mod), "!nix gibt es nicht.");
         assert.equal(await w.say("!cmd add a x", mod), "So kann ein Befehl nicht heißen: 2 bis 25 Buchstaben, Ziffern oder _.");
         assert.equal(await w.say("!cmd add böse /ban x", mod), "Die Antwort darf nicht mit / oder . beginnen.");
-        assert.equal((await w.row("rank"))?.answer, STANDARD[0].answer);
+        assert.equal((await w.row("uptime"))?.answer, findTemplate("uptime")?.answer);
     });
 
-    await check("!cmd: der 26. eigene wird abgelehnt", async () => {
+    await check("!cmd: der 51. eigene wird abgelehnt, Vorlagen zählen mit", async () => {
         const w = world();
-        for (let index = 0; index < 25; index++) await w.say(`!cmd add eigen${index} x`, mod);
+        for (let index = TEMPLATES.length; index < 50; index++) await w.say(`!cmd add eigen${index} x`, mod);
 
-        assert.equal(await w.say("!cmd add eigen99 x", mod), "Mehr als 25 eigene Befehle gehen nicht.");
+        assert.equal(await w.say("!cmd add eigen99 x", mod), "Mehr als 50 eigene Befehle gehen nicht.");
     });
 
     await check("!counter zählt, zieht ab und setzt, nur bei Zählern", async () => {
@@ -425,7 +461,7 @@ export async function checkCommands(): Promise<void> {
         assert.equal(await w.say("!quote add zu viel", mod), "Mehr als 200 Zitate gehen nicht.");
     });
 
-    await check("!vergissmich löscht jeden, auch in der Pause des Befehls. Nur die Antwort wird gebremst", async () => {
+    await check("!vergissmich löscht jeden, auch in der Pause. Nur die Antwort wird gebremst", async () => {
         const w = world();
         await w.set("watchtime", { enabled: true });
         await w.say("!vergissmich", { userId: "50" });
@@ -435,17 +471,6 @@ export async function checkCommands(): Promise<void> {
 
         assert.deepEqual(w.log.forgotten, ["50", "51", "51"]);
         assert.equal(w.sent.length, 0);
-    });
-
-    await check("!vergissmich hängt weder an der Stufe noch an live oder offline", async () => {
-        for (const patch of [{ level: "mod" }, { when: "offline" }, { when: "live" }] as const) {
-            const w = world();
-            await w.set("watchtime", { enabled: true });
-            await w.set("vergissmich", { enabled: true, ...patch });
-            await w.say("!vergissmich", { userId: "50" });
-
-            assert.deepEqual(w.log.forgotten, ["50"], JSON.stringify(patch));
-        }
     });
 
     await check("!vergissmich geht auch, wenn nicht mehr gezählt wird, aber noch etwas gespeichert ist", async () => {
@@ -463,11 +488,15 @@ export async function checkCommands(): Promise<void> {
         assert.deepEqual(w.log.forgotten, []);
     });
 
-    await check("!vergissmich geht, solange Zuschauzeit gezählt wird, auch wenn es aus ist", async () => {
+    await check("!vergissmich geht, solange Zuschauzeit gezählt wird, mit !watchtime oder !top", async () => {
         const w = world();
 
         w.log.minutes = null;
         assert.equal(await w.say("!vergissmich"), null);
+        const t = world();
+        t.log.minutes = null;
+        await t.set("top", { enabled: true });
+        assert.ok(await t.say("!vergissmich"));
         w.log.minutes = 38 * 60;
         await w.set("watchtime", { enabled: true });
         assert.equal(await w.say("!vergissmich"), "Deine Zuschauzeit ist gelöscht und wird nicht mehr gezählt.");
@@ -478,7 +507,7 @@ export async function checkCommands(): Promise<void> {
     await check("Eigene Befehle: Platzhalter, weitere Namen, Würfel", async () => {
         const w = world();
         w.commands.own.set("1001", [{ name: "discord", kind: "text", value: "discord.gg/x" }]);
-        await w.commands.create("1001", { name: "dc", aliases: ["server"], answer: "{user}: {my.discord} {random:1-100}", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true });
+        await w.commands.create("1001", { name: "dc", aliases: ["server"], template: null, category: null, answer: "{user}: {my.discord} {random:1-100}", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true });
 
         assert.equal(await w.say("!server"), "Zuschauer_1: discord.gg/x 51");
     });
@@ -502,22 +531,96 @@ export async function checkCommands(): Promise<void> {
         await b.through("discord");
         await b.through("twitch");
         const list = async () => ((await b.get("/api/commands")).json() as { commands: ICommand[] }).commands;
+        const categories = async () => ((await b.get("/api/commands")).json() as { categories: ICategory[] }).categories;
         const post = (body: object) => b.send("POST", "/api/commands", undefined, body);
         const patch = (id: number, body: object) => b.send("PATCH", `/api/commands/${id}`, undefined, body);
 
-        return { ...b, list, post, patch };
+        return { ...b, list, categories, post, patch };
     };
     const NEW = { name: "dc", aliases: ["discord"], answer: "Hallo", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true };
 
-    await check("Liste mit allen 25, Gruppen und Hinweisen, nur mit Sitzung", async () => {
+    await check("Am Anfang nur die fünf, mit Gruppe und Hinweis, nur mit Sitzung", async () => {
         assert.equal((await (await browser()).get("/api/commands")).statusCode, 401);
         const b = await signedIn();
         const all = await b.list();
 
-        assert.equal(all.length, 25);
-        const rank = all.find((one) => one.name === "rank")!;
-        assert.deepEqual([rank.builtin, rank.group, rank.needs, rank.aliases, rank.cooldownUser], [true, "Rocket League", "epic", ["rang", "elo"], 30]);
+        assert.equal(all.length, 5);
+        const follow = all.find((one) => one.name === "followage")!;
+        assert.deepEqual([follow.builtin, follow.template, follow.group, follow.needs, follow.aliases, follow.cooldownUser, follow.category], [true, "followage", "Zuschauer", "mod", ["follow"], 30, null]);
         assert.match(all.find((one) => one.name === "watchtime")!.info, /Twitch-ID/);
+    });
+
+    await check("Vorlage einrichten: eigener Befehl mit Kategorie, Voraussetzung und Hinweis, jede nur einmal", async () => {
+        const b = await signedIn();
+        const [first] = await b.categories();
+        const made = (await b.post({ ...NEW, name: "elo", template: "rank", category: first.id })).json() as ICommand;
+
+        assert.deepEqual([made.name, made.builtin, made.template, made.needs, made.category, made.group], ["elo", false, "rank", "epic", first.id, null]);
+        assert.equal((await b.post({ ...NEW, name: "rang2", aliases: [], template: "rank" })).statusCode, 409);
+        assert.equal((await b.post({ ...NEW, name: "x1", aliases: [], template: "gibtsnicht" })).statusCode, 400);
+        assert.equal((await b.post({ ...NEW, name: "x2", aliases: [], template: "uptime" })).statusCode, 400, "Standard ist keine Vorlage");
+        assert.equal((await b.send("DELETE", `/api/commands/${made.id}`)).statusCode, 200);
+        assert.equal((await b.post({ ...NEW, name: "rank", template: "rank" })).statusCode, 200, "nach dem Löschen geht es wieder");
+    });
+
+    await check("!cmd und !counter nur für Mods, !vergissmich ist vergeben", async () => {
+        const b = await signedIn();
+        assert.equal((await b.post({ ...NEW, name: "cmd", aliases: [], template: "cmd" })).statusCode, 400);
+        const made = (await b.post({ ...NEW, name: "cmd", aliases: [], template: "cmd", level: "mod" })).json() as ICommand;
+        assert.equal(made.modOnly, true);
+        assert.equal((await b.patch(made.id, { level: "all" })).statusCode, 400);
+        assert.equal((await b.patch(made.id, { answer: "x" })).statusCode, 200);
+        assert.equal((await b.post({ ...NEW, name: "vergissmich", aliases: [] })).statusCode, 409);
+        assert.equal((await b.post({ ...NEW, name: "neu", aliases: ["vergissmich"] })).statusCode, 409);
+        assert.equal((await b.patch(made.id, { aliases: ["vergissmich"] })).statusCode, 409);
+    });
+
+    await check("Kategorien: fünf ab Werk, anlegen, umbenennen, Grenze, doppelt, fremd", async () => {
+        const b = await signedIn();
+        const names = async () => (await b.categories()).map((one) => one.name);
+        assert.deepEqual(await names(), ["Rocket League", "Zuschauer", "Stream", "Moderation", "Chat"]);
+
+        const add = (name: unknown) => b.send("POST", "/api/categories", undefined, { name });
+        const links = (await add(" Links ")).json() as ICategory;
+        assert.equal(links.name, "Links");
+        for (const name of ["", "x".repeat(31), 5]) assert.equal((await add(name)).statusCode, 400, String(name));
+        assert.equal((await add("links")).statusCode, 409, "Groß und klein ist dasselbe");
+        const rename = (id: number, name: string) => b.send("PATCH", `/api/categories/${id}`, undefined, { name });
+        assert.equal((await rename(links.id, "Meine Links")).statusCode, 200);
+        assert.equal((await rename(links.id, "Chat")).statusCode, 409);
+        assert.equal((await rename(links.id, "MEINE links")).statusCode, 200, "sich selbst stört sie nicht");
+        assert.equal((await rename(9999, "x")).statusCode, 404);
+        for (let index = 6; index < 15; index++) assert.equal((await add(`K${index}`)).statusCode, 200);
+        assert.equal((await add("zu viel")).statusCode, 409);
+        assert.equal((await (await browser()).send("POST", "/api/categories", undefined, { name: "x" })).statusCode, 401);
+    });
+
+    await check("Kategorie löschen lässt die Befehle stehen, und sie kommt nicht zurück", async () => {
+        const b = await signedIn();
+        const [first] = await b.categories();
+        const made = (await b.post({ ...NEW, category: first.id })).json() as ICommand;
+        assert.equal((await b.send("DELETE", `/api/categories/${first.id}`)).statusCode, 200);
+
+        assert.equal((await b.list()).find((one) => one.id === made.id)?.category, null);
+        assert.equal((await b.categories()).some((one) => one.name === "Rocket League"), false);
+        assert.equal((await b.send("DELETE", `/api/categories/${first.id}`)).statusCode, 404);
+    });
+
+    await check("Kategorie wählen: nur eigene, auch nachträglich und wieder keine", async () => {
+        const b = await signedIn();
+        const made = (await b.post(NEW)).json() as ICommand;
+        const [, second] = await b.categories();
+        assert.equal(((await b.patch(made.id, { category: second.id })).json() as ICommand).category, second.id);
+        assert.equal(((await b.patch(made.id, { answer: "Neu" })).json() as ICommand).category, second.id, "bleibt, wenn sie nicht genannt ist");
+        assert.equal(((await b.patch(made.id, { category: null })).json() as ICommand).category, null);
+
+        const foreign = await b.commands.createCategory("5555", "Fremd");
+        if (typeof foreign === "string") throw new Error(foreign);
+        assert.equal((await b.patch(made.id, { category: foreign.id })).statusCode, 400);
+        assert.equal((await b.post({ ...NEW, name: "neu", aliases: [], category: 99_999 })).statusCode, 400);
+        assert.equal((await b.send("PATCH", `/api/categories/${foreign.id}`, undefined, { name: "x" })).statusCode, 404);
+        const uptime = (await b.list()).find((one) => one.name === "uptime")!;
+        assert.equal((await b.patch(uptime.id, { category: second.id })).statusCode, 400, "Standard-Befehle haben ihre Gruppe");
     });
 
     await check("Anlegen, ändern, löschen", async () => {
@@ -529,59 +632,59 @@ export async function checkCommands(): Promise<void> {
         const again = (await b.list()).find((one) => one.id === made.id)!;
         assert.deepEqual([again.name, again.answer, again.enabled, again.aliases], ["server", "Neu", false, []]);
         assert.equal((await b.send("DELETE", `/api/commands/${made.id}`)).statusCode, 200);
-        assert.equal((await b.list()).length, 25);
+        assert.equal((await b.list()).length, 5);
     });
 
     await check("Doppelte Namen und weitere Namen werden abgelehnt, auch gegenüber Standard-Befehlen", async () => {
         const b = await signedIn();
         const first = (await b.post(NEW)).json() as ICommand;
 
-        for (const body of [{ ...NEW }, { ...NEW, name: "discord", aliases: [] }, { ...NEW, name: "neu", aliases: ["rank"] }, { ...NEW, name: "elo", aliases: [] }, { ...NEW, name: "neu", aliases: ["dc"] }]) assert.equal((await b.post(body)).statusCode, 409, JSON.stringify(body));
+        for (const body of [{ ...NEW }, { ...NEW, name: "discord", aliases: [] }, { ...NEW, name: "neu", aliases: ["uptime"] }, { ...NEW, name: "zeit", aliases: [] }, { ...NEW, name: "neu", aliases: ["dc"] }]) assert.equal((await b.post(body)).statusCode, 409, JSON.stringify(body));
         assert.equal((await b.post({ ...NEW, name: "neu", aliases: ["neu"] })).statusCode, 400, "derselbe Name zweimal");
-        assert.equal((await b.patch(first.id, { aliases: ["mmr"] })).statusCode, 409);
+        assert.equal((await b.patch(first.id, { aliases: ["follow"] })).statusCode, 409);
         assert.equal((await b.patch(first.id, { name: "dc", aliases: ["discord", "server"] })).statusCode, 200, "sich selbst stört er nicht");
     });
 
     await check("Eingaben: Namen, Länge, führendes /, Pausen, Stufen", async () => {
         const b = await signedIn();
 
-        for (const bad of [{ name: "a" }, { name: "mit leer" }, { name: "x".repeat(26) }, { aliases: ["aa", "bb", "cc", "dd", "ee", "ff"] }, { aliases: "dc" }, { answer: "" }, { answer: "x".repeat(401) }, { answer: "/ban x" }, { answer: " .ban x" }, { level: "chef" }, { cooldown: 4 }, { cooldown: 601 }, { cooldownUser: 1.5 }, { when: "immer" }, { enabled: 1 }])
+        for (const bad of [{ name: "a" }, { name: "mit leer" }, { name: "x".repeat(26) }, { aliases: ["aa", "bb", "cc", "dd", "ee", "ff"] }, { aliases: "dc" }, { answer: "" }, { answer: "x".repeat(401) }, { answer: "/ban x" }, { answer: " .ban x" }, { level: "chef" }, { level: "vip" }, { category: "x" }, { category: 1.5 }, { template: 5 }, { cooldown: 4 }, { cooldown: 601 }, { cooldownUser: 1.5 }, { when: "immer" }, { enabled: 1 }])
             assert.equal((await b.post({ ...NEW, ...bad })).statusCode, 400, JSON.stringify(bad));
         assert.equal((await b.post({ ...NEW, name: "!DC", aliases: ["!Zähler2"] })).json().name, "dc", "Ausrufezeichen und Großbuchstaben werden bereinigt");
     });
 
-    await check("Der 26. eigene wird abgelehnt", async () => {
+    await check("Der 51. eigene wird abgelehnt", async () => {
         const b = await signedIn();
-        for (let index = 0; index < 25; index++) assert.equal((await b.post({ ...NEW, name: `eigen${index}`, aliases: [] })).statusCode, 200);
+        for (let index = 0; index < 50; index++) assert.equal((await b.post({ ...NEW, name: `eigen${index}`, aliases: [] })).statusCode, 200);
 
         assert.equal((await b.post({ ...NEW, name: "eigen99", aliases: [] })).statusCode, 409);
     });
 
     await check("Standard-Befehle: Text änderbar, Name nicht, nicht löschbar, zurücksetzbar", async () => {
         const b = await signedIn();
-        const rank = (await b.list()).find((one) => one.name === "rank")!;
+        const follow = (await b.list()).find((one) => one.name === "followage")!;
 
-        assert.equal((await b.patch(rank.id, { answer: "Anders", level: "mod", cooldown: 99, enabled: false })).statusCode, 200);
-        assert.equal((await b.patch(rank.id, { name: "rang2" })).statusCode, 400);
-        assert.equal((await b.send("DELETE", `/api/commands/${rank.id}`)).statusCode, 400);
-        const back = (await b.send("POST", `/api/commands/${rank.id}/reset`)).json() as ICommand;
-        assert.deepEqual([back.answer, back.level, back.cooldown, back.enabled, back.aliases], [STANDARD[0].answer, "all", 10, false, ["rang", "elo"]], "an oder aus bleibt, wie es ist");
+        assert.equal((await b.patch(follow.id, { answer: "Anders", level: "mod", cooldown: 99, enabled: false })).statusCode, 200);
+        assert.equal((await b.patch(follow.id, { name: "folgt" })).statusCode, 400);
+        assert.equal((await b.send("DELETE", `/api/commands/${follow.id}`)).statusCode, 400);
+        const back = (await b.send("POST", `/api/commands/${follow.id}/reset`)).json() as ICommand;
+        assert.deepEqual([back.answer, back.level, back.cooldown, back.enabled, back.aliases], [findTemplate("followage")?.answer, "all", 30, false, ["follow"]], "an oder aus bleibt, wie es ist");
         const own = (await b.post(NEW)).json() as ICommand;
         assert.equal((await b.send("POST", `/api/commands/${own.id}/reset`)).statusCode, 400);
     });
 
     await check("Zurücksetzen scheitert, wenn ein eigener Befehl den Namen inzwischen hat", async () => {
         const b = await signedIn();
-        const rank = (await b.list()).find((one) => one.name === "rank")!;
-        await b.patch(rank.id, { aliases: [] });
-        await b.post({ ...NEW, name: "elo", aliases: [] });
+        const follow = (await b.list()).find((one) => one.name === "followage")!;
+        await b.patch(follow.id, { aliases: [] });
+        await b.post({ ...NEW, name: "follow", aliases: [] });
 
-        assert.equal((await b.send("POST", `/api/commands/${rank.id}/reset`)).statusCode, 409);
+        assert.equal((await b.send("POST", `/api/commands/${follow.id}/reset`)).statusCode, 409);
     });
 
     await check("Fremder Befehl: 404", async () => {
         const b = await signedIn();
-        const foreign = await b.commands.create("5555", { name: "fremd", aliases: [], answer: "x", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true });
+        const foreign = await b.commands.create("5555", { name: "fremd", aliases: [], template: null, category: null, answer: "x", level: "all", cooldown: 10, cooldownUser: 30, when: "always", enabled: true });
         if (typeof foreign === "string") throw new Error(foreign);
 
         assert.equal((await b.patch(foreign.id, { answer: "y" })).statusCode, 404);
@@ -628,8 +731,13 @@ export async function checkCommands(): Promise<void> {
 
         assert.deepEqual([own.kind, own.sub, own.to.startsWith("/befehle?bearbeiten=")], ["Befehl", "Hallo", true]);
         assert.match(own.words, /discord/);
-        assert.equal(search.filter((one) => one.kind === "Befehl").length, 26);
-        assert.equal((await b.get("/api/me")).json().counts.commands, 16);
+        // Fünf Standard, der eigene und die Vorlagen, die noch niemand eingerichtet hat.
+        assert.equal(search.filter((one) => one.kind === "Befehl").length, 6 + TEMPLATES.length);
+        const template = search.find((one) => one.name === "!mmr")!;
+        assert.deepEqual([template.sub.startsWith("Vorlage"), template.to], [true, "/befehle/vorlagen?einrichten=mmr"]);
+        await b.post({ ...NEW, name: "mmr", aliases: [], template: "mmr" });
+        assert.ok(((await b.get("/api/search")).json() as { name: string; to: string }[]).filter((one) => one.name === "!mmr").every((one) => one.to.startsWith("/befehle?bearbeiten=")));
+        assert.equal((await b.get("/api/me")).json().counts.commands, 6);
         assert.deepEqual((await b.get("/api/overview")).json().commands, [{ name: "rank", count: 41 }]);
     });
 }
