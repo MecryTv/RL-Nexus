@@ -98,6 +98,24 @@ export async function checkCommandsDb(): Promise<void> {
         await databaseCommands.remove(TEST_ID, made.id);
     });
 
+    await check("Eine gerade gelöschte oder fremde Kategorie kostet nur die Kategorie, nicht den Befehl", async () => {
+        const gone = await databaseCommands.createCategory(TEST_ID, "Kurz da");
+        const [foreign] = await databaseCommands.categories(OTHER);
+        if (typeof gone === "string") throw new Error(gone);
+        await databaseCommands.removeCategory(TEST_ID, gone.id);
+
+        const made = await databaseCommands.create(TEST_ID, data("kurz", { category: gone.id }));
+        if (typeof made === "string") throw new Error(made);
+        assert.equal(made.category, null);
+        assert.equal((await databaseCommands.update(TEST_ID, made.id, { category: gone.id, answer: "Neu" }) as ICommandRow).category, null);
+        assert.equal((await databaseCommands.update(TEST_ID, made.id, { category: foreign.id }) as ICommandRow).category, null);
+
+        const [mine] = await databaseCommands.categories(TEST_ID);
+        const all = await Promise.all([databaseCommands.update(TEST_ID, made.id, { category: mine.id }), ...["a", "b", "c"].map((name) => databaseCommands.create(TEST_ID, data(`zu${name}`, { category: mine.id }))), databaseCommands.removeCategory(TEST_ID, mine.id)]);
+        assert.ok(all.every((one) => typeof one !== "string"), JSON.stringify(all));
+        for (const row of await databaseCommands.list(TEST_ID)) if (!row.builtin) await databaseCommands.remove(TEST_ID, row.id);
+    });
+
     await check("Hat ein Kanal schon Kategorien, aber noch keine Befehle, werden sie nicht doppelt", async () => {
         const before = await databaseCommands.categories(OTHER);
         await query("DELETE FROM commands WHERE user_id = ?", [OTHER]);
@@ -145,6 +163,9 @@ export async function checkCommandsDb(): Promise<void> {
         await databaseCommands.used(TEST_ID, rank.id, session);
         await databaseCommands.used(TEST_ID, mmr.id, session);
         await databaseCommands.used(TEST_ID, mmr.id, null);
+
+        // Löscht ein Mod mit !cmd gerade !cmd selbst, gibt es nichts mehr zu zählen.
+        await databaseCommands.used(TEST_ID, 4_000_000_000, session);
 
         const after = await databaseCommands.list(TEST_ID);
         assert.deepEqual([after[0].uses, after[1].uses], [2, 2]);

@@ -40,6 +40,10 @@
     }
 }
 
+.empty + .panel {
+    margin-top: 14px;
+}
+
 .table {
     width: 100%;
     border-collapse: collapse;

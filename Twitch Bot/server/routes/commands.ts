@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { COMMAND_NAME, FORGET, LEVELS, TEMPLATES, WHENS, findTemplate, type ICategory, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type Level } from "../../shared/commands.ts";
+import { COMMAND_NAME, LEVELS, TEMPLATES, WHENS, findTemplate, takenError, takenNames, type ICategory, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type Level } from "../../shared/commands.ts";
 import { cleanReply } from "../commands/placeholders.ts";
 import { defaultsOf, toCommand, type ICommandData, type ICommandRow } from "../commands/store.ts";
 import type { IDeps } from "../deps.ts";
@@ -72,13 +72,6 @@ function checkLevel(template: string | null, level: Level | undefined): void {
     if (level === "all" && findTemplate(template)?.modOnly) throw new InvalidInput("Dieser Befehl geht nur für Mods.");
 }
 
-/** !vergissmich läuft immer mit. */
-function checkReserved(names: readonly string[]): void {
-    if (names.includes(FORGET)) throw new PublicError(409, TAKEN);
-}
-
-const TAKEN = "Diesen Namen hat schon ein anderer Befehl.";
-
 export async function commandRoutes(app: FastifyInstance, { deps }: { readonly deps: IDeps }): Promise<void> {
     const store = deps.commands;
 
@@ -94,12 +87,19 @@ export async function commandRoutes(app: FastifyInstance, { deps }: { readonly d
     async function save(userId: string, row: ICommandRow, next: ICommandChange): Promise<ICommand> {
         const result = await store.update(userId, row.id, next);
 
-        if (result === "taken") throw new PublicError(409, TAKEN);
+        if (result === "taken") throw await taken(userId, row.id, [next.name ?? row.name, ...(next.aliases ?? row.aliases)]);
         if (result === "missing") throw new PublicError(404, "Diesen Befehl gibt es nicht oder nicht mehr.");
         publish(userId, "commands");
         publish(userId, "me");
 
         return toCommand(result);
+    }
+
+    /** Sagt, welcher der Namen vergeben ist. */
+    async function taken(userId: string, rowId: number | null, names: readonly string[]): Promise<PublicError> {
+        const others = takenNames(await store.list(userId), rowId);
+
+        return new PublicError(409, takenError(names.find((name) => others.has(name)) ?? names[0]));
     }
 
     async function checkCategory(userId: string, category: number | null | undefined): Promise<void> {
@@ -118,11 +118,10 @@ export async function commandRoutes(app: FastifyInstance, { deps }: { readonly d
         const { userId } = request.streamer;
         const data = complete(body(request.body));
 
-        checkReserved([data.name, ...data.aliases]);
         await checkCategory(userId, data.category);
         const result = await store.create(userId, data);
 
-        if (result === "taken") throw new PublicError(409, TAKEN);
+        if (result === "taken") throw await taken(userId, null, [data.name, ...data.aliases]);
         if (result === "twice") throw new PublicError(409, "Diese Vorlage hast du schon eingerichtet.");
         if (result === "full") throw new PublicError(409, `Mehr als ${LIMITS.commands} eigene Befehle gehen nicht.`);
         publish(userId, "commands");
@@ -141,7 +140,6 @@ export async function commandRoutes(app: FastifyInstance, { deps }: { readonly d
         const names = [next.name ?? row.name, ...(next.aliases ?? row.aliases)];
         if (new Set(names).size !== names.length) throw new InvalidInput("Derselbe Name steht zweimal da.");
         if (row.builtin && next.category !== undefined && next.category !== null) throw new InvalidInput("Standard-Befehle haben ihre feste Gruppe.");
-        checkReserved([...(next.name === undefined ? [] : [next.name]), ...(next.aliases ?? [])]);
         checkLevel(row.template, next.level);
         await checkCategory(userId, next.category);
 

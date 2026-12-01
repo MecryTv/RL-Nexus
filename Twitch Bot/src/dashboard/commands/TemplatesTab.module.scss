@@ -93,23 +93,8 @@
     }
 }
 
-.done {
-    min-height: 34px;
-    padding: 0 4px;
+.done.done {
     color: var(--c-win);
-    font-family: var(--f-label);
-    font-size: 0.94rem;
-    font-weight: 600;
-
-    @include touch-target;
-
-    &:hover {
-        color: #fff;
-    }
-
-    &:focus-visible {
-        @include focus-ring;
-    }
 }
 
 .none {

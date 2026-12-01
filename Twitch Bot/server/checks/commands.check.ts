@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { COMMAND_GROUPS, COMMAND_NAME, STANDARD, TEMPLATES, commandErrors, findTemplate, splitNames, type ICategory, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
+import { COMMAND_GROUPS, COMMAND_NAME, STANDARD, TEMPLATES, commandErrors, findTemplate, splitNames, takenNames, type ICategory, type ICommand, type IOwnPlaceholder } from "../../shared/commands.ts";
 import { rankView } from "../../shared/cards.ts";
 import { baseKey, PLACEHOLDER_GROUPS, TOKEN } from "../../shared/placeholders.ts";
 import type { ILive } from "../twitch/helix.ts";
@@ -120,9 +120,9 @@ export async function checkCommands(): Promise<void> {
         assert.deepEqual(splitNames("  "), []);
     });
 
-    await check("Was fehlt oder nicht passt, steht am Feld", () => {
-        const good = { name: "rank", aliases: "rang, elo", answer: "Hallo", cooldown: "10", cooldownUser: "30" };
+    const good = { name: "rank", aliases: "rang, elo", answer: "Hallo", cooldown: "10", cooldownUser: "30" };
 
+    await check("Was fehlt oder nicht passt, steht am Feld", () => {
         assert.deepEqual(commandErrors(good), {});
         assert.deepEqual(Object.keys(commandErrors({ name: "", aliases: "", answer: " ", cooldown: "", cooldownUser: "x" })), ["name", "answer", "cooldown", "cooldownUser"]);
         assert.deepEqual(Object.keys(commandErrors({ ...good, name: "a" })), ["name"]);
@@ -134,6 +134,17 @@ export async function checkCommands(): Promise<void> {
         assert.deepEqual(Object.keys(commandErrors({ ...good, answer: "/ban x" })), ["answer"]);
         assert.deepEqual(Object.keys(commandErrors({ ...good, answer: " .timeout" })), ["answer"]);
         for (const bad of ["4", "601", "7,5", "-10"]) assert.deepEqual(Object.keys(commandErrors({ ...good, cooldown: bad })), ["cooldown"], bad);
+    });
+
+    await check("Vergebene Namen stehen am passenden Feld, der eigene stört nicht", () => {
+        const rows = [{ id: 1, name: "rank", aliases: ["rang"] }, { id: 2, name: "dc", aliases: [] }];
+        const taken = takenNames(rows, null);
+
+        assert.deepEqual(commandErrors({ ...good, name: "!Rang", aliases: "" }, taken), { name: "!rang gibt es schon." });
+        assert.deepEqual(commandErrors({ ...good, name: "elo", aliases: "stand, rang" }, taken), { aliases: "!rang gibt es schon." });
+        assert.deepEqual(commandErrors({ ...good, name: "vergissmich", aliases: "" }, taken), { name: "!vergissmich gibt es schon." });
+        assert.deepEqual(commandErrors({ ...good, name: "rank", aliases: "rang" }, takenNames(rows, 1)), {});
+        assert.deepEqual(Object.keys(commandErrors({ ...good, name: "rank", aliases: "dc" }, takenNames(rows, 1))), ["aliases"]);
     });
 
     section("Standard-Befehle");
@@ -561,6 +572,24 @@ export async function checkCommands(): Promise<void> {
         assert.equal((await b.post({ ...NEW, name: "x2", aliases: [], template: "uptime" })).statusCode, 400, "Standard ist keine Vorlage");
         assert.equal((await b.send("DELETE", `/api/commands/${made.id}`)).statusCode, 200);
         assert.equal((await b.post({ ...NEW, name: "rank", template: "rank" })).statusCode, 200, "nach dem Löschen geht es wieder");
+    });
+
+    await check("Die Meldung nennt den vergebenen Namen, auch wenn es ein weiterer ist", async () => {
+        const b = await signedIn();
+        await b.post({ ...NEW, name: "rang", aliases: [] });
+        const made = (await b.post({ ...NEW, name: "elo", aliases: [] })).json() as ICommand;
+
+        assert.equal((await b.post({ ...NEW, name: "rank", aliases: ["stand", "rang"], template: "rank" })).json().error, "!rang gibt es schon.");
+        assert.equal((await b.patch(made.id, { aliases: ["rang"] })).json().error, "!rang gibt es schon.");
+        assert.equal((await b.patch(made.id, { name: "uptime" })).json().error, "!uptime gibt es schon.");
+    });
+
+    await check("Der Hinweis nennt den Befehl so, wie er jetzt heißt", async () => {
+        const b = await signedIn();
+        const made = (await b.post({ ...NEW, name: "spruch", aliases: [], template: "quote" })).json() as ICommand;
+
+        assert.equal(made.info, "Mods fügen mit !spruch add ein neues hinzu.");
+        assert.match((await b.list()).find((one) => one.name === "watchtime")!.info, /!vergissmich/);
     });
 
     await check("!cmd und !counter nur für Mods, !vergissmich ist vergeben", async () => {

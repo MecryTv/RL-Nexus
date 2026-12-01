@@ -1,5 +1,6 @@
 -- Nur noch fünf Standard-Befehle, der Rest sind Vorlagen. Eigene Befehle bekommen Kategorien.
-CREATE TABLE categories (
+-- Läuft auch ein zweites Mal durch: Bricht die Verbindung mittendrin ab, beginnt der nächste Start von vorn.
+CREATE TABLE IF NOT EXISTS categories (
     id      INT UNSIGNED NOT NULL AUTO_INCREMENT,
     user_id VARCHAR(32)  NOT NULL,
     name    VARCHAR(30)  CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
@@ -10,9 +11,9 @@ CREATE TABLE categories (
 
 -- template: woraus der Befehl entstanden ist. Daran hängt, was er kann, nicht am Namen.
 ALTER TABLE commands
-    ADD template    VARCHAR(25)  NULL AFTER builtin,
-    ADD category_id INT UNSIGNED NULL AFTER template,
-    ADD CONSTRAINT fk_commands_category FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE SET NULL;
+    ADD COLUMN IF NOT EXISTS template    VARCHAR(25)  NULL AFTER builtin,
+    ADD COLUMN IF NOT EXISTS category_id INT UNSIGNED NULL AFTER template,
+    ADD CONSTRAINT fk_commands_category FOREIGN KEY IF NOT EXISTS (category_id) REFERENCES categories (id) ON DELETE SET NULL;
 
 DELETE FROM commands WHERE builtin = 1 AND name NOT IN ('watchtime', 'followage', 'accountage', 'uptime', 'commands');
 UPDATE commands SET template = name WHERE builtin = 1;
@@ -24,4 +25,5 @@ INSERT INTO categories (user_id, name)
 SELECT s.user_id, n.name
 FROM streamers s
 JOIN (SELECT 1 AS nr, 'Rocket League' AS name UNION ALL SELECT 2, 'Zuschauer' UNION ALL SELECT 3, 'Stream' UNION ALL SELECT 4, 'Moderation' UNION ALL SELECT 5, 'Chat') n
+WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE c.user_id = s.user_id)
 ORDER BY s.user_id, n.nr;

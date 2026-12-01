@@ -1,5 +1,5 @@
 import type { IActivity, IOverview } from "../../shared/api.ts";
-import { COMMAND_NAME, FORGET, FORGET_ANSWER, USER_COOLDOWN, findTemplate, tracksTime } from "../../shared/commands.ts";
+import { COMMAND_NAME, FORGET, FORGET_ANSWER, USER_COOLDOWN, findTemplate, takenError, tracksTime } from "../../shared/commands.ts";
 import type { IStreamer } from "../auth/store.ts";
 import { publish } from "../events.ts";
 import { LIMITS } from "../limits.ts";
@@ -175,10 +175,8 @@ export function createRunner(deps: IRunnerDeps): IRunner {
             if (!COMMAND_NAME.test(name)) return "So kann ein Befehl nicht heißen: 2 bis 25 Buchstaben, Ziffern oder _.";
             if (cleanReply(answer) === null) return "Die Antwort darf nicht mit / oder . beginnen.";
 
-            if (name === FORGET) return `!${name} gibt es schon.`;
-
             const result = await deps.store.create(channelId, { name, aliases: [], template: null, category: null, answer: answer.slice(0, LIMITS.answerMax), level: "all", cooldown: LIMITS.cooldown, cooldownUser: 30, when: "always", enabled: true });
-            if (result === "taken" || result === "twice") return `!${name} gibt es schon.`;
+            if (result === "taken" || result === "twice") return takenError(name);
             if (result === "full") return `Mehr als ${LIMITS.commands} eigene Befehle gehen nicht.`;
 
             changed();

@@ -53,13 +53,28 @@ export interface ICommandInput {
     readonly cooldownUser: string;
 }
 
+/** Namen, die ein Befehl nicht mehr nehmen kann. Seine eigenen (id) stören nicht. */
+export const takenNames = (commands: readonly { readonly id: number; readonly name: string; readonly aliases: readonly string[] }[], id: number | null): ReadonlySet<string> =>
+    new Set([FORGET, ...commands.filter((one) => one.id !== id).flatMap((one) => [one.name, ...one.aliases])]);
+
+export const takenError = (name: string): string => `!${name} gibt es schon.`;
+
 /** Was nicht passt, je Feld. Der Server prüft noch einmal. */
-export function commandErrors({ name, aliases, answer, cooldown, cooldownUser }: ICommandInput): Partial<Record<keyof ICommandInput, string>> {
+export function commandErrors({ name, aliases, answer, cooldown, cooldownUser }: ICommandInput, taken: ReadonlySet<string> = new Set()): Partial<Record<keyof ICommandInput, string>> {
     const more = splitNames(aliases);
     const pause = (text: string): string | undefined => (/^\d{1,3}$/.test(text.trim()) && Number(text) >= PAUSE.min && Number(text) <= PAUSE.max ? undefined : `${PAUSE.min} bis ${PAUSE.max} Sekunden.`);
+    const wanted = commandName(name);
+    const clash = more.find((one) => taken.has(one));
+    const aliasError = (): string | undefined => {
+        if (more.length > MAX_ALIASES) return `Höchstens ${MAX_ALIASES}.`;
+        if (more.includes(wanted)) return "So heißt der Befehl schon.";
+        if (!more.every((one) => COMMAND_NAME.test(one))) return "Je 2 bis 25 Buchstaben, Ziffern oder _.";
+
+        return clash === undefined ? undefined : takenError(clash);
+    };
     const errors = {
-        name: COMMAND_NAME.test(commandName(name)) ? undefined : "2 bis 25 Buchstaben, Ziffern oder _.",
-        aliases: more.length > MAX_ALIASES ? `Höchstens ${MAX_ALIASES}.` : more.includes(commandName(name)) ? "So heißt der Befehl schon." : more.every((one) => COMMAND_NAME.test(one)) ? undefined : "Je 2 bis 25 Buchstaben, Ziffern oder _.",
+        name: !COMMAND_NAME.test(wanted) ? "2 bis 25 Buchstaben, Ziffern oder _." : taken.has(wanted) ? takenError(wanted) : undefined,
+        aliases: aliasError(),
         answer: answerError(answer),
         cooldown: pause(cooldown),
         cooldownUser: pause(cooldownUser),

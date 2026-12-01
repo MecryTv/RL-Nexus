@@ -1,5 +1,5 @@
-import { useEffect, useState, type JSX } from "react";
-import { USER_COOLDOWN, commandErrors, commandName, splitNames, type ICategory, type ICommand, type IQuote, type IStandard, type Level, type When } from "../../../shared/commands";
+import { useEffect, useRef, useState, type JSX } from "react";
+import { USER_COOLDOWN, commandErrors, commandName, splitNames, takenNames, type ICategory, type ICommand, type IQuote, type IStandard, type Level, type When } from "../../../shared/commands";
 import { ApiError, api } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { Button } from "../../components/Button";
@@ -55,10 +55,10 @@ const toDraft = (command: ICommand): IDraft => ({
     category: command.category === null ? "" : String(command.category),
 });
 
-/** Der Anfang aus einer Vorlage, in der gleichnamigen Kategorie. */
-const fromTemplate = (one: IStandard, categories: readonly ICategory[]): IDraft => ({
+/** Der Anfang aus einer Vorlage, in der gleichnamigen Kategorie. Weitere Namen, die schon vergeben sind, fallen weg. */
+const fromTemplate = (one: IStandard, taken: ReadonlySet<string>, categories: readonly ICategory[]): IDraft => ({
     name: one.name,
-    aliases: one.aliases.join(", "),
+    aliases: one.aliases.filter((alias) => !taken.has(alias)).join(", "),
     answer: one.answer,
     level: one.level,
     cooldown: String(one.cooldown),
@@ -70,8 +70,8 @@ const fromTemplate = (one: IStandard, categories: readonly ICategory[]): IDraft 
 
 const message = (error: unknown): string => (error instanceof ApiError ? error.message : "Das hat nicht geklappt.");
 
-/** Die gespeicherten Zitate, nur bei !quote. Anlegen geht im Chat. */
-function Quotes(): JSX.Element {
+/** Die gespeicherten Zitate, nur bei der Vorlage dafür. Anlegen geht im Chat. */
+function Quotes({ name }: { readonly name: string }): JSX.Element {
     const quotes = useApi<readonly IQuote[]>("/api/quotes");
     const toast = useToast();
 
@@ -88,7 +88,7 @@ function Quotes(): JSX.Element {
         <section className={styles.quotes}>
             <h3>Zitate</h3>
             {quotes.error && <p>{quotes.error.message}</p>}
-            {quotes.data?.length === 0 && <p>Noch keins. Mods legen im Chat mit !quote add eins an.</p>}
+            {quotes.data?.length === 0 && <p>Noch keins. Mods legen im Chat mit !{name} add eins an.</p>}
             <ul>
                 {quotes.data?.map((quote, index) => (
                     <li key={quote.id}>
@@ -124,18 +124,28 @@ function Panel({
 }): JSX.Element {
     const { me } = useMe();
     const toast = useToast();
-    const [start, setStart] = useState(() => (command ? toDraft(command) : template ? fromTemplate(template, categories) : EMPTY));
+    const taken = takenNames(commands, command?.id ?? null);
+    const [start, setStart] = useState(() => (command ? toDraft(command) : template ? fromTemplate(template, taken, categories) : EMPTY));
     const [draft, setDraft] = useState(start);
     const [tried, setTried] = useState(false);
     const [busy, setBusy] = useState<"save" | "test" | "reset" | "delete" | null>(null);
     const [asking, setAsking] = useState<"leave" | "reset" | "delete" | "track" | null>(null);
-    /** Der Name ist beim Server schon vergeben. */
-    const [taken, setTaken] = useState<string | null>(null);
+    /** Ist das Blatt zu, wenn der Server antwortet, schließt er nicht das nächste. */
+    const open = useRef(true);
+
+    useEffect(() => {
+        open.current = true;
+
+        return () => {
+            open.current = false;
+        };
+    }, []);
 
     const builtin = command?.builtin ?? false;
     const dirty = JSON.stringify(draft) !== JSON.stringify(start);
-    const errors = tried ? commandErrors(draft) : {};
-    const nameError = errors.name ?? taken ?? undefined;
+    const errors = tried ? commandErrors(draft, taken) : {};
+    // Auf einem anderen Gerät gelöscht heißt ohne Kategorie.
+    const category = categories.some((one) => String(one.id) === draft.category) ? draft.category : "";
 
     // Ein neuer beginnt beim Namen, sonst geht es meist um die Antwort. Am Handy klappte sonst gleich die Tastatur auf.
     useEffect(() => {
@@ -156,9 +166,8 @@ function Panel({
 
     const save = (agreed = false): void => {
         setTried(true);
-        setTaken(null);
 
-        const [first] = Object.keys(commandErrors(draft));
+        const [first] = Object.keys(commandErrors(draft, taken));
 
         if (first) {
             document.getElementById(`command-${first}`)?.focus();
@@ -175,7 +184,7 @@ function Panel({
 
         const { level, when, enabled } = draft;
         const body = {
-            ...(builtin ? {} : { name: commandName(draft.name), category: draft.category === "" ? null : Number(draft.category) }),
+            ...(builtin ? {} : { name: commandName(draft.name), category: category === "" ? null : Number(category) }),
             ...(template ? { template: template.name } : {}),
             aliases: splitNames(draft.aliases),
             answer: draft.answer,
@@ -191,13 +200,10 @@ function Panel({
             .then(() => {
                 onChanged();
                 toast(template ? `!${commandName(draft.name)} ist eingerichtet` : "Gespeichert");
-                onClose();
+                if (open.current) onClose();
             })
-            .catch((error: unknown) => {
-                // Die Eingabe bleibt stehen.
-                if (error instanceof ApiError && error.status === 409) setTaken(error.message);
-                failed(error);
-            })
+            // Die Eingabe bleibt stehen.
+            .catch(failed)
             .finally(() => setBusy(null));
     };
 
@@ -233,7 +239,7 @@ function Panel({
             .then(() => {
                 onChanged();
                 toast("Gelöscht");
-                onClose();
+                if (open.current) onClose();
             })
             .catch(failed)
             .finally(() => setBusy(null));
@@ -277,7 +283,7 @@ function Panel({
                 <Note tone={mod && me?.setup.botMod === false ? "warn" : "info"}>{[info, mod ? "Der Bot muss in deinem Kanal Moderator sein." : ""].filter(Boolean).join(" ")}</Note>
             )}
 
-            <Field id="command-name" label="Name" hint={builtin ? "Standard-Befehle behalten ihren Namen. Gib ihnen weitere Namen dazu." : undefined} error={nameError}>
+            <Field id="command-name" label="Name" hint={builtin ? "Standard-Befehle behalten ihren Namen. Gib ihnen weitere Namen dazu." : undefined} error={errors.name}>
                 <input
                     id="command-name"
                     type="text"
@@ -288,8 +294,8 @@ function Panel({
                     autoCapitalize="none"
                     spellCheck={false}
                     placeholder="befehl"
-                    aria-invalid={nameError ? true : undefined}
-                    aria-describedby={nameError ? "command-name-error" : undefined}
+                    aria-invalid={errors.name ? true : undefined}
+                    aria-describedby={errors.name ? "command-name-error" : undefined}
                     onChange={(event) => set({ name: event.target.value })}
                 />
             </Field>
@@ -311,7 +317,7 @@ function Panel({
 
             {!builtin && (
                 <Field id="command-category" label="Kategorie">
-                    <select id="command-category" value={draft.category} onChange={(event) => set({ category: event.target.value })}>
+                    <select id="command-category" value={category} onChange={(event) => set({ category: event.target.value })}>
                         <option value="">Ohne Kategorie</option>
                         {categories.map((category) => (
                             <option key={category.id} value={category.id}>
@@ -378,7 +384,7 @@ function Panel({
 
             <Segmented name="command-when" legend="Wann" options={WHEN} value={draft.when} onChange={(when) => set({ when })} />
 
-            {command?.template === "quote" && <Quotes />}
+            {command?.template === "quote" && <Quotes name={command.name} />}
 
             <ConfirmDialog open={asking === "leave"} title="Änderungen verwerfen?" confirmLabel="Verwerfen" tone="danger" onCancel={() => setAsking(null)} onConfirm={onClose}>
                 <p>Was du an {subject} geändert hast, ist noch nicht gespeichert.</p>

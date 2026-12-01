@@ -90,7 +90,7 @@ export function CommandsPage({ page = "befehle" }: { readonly page?: "befehle" |
     ] as const;
 
     const content = (): JSX.Element => {
-        if (tab === "platzhalter") return <PlaceholdersTab placeholders={placeholders} query={query} onQuery={search} />;
+        if (tab === "platzhalter") return <PlaceholdersTab placeholders={placeholders} counter={commands.find((command) => command.template === "counter" && command.enabled)?.name} query={query} onQuery={search} />;
 
         return (
             <Loading state={state}>

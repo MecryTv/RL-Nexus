@@ -9,7 +9,18 @@ import { NeedsChip } from "./PlaceholderPicker";
 import styles from "./PlaceholdersTab.module.scss";
 
 /** Alle Platzhalter mit Beispiel zum Kopieren, daneben die eigenen. */
-export function PlaceholdersTab({ placeholders, query, onQuery }: { readonly placeholders: IPlaceholders; readonly query: string; readonly onQuery: (text: string) => void }): JSX.Element {
+export function PlaceholdersTab({
+    placeholders,
+    counter,
+    query,
+    onQuery,
+}: {
+    readonly placeholders: IPlaceholders;
+    /** Wie der Befehl für Zähler heißt, undefined ohne. */
+    readonly counter: string | undefined;
+    readonly query: string;
+    readonly onQuery: (text: string) => void;
+}): JSX.Element {
     const { me } = useMe();
     const toast = useToast();
     const groups = filterGroups(placeholders.groups, query);
@@ -23,7 +34,7 @@ export function PlaceholdersTab({ placeholders, query, onQuery }: { readonly pla
 
     return (
         <div className={styles.layout}>
-            <OwnPlaceholders placeholders={placeholders} />
+            <OwnPlaceholders placeholders={placeholders} counter={counter} />
             <Panel className={styles.panel}>
                 <input
                     type="search"

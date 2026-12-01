@@ -1,4 +1,4 @@
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import type { ICategory, ICommand, Level } from "../../../shared/commands";
 import { ApiError, api } from "../../api/client";
 import { Button, LinkButton } from "../../components/Button";
@@ -46,6 +46,15 @@ export function OwnCommands({
     const [name, setName] = useState("");
     const [removing, setRemoving] = useState<ICategory | null>(null);
     const [busy, setBusy] = useState(false);
+    const gone = useRef<number | null>(null);
+
+    // Mit der Kategorie verschwindet der Knopf, auf dem der Fokus lag.
+    useEffect(() => {
+        if (gone.current === null || categories.some((one) => one.id === gone.current)) return;
+
+        gone.current = null;
+        document.getElementById("category-new")?.focus();
+    }, [categories]);
 
     const run = (job: Promise<unknown>, done: string): void => {
         setBusy(true);
@@ -69,6 +78,11 @@ export function OwnCommands({
         else if (naming) run(api(`/api/categories/${naming.id}`, { method: "PATCH", body: { name } }), "Gespeichert");
     };
 
+    const remove = ({ id }: ICategory): void => {
+        gone.current = id;
+        run(api(`/api/categories/${id}`, { method: "DELETE" }), "Kategorie gelöscht");
+    };
+
     const narrowed = query.trim() !== "" || who !== "alle";
     const list = shown.filter((command) => who === "alle" || command.level === who);
     const within = (id: number | null): readonly ICommand[] => list.filter((command) => command.category === id);
@@ -82,12 +96,12 @@ export function OwnCommands({
             <div className={styles.tools}>
                 <input type="search" value={query} placeholder="Befehl oder Text suchen" aria-label="Befehle suchen" autoComplete="off" onChange={(event) => onQuery(event.target.value)} />
                 <Segmented name="fuer-wen" legend="Für wen" hideLegend options={WHO} value={who} onChange={setWho} />
-                <Button size="sm" className={styles.push} disabled={full} title={full ? `Mehr als ${LIMIT} Kategorien gehen nicht` : undefined} onClick={() => ask("neu")}>
+                <Button id="category-new" size="sm" className={styles.push} disabled={full} title={full ? `Mehr als ${LIMIT} Kategorien gehen nicht` : undefined} onClick={() => ask("neu")}>
                     Neue Kategorie
                 </Button>
             </div>
 
-            {commands.length === 0 ? (
+            {commands.length === 0 && (
                 <Panel className={styles.empty}>
                     <h2>Noch kein eigener Befehl</h2>
                     <p>Nimm dir eine Vorlage wie !rank oder !so, oder leg einen leeren an.</p>
@@ -97,11 +111,13 @@ export function OwnCommands({
                         </LinkButton>
                     </div>
                 </Panel>
-            ) : list.length === 0 ? (
+            )}
+            {commands.length > 0 && list.length === 0 && (
                 <Panel className={styles.empty}>
                     <p>Kein Befehl gefunden.</p>
                 </Panel>
-            ) : (
+            )}
+            {groups.length + loose.length > 0 && (
                 <CommandTable>
                     {groups.map((category) => (
                         <CommandGroup
@@ -155,7 +171,7 @@ export function OwnCommands({
                 tone="danger"
                 busy={busy}
                 onCancel={() => setRemoving(null)}
-                onConfirm={() => removing && run(api(`/api/categories/${removing.id}`, { method: "DELETE" }), "Kategorie gelöscht")}
+                onConfirm={() => removing && remove(removing)}
             >
                 <p>Ihre Befehle bleiben und stehen danach unter „Ohne Kategorie“.</p>
             </ConfirmDialog>

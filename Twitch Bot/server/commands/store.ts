@@ -1,4 +1,4 @@
-import { COMMAND_GROUPS, STANDARD, USER_COOLDOWN, findTemplate, type ICategory, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type IStandard, type Level, type When } from "../../shared/commands.ts";
+import { COMMAND_GROUPS, STANDARD, USER_COOLDOWN, findTemplate, takenNames, type ICategory, type ICommand, type ICommandChange, type IOwnPlaceholder, type IQuote, type IStandard, type Level, type When } from "../../shared/commands.ts";
 import { query, withTransaction, type TransactionQuery } from "../db.ts";
 import { LIMITS } from "../limits.ts";
 
@@ -86,7 +86,7 @@ export function missingDefaults(rows: readonly Pick<ICommandRow, "name" | "alias
 
 /** Ist einer der Namen schon vergeben? Die eigene Zeile stört nicht. */
 export function clashes(rows: readonly Pick<ICommandRow, "id" | "name" | "aliases">[], id: number | null, names: readonly string[]): boolean {
-    const taken = new Set(rows.filter((row) => row.id !== id).flatMap((row) => [row.name, ...row.aliases]));
+    const taken = takenNames(rows, id);
 
     return names.some((name) => taken.has(name));
 }
@@ -94,7 +94,7 @@ export function clashes(rows: readonly Pick<ICommandRow, "id" | "name" | "aliase
 export function toCommand(row: ICommandRow): ICommand {
     const template = findTemplate(row.template);
 
-    return { ...row, group: row.builtin ? (template?.group ?? null) : null, needs: template?.needs ?? null, modOnly: template?.modOnly ?? false, info: template?.info ?? "" };
+    return { ...row, group: row.builtin ? (template?.group ?? null) : null, needs: template?.needs ?? null, modOnly: template?.modOnly ?? false, info: (template?.info ?? "").replace(`!${row.template}`, `!${row.name}`) };
 }
 
 interface IDb {
@@ -158,6 +158,11 @@ async function categories(run: TransactionQuery, userId: string): Promise<readon
     return run<ICategory[]>("SELECT id, name FROM categories WHERE user_id = ? ORDER BY id", [userId]);
 }
 
+/** Wurde sie gerade gelöscht, bleibt der Befehl ohne Kategorie. Nur unter lock. */
+async function existing(run: TransactionQuery, userId: string, id: number | null): Promise<number | null> {
+    return (await categories(run, userId)).some((one) => one.id === id) ? id : null;
+}
+
 /** Groß und klein ist bei Kategorien dasselbe. */
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
@@ -197,7 +202,9 @@ export const databaseCommands: ICommandStore = {
             if (data.template !== null && rows.some((row) => row.template === data.template)) return "twice";
             if (rows.filter((row) => !row.builtin).length >= LIMITS.commands) return "full";
 
-            return { ...data, id: await insert(run, userId, data, false), builtin: false, uses: 0 };
+            const row = { ...data, category: await existing(run, userId, data.category) };
+
+            return { ...row, id: await insert(run, userId, row, false), builtin: false, uses: 0 };
         });
     },
 
@@ -209,7 +216,7 @@ export const databaseCommands: ICommandStore = {
             const old = rows.find((row) => row.id === id);
             if (!old) return "missing";
 
-            const next = { ...old, ...change };
+            const next = { ...old, ...change, ...(change.category === undefined ? {} : { category: await existing(run, userId, change.category) }) };
             if (clashes(rows, id, [next.name, ...next.aliases])) return "taken";
 
             const fields = (Object.keys(FIELDS) as (keyof ICommandChange)[]).filter((key) => change[key] !== undefined);
@@ -262,12 +269,17 @@ export const databaseCommands: ICommandStore = {
     },
 
     async removeCategory(userId, id) {
-        return (await query<{ affectedRows: number }>("DELETE FROM categories WHERE id = ? AND user_id = ?", [id, userId])).affectedRows > 0;
+        return withTransaction(async (run) => {
+            await lock(run, userId);
+
+            return (await run<{ affectedRows: number }>("DELETE FROM categories WHERE id = ? AND user_id = ?", [id, userId])).affectedRows > 0;
+        });
     },
 
     async used(userId, id, sessionId) {
         await query("UPDATE commands SET uses = uses + 1 WHERE id = ? AND user_id = ?", [id, userId]);
-        if (sessionId !== null) await query("INSERT INTO command_uses (session_id, command_id, count) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE count = count + 1", [sessionId, id]);
+        // Über commands, denn !cmd del kann ihn inzwischen gelöscht haben.
+        if (sessionId !== null) await query("INSERT INTO command_uses (session_id, command_id, count) SELECT ?, id, 1 FROM commands WHERE id = ? AND user_id = ? ON DUPLICATE KEY UPDATE count = command_uses.count + 1", [sessionId, id, userId]);
     },
 
     async usedInSession(sessionId) {

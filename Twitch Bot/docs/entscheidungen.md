@@ -108,6 +108,7 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - I9 Umlaute in Namen, Migration 002 — „Umlaute sind eigene Buchstaben …“ (check:db) RED→GREEN, suite grün
 - I10 (selbst gefunden) Werte der Abfrage in Datenbankfehlern, also im Log — „Fehler der Datenbank tragen keine Werte …“ (check:db) RED→GREEN, suite grün
 - I11 (vom Prüfer beiseitegelegt) write nach end() beendet den Server — „Zwischen Ende und close …“ RED→GREEN, suite grün
+- Befehle 2, elf Befunde (Plan 2026-12-01): Migration nach jeder Anweisung abgebrochen und wiederholt, gleiches Ergebnis; 11 Gegenproben im Server, 7 in den Seiten, alle bemerkt
 
 ## Aufgeschoben
 

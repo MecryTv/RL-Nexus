@@ -32,7 +32,8 @@ export async function checkSchemaDb(database: IDatabaseConfig): Promise<void> {
         await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);
         await query("INSERT INTO streamers (user_id, login, name, created_at, last_login_at) VALUES (?, 'checkdb', 'CheckDb', 1, 1)", [TEST_ID]);
         const session = await query<{ insertId: number }>("INSERT INTO sessions (user_id, stream_id, started_at, last_seen_at) VALUES (?, 's', 1, 1)", [TEST_ID]);
-        const command = await query<{ insertId: number }>("INSERT INTO commands (user_id, name, builtin, answer, level, cooldown_s, cooldown_user_s, enabled) VALUES (?, 'x', 0, 'x', 'all', 10, 0, 1)", [TEST_ID]);
+        const category = await query<{ insertId: number }>("INSERT INTO categories (user_id, name) VALUES (?, 'x')", [TEST_ID]);
+        const command = await query<{ insertId: number }>("INSERT INTO commands (user_id, name, builtin, category_id, answer, level, cooldown_s, cooldown_user_s, enabled) VALUES (?, 'x', 0, ?, 'x', 'all', 10, 0, 1)", [TEST_ID, category.insertId]);
 
         await query("INSERT INTO session_start (session_id, playlist, mmr, matches) VALUES (?, '2v2', 1, 1)", [session.insertId]);
         await query("INSERT INTO matches (session_id, user_id, playlist, count, win, mmr_before, mmr_after, tier_before, tier_after, division_after, played_at) VALUES (?, ?, '2v2', 1, 1, 1, 2, 1, 1, 1, 1)", [session.insertId, TEST_ID]);
@@ -46,7 +47,7 @@ export async function checkSchemaDb(database: IDatabaseConfig): Promise<void> {
 
         await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);
 
-        for (const table of ["ranks", "sessions", "matches", "overlays", "commands", "placeholders", "quotes", "timers", "viewers"]) {
+        for (const table of ["ranks", "sessions", "matches", "overlays", "categories", "commands", "placeholders", "quotes", "timers", "viewers"]) {
             const rows = await query<unknown[]>(`SELECT 1 FROM ${table} WHERE user_id = ?`, [TEST_ID]);
             assert.equal(rows.length, 0, `${table} ist nicht leer`);
         }

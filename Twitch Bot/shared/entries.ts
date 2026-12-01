@@ -38,7 +38,7 @@ export function staticEntries(pages: readonly { readonly to: string; readonly na
                 ["Aufstieg und Abstieg abspielen", "/overlays"],
                 ["Nur bei Rocket League zeigen", "/overlays"],
                 ["OBS-Link erneuern", "/overlays"],
-                ["Zuschauzeit zählen", "/befehle?suche=watchtime"],
+                ["Zuschauzeit zählen", "/befehle"],
                 ["Wer Befehle benutzen darf", "/befehle"],
                 ["Pausen der Befehle", "/befehle"],
             ] as const

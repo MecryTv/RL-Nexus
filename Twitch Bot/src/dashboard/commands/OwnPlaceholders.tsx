@@ -115,7 +115,7 @@ function NewForm({
 }
 
 /** Eigene Platzhalter: Texte und Zähler, für Befehle und Timer. */
-export function OwnPlaceholders({ placeholders: { own, reload } }: { readonly placeholders: IPlaceholders }): JSX.Element {
+export function OwnPlaceholders({ placeholders: { own, reload }, counter }: { readonly placeholders: IPlaceholders; readonly counter: string | undefined }): JSX.Element {
     const toast = useToast();
     const [adding, setAdding] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -170,7 +170,7 @@ export function OwnPlaceholders({ placeholders: { own, reload } }: { readonly pl
                                 <button type="button" aria-label={`${one.name} mehr`} disabled={busy} onClick={() => put({ ...one, value: String(Number(one.value) + 1) })}>
                                     +
                                 </button>
-                                <span>im Chat !counter {one.name} +</span>
+                                <span>{counter ? `im Chat !${counter} ${one.name} +` : "im Chat mit der Vorlage !counter"}</span>
                             </div>
                         ) : (
                             <div className={styles.value}>

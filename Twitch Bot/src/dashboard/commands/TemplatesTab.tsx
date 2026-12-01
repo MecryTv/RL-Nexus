@@ -60,21 +60,18 @@ export function TemplatesTab({
                                                 {one.modOnly && <Chip tone="green">Nur Mods</Chip>}
                                                 <NeedsChip needs={one.needs} epic={epic} />
                                             </span>
-                                            {command ? (
-                                                <button type="button" className={styles.done} aria-label={`!${command.name} bearbeiten, schon eingerichtet`} onClick={() => onEdit(command)}>
-                                                    Eingerichtet
-                                                </button>
-                                            ) : (
-                                                <Button
-                                                    size="sm"
-                                                    aria-label={`!${one.name} einrichten`}
-                                                    disabled={full}
-                                                    title={full ? "Du hast schon alle eigenen Befehle benutzt" : undefined}
-                                                    onClick={() => onSetUp(one)}
-                                                >
-                                                    Einrichten
-                                                </Button>
-                                            )}
+                                            {/* Ein und derselbe Knopf, sonst ginge beim Einrichten der Fokus verloren. */}
+                                            <Button
+                                                size="sm"
+                                                variant={command ? "ghost" : "outline"}
+                                                className={command && styles.done}
+                                                aria-label={command ? `!${command.name} bearbeiten, schon eingerichtet` : `!${one.name} einrichten`}
+                                                disabled={full && !command}
+                                                title={full && !command ? "Du hast schon alle eigenen Befehle benutzt" : undefined}
+                                                onClick={() => (command ? onEdit(command) : onSetUp(one))}
+                                            >
+                                                {command ? "Eingerichtet" : "Einrichten"}
+                                            </Button>
                                         </li>
                                     );
                                 })}
