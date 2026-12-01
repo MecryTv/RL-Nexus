@@ -26,6 +26,10 @@
     }
 }
 
+.three {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.85fr);
+}
+
 .column {
     display: grid;
     gap: 18px;

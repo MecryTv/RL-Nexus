@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { get } from "node:http";
 import type { IOverlay } from "../../shared/api.ts";
-import { rankView, type IOverlayEvent, type IOverlayState } from "../../shared/cards.ts";
+import { EMPTY_STATS, rankView, testEvent, type IOverlayEvent, type IOverlayState } from "../../shared/cards.ts";
 import type { ISkill } from "../../shared/ranks.ts";
 import { forget, recent } from "../activity.ts";
 import { emitEvent, publish } from "../events.ts";
@@ -241,6 +241,79 @@ export async function checkOverlay(): Promise<void> {
         assert.deepEqual(kinds, [["win", "up"], [], ["win"]]);
         const up = lines[0].messages[2].data as IOverlayEvent;
         assert.deepEqual([lines[0].messages[2].event, up.from?.tier, up.to.tier, up.playlist, up.at], ["event", 16, 17, "2v2", 7]);
+    });
+
+    section("In OBS ausprobieren");
+
+    const shownState = (own: ISkill | null): IOverlayState => ({
+        visible: true,
+        card: "band",
+        shown: "2v2",
+        fixed: false,
+        ranks: { "1v1": null, "2v2": rankView(own), "3v3": null },
+        session: { "1v1": EMPTY_STATS, "2v2": EMPTY_STATS, "3v3": EMPTY_STATS },
+        fx: { up: true, down: true },
+    });
+    const brief = (event: IOverlayEvent) => [event.kind, event.playlist, event.from?.name ?? null, event.to.name, event.to.mmr, event.at];
+
+    await check("Aufstieg auf den eigenen Rang, Abstieg auf den darunter, Sieg und Niederlage mit dem eigenen", () => {
+        const state = shownState(skill());
+
+        assert.deepEqual(brief(testEvent("up", state, 9)), ["up", "2v2", "Champion I", "Champion II", 1300, 9]);
+        assert.deepEqual(brief(testEvent("down", state, 9)), ["down", "2v2", "Champion II", "Champion I", null, 9]);
+        assert.deepEqual(brief(testEvent("win", state, 9)), ["win", "2v2", "Champion II", "Champion II", 1300, 9]);
+        assert.equal(testEvent("loss", state, 9).kind, "loss");
+        assert.deepEqual([testEvent("down", state, 9).to.family, testEvent("up", shownState(skill({ tier: 16 })), 9).from?.family], ["champion", "diamond"]);
+    });
+
+    await check("Ohne Rang, in der Platzierung und ganz unten: ein Beispiel", () => {
+        for (const own of [null, skill({ placement: 5 }), skill({ tier: 1 })]) {
+            assert.deepEqual(brief(testEvent("up", shownState(own), 1)).slice(2, 5), ["Diamant III", "Champion I", null]);
+            assert.deepEqual(brief(testEvent("down", shownState(own), 1)).slice(2, 5), ["Champion I", "Diamant III", null]);
+        }
+        assert.equal(testEvent("down", shownState(skill({ tier: 2 })), 1).to.name, "Bronze I");
+        assert.equal(testEvent("up", shownState(skill({ tier: 22 })), 1).to.name, "Supersonic Legend");
+    });
+
+    await check("Nur das getestete Overlay spielt, auch mit ausgeschalteten Schaltern, und nichts bleibt", async () => {
+        const b = await signedIn();
+        const [one, other] = [await b.create(), await b.create()];
+        await b.send("PATCH", `/api/overlays/${one.id}`, undefined, { fxUp: false });
+        const test = async (id: number, kind: unknown) => b.send("POST", `/api/overlays/${id}/test`, undefined, { kind });
+        assert.deepEqual((await test(one.id, "up")).json(), { obs: "closed" });
+
+        const lines = [await sse(b.app, `/api/overlay/${b.token(one)}/events`), await sse(b.app, `/api/overlay/${b.token(other)}/events`)];
+        await until(() => lines.every((line) => line.messages.length === 1));
+        forget("1001");
+        for (const kind of ["up", "down", "win", "loss"]) assert.deepEqual((await test(one.id, kind)).json(), { obs: "played" });
+        await until(() => lines[0].messages.length === 5);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        for (const line of lines) line.close();
+
+        assert.deepEqual(lines[0].messages.slice(1).map((one) => [one.event, (one.data as IOverlayEvent).kind]), [["event", "up"], ["event", "down"], ["event", "win"], ["event", "loss"]]);
+        assert.equal(lines[1].messages.length, 1);
+        assert.deepEqual(recent("1001"), [], "nicht in der Aktivität");
+    });
+
+    await check("Ausgeblendet: gesagt statt gespielt", async () => {
+        const b = await signedIn();
+        const overlay = await b.create();
+        await b.send("PATCH", `/api/overlays/${overlay.id}`, undefined, { visible: false });
+        const line = await sse(b.app, `/api/overlay/${b.token(overlay)}/events`);
+        await until(() => line.messages.length === 1);
+        assert.deepEqual((await b.send("POST", `/api/overlays/${overlay.id}/test`, undefined, { kind: "up" })).json(), { obs: "hidden" });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        line.close();
+        assert.equal(line.messages.length, 1);
+    });
+
+    await check("Unbekannte Art 400, fremdes Overlay 404, ohne Sitzung 401", async () => {
+        const b = await signedIn();
+        const overlay = await b.create();
+        const test = async (id: number, kind: unknown) => (await b.send("POST", `/api/overlays/${id}/test`, undefined, { kind })).statusCode;
+
+        assert.deepEqual([await test(overlay.id, "tanz"), await test(overlay.id, undefined), await test(999, "up")], [400, 400, 404]);
+        assert.equal((await (await browser()).send("POST", `/api/overlays/${overlay.id}/test`, undefined, { kind: "up" })).statusCode, 401);
     });
 
     await check("Sechste Verbindung: 429, nach dem Schließen geht es wieder", async () => {

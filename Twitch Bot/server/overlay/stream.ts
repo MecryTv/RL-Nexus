@@ -1,5 +1,5 @@
 import type { FastifyReply } from "fastify";
-import { rankView, type IOverlayEvent } from "../../shared/cards.ts";
+import { rankView, testEvent, type EventKind, type IOverlayEvent, type IOverlayState } from "../../shared/cards.ts";
 import { note } from "../activity.ts";
 import { hasAccess } from "../auth/access.ts";
 import type { IConfig } from "../config.ts";
@@ -35,6 +35,8 @@ interface ILine {
 export interface IOverlayHub {
     /** false: zu viele Verbindungen. */
     connect(overlay: IOverlayRow, reply: FastifyReply): Promise<boolean>;
+    /** Spielt einmal in diesem Overlay. closed: in OBS nicht offen. hidden: dort gerade ausgeblendet. */
+    test(overlayId: number, kind: EventKind): "played" | "closed" | "hidden";
     count(overlayId: number): number;
     /** Ist irgendein Overlay des Streamers offen? */
     connected(userId: string): boolean;
@@ -193,6 +195,19 @@ export function createOverlayHub(config: IConfig, deps: IDeps): IOverlayHub {
             changed(line);
 
             return true;
+        },
+
+        test(overlayId, kind) {
+            const open = [...lines].filter((line) => line.overlay.id === overlayId);
+            if (open.length === 0) return "closed";
+
+            const state = JSON.parse(open[0].sent) as IOverlayState;
+            if (!state.visible) return "hidden";
+
+            const event = JSON.stringify(testEvent(kind, state, deps.now()));
+            for (const line of open) write(line, "event", event);
+
+            return "played";
         },
 
         count,

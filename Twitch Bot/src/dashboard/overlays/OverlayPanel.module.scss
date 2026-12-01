@@ -83,6 +83,27 @@
     }
 }
 
+.try {
+    padding: 14px;
+    border: 1px solid var(--c-line);
+
+    h3 {
+        font-size: 1rem;
+    }
+
+    p {
+        margin: 4px 0 12px;
+        color: var(--c-text-dim);
+        font-size: 0.94rem;
+    }
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+}
+
 .link {
     p {
         margin: 4px 0 12px;

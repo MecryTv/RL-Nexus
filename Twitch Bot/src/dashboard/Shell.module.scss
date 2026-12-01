@@ -26,6 +26,10 @@
     max-width: var(--s-content);
     padding: 26px 30px 60px;
 
+    &.wide {
+        max-width: var(--s-wide);
+    }
+
     @include below(860px) {
         padding: 18px 16px 50px;
     }

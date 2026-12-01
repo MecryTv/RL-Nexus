@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import type { IOverlay, IOverlayChange, IOverview, PlaylistChoice } from "../../../shared/api";
-import { CARDS, CARD_IDS, type CardId } from "../../../shared/cards";
+import { CARDS, CARD_IDS, testEvent, type CardId, type EventKind, type IOverlayEvent } from "../../../shared/cards";
 import { PLAYLIST_KEYS } from "../../../shared/ranks";
 import { ApiError, api } from "../../api/client";
 import { CardThumb } from "../../cards/CardThumb";
+import { PlayingCard } from "../../cards/PlayingCard";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyText } from "../../components/CopyText";
@@ -13,9 +14,10 @@ import { Segmented } from "../../components/Segmented";
 import { SidePanel } from "../../components/SidePanel";
 import { Stage } from "../../components/Stage";
 import { Switch } from "../../components/Switch";
+import { useMedia } from "../../components/useMedia";
 import { useToast } from "../../components/Toast";
-import { PlacedCard } from "../overview/OverlayPreview";
 import { previewState } from "../overview/preview";
+import { TryOut } from "./TryOut";
 import styles from "./OverlayPanel.module.scss";
 
 const PLAYLISTS: readonly { readonly value: PlaylistChoice; readonly label: string }[] = [{ value: "auto", label: "Automatisch" }, ...PLAYLIST_KEYS.map((value) => ({ value, label: value }))];
@@ -25,6 +27,11 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
     const [name, setName] = useState(overlay.name);
     const [asking, setAsking] = useState<"link" | "delete" | null>(null);
     const [busy, setBusy] = useState(false);
+    const [rank, setRank] = useState<IOverlayEvent | null>(null);
+    const [game, setGame] = useState<IOverlayEvent | null>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const motion = useMedia("(prefers-reduced-motion: no-preference)");
+    const done = useCallback(() => setRank(null), []);
 
     const failed = (error: unknown): void => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error");
 
@@ -66,12 +73,23 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
             .finally(() => setBusy(false));
     };
 
+    const play = (kind: EventKind): void => {
+        if (!overview) return;
+
+        const event = testEvent(kind, previewState(overview, overlay.card, overlay.playlist), Date.now());
+
+        if (kind === "up" || kind === "down") setRank(event);
+        else setGame(event);
+    };
+
     return (
         <>
             {overview && (
-                <Stage label="Vorschau auf der Bühne von OBS">
-                    <PlacedCard state={previewState(overview, overlay.card, overlay.playlist)} />
-                </Stage>
+                <div ref={stage}>
+                    <Stage label="Vorschau auf der Bühne von OBS">
+                        <PlayingCard state={previewState(overview, overlay.card, overlay.playlist)} rank={rank} game={game} still={!motion} onDone={done} />
+                    </Stage>
+                </div>
             )}
 
             <Field id="overlay-name" label="Name" counter={{ value: name.length, max: 40 }} error={name.trim() === "" ? "Der Name fehlt." : undefined}>
@@ -101,6 +119,8 @@ function Form({ overlay, overview, onClose, onChanged }: { readonly overlay: IOv
                 <Switch label="Abstieg abspielen" checked={overlay.fxDown} onChange={(fxDown) => save({ fxDown })} />
                 <Switch label="Nur bei Rocket League zeigen" checked={overlay.onlyRl} onChange={(onlyRl) => save({ onlyRl })} />
             </div>
+
+            {overview && <TryOut overlay={overlay} overview={overview} running={rank !== null} onPlay={play} onMissed={() => stage.current?.scrollIntoView({ block: "nearest", behavior: motion ? "smooth" : "auto" })} />}
 
             <div className={styles.link}>
                 <b>Link für OBS</b>

@@ -7,39 +7,3 @@
     height: 1080px;
     transform-origin: 0 0;
 }
-
-.card {
-    position: absolute;
-    transition:
-        opacity 0.35s,
-        transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.gone {
-    opacity: 0;
-    transform: translateX(-80px);
-}
-
-.hidden {
-    display: none;
-}
-
-/* Unter der Animation ist die Karte weg und kommt am Ende wieder. */
-.covered {
-    animation: covered 5s both;
-}
-
-@keyframes covered {
-    0% {
-        opacity: 1;
-    }
-
-    7%,
-    90% {
-        opacity: 0;
-    }
-
-    100% {
-        opacity: 1;
-    }
-}

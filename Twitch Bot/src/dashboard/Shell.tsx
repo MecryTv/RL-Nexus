@@ -79,7 +79,7 @@ export function Shell(): JSX.Element {
                 <Sidebar slim={slim && !mobile} mobile={mobile} open={drawer} onClose={() => setDrawer(false)} />
                 <div className={styles.main}>
                     <Topbar mobile={mobile} slim={slim} onMenu={() => setDrawer(true)} onSlim={toggleSlim} onSearch={openSearch} />
-                    <main className={styles.content}>
+                    <main className={pathname === "/" ? `${styles.content} ${styles.wide}` : styles.content}>
                         <Routes>
                             <Route path="/" element={<OverviewPage />} />
                             <Route path="/aktivitaet" element={<ActivityPage />} />

@@ -36,6 +36,7 @@ export function staticEntries(pages: readonly { readonly to: string; readonly na
                 ["Konto löschen", "/einstellungen#loeschen"],
                 ["Playlist im Overlay", "/overlays"],
                 ["Aufstieg und Abstieg abspielen", "/overlays"],
+                ["In OBS ausprobieren", "/overlays"],
                 ["Nur bei Rocket League zeigen", "/overlays"],
                 ["OBS-Link erneuern", "/overlays"],
                 ["Zuschauzeit zählen", "/befehle"],

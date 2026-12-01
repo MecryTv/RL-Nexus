@@ -95,6 +95,10 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - **Befehle 2:** !vergissmich ohne Zeile und ohne Schalter — das Recht auf Löschen soll niemand abschalten können — der Text ist fest.
 - **Befehle 2:** Reiter Standard ohne Suche — fünf Zeilen — die Suche oben findet sie trotzdem.
 
+- **Ausprobieren:** Die Schalter „Aufstieg abspielen“ und „Abstieg abspielen“ gelten beim Testen nicht — wer testet, will es sehen — nur für dieses eine Overlay.
+- **Ausprobieren:** Die Knöpfe ruhen, solange in der Vorschau ein Aufstieg oder Abstieg läuft — sonst überlagern sich zwei — fünf Sekunden.
+- **Breite:** „Als Bot schreiben“ steht in der breiten Übersicht unter dem Overlay statt in der mittleren Spalte wie im Bild — dort war Platz — eine Zeile CSS zurück.
+
 ## Behoben nach dem Review
 
 - I1 Overlay sperrt sich nach Abbruch beim Verbinden aus — „Trennt OBS, während die Datenbank noch sucht …“ und „Ist der Browser beim Verbinden schon weg …“ RED→GREEN, suite grün

@@ -11,6 +11,7 @@ import { formatDate, formatDuration, formatTime } from "../../format";
 import { ActivityList } from "../activity/ActivityList";
 import { Loading } from "../Loading";
 import { PageHead } from "../PageHead";
+import { useMedia } from "../../components/useMedia";
 import { useMe } from "../me";
 import { BotHint } from "./BotHint";
 import { CommandUse } from "./CommandUse";
@@ -76,9 +77,14 @@ function headTag(data: IOverview | null): JSX.Element | null {
 export function OverviewPage(): JSX.Element {
     // null heißt ohne Epic, undefined lädt noch.
     const { me } = useMe();
+    const wide = useMedia("(width >= 1900px)");
     const overview = useLive<IOverview>("/api/overview", "overview");
     const { data } = overview;
     const session = data?.session;
+
+    const preview = (loaded: IOverview): JSX.Element => <OverlayPreview data={loaded} epic={me?.epic !== null} />;
+    const say = <SayBox className={styles.panel} />;
+    const timers = (loaded: IOverview): JSX.Element => <NextTimers live={loaded.live !== null} className={styles.panel} />;
 
     return (
         <>
@@ -108,18 +114,35 @@ export function OverviewPage(): JSX.Element {
                                 </p>
                             )}
                             <RankTiles data={loaded} epic={me?.epic !== null} />
-                            <div className={styles.grid}>
-                                <div className={styles.column}>
-                                    <OverlayPreview data={loaded} epic={me?.epic !== null} />
-                                    <ChartPanel data={loaded} />
-                                    <CommandUse data={loaded} className={styles.panel} />
+                            {wide ? (
+                                <div className={`${styles.grid} ${styles.three}`}>
+                                    <div className={styles.column}>
+                                        {preview(loaded)}
+                                        {say}
+                                    </div>
+                                    <div className={styles.column}>
+                                        <ChartPanel data={loaded} />
+                                        <CommandUse data={loaded} className={styles.panel} />
+                                        {timers(loaded)}
+                                    </div>
+                                    <div className={styles.column}>
+                                        <FeedPanel />
+                                    </div>
                                 </div>
-                                <div className={styles.column}>
-                                    <FeedPanel />
-                                    <SayBox className={styles.panel} />
-                                    <NextTimers live={loaded.live !== null} className={styles.panel} />
+                            ) : (
+                                <div className={styles.grid}>
+                                    <div className={styles.column}>
+                                        {preview(loaded)}
+                                        <ChartPanel data={loaded} />
+                                        <CommandUse data={loaded} className={styles.panel} />
+                                    </div>
+                                    <div className={styles.column}>
+                                        <FeedPanel />
+                                        {say}
+                                        {timers(loaded)}
+                                    </div>
                                 </div>
-                            </div>
+                            )}
                         </>
                     )
                 }

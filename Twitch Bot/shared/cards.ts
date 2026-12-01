@@ -79,10 +79,31 @@ export interface IOverlayState {
     readonly fx: { readonly up: boolean; readonly down: boolean };
 }
 
+export const EVENT_KINDS = ["win", "loss", "up", "down"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
 export interface IOverlayEvent {
-    readonly kind: "win" | "loss" | "up" | "down";
+    readonly kind: EventKind;
     readonly playlist: PlaylistKey;
     readonly from: IRankView | null;
     readonly to: IRankView;
     readonly at: number;
+}
+
+const plainRank = (tier: number): IRankView => ({ tier, name: tierName(tier), division: null, mmr: null, placement: null, family: family(tier) });
+
+/** Champion I, wenn es noch keinen Rang gibt oder keinen darunter. */
+const SAMPLE = 16;
+
+/** Zum Ausprobieren: so, als wäre es gerade mit dem eigenen Rang passiert. */
+export function testEvent(kind: EventKind, state: IOverlayState, at: number): IOverlayEvent {
+    const { shown } = state;
+    const view = state.ranks[shown];
+    const own = view && view.tier > 1 ? view : plainRank(SAMPLE);
+    const below = plainRank(own.tier - 1);
+
+    if (kind === "up") return { kind, playlist: shown, from: below, to: own, at };
+    if (kind === "down") return { kind, playlist: shown, from: own, to: below, at };
+
+    return { kind, playlist: shown, from: own, to: own, at };
 }

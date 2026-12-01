@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { IOverlay, IOverlayChange, PlaylistChoice } from "../../shared/api.ts";
-import { CARD_IDS } from "../../shared/cards.ts";
+import { CARD_IDS, EVENT_KINDS } from "../../shared/cards.ts";
 import { PLAYLIST_KEYS } from "../../shared/ranks.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
@@ -71,6 +71,15 @@ export async function overlayRoutes(app: FastifyInstance, { config, deps }: { re
         publish(userId, "overlays");
 
         return show(row);
+    });
+
+    app.post("/api/overlays/:id/test", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (request): Promise<{ readonly obs: "played" | "closed" | "hidden" }> => {
+        const { userId } = request.streamer;
+        const overlayId = id((request.params as { id: string }).id);
+        const kind = oneOf(body(request.body).kind, EVENT_KINDS, "Die Art");
+        const row = found((await deps.overlays.list(userId)).find((one) => one.id === overlayId) ?? null);
+
+        return { obs: app.overlays.test(row.id, kind) };
     });
 
     app.post("/api/overlays/:id/token", async (request): Promise<IOverlay> => {
