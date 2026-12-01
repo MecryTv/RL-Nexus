@@ -26,14 +26,37 @@
 
 ### Task 1: Vorlagen, Stufen, Kategorien im Server
 
-- [ ] Prüfungen in `commands.check.ts`, `viewers.check.ts`, `search.check.ts`, `db/commands.check.ts` umstellen und ergänzen (alle Punkte oben), scheitern sehen.
-- [ ] `shared/commands.ts` (`LEVELS`, `STANDARD` 5, `TEMPLATES` 19, `findTemplate`, `ICategory`), `server/limits.ts`, Migration 003, `server/commands/{store,run,parse,viewers}.ts`, `server/routes/{commands,search}.ts`. Grün.
+- [x] Prüfungen in `commands.check.ts`, `viewers.check.ts`, `search.check.ts`, `db/commands.check.ts` umstellen und ergänzen (alle Punkte oben), scheitern sehen.
+- [x] `shared/commands.ts` (`LEVELS`, `STANDARD` 5, `TEMPLATES` 19, `findTemplate`, `ICategory`), `server/limits.ts`, Migration 003, `server/commands/{store,run,parse,viewers}.ts`, `server/routes/{commands,search}.ts`. Grün.
 
 ### Task 2: Seiten
 
-- [ ] Reiter Standard, Eigene (Filter Alle, User, Nur Mods; Kategorien umbenennen, anlegen, löschen), Vorlagen (Suche, Einrichten oder Eingerichtet), Platzhalter. Seitenblatt mit „Für wen“ und „Kategorie“. Suche: `entries.ts` um die Seite Vorlagen.
-- [ ] `.playwright/ballcam-befehle.mjs` anpassen, Sichtprüfung 1440, 1024, 390 und Tastatur.
+- [x] Reiter Standard, Eigene (Filter Alle, User, Nur Mods; Kategorien umbenennen, anlegen, löschen), Vorlagen (Suche, Einrichten oder Eingerichtet), Platzhalter. Seitenblatt mit „Für wen“ und „Kategorie“. Suche: `entries.ts` um die Seite Vorlagen.
+- [x] `.playwright/ballcam-befehle.mjs` anpassen, Sichtprüfung 1440, 1024, 390 und Tastatur.
 
 ### Task 3: Abschluss
 
-- [ ] Spezifikation und README nachziehen, alle Prüfungen, Commit, works, zeigen.
+- [x] Spezifikation und README nachziehen, alle Prüfungen, Commit, works, zeigen.
+
+## Befunde nach dem Review (01.12.2026, Commit 779f05d, noch nicht behoben)
+
+Kritisches fand der Prüfer nicht. Reihenfolge und gewählte Lösung:
+
+### Task 4: Vor dem nächsten Serverstart
+
+- [ ] **Migration 003 wiederholbar** (Befund 3): `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, Fremdschlüssel `IF NOT EXISTS`, das INSERT der Kategorien nur für Streamer ohne Kategorien. Auf einer leeren Datenbank in `ballcam-check-db` mit 001, 002 und alten Zeilen zweimal laufen lassen. In `check:db` nicht nachspielen, das träfe echte Zeilen. `categories` in „Mit dem Streamer gehen alle seine Zeilen“ aufnehmen (Befund 4).
+
+### Task 5: Wichtig
+
+- [ ] **Vergebener Name am richtigen Feld** (Befund 1): `commandErrors(draft, taken)` in `shared/commands.ts` prüft Name und weitere Namen gegen die anderen Befehle und `vergissmich`. Beim Einrichten fallen vergebene weitere Namen der Vorlage gleich weg. Der Server nennt den Namen in der Meldung, ein 409 erscheint sonst nur als Hinweis unten statt am Namensfeld.
+- [ ] **Kategorien auch ohne eigenen Befehl** (Befund 2): unter dem Leer-Hinweis in `OwnCommands.tsx` zeigen.
+- [ ] **Gelöschte Kategorie im offenen Blatt** (Befund 6): unbekannte ID gilt als „Ohne Kategorie“, in Auswahl und Anfrage.
+- [ ] **Verspätetes Schließen** (Befund 7): `onClose` nach dem Speichern nur, solange das Blatt noch offen ist.
+
+### Task 6: Klein
+
+- [ ] Kategorie unter der Sperre prüfen, `removeCategory` sperrt mit. Gibt es sie nicht mehr, landet der Befehl ohne Kategorie (Befund 5).
+- [ ] `TemplatesTab`: ein `Button` für „Einrichten“ und „Eingerichtet“, damit der Fokus bleibt. Nach dem Löschen einer Kategorie geht er auf „Neue Kategorie“ (Befund 8).
+- [ ] `used` mit `INSERT … SELECT`, damit `!cmd del cmd` keinen Fehler ins Log schreibt (Befund 9).
+- [ ] Hinweise nennen den umbenannten Befehl: `info` in `toCommand`, `Quotes`, Zähler in `OwnPlaceholders` (Befund 10).
+- [ ] `shared/entries.ts`: „Zuschauzeit zählen“ führt zu `/befehle` (Befund 11).
