@@ -9,11 +9,10 @@ import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Icon } from "../../components/Icon";
 import { useToast } from "../../components/Toast";
-import { useMe } from "../me";
+import { useLimit, useMe } from "../me";
 import { previewState } from "../overview/preview";
 import styles from "./OverlaysPage.module.scss";
 
-const LIMIT = 5;
 const TEMPLATES: readonly TemplateId[] = ["bar", "box", "tall", "text"];
 
 const bricks = (count: number): string => (count === 1 ? "1 Baustein" : `${count} Bausteine`);
@@ -23,13 +22,14 @@ export function OwnCards({ cards, overlays, overview }: { readonly cards: IApiSt
     const toast = useToast();
     const navigate = useNavigate();
     const { me } = useMe();
+    const limit = useLimit("cards");
     const [busy, setBusy] = useState(false);
     const [asking, setAsking] = useState<ICard | null>(null);
 
     if (cards.data === null) return null;
 
     const list = cards.data;
-    const full = list.length >= LIMIT;
+    const full = list.length >= limit;
 
     const run = (work: Promise<unknown>): void => {
         setBusy(true);
@@ -67,7 +67,7 @@ export function OwnCards({ cards, overlays, overview }: { readonly cards: IApiSt
         <section id="eigene" className={styles.own}>
             <header>
                 <h2>Eigene Karten</h2>
-                <span>{`${list.length} von ${LIMIT} benutzt`}</span>
+                <span>{`${list.length} von ${limit} benutzt`}</span>
                 <Button size="sm" busy={busy} disabled={full} onClick={() => create("empty")}>
                     Neue Karte
                 </Button>

@@ -1,6 +1,7 @@
 import { buildApp } from "./app.ts";
 import { createDiscord } from "./auth/discord.ts";
 import { databaseRecheck, startRecheck } from "./auth/recheck.ts";
+import { createBeta, databaseBeta, runBeta } from "./beta.ts";
 import { loadConfig, type IConfig } from "./config.ts";
 import { closeDatabase, connectDatabase } from "./db.ts";
 import { realDeps } from "./deps.ts";
@@ -44,6 +45,19 @@ const deps = tracker ? { ...realDeps, tracker } : realDeps;
 const bot = buildBot(config, deps);
 const app = await buildApp(config, bot ? { ...deps, talk: bot } : deps);
 
+// In der Demo bleibt alles auf der eigenen Maschine.
+const recheck = config.discord && !config.demo ? startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))) : null;
+const beta = createBeta(config, {
+    ...databaseBeta,
+    now: Date.now,
+    info: () => ({ botLogin: bot?.signedIn() ? bot.login() : null, twitchOk: deps.tracker.twitchOk(), primeOk: deps.tracker.primeOk(), mods: bot?.mods() ?? [] }),
+    recheck: () => recheck?.all(),
+    log: (line) => console.error(`❌ ${line}`),
+});
+
+// Vor dem Lauschen: Wer gesperrt ist, soll auch nach einem Neustart nicht kurz hineinkommen.
+if (!config.demo) await beta.tick();
+
 // Lokal und hinter nginx reicht die eigene Maschine; im Container setzt HOST 0.0.0.0.
 await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);
 console.log(`🎥 Ballcam läuft auf ${config.publicUrl} (Port ${config.port})${config.demo ? ", Demo" : ""}`);
@@ -52,8 +66,8 @@ const stops: (() => void)[] = [];
 
 if (tracker) stops.push(config.demo ? runDemo(tracker) : runTracker(tracker));
 if (bot) stops.push(bot.run());
-// In der Demo bleibt alles auf der eigenen Maschine.
-if (config.beta.on && config.discord && !config.demo) stops.push(startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))));
+if (recheck) stops.push(recheck.stop);
+if (!config.demo) stops.push(runBeta(beta));
 
 let stopping = false;
 

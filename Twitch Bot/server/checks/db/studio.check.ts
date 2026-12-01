@@ -27,7 +27,7 @@ async function create(doc: ICardDoc = EMPTY_CARD, userId = TEST_ID): Promise<ICa
 export async function checkStudioDb(): Promise<void> {
     section("Eigene Karten in der Datenbank");
     await clean();
-    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x", role: null }, 1000, 1_000_000);
 
     await check("Anlegen und auflisten, Umlaute und Emojis bleiben", async () => {
         const doc = { ...EMPTY_CARD, elements: [createElement("text", "a", { text: "Grüße 🚀 'x' \\ \"y\"" })] };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { hasAccess, judge, type IMember } from "../auth/access.ts";
-import { BETA_TESTER, makeConfig } from "./fakes.ts";
+import { BETA_TESTER, makeConfig, streamer } from "./fakes.ts";
 import { check, section } from "./harness.ts";
 
 const member = (roles: readonly string[] | null): IMember => ({ id: "222222222222222222", name: "Mecry", avatar: null, roles });
@@ -23,9 +23,9 @@ export async function checkAccess(): Promise<void> {
     });
 
     await check("Pausiert oder ohne Freigabe heißt: kein Zugang, ohne Beta immer Zugang", () => {
-        assert.equal(hasAccess({ accessOk: true, pausedAt: null }, { beta }), true);
-        assert.equal(hasAccess({ accessOk: false, pausedAt: null }, { beta }), false);
-        assert.equal(hasAccess({ accessOk: true, pausedAt: 5 }, { beta }), false);
-        assert.equal(hasAccess({ accessOk: false, pausedAt: 5 }, { beta: { ...beta, on: false } }), true);
+        assert.equal(hasAccess(streamer(), { beta }), true);
+        assert.equal(hasAccess(streamer({ accessOk: false }), { beta }), false);
+        assert.equal(hasAccess(streamer({ pausedAt: 5 }), { beta }), false);
+        assert.equal(hasAccess(streamer({ accessOk: false, pausedAt: 5 }), { beta: { ...beta, mode: "open" } }), true);
     });
 }

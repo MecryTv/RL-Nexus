@@ -7,7 +7,7 @@ import { Button } from "../../components/Button";
 import { Tabs } from "../../components/Tabs";
 import { useToast } from "../../components/Toast";
 import { Loading } from "../Loading";
-import { useMe } from "../me";
+import { useLimit, useMe } from "../me";
 import { PageHead } from "../PageHead";
 import { CommandPanel } from "./CommandPanel";
 import { CommandGroup, CommandTable } from "./CommandTable";
@@ -16,9 +16,6 @@ import { OwnCommands } from "./OwnCommands";
 import { PlaceholdersTab } from "./PlaceholdersTab";
 import { TemplatesTab } from "./TemplatesTab";
 import { TrackingDialog } from "./TrackingDialog";
-
-/** Eigene Befehle je Kanal, eingerichtete Vorlagen zählen mit. */
-const LIMIT = 50;
 
 type TabId = "standard" | "eigene" | "vorlagen" | "platzhalter";
 
@@ -35,6 +32,7 @@ const matches = (command: ICommand, query: string): boolean =>
 /** Standard-Befehle, eigene Befehle, die Vorlagen dafür und die Platzhalter. */
 export function CommandsPage({ page = "befehle" }: { readonly page?: "befehle" | "vorlagen" | "platzhalter" }): JSX.Element {
     const { me } = useMe();
+    const limit = useLimit("commands");
     const toast = useToast();
     const navigate = useNavigate();
     const [params, setParams] = useSearchParams();
@@ -48,7 +46,7 @@ export function CommandsPage({ page = "befehle" }: { readonly page?: "befehle" |
     const commands = state.data?.commands ?? [];
     const categories = state.data?.categories ?? [];
     const own = commands.filter((command) => !command.builtin);
-    const full = own.length >= LIMIT;
+    const full = own.length >= limit;
     const epic = me?.epic !== null;
 
     const wantedTemplate = params.get("einrichten");
@@ -133,8 +131,8 @@ export function CommandsPage({ page = "befehle" }: { readonly page?: "befehle" |
 
     return (
         <>
-            <PageHead title="Befehle" text={state.data ? `${commands.filter((command) => command.enabled).length} an, ${own.length} von ${LIMIT} eigenen benutzt` : undefined}>
-                <Button variant="primary" disabled={full} title={full ? `Mehr als ${LIMIT} eigene Befehle gehen nicht` : undefined} onClick={() => void navigate("/befehle?reiter=eigene&neu", { replace: true })}>
+            <PageHead title="Befehle" text={state.data ? `${commands.filter((command) => command.enabled).length} an, ${own.length} von ${limit} eigenen benutzt` : undefined}>
+                <Button variant="primary" disabled={full} title={full ? `Mehr als ${limit} eigene Befehle gehen nicht` : undefined} onClick={() => void navigate("/befehle?reiter=eigene&neu", { replace: true })}>
                     Neuer Befehl
                 </Button>
             </PageHead>

@@ -18,7 +18,7 @@ async function clean(): Promise<void> {
 export async function checkCommandsDb(): Promise<void> {
     section("Befehle in der Datenbank");
     await clean();
-    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x", role: null }, 1000, 1_000_000);
 
     await check("Beim ersten Lesen entstehen alle Standard-Befehle, auch bei gleichzeitigen Anfragen nur einmal", async () => {
         const lists = await Promise.all([databaseCommands.list(TEST_ID), databaseCommands.list(TEST_ID), databaseCommands.list(TEST_ID)]);

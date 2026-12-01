@@ -3,7 +3,7 @@ import type { IConfig } from "../config.ts";
 import { query } from "../db.ts";
 import { publish } from "../events.ts";
 import { open, seal } from "../session.ts";
-import { judge, type Verdict } from "./access.ts";
+import { isAllowed, isBlocked, judge, type Verdict } from "./access.ts";
 import type { IDiscordApi } from "./discord.ts";
 import { listStreamers, type IStreamer } from "./store.ts";
 
@@ -47,6 +47,8 @@ export interface ISavedAccess {
     readonly checkedAt: number | null;
     /** Versiegelt, null: den alten behalten. */
     readonly refresh: string | null;
+    /** Worüber der Zugang kommt, null: den alten behalten. */
+    readonly role: string | null;
 }
 
 export interface IRecheckDeps {
@@ -61,6 +63,19 @@ export interface IRecheckDeps {
 }
 
 async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer): Promise<void> {
+    // Gesperrte bleiben, wie sie sind, bis jemand sie löscht. Angehaltene behalten ihre Daten 90 Tage.
+    if (isBlocked(config.beta, streamer.discordId, streamer.userId)) return;
+
+    if (streamer.heldAt !== null) {
+        if (deps.now() - streamer.heldAt < KEEP) return;
+
+        await deps.remove(streamer.userId, streamer.discordRefresh);
+        forget(streamer.userId);
+        return;
+    }
+
+    if (config.beta.mode === "open") return;
+
     const token = streamer.discordRefresh ? open<string>(streamer.discordRefresh, config.sessionSecret) : null;
 
     let result: Verdict | "unreachable" | "revoked" = "revoked";
@@ -80,7 +95,8 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
         }
     }
 
-    const next = nextStep(streamer, result, deps.now());
+    // Von Hand freigegeben heißt: drin, auch wenn Discord schweigt.
+    const next = isAllowed(config.beta, streamer.discordId) ? { accessOk: true, pausedAt: null, remove: false } : nextStep(streamer, result, deps.now());
 
     if (next.remove) {
         await deps.remove(streamer.userId, streamer.discordRefresh);
@@ -91,15 +107,14 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
     const checkedAt = typeof result === "object" ? deps.now() : null;
     const changed = refresh !== null || checkedAt !== null || next.accessOk !== streamer.accessOk || next.pausedAt !== streamer.pausedAt;
 
-    if (changed) await deps.save(streamer.userId, { accessOk: next.accessOk, pausedAt: next.pausedAt, checkedAt, refresh }, streamer.discordRefresh);
+    if (changed) await deps.save(streamer.userId, { accessOk: next.accessOk, pausedAt: next.pausedAt, checkedAt, refresh, role: typeof result === "object" && result.ok ? result.role : null }, streamer.discordRefresh);
     // Das offene Dashboard geht zur Anmeldung, das Overlay blendet aus.
     if (next.pausedAt !== streamer.pausedAt) publish(streamer.userId, "me");
 }
 
-export async function recheckRound(config: IConfig, deps: IRecheckDeps): Promise<void> {
-    if (!config.beta.on) return;
-
-    const due = (await deps.list()).filter((streamer) => deps.now() - (streamer.accessCheckedAt ?? 0) >= EVERY);
+/** all: auch wer gerade erst dran war, weil sich geändert hat, wer darf. */
+export async function recheckRound(config: IConfig, deps: IRecheckDeps, all = false): Promise<void> {
+    const due = (await deps.list()).filter((streamer) => all || deps.now() - (streamer.accessCheckedAt ?? 0) >= EVERY);
 
     for (const [index, streamer] of due.entries()) {
         if (index > 0) await deps.wait(GAP);
@@ -120,9 +135,9 @@ export function databaseRecheck(discord: Pick<IDiscordApi, "refresh" | "member">
         discord,
         async save(userId, state, was) {
             await query(
-                `UPDATE streamers SET access_ok = ?, paused_at = ?, access_checked_at = COALESCE(?, access_checked_at), discord_refresh = COALESCE(?, discord_refresh)
+                `UPDATE streamers SET access_ok = ?, access_role = COALESCE(?, access_role), paused_at = ?, access_checked_at = COALESCE(?, access_checked_at), discord_refresh = COALESCE(?, discord_refresh)
                  WHERE user_id = ? AND discord_refresh <=> ?`,
-                [state.accessOk ? 1 : 0, state.pausedAt, state.checkedAt, state.refresh, userId, was]
+                [state.accessOk ? 1 : 0, state.role, state.pausedAt, state.checkedAt, state.refresh, userId, was]
             );
         },
         async remove(userId, was) {
@@ -131,25 +146,36 @@ export function databaseRecheck(discord: Pick<IDiscordApi, "refresh" | "member">
     };
 }
 
-/** Alle zehn Minuten schauen, wer dran ist. Die Rückgabe beendet es. */
-export function startRecheck(config: IConfig, deps: IRecheckDeps): () => void {
+/** Alle zehn Minuten schauen, wer dran ist. all prüft sofort alle. */
+export function startRecheck(config: IConfig, deps: IRecheckDeps): { all(): void; stop(): void } {
     let running = false;
+    /** Kam während einer Runde noch „alle“? */
+    let again = false;
 
-    const round = async (): Promise<void> => {
-        if (running) return;
+    const round = async (all: boolean): Promise<void> => {
+        if (running) {
+            again ||= all;
+
+            return;
+        }
+
         running = true;
 
         try {
-            await recheckRound(config, deps);
+            await recheckRound(config, deps, all);
         } catch (error) {
             console.error(`❌ Zugang nachprüfen: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
             running = false;
         }
+
+        if (!again) return;
+        again = false;
+        await round(true);
     };
 
-    const timer = setInterval(() => void round(), ROUND);
-    void round();
+    const timer = setInterval(() => void round(false), ROUND);
+    void round(false);
 
-    return () => clearInterval(timer);
+    return { all: () => void round(true), stop: () => clearInterval(timer) };
 }

@@ -19,7 +19,7 @@ const rank = async () => (await query<{ mmr: number; peak_mmr: number; matches: 
 export async function checkTrackerDb(): Promise<void> {
     section("Ränge und Sessions in der Datenbank");
     await clean();
-    await databaseStreamers.saveLogin({ id: TEST_ID, login: "checkdb", name: "CheckDb", avatar: null }, { id: "20000000000000000001", name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    await databaseStreamers.saveLogin({ id: TEST_ID, login: "checkdb", name: "CheckDb", avatar: null }, { id: "20000000000000000001", name: "Mecry", refresh: "x", role: null }, 1000, 1_000_000);
     await databaseStreamers.linkEpic(TEST_ID, { accountId: EPIC, displayName: "Mecry" }, 1000);
 
     let session = 0;

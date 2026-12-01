@@ -292,3 +292,23 @@
         transform: translateX(700px) skewX(-18deg);
     }
 }
+
+.account {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border: 1px solid var(--c-line);
+    gap: 10px 16px;
+
+    p {
+        flex: 1 1 220px;
+        color: var(--c-text-dim);
+        font-size: 0.94rem;
+    }
+
+    b {
+        color: var(--c-text);
+    }
+}

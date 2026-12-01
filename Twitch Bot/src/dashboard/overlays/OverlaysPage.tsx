@@ -11,13 +11,12 @@ import { CopyText } from "../../components/CopyText";
 import { Panel } from "../../components/Panel";
 import { useToast } from "../../components/Toast";
 import { Loading } from "../Loading";
+import { useLimit } from "../me";
 import { PageHead } from "../PageHead";
 import { ownDoc, previewState } from "../overview/preview";
 import { OverlayPanel } from "./OverlayPanel";
 import { OwnCards } from "./OwnCards";
 import styles from "./OverlaysPage.module.scss";
-
-const LIMIT = 5;
 
 /** Die Overlays für OBS und darunter die Karten zum Aussuchen. */
 export function OverlaysPage(): JSX.Element {
@@ -29,14 +28,15 @@ export function OverlaysPage(): JSX.Element {
     const [busy, setBusy] = useState(false);
 
     const list = overlays.data ?? [];
-    const full = list.length >= LIMIT;
+    const limit = useLimit("overlays");
+    const full = list.length >= limit;
     const editing = list.find((overlay) => String(overlay.id) === params.get("bearbeiten")) ?? null;
 
     const edit = (id: number | null): void => setParams(id === null ? {} : { bearbeiten: String(id) }, { replace: true });
 
     const create = (card: CardId): void => {
         if (full) {
-            toast(`Mehr als ${LIMIT} Overlays gehen nicht. Lösch erst eins.`, "error");
+            toast(`Mehr als ${limit} Overlays gehen nicht. Lösch erst eins.`, "error");
 
             return;
         }
@@ -54,7 +54,7 @@ export function OverlaysPage(): JSX.Element {
 
     return (
         <>
-            <PageHead title="Overlays" text={overlays.data ? `${list.length} von ${LIMIT} benutzt` : undefined}>
+            <PageHead title="Overlays" text={overlays.data ? `${list.length} von ${limit} benutzt` : undefined}>
                 <Button variant="primary" busy={busy} disabled={full} onClick={() => create("band")}>
                     Neues Overlay
                 </Button>

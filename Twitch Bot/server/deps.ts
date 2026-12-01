@@ -30,7 +30,7 @@ export interface IDeps {
     readonly cards: ICardStore;
     readonly commands: ICommandStore;
     readonly timers: ITimerStore;
-    readonly tracker: Pick<ITracker, "refresh" | "live" | "twitchOk" | "gameId">;
+    readonly tracker: Pick<ITracker, "refresh" | "live" | "twitchOk" | "primeOk" | "gameId">;
     readonly talk: ITalk;
 }
 
@@ -44,6 +44,6 @@ export const realDeps: IDeps = {
     commands: databaseCommands,
     timers: databaseTimers,
     // index.ts setzt die echten ein.
-    tracker: { refresh: async () => undefined, live: () => null, twitchOk: () => true, gameId: RL_GAME_ID },
+    tracker: { refresh: async () => undefined, live: () => null, twitchOk: () => true, primeOk: () => null, gameId: RL_GAME_ID },
     talk: { signedIn: () => false, login: () => null, modIn: () => false, messages: () => 0, say: async () => "offline", test: async () => "offline" },
 };

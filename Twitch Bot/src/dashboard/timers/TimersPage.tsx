@@ -10,11 +10,10 @@ import { Switch } from "../../components/Switch";
 import { useToast } from "../../components/Toast";
 import { usePlaceholders } from "../commands/own";
 import { Loading } from "../Loading";
+import { useLimit } from "../me";
 import { PageHead } from "../PageHead";
 import { TimerPanel } from "./TimerPanel";
 import styles from "./TimersPage.module.scss";
-
-const LIMIT = 10;
 
 /** Die Timer als Karten, bearbeitet wird im Seitenblatt. */
 export function TimersPage(): JSX.Element {
@@ -25,7 +24,8 @@ export function TimersPage(): JSX.Element {
     const [busy, setBusy] = useState<number | null>(null);
 
     const list = timers.data ?? [];
-    const full = list.length >= LIMIT;
+    const limit = useLimit("timers");
+    const full = list.length >= limit;
     const editing = list.find((timer) => String(timer.id) === params.get("bearbeiten")) ?? null;
     const creating = params.has("neu") && timers.data !== null;
 
@@ -45,7 +45,7 @@ export function TimersPage(): JSX.Element {
     return (
         <>
             <PageHead title="Timer" text="Schreiben von allein, wenn im Chat genug los ist">
-                <Button variant="primary" disabled={full} title={full ? `Mehr als ${LIMIT} Timer gehen nicht` : undefined} onClick={() => go({ neu: "" })}>
+                <Button variant="primary" disabled={full} title={full ? `Mehr als ${limit} Timer gehen nicht` : undefined} onClick={() => go({ neu: "" })}>
                     Neuer Timer
                 </Button>
             </PageHead>

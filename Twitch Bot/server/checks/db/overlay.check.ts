@@ -23,7 +23,7 @@ async function create(letter: string, userId = TEST_ID): Promise<IOverlayRow> {
 export async function checkOverlayDb(): Promise<void> {
     section("Overlays in der Datenbank");
     await clean();
-    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    for (const [index, id] of [TEST_ID, OTHER].entries()) await databaseStreamers.saveLogin({ id, login: "checkdb", name: "CheckDb", avatar: null }, { id: `2000000000000000000${index + 1}`, name: "Mecry", refresh: "x", role: null }, 1000, 1_000_000);
 
     await check("Anlegen, finden, auflisten", async () => {
         const row = await create("a");

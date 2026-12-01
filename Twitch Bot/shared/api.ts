@@ -4,10 +4,13 @@ import type { CardId, IRankView, ISessionStats } from "./cards.ts";
 import type { PlaylistKey } from "./ranks.ts";
 import type { ICardDoc } from "./studio.ts";
 
-export type AuthProblem = "guild" | "role" | "full" | "taken" | "cancelled" | "unavailable";
+/** Wie sich die Grenzen verteilen, siehe server/limits.ts. */
+export type ILimits = Readonly<Record<"overlays" | "cards" | "images" | "commands" | "categories" | "placeholders" | "quotes" | "timers", number>>;
+
+export type AuthProblem = "guild" | "role" | "blocked" | "held" | "closed" | "full" | "taken" | "cancelled" | "unavailable";
 
 /** Hinweise, die nach einer Rückkehr in der Adresse stehen dürfen (/?hinweis=…). */
-export const AUTH_HINTS: readonly AuthProblem[] = ["full", "taken", "cancelled", "unavailable"];
+export const AUTH_HINTS: readonly AuthProblem[] = ["blocked", "held", "closed", "full", "taken", "cancelled", "unavailable"];
 
 /** Wie das Verbinden mit Epic ausging (/einstellungen?epic=…). */
 export type EpicHint = "ok" | "taken" | "cancelled" | "unavailable";
@@ -18,6 +21,8 @@ export interface IAuthState {
     readonly discord: { readonly name: string; readonly avatar: string | null; readonly role: string | null } | null;
     readonly problem: AuthProblem | null;
     readonly inviteUrl: string | null;
+    /** Der Name des eigenen Kanals, wenn es ihn gibt, er aber gerade keinen Zugang hat. Dann lässt sich das Konto hier löschen. */
+    readonly account: string | null;
     readonly demo: boolean;
 }
 
@@ -49,6 +54,7 @@ export interface IMe {
     /** Wann Prime zuletzt Ränge geliefert hat. */
     readonly ranksAt: number | null;
     readonly twitchOk: boolean;
+    readonly limits: ILimits;
     readonly counts: { readonly overlays: number; readonly commands: number; readonly timers: number };
 }
 

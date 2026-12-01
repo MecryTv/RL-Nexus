@@ -7,10 +7,10 @@ import { Field } from "../../components/Field";
 import { Panel } from "../../components/Panel";
 import { Segmented } from "../../components/Segmented";
 import { useToast } from "../../components/Toast";
+import { useLimit } from "../me";
 import { CommandGroup, CommandTable, type IRowActions } from "./CommandTable";
 import styles from "./CommandsPage.module.scss";
 
-const LIMIT = 15;
 const NAME_MAX = 30;
 
 const WHO: readonly { readonly value: "alle" | Level; readonly label: string }[] = [
@@ -88,7 +88,8 @@ export function OwnCommands({
     const within = (id: number | null): readonly ICommand[] => list.filter((command) => command.category === id);
     const groups = categories.filter((category) => !narrowed || within(category.id).length > 0);
     const loose = within(null);
-    const full = categories.length >= LIMIT;
+    const limit = useLimit("categories");
+    const full = categories.length >= limit;
     const ready = name.trim() !== "" && !busy;
 
     return (
@@ -96,7 +97,7 @@ export function OwnCommands({
             <div className={styles.tools}>
                 <input type="search" value={query} placeholder="Befehl oder Text suchen" aria-label="Befehle suchen" autoComplete="off" onChange={(event) => onQuery(event.target.value)} />
                 <Segmented name="fuer-wen" legend="Für wen" hideLegend options={WHO} value={who} onChange={setWho} />
-                <Button id="category-new" size="sm" className={styles.push} disabled={full} title={full ? `Mehr als ${LIMIT} Kategorien gehen nicht` : undefined} onClick={() => ask("neu")}>
+                <Button id="category-new" size="sm" className={styles.push} disabled={full} title={full ? `Mehr als ${limit} Kategorien gehen nicht` : undefined} onClick={() => ask("neu")}>
                     Neue Kategorie
                 </Button>
             </div>

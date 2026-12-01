@@ -6,7 +6,7 @@ import { TEST_ID } from "./schema.check.ts";
 
 const OTHER = `${TEST_ID}-2`;
 const account = (id: string, login = "checkdb") => ({ id, login, name: "CheckDb", avatar: null });
-const pass = { id: "20000000000000000001", name: "Mecry", refresh: "versiegelt" };
+const pass = { id: "20000000000000000001", name: "Mecry", refresh: "versiegelt", role: null };
 
 async function clean(): Promise<void> {
     await query("DELETE FROM streamers WHERE user_id IN (?, ?)", [TEST_ID, OTHER]);
@@ -48,7 +48,7 @@ export async function checkStreamersDb(): Promise<void> {
 
     await check("Ohne Beta bleibt Discord leer", async () => {
         await clean();
-        assert.equal(await databaseStreamers.saveLogin(account(TEST_ID), null, 1000, 0), "ok");
+        assert.equal(await databaseStreamers.saveLogin(account(TEST_ID), null, 1000, 1_000_000), "ok");
         assert.equal((await databaseStreamers.find(TEST_ID))?.discordId, null);
     });
 

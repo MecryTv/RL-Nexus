@@ -41,8 +41,10 @@ export function streamer(change: Partial<IStreamer> = {}): IStreamer {
         discordName: "Mecry",
         discordRefresh: null,
         accessOk: true,
+        accessRole: null,
         accessCheckedAt: 0,
         pausedAt: null,
+        heldAt: null,
         epicId: null,
         epicName: null,
         epicLinkedAt: null,
@@ -58,11 +60,15 @@ export class MemoryStore implements IStreamerStore {
         return this.rows.get(userId) ?? null;
     }
 
+    async byDiscord(discordId: string): Promise<IStreamer | null> {
+        return [...this.rows.values()].find((row) => row.discordId === discordId) ?? null;
+    }
+
     async saveLogin(...[user, pass, now, seats]: Parameters<IStreamerStore["saveLogin"]>): ReturnType<IStreamerStore["saveLogin"]> {
         const old = this.rows.get(user.id);
 
         if (pass && [...this.rows.values()].some((row) => row.discordId === pass.id && row.userId !== user.id)) return "taken";
-        if (pass && !old && [...this.rows.values()].filter((row) => row.pausedAt === null).length >= seats) return "full";
+        if (!old && [...this.rows.values()].filter((row) => row.pausedAt === null && row.heldAt === null).length >= seats) return "full";
 
         this.rows.set(
             user.id,
@@ -72,7 +78,7 @@ export class MemoryStore implements IStreamerStore {
                 login: user.login,
                 name: user.name,
                 avatar: user.avatar,
-                ...(pass ? { discordId: pass.id, discordName: pass.name, discordRefresh: pass.refresh, accessOk: true, accessCheckedAt: now, pausedAt: null } : {}),
+                ...(pass ? { discordId: pass.id, discordName: pass.name, discordRefresh: pass.refresh, accessOk: true, accessRole: pass.role, accessCheckedAt: now, pausedAt: null } : {}),
             })
         );
 
@@ -708,6 +714,7 @@ export async function browser(config: IConfig = makeConfig()) {
         refresh: async (userId) => void tracked.refreshed.push(userId),
         live: () => tracked.live,
         twitchOk: () => tracked.twitchOk,
+        primeOk: () => null,
         gameId: "30921",
     };
     const history = new MemoryHistory();

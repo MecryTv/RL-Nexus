@@ -27,6 +27,8 @@ const DAY = 24 * HOUR;
 const TOP = 5;
 
 export interface IBot extends ITalk {
+    /** Kanäle, in denen der Bot Moderator ist. */
+    mods(): readonly string[];
     /** Zurück kommt, womit es endet. */
     run(): () => void;
 }
@@ -189,6 +191,8 @@ export function buildBot(config: IConfig, deps: Pick<IDeps, "history" | "command
         messages: timers.messages,
         say: (channelId, text) => chat.send(channelId, text),
         test: runner.test,
+
+        mods: () => channels.filter(chat.modIn),
 
         run() {
             const rounds = setInterval(() => void sync(), EVERY);

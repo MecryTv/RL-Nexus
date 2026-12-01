@@ -1,14 +1,17 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AuthProblem, IAuthState } from "../../shared/api.ts";
-import { hasAccess, judge } from "../auth/access.ts";
+import { enter, hasAccess, isBlocked, type Refusal } from "../auth/access.ts";
 import { createDiscord } from "../auth/discord.ts";
 import { ProviderUnavailable } from "../auth/oauth.ts";
+import { removeAccount } from "../auth/remove.ts";
 import { readSession, revokeSession, sessionCookie } from "../auth/require.ts";
 import { createStates } from "../auth/state.ts";
+import type { IStreamer } from "../auth/store.ts";
 import { createTwitchAuth } from "../auth/twitch.ts";
 import type { IConfig } from "../config.ts";
 import type { IDeps } from "../deps.ts";
+import { PublicError } from "../errors.ts";
 import { disconnect } from "../events.ts";
 import { DEMO_ID } from "../tracker/demo.ts";
 import { PASS_COOKIE, PASS_TTL, SESSION_COOKIE, STATE_COOKIE, clearCookie, open, parseCookies, seal, setCookie } from "../session.ts";
@@ -25,7 +28,7 @@ interface IPass {
     readonly name: string;
     readonly avatar: string | null;
     readonly role: string | null;
-    readonly reason: "guild" | "role" | null;
+    readonly reason: Refusal | null;
     /** Versiegelt, nur bei bestandener Prüfung. */
     readonly refresh: string | null;
     readonly exp: number;
@@ -50,26 +53,37 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     };
     const passed = (pass: IPass | null): pass is IPass & { readonly refresh: string } => pass !== null && pass.reason === null && pass.refresh !== null;
 
-    const away = (reply: FastifyReply, hint: AuthProblem): FastifyReply => reply.header("Set-Cookie", clear(STATE_COOKIE)).redirect(`/?hinweis=${hint}`);
+    /** Das eigene Konto ohne Zugang: aus der Sitzung, sonst über das Discord-Konto, das gerade abgelehnt wurde. */
+    const shutOut = async (request: FastifyRequest): Promise<IStreamer | null> => {
+        const session = readSession(request, config, deps.now());
+        const pass = readPass(request);
+        const mine = session ? await deps.streamers.find(session.id) : pass && pass.reason !== null ? await deps.streamers.byDiscord(pass.id) : null;
+
+        return mine && (pass?.reason != null || !hasAccess(mine, config)) ? mine : null;
+    };
+
+    const away = (reply: FastifyReply, hint: AuthProblem, cookies: readonly string[] = []): FastifyReply => reply.header("Set-Cookie", [clear(STATE_COOKIE), ...cookies]).redirect(`/?hinweis=${hint}`);
 
     app.get("/api/auth/state", LIMIT, async (request): Promise<IAuthState> => {
         const session = readSession(request, config, deps.now());
         const streamer = session ? await deps.streamers.find(session.id) : null;
         const pass = readPass(request);
-        const step = streamer && hasAccess(streamer, config) ? "in" : !config.beta.on || passed(pass) ? "twitch" : "discord";
+        const open = config.beta.mode === "open";
+        const step = streamer && hasAccess(streamer, config) ? "in" : open || passed(pass) ? "twitch" : "discord";
 
         return {
-            beta: config.beta.on,
+            beta: !open,
             step,
             discord: pass && step !== "in" ? { name: pass.name, avatar: pass.avatar, role: pass.role } : null,
             problem: step === "discord" ? (pass?.reason ?? null) : null,
             inviteUrl: config.beta.inviteUrl,
+            account: (await shutOut(request))?.name ?? null,
             demo: config.demo,
         };
     });
 
     app.get("/api/auth/discord", LIMIT, async (request, reply) => {
-        if (!discord || !config.beta.on) return reply.redirect("/");
+        if (!discord || config.beta.mode === "open") return reply.redirect("/");
 
         const { nonce, header } = states.begin("discord", request);
 
@@ -83,10 +97,10 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
         try {
             const tokens = await discord.exchange(back.code);
             const member = await discord.member(tokens.access);
-            const verdict = judge(member, config.beta);
+            const verdict = enter(member, await deps.streamers.byDiscord(member.id), config.beta);
 
-            // Wer nicht rein darf, hinterlässt auch bei Discord nichts Offenes.
-            if (!verdict.ok) await discord.revoke(tokens.refresh);
+            // Wer nicht rein darf, hinterlässt auch bei Discord nichts Offenes. Angehaltene kommen wieder, ihr gespeicherter Schlüssel soll dann noch gehen.
+            if (!verdict.ok && verdict.reason !== "held") await discord.revoke(tokens.refresh);
 
             const pass: IPass = {
                 kind: "pass",
@@ -108,7 +122,7 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     });
 
     app.get("/api/auth/twitch", LIMIT, async (request, reply) => {
-        if (!twitch || (config.beta.on && !passed(readPass(request)))) return reply.redirect("/");
+        if (!twitch || (config.beta.mode !== "open" && !passed(readPass(request)))) return reply.redirect("/");
 
         const { nonce, header } = states.begin("twitch", request);
 
@@ -120,16 +134,25 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
         const pass = readPass(request);
 
         if (!back || !twitch) return away(reply, "cancelled");
-        if (config.beta.on && !passed(pass)) return away(reply, "cancelled");
+        const open = config.beta.mode === "open";
+        if (!open && !passed(pass)) return away(reply, "cancelled");
 
         try {
             const account = await twitch.account(back.code);
-            const info = config.beta.on && passed(pass) ? { id: pass.id, name: pass.name, refresh: pass.refresh } : null;
-            const result = await deps.streamers.saveLogin(account, info, deps.now(), config.beta.seats);
+            const info = !open && passed(pass) ? { id: pass.id, name: pass.name, refresh: pass.refresh, role: pass.role } : null;
+            const known = await deps.streamers.find(account.id);
+            const shut = isBlocked(config.beta, info?.id ?? known?.discordId ?? null, account.id) ? "blocked" : known && known.heldAt !== null ? "held" : null;
+            const session = (): string => sessionCookie(config, account.id, randomBytes(18).toString("base64url"), deps.now());
 
-            if (result !== "ok") return away(reply, result);
+            // Die Sitzung öffnet ohne Zugang nichts. Sie zeigt nur, wem das Konto gehört, damit es sich löschen lässt.
+            if (shut) return away(reply, shut, known ? [clear(PASS_COOKIE), session()] : []);
 
-            return await reply.header("Set-Cookie", [clear(STATE_COOKIE), clear(PASS_COOKIE), sessionCookie(config, account.id, randomBytes(18).toString("base64url"), deps.now())]).redirect(back.to);
+            const locked = config.beta.mode === "locked";
+            const result = await deps.streamers.saveLogin(account, info, deps.now(), locked ? 0 : config.beta.seats);
+
+            if (result !== "ok") return away(reply, result === "full" && locked ? "closed" : result);
+
+            return await reply.header("Set-Cookie", [clear(STATE_COOKIE), clear(PASS_COOKIE), session()]).redirect(back.to);
         } catch (error) {
             if (!(error instanceof ProviderUnavailable)) throw error;
 
@@ -142,6 +165,19 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     }
 
     app.post("/api/auth/forget", LIMIT, async (_request, reply) => reply.header("Set-Cookie", clear(PASS_COOKIE)).send({ ok: true }));
+
+    /** Für alle ohne Zugang. Wer Zugang hat, löscht in den Einstellungen. */
+    app.delete("/api/auth/account", LIMIT, async (request, reply) => {
+        const mine = await shutOut(request);
+        if (!mine) throw new PublicError(404, "Hier gibt es kein Konto zu löschen. Melde dich zuerst an.");
+
+        await removeAccount(app, config, deps, mine.userId);
+
+        const session = readSession(request, config, deps.now());
+        if (session) revokeSession(session, deps.now());
+
+        return reply.header("Set-Cookie", clear(SESSION_COOKIE)).send({ ok: true });
+    });
 
     app.post("/api/auth/logout", LIMIT, async (request, reply) => {
         const session = readSession(request, config, deps.now());

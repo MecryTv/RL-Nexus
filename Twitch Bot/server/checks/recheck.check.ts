@@ -13,7 +13,7 @@ const NOW = 1_800_000_000_000;
 const fresh = (change: Partial<IStreamer> = {}): IStreamer => streamer({ accessCheckedAt: NOW - 7 * HOUR, discordRefresh: seal("alt", SECRET), ...change });
 
 function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "member-down" | "revoked") {
-    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null }[], removed: [] as string[], removedWas: [] as (string | null)[], waits: 0 };
+    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null; role: string | null }[], removed: [] as string[], removedWas: [] as (string | null)[], waits: 0 };
     const deps: IRecheckDeps = {
         now: () => NOW,
         wait: async () => {
@@ -30,7 +30,7 @@ function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "mem
             member: async () => {
                 if (answer === "member-down") throw new Error("weg");
 
-                return { id: "2", name: "Mecry", avatar: null, roles: answer === "guild" ? null : answer === "ok" ? ["1576886628688072755"] : [] };
+                return { id: "222222222222222222", name: "Mecry", avatar: null, roles: answer === "guild" ? null : answer === "ok" ? ["1576886628688072755"] : [] };
             },
         },
         save: async (id, state) => {
@@ -84,6 +84,53 @@ export async function checkRecheck(): Promise<void> {
         await recheckRound(makeConfig({ BETA: "0" }), deps);
 
         assert.deepEqual([seen.refreshed.length, seen.saved.length], [0, 0]);
+    });
+
+    await check("Gesperrte bleiben unberührt, auch nach 90 Tagen", async () => {
+        const { deps, seen } = fake([fresh({ discordId: "222222222222222222", pausedAt: NOW - 91 * DAY, accessOk: false })], "role");
+        const own = makeConfig();
+        own.beta.people = [{ kind: "blocked", discordId: "222222222222222222", twitchId: null }];
+        await recheckRound(own, deps);
+
+        assert.deepEqual([seen.refreshed, seen.saved, seen.removed], [[], [], []]);
+    });
+
+    await check("Angehaltene werden nicht geprüft, nach 90 Tagen gelöscht, auch bei offener Beta", async () => {
+        for (const env of [{}, { BETA: "0" }] as Record<string, string>[]) {
+            const soon = fake([fresh({ heldAt: NOW - 90 * DAY + 1 })], "role");
+            await recheckRound(makeConfig(env), soon.deps);
+            assert.deepEqual([soon.seen.refreshed, soon.seen.saved, soon.seen.removed], [[], [], []]);
+
+            const late = fake([fresh({ heldAt: NOW - 90 * DAY })], "ok");
+            await recheckRound(makeConfig(env), late.deps);
+            assert.deepEqual(late.seen.removed, ["1001"]);
+        }
+    });
+
+    await check("Von Hand freigegeben: ohne Rolle drin, auch wenn Discord schweigt, und nie gelöscht", async () => {
+        const own = makeConfig();
+        own.beta.people = [{ kind: "allowed", discordId: "222222222222222222", twitchId: null }];
+        const role = fake([fresh({ accessOk: false, pausedAt: NOW - 91 * DAY })], "role");
+        await recheckRound(own, role.deps);
+        assert.deepEqual([role.seen.saved[0].accessOk, role.seen.saved[0].pausedAt, role.seen.saved[0].role, role.seen.removed], [true, null, "von Hand", []]);
+
+        const down = fake([fresh({ accessCheckedAt: NOW - 40 * DAY })], "down");
+        await recheckRound(own, down.deps);
+        assert.deepEqual([down.seen.saved, down.seen.removed], [[], []]);
+    });
+
+    await check("Hat sich geändert, wer darf, werden alle geprüft", async () => {
+        const { deps, seen } = fake([fresh({ userId: "1", accessCheckedAt: NOW - 1 }), fresh({ userId: "2" })], "role");
+        await recheckRound(config, deps, true);
+
+        assert.deepEqual(seen.saved.map((entry) => [entry.id, entry.pausedAt]), [["1", NOW], ["2", NOW]]);
+    });
+
+    await check("Die Rolle steht danach beim Streamer", async () => {
+        const { deps, seen } = fake([fresh()], "ok");
+        await recheckRound(config, deps);
+
+        assert.equal(seen.saved[0].role, "Beta Tester");
     });
 
     await check("Je Streamer höchstens alle sechs Stunden", async () => {

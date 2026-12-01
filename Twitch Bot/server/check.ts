@@ -10,6 +10,7 @@ import { checkAccess } from "./checks/access.check.ts";
 import { checkActivity } from "./checks/activity.check.ts";
 import { checkApp } from "./checks/app.check.ts";
 import { checkAuth } from "./checks/auth.check.ts";
+import { checkBeta } from "./checks/beta.check.ts";
 import { checkChat } from "./checks/chat.check.ts";
 import { checkCompare } from "./checks/compare.check.ts";
 import { checkCommands } from "./checks/commands.check.ts";
@@ -49,6 +50,7 @@ const CHECKS: Readonly<Record<string, () => Promise<void>>> = {
     session: checkSession,
     access: checkAccess,
     auth: checkAuth,
+    beta: checkBeta,
     helix: checkHelix,
     recheck: checkRecheck,
     me: checkMe,

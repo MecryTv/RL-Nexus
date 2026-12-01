@@ -1,3 +1,5 @@
+import type { BetaMode, IBetaPerson } from "./auth/access.ts";
+
 /**
  * Die Einstellungen aus den Umgebungsvariablen (siehe .env.example). Fehlt
  * etwas Wichtiges, startet der Server nicht und nennt, was fehlt.
@@ -30,12 +32,15 @@ export interface IConfig {
     readonly demo: boolean;
     /** Versiegelt Cookies und gespeicherte Tokens. Nicht das Secret des Discord Bots. */
     readonly sessionSecret: string;
+    /** Art, Rollen, Plätze und Leute ändert server/beta.ts, sobald das Admin Dashboard etwas einstellt. */
     readonly beta: {
-        readonly on: boolean;
+        mode: BetaMode;
         readonly guildId: string;
-        readonly roles: readonly IBetaRole[];
-        readonly seats: number;
+        roles: readonly IBetaRole[];
+        seats: number;
         readonly inviteUrl: string | null;
+        /** Von Hand freigegeben oder gesperrt. */
+        people: readonly IBetaPerson[];
     };
     readonly discord: IOAuthClient | null;
     readonly twitch: IOAuthClient | null;
@@ -123,7 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): ICo
         port: number(env.PORT || argv.find((arg) => arg.startsWith("--port="))?.slice(7), developer ? 3002 : 5178, "PORT"),
         demo,
         sessionSecret,
-        beta: { on: betaOn, guildId, roles: roles(get("BETA_ROLE_IDS")), seats: number(env.BETA_SEATS, 20, "BETA_SEATS"), inviteUrl: get("DISCORD_INVITE_URL") || null },
+        beta: { mode: betaOn ? "closed" : "open", guildId, roles: roles(get("BETA_ROLE_IDS")), seats: number(env.BETA_SEATS, 20, "BETA_SEATS"), inviteUrl: get("DISCORD_INVITE_URL") || null, people: [] },
         discord,
         twitch,
         epic: epic ? { ...epic, deploymentId: get("EPIC_DEPLOYMENT_ID") } : null,

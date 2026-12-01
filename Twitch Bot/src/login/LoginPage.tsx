@@ -4,8 +4,9 @@ import { AUTH_HINTS, type AuthProblem, type IAuthState } from "../../shared/api"
 import { ApiError, SIGNED_OUT, api } from "../api/client";
 import { Backdrop } from "../components/Backdrop";
 import { Brand } from "../components/Brand";
-import { LinkButton } from "../components/Button";
+import { Button, LinkButton } from "../components/Button";
 import { Chip } from "../components/Chip";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Icon } from "../components/Icon";
 import { Panel } from "../components/Panel";
 import { useToast } from "../components/Toast";
@@ -23,6 +24,9 @@ const HINTS: Readonly<Record<AuthProblem, readonly [title: string, text: string]
     unavailable: ["Die Anmeldung hat nicht geklappt", "Discord oder Twitch antwortet gerade nicht. Versuch es gleich noch einmal."],
     guild: ["Du bist nicht auf dem Support Discord", ""],
     role: ["Dir fehlt die Rolle Beta Tester", ""],
+    blocked: ["Du bist für Ballcam gesperrt", "Wenn du das für einen Irrtum hältst, melde dich auf dem Support Discord."],
+    held: ["Dein Zugang ist gerade angehalten", "Deine Daten sind noch da. Auf dem Support Discord erfährst du, wie es weitergeht."],
+    closed: ["Gerade kommt niemand Neues dazu", "Die Closed Beta nimmt im Moment keine neuen Streamer auf. Schau später wieder vorbei."],
 };
 
 type Tone = "active" | "done" | "error" | "locked";
@@ -79,6 +83,39 @@ function Demo(): JSX.Element {
     );
 }
 
+/** Wer ein Konto hat, aber gerade keinen Zugang, kann es hier löschen. */
+function OwnAccount({ name }: { readonly name: string }): JSX.Element {
+    const toast = useToast();
+    const [asking, setAsking] = useState(false);
+    const [busy, setBusy] = useState(false);
+
+    const remove = (): void => {
+        setBusy(true);
+        api("/api/auth/account", { method: "DELETE" })
+            .then(() => {
+                setAsking(false);
+                toast("Dein Konto ist gelöscht");
+                window.dispatchEvent(new Event(SIGNED_OUT));
+            })
+            .catch((error: unknown) => toast(error instanceof ApiError ? error.message : "Das hat nicht geklappt.", "error"))
+            .finally(() => setBusy(false));
+    };
+
+    return (
+        <section className={styles.account}>
+            <p>
+                Zu dir gehört das Konto <b>{name}</b>. Du kannst es auch jetzt löschen.
+            </p>
+            <Button size="sm" variant="danger" onClick={() => setAsking(true)}>
+                Konto löschen
+            </Button>
+            <ConfirmDialog open={asking} title="Konto löschen?" confirmLabel="Löschen" tone="danger" busy={busy} onCancel={() => setAsking(false)} onConfirm={remove}>
+                <p>Overlays, Karten, Befehle, Timer, Streams und Ränge von {name} sind danach weg. Das lässt sich nicht zurücknehmen.</p>
+            </ConfirmDialog>
+        </section>
+    );
+}
+
 export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Element {
     const [params] = useSearchParams();
     const hint = AUTH_HINTS.find((value) => value === params.get("hinweis"));
@@ -90,7 +127,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
     const twitch = `/api/auth/twitch${to && `?${to}`}`;
     const other = `/api/auth/discord?again=1${to && `&${to}`}`;
 
-    const problem = state.problem === "guild" || state.problem === "role" ? state.problem : null;
+    const problem = state.step === "discord" ? state.problem : null;
     const invite = state.inviteUrl;
 
     const who = state.discord && (
@@ -144,7 +181,9 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
                 <p>
                     {problem === "guild"
                         ? "Tritt dem RL Nexus Support Discord bei, dann prüfen wir noch einmal."
-                        : "Auf dem Support Discord bist du schon. Frag dort nach einem Platz in der Closed Beta, danach geht es hier weiter. Gespeichert haben wir nichts."}
+                        : problem === "role"
+                          ? `Auf dem Support Discord bist du schon. Frag dort nach einem Platz in der Closed Beta, danach geht es hier weiter.${state.account === null ? " Gespeichert haben wir nichts." : ""}`
+                          : HINTS[problem][1]}
                 </p>
                 {who}
                 <div className={styles.go}>
@@ -174,7 +213,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
         </>
     );
 
-    const sub = !state.demo && state.beta && state.step === "twitch" ? "Discord passt. Jetzt noch dein Twitch-Konto." : problem ? "Fast geschafft." : "Melde dich an und bring Rang, Session und Chatbefehle in deinen Stream.";
+    const sub = !state.demo && state.beta && state.step === "twitch" ? "Discord passt. Jetzt noch dein Twitch-Konto." : problem === "guild" || problem === "role" ? "Fast geschafft." : "Melde dich an und bring Rang, Session und Chatbefehle in deinen Stream.";
 
     return (
         <>
@@ -189,7 +228,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
                         </h1>
                         <p className={styles.sub}>{sub}</p>
                     </div>
-                    {hint && (
+                    {hint && hint !== problem && (
                         <Panel className={`${styles.step} ${styles.error}`}>
                             <div role="alert" className={styles.hint}>
                                 <Icon name="warning" size={22} />
@@ -201,6 +240,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
                         </Panel>
                     )}
                     <div className={styles.steps}>{steps}</div>
+                    {state.account !== null && <OwnAccount name={state.account} />}
                     <footer className={styles.foot}>
                         {state.beta && <span>Closed Beta</span>}
                         {invite && (

@@ -13,7 +13,7 @@ async function clean(): Promise<void> {
 }
 
 async function seed(userId: string, discordId: string): Promise<void> {
-    await databaseStreamers.saveLogin({ id: userId, login: "checkdb", name: "CheckDb", avatar: null }, { id: discordId, name: "Mecry", refresh: "x" }, 1000, 1_000_000);
+    await databaseStreamers.saveLogin({ id: userId, login: "checkdb", name: "CheckDb", avatar: null }, { id: discordId, name: "Mecry", refresh: "x", role: null }, 1000, 1_000_000);
 }
 
 async function tracked(): Promise<{ readonly ranks: number; readonly open: number; readonly ended: number }> {

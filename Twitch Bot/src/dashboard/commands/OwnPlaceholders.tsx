@@ -9,10 +9,10 @@ import { Icon } from "../../components/Icon";
 import { Panel } from "../../components/Panel";
 import { Segmented } from "../../components/Segmented";
 import { useToast } from "../../components/Toast";
+import { useLimit } from "../me";
 import type { IPlaceholders } from "./own";
 import styles from "./OwnPlaceholders.module.scss";
 
-const LIMIT = 20;
 const VALUE_MAX = 200;
 
 type Kind = IOwnPlaceholder["kind"];
@@ -116,6 +116,7 @@ function NewForm({
 
 /** Eigene Platzhalter: Texte und Zähler, für Befehle und Timer. */
 export function OwnPlaceholders({ placeholders: { own, reload }, counter }: { readonly placeholders: IPlaceholders; readonly counter: string | undefined }): JSX.Element {
+    const limit = useLimit("placeholders");
     const toast = useToast();
     const [adding, setAdding] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -142,7 +143,7 @@ export function OwnPlaceholders({ placeholders: { own, reload }, counter }: { re
             <div className={styles.head}>
                 <h2>Eigene Platzhalter</h2>
                 {!adding && (
-                    <Button size="sm" disabled={own.length >= LIMIT} title={own.length >= LIMIT ? `Mehr als ${LIMIT} gehen nicht` : undefined} onClick={() => setAdding(true)}>
+                    <Button size="sm" disabled={own.length >= limit} title={own.length >= limit ? `Mehr als ${limit} gehen nicht` : undefined} onClick={() => setAdding(true)}>
                         Neu
                     </Button>
                 )}

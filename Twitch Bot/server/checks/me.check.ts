@@ -33,6 +33,7 @@ export async function checkMe(): Promise<void> {
             live: null,
             ranksAt: null,
             twitchOk: true,
+            limits: { overlays: 5, cards: 5, images: 10, commands: 50, categories: 15, placeholders: 20, quotes: 200, timers: 10 },
             counts: { overlays: 0, commands: 4, timers: 0 },
         });
     });

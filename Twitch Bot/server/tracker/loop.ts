@@ -45,6 +45,8 @@ export interface ITracker {
     live(userId: string): ILive | null;
     /** Hat Twitch im letzten Takt geantwortet? */
     twitchOk(): boolean;
+    /** Hat Prime zuletzt geantwortet? null: noch nicht gefragt. */
+    primeOk(): boolean | null;
     /** Die Kategorie, die als Rocket League zählt. */
     readonly gameId: string;
 }
@@ -52,6 +54,7 @@ export interface ITracker {
 export function createTracker(deps: ITrackerDeps): ITracker {
     let streams = new Map<string, ILive>();
     let twitchOk = true;
+    let primeOk: boolean | null = null;
     let ticking = false;
     let skip = 0;
     let queue: Promise<unknown> = Promise.resolve();
@@ -75,7 +78,15 @@ export function createTracker(deps: ITrackerDeps): ITracker {
         deps.log(`${key}: ${error instanceof Error ? error.message : String(error)}`);
     }
 
+    async function ask(epicIds: readonly string[]): Promise<Map<string, readonly ISkill[]>> {
+        const skills = await deps.prime.skills(epicIds);
+        primeOk = true;
+
+        return skills;
+    }
+
     function primeFailed(error: unknown): void {
+        primeOk = false;
         if (error instanceof PrimeError && error.type === "Busy") skip = BUSY_TICKS;
 
         log(error instanceof PrimeError ? `Prime (${error.type})` : "Prime", error);
@@ -165,7 +176,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
         let skills: Map<string, readonly ISkill[]>;
 
         try {
-            skills = await deps.prime.skills(playing.map((one) => one.epicId));
+            skills = await ask(playing.map((one) => one.epicId));
         } catch (error) {
             primeFailed(error);
 
@@ -240,7 +251,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
                     if (deps.now() - (refreshed.get(epicId) ?? -Infinity) < REFRESH_EVERY) return;
                     refreshed.set(epicId, deps.now());
 
-                    const own = (await deps.prime.skills([epicId])).get(epicId);
+                    const own = (await ask([epicId])).get(epicId);
                     if (!own) return;
 
                     const session = (await deps.store.sessions()).find((one) => one.userId === userId) ?? null;
@@ -256,6 +267,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
 
         live: (userId) => streams.get(userId) ?? null,
         twitchOk: () => twitchOk,
+        primeOk: () => primeOk,
         gameId: deps.gameId,
     };
 }

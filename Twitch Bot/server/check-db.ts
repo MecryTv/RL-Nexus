@@ -5,6 +5,7 @@
  *
  *   npm run check:db
  */
+import { checkBetaDb } from "./checks/db/beta.check.ts";
 import { checkBotDb } from "./checks/db/bot.check.ts";
 import { checkCommandsDb } from "./checks/db/commands.check.ts";
 import { checkEpicDb } from "./checks/db/epic.check.ts";
@@ -34,6 +35,7 @@ try {
 await checkSchemaDb(database);
 await checkStreamersDb();
 await checkRecheckDb();
+await checkBetaDb();
 await checkEpicDb();
 await checkTrackerDb();
 await checkHistoryDb();

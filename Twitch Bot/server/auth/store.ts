@@ -15,8 +15,12 @@ export interface IStreamer {
     /** Versiegelt (session.ts). */
     readonly discordRefresh: string | null;
     readonly accessOk: boolean;
+    /** Rolle, über die der Zugang kam, oder „von Hand“. */
+    readonly accessRole: string | null;
     readonly accessCheckedAt: number | null;
     readonly pausedAt: number | null;
+    /** Im Admin Dashboard angehalten. */
+    readonly heldAt: number | null;
     readonly epicId: string | null;
     readonly epicName: string | null;
     readonly epicLinkedAt: number | null;
@@ -28,6 +32,7 @@ export interface IPassInfo {
     readonly name: string;
     /** Versiegelter Refresh-Token. */
     readonly refresh: string;
+    readonly role: string | null;
 }
 
 /** Was Seitenleiste und Kopfzeile zeigen. */
@@ -42,7 +47,8 @@ export interface ISummary {
 
 export interface IStreamerStore {
     find(userId: string): Promise<IStreamer | null>;
-    /** pass ist null, wenn die Beta aus ist. */
+    byDiscord(discordId: string): Promise<IStreamer | null>;
+    /** pass ist null, wenn die Beta offen ist. */
     saveLogin(user: ITwitchAccount, pass: IPassInfo | null, now: number, seats: number): Promise<"ok" | "taken" | "full">;
     /** Löscht alles, was zum Streamer gehört, und gibt die alte Zeile zurück. */
     remove(userId: string): Promise<IStreamer | null>;
@@ -62,8 +68,10 @@ interface IRow {
     discord_name: string | null;
     discord_refresh: string | null;
     access_ok: number;
+    access_role: string | null;
     access_checked_at: number | null;
     paused_at: number | null;
+    held_at: number | null;
     epic_account_id: string | null;
     epic_name: string | null;
     epic_linked_at: number | null;
@@ -80,8 +88,10 @@ export function toStreamer(row: IRow): IStreamer {
         discordName: row.discord_name,
         discordRefresh: row.discord_refresh,
         accessOk: row.access_ok === 1,
+        accessRole: row.access_role,
         accessCheckedAt: row.access_checked_at,
         pausedAt: row.paused_at,
+        heldAt: row.held_at,
         epicId: row.epic_account_id,
         epicName: row.epic_name,
         epicLinkedAt: row.epic_linked_at,
@@ -104,6 +114,12 @@ const duplicate = (error: unknown): boolean => (error as { code?: unknown }).cod
 export const databaseStreamers: IStreamerStore = {
     find: findStreamer,
 
+    async byDiscord(discordId) {
+        const [row] = await query<IRow[]>("SELECT * FROM streamers WHERE discord_id = ?", [discordId]);
+
+        return row ? toStreamer(row) : null;
+    },
+
     async saveLogin(user, pass, now, seats) {
         try {
             return await withTransaction(async (run) => {
@@ -112,19 +128,19 @@ export const databaseStreamers: IStreamerStore = {
                 if (pass) {
                     const taken = await run<unknown[]>("SELECT 1 FROM streamers WHERE discord_id = ? AND user_id <> ?", [pass.id, user.id]);
                     if (taken.length > 0) return "taken";
+                }
 
-                    if (!old) {
-                        // Sperrt die gezählten Zeilen, damit zwei gleichzeitige Anmeldungen nicht beide den letzten Platz bekommen.
-                        const [{ count }] = await run<{ count: number }[]>("SELECT COUNT(*) AS count FROM streamers WHERE paused_at IS NULL FOR UPDATE");
-                        if (count >= seats) return "full";
-                    }
+                if (!old) {
+                    // Sperrt die gezählten Zeilen, damit zwei gleichzeitige Anmeldungen nicht beide den letzten Platz bekommen.
+                    const [{ count }] = await run<{ count: number }[]>("SELECT COUNT(*) AS count FROM streamers WHERE paused_at IS NULL AND held_at IS NULL FOR UPDATE");
+                    if (count >= seats) return "full";
                 }
 
                 if (old) await run("UPDATE streamers SET login = ?, name = ?, avatar = ?, last_login_at = ? WHERE user_id = ?", [user.login, user.name, user.avatar, now, user.id]);
                 else await run("INSERT INTO streamers (user_id, login, name, avatar, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?)", [user.id, user.login, user.name, user.avatar, now, now]);
 
                 if (pass) {
-                    await run("UPDATE streamers SET discord_id = ?, discord_name = ?, discord_refresh = ?, access_ok = 1, access_checked_at = ?, paused_at = NULL WHERE user_id = ?", [pass.id, pass.name, pass.refresh, now, user.id]);
+                    await run("UPDATE streamers SET discord_id = ?, discord_name = ?, discord_refresh = ?, access_ok = 1, access_role = ?, access_checked_at = ?, paused_at = NULL WHERE user_id = ?", [pass.id, pass.name, pass.refresh, pass.role, now, user.id]);
                 }
 
                 return "ok";

@@ -16,7 +16,8 @@ export async function checkConfig(): Promise<void> {
     await check("Vorgaben der Beta", () => {
         const config = loadConfig(ENV, []);
 
-        assert.equal(config.beta.on, true);
+        assert.equal(config.beta.mode, "closed");
+        assert.equal(loadConfig({ ...ENV, BETA: "0" }, []).beta.mode, "open");
         assert.equal(config.beta.guildId, "1547258700480253982");
         assert.deepEqual(
             config.beta.roles.map((role) => role.id),
