@@ -14,6 +14,7 @@ import { closeDatabase, connectDatabase } from "./db.ts";
 import { closeEvents } from "./events.ts";
 import { closeAllMail } from "./mail/pool.ts";
 import { scheduleShopExpiry } from "./shop/expiry.ts";
+import { scheduleBetaRoles } from "./beta/role.ts";
 import { schedulePartnerRoles } from "./partners/role.ts";
 import { scheduleNews } from "./news/clock.ts";
 import { schedulePartnerLive } from "./partners/live.ts";
@@ -57,6 +58,7 @@ void warmNames(config).catch((error: unknown) => console.error(`🔎 Namen für 
 scheduleCommandSync(config);
 scheduleShopExpiry(config);
 schedulePartnerRoles(config);
+scheduleBetaRoles(config);
 scheduleNews(config);
 schedulePartnerLive(config);
 // W-0138: Aufrufe aus dem eigenen nginx-Protokoll, jede Minute.

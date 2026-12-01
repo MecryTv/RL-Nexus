@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { normalizeCode, type IBetaCode, type IBetaView } from "../../shared/beta.ts";
 import { accessOf } from "../access.ts";
 import { audit, type IActor } from "../audit.ts";
+import { syncBetaRole } from "../beta/role.ts";
 import { createCodes, listCodes, listTesters, parseCodesInput, redeem, removeTester, revokeCode } from "../beta/store.ts";
 import { verifyToken } from "../bot.ts";
 import type { IConfig } from "../config.ts";
@@ -99,7 +100,8 @@ export async function betaRoutes(app: FastifyInstance, { config }: { config: ICo
         return { ok: true };
     });
 
-    app.delete("/api/beta/members/:userId", async (request): Promise<{ ok: true }> => {
+    // roleNote: warum die Rolle @Beta Tester noch dran ist (W-0161). Der Zeitgeber versucht es weiter.
+    app.delete("/api/beta/members/:userId", async (request): Promise<{ ok: true; roleNote: string | null }> => {
         const actor = accessOf(request);
         const userId = snowflake((request.params as { userId?: string }).userId);
 
@@ -108,9 +110,12 @@ export async function betaRoutes(app: FastifyInstance, { config }: { config: ICo
         if (!(await removeTester(userId))) throw new PublicError(404, "Diese Person hat keinen Beta-Zugang.");
 
         await audit(actor, "beta.remove", userId);
+
+        const role = await syncBetaRole(config, userId, { mayRemove: true, actor });
+
         publish("beta");
 
-        return { ok: true };
+        return { ok: true, roleNote: role.state === "removing" ? role.note : null };
     });
 }
 
@@ -140,6 +145,8 @@ export async function internalBetaRoutes(app: FastifyInstance, { config }: { con
 
         await audit(actor, "beta.redeem", actor.id, code);
         publish("beta");
+        // Ohne Warten: Der Bot gibt nach 10 Sekunden auf, und der Zugang gilt auch ohne Rolle.
+        void syncBetaRole(config, actor.id, { mayRemove: false }).catch((error: Error) => console.warn("[beta] Rolle nach dem Einlösen:", error.message));
 
         return { ok: true };
     });
