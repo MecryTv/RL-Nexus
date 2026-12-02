@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AuthProblem, IAuthState } from "../../shared/api.ts";
-import { enter, hasAccess, isBlocked, type Refusal } from "../auth/access.ts";
+import { accessMark, enter, hasAccess, isBlocked, type Refusal } from "../auth/access.ts";
 import { createDiscord } from "../auth/discord.ts";
 import { ProviderUnavailable } from "../auth/oauth.ts";
 import { removeAccount } from "../auth/remove.ts";
@@ -31,6 +31,8 @@ interface IPass {
     readonly reason: Refusal | null;
     /** Versiegelt, nur bei bestandener Prüfung. */
     readonly refresh: string | null;
+    /** Was beim Discord-Schritt über den Zugang entschied. Ändert es sich, beginnt die Anmeldung von vorn. */
+    readonly mark: string;
     readonly exp: number;
 }
 
@@ -51,7 +53,7 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
 
         return pass?.kind === "pass" && pass.exp > deps.now() ? pass : null;
     };
-    const passed = (pass: IPass | null): pass is IPass & { readonly refresh: string } => pass !== null && pass.reason === null && pass.refresh !== null;
+    const passed = (pass: IPass | null): pass is IPass & { readonly refresh: string } => pass !== null && pass.reason === null && pass.refresh !== null && pass.mark === accessMark(config.beta);
 
     /** Das eigene Konto ohne Zugang: aus der Sitzung, sonst über das Discord-Konto, das gerade abgelehnt wurde. */
     const shutOut = async (request: FastifyRequest): Promise<IStreamer | null> => {
@@ -70,12 +72,15 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
         const pass = readPass(request);
         const open = config.beta.mode === "open";
         const step = streamer && hasAccess(streamer, config) ? "in" : open || passed(pass) ? "twitch" : "discord";
+        // Aus der Sitzung geflogen: Der Grund steht da, auch ohne Discord-Schritt. Pausiert zählt nicht mehr, sobald Discord wieder passt.
+        const shut = streamer && step !== "in" ? (isBlocked(config.beta, streamer.discordId, streamer.userId) ? "blocked" : streamer.heldAt !== null ? "held" : passed(pass) ? null : "paused") : null;
 
         return {
             beta: !open,
             step,
             discord: pass && step !== "in" ? { name: pass.name, avatar: pass.avatar, role: pass.role } : null,
-            problem: step === "discord" ? (pass?.reason ?? null) : null,
+            problem: shut ?? (step === "discord" ? (pass?.reason ?? null) : null),
+            locked: config.beta.mode === "locked",
             inviteUrl: config.beta.inviteUrl,
             account: (await shutOut(request))?.name ?? null,
             demo: config.demo,
@@ -109,6 +114,7 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
                 avatar: member.avatar,
                 role: verdict.ok ? verdict.role : null,
                 reason: verdict.ok ? null : verdict.reason,
+                mark: accessMark(config.beta),
                 refresh: verdict.ok ? seal(tokens.refresh, config.sessionSecret) : null,
                 exp: deps.now() + PASS_TTL * 1000,
             };
@@ -122,7 +128,8 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
     });
 
     app.get("/api/auth/twitch", LIMIT, async (request, reply) => {
-        if (!twitch || (config.beta.mode !== "open" && !passed(readPass(request)))) return reply.redirect("/");
+        // Bei „Geschlossen“ auch ohne Discord: für Konten, die ohne Discord dazukamen.
+        if (!twitch || (config.beta.mode === "closed" && !passed(readPass(request)))) return reply.redirect("/");
 
         const { nonce, header } = states.begin("twitch", request);
 
@@ -135,7 +142,8 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
 
         if (!back || !twitch) return away(reply, "cancelled");
         const open = config.beta.mode === "open";
-        if (!open && !passed(pass)) return away(reply, "cancelled");
+        const locked = config.beta.mode === "locked";
+        if (!open && !locked && !passed(pass)) return away(reply, "cancelled");
 
         try {
             const account = await twitch.account(back.code);
@@ -146,8 +154,9 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
 
             // Die Sitzung öffnet ohne Zugang nichts. Sie zeigt nur, wem das Konto gehört, damit es sich löschen lässt.
             if (shut) return away(reply, shut, known ? [clear(PASS_COOKIE), session()] : []);
+            // Ohne Discord kommt bei „Geschlossen“ nur hinein, wer ohne Discord schon dabei ist.
+            if (!open && !info && !(known && known.discordId === null && hasAccess(known, config))) return away(reply, "closed");
 
-            const locked = config.beta.mode === "locked";
             const result = await deps.streamers.saveLogin(account, info, deps.now(), locked ? 0 : config.beta.seats);
 
             if (result !== "ok") return away(reply, result === "full" && locked ? "closed" : result);
@@ -176,7 +185,7 @@ export async function authRoutes(app: FastifyInstance, { config, deps }: { reado
         const session = readSession(request, config, deps.now());
         if (session) revokeSession(session, deps.now());
 
-        return reply.header("Set-Cookie", clear(SESSION_COOKIE)).send({ ok: true });
+        return reply.header("Set-Cookie", [clear(SESSION_COOKIE), clear(PASS_COOKIE)]).send({ ok: true });
     });
 
     app.post("/api/auth/logout", LIMIT, async (request, reply) => {

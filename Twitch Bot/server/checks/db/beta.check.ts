@@ -10,7 +10,7 @@ const beat = (change: Partial<IBeat> = {}): IBeat => ({
     at: 1000,
     startedAt: 500,
     version: "0.1.0",
-    settings: { mode: "closed", seats: 20, roles: [{ id: "1576886628688072755", name: "Beta Tester" }], limits: { overlays: 5, cards: 5, images: 10, commands: 50, categories: 15, placeholders: 20, quotes: 200, timers: 10 }, guildId: "1547258700480253982" },
+    settings: { mode: "closed", seats: 20, roles: [{ id: "1576886628688072755", name: "Beta Tester" }], limits: { overlays: 5, cards: 5, images: 10, commands: 50, categories: 15, placeholders: 20, quotes: 200, timers: 10 }, guildId: "1547258700480253982", mark: "0123456789abcdef" },
     botLogin: "ballcambot",
     twitchOk: true,
     primeOk: null,

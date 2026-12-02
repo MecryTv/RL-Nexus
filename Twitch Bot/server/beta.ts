@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { ILimits } from "../shared/api.ts";
 import { forget } from "./activity.ts";
-import { BETA_MODES, type BetaMode, type IBetaPerson } from "./auth/access.ts";
+import { BETA_MODES, accessMark, type BetaMode, type IBetaPerson } from "./auth/access.ts";
 import type { IBetaRole, IConfig } from "./config.ts";
 import { query } from "./db.ts";
 import { publish } from "./events.ts";
@@ -39,6 +39,8 @@ export interface IBetaLoad {
     readonly people: readonly IBetaPerson[];
     /** Alle Streamer und seit wann sie angehalten sind. */
     readonly held: ReadonlyMap<string, number | null>;
+    /** Der Fingerabdruck aus dem letzten Herzschlag, null vor dem ersten. */
+    readonly mark?: string | null;
 }
 
 export interface IBeat {
@@ -46,7 +48,7 @@ export interface IBeat {
     readonly startedAt: number;
     readonly version: string;
     /** Was gerade gilt. */
-    readonly settings: { readonly mode: BetaMode; readonly seats: number; readonly roles: readonly IBetaRole[]; readonly limits: ILimits; readonly guildId: string };
+    readonly settings: { readonly mode: BetaMode; readonly seats: number; readonly roles: readonly IBetaRole[]; readonly limits: ILimits; readonly guildId: string; readonly mark: string };
     readonly botLogin: string | null;
     readonly twitchOk: boolean;
     readonly primeOk: boolean | null;
@@ -117,7 +119,7 @@ export function applySettings({ beta }: Pick<IConfig, "beta">, start: IStart, se
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
-export function createBeta(config: Pick<IConfig, "beta">, deps: IBetaDeps): { tick(): Promise<void> } {
+export function createBeta(config: Pick<IConfig, "beta">, deps: IBetaDeps): { start(): Promise<void>; tick(): Promise<void> } {
     const { beta } = config;
     const start: IStart = { mode: beta.mode, seats: beta.seats, roles: beta.roles, limits: limits() };
     const startedAt = deps.now();
@@ -137,8 +139,12 @@ export function createBeta(config: Pick<IConfig, "beta">, deps: IBetaDeps): { ti
 
         const known = held;
         held = load.held;
-        // Beim ersten Mal ist noch niemand verbunden.
-        if (known === null) return;
+
+        // Beim ersten Mal ist noch niemand verbunden. Hat sich, während Ballcam aus war, geändert, wer darf, wird nachgeprüft.
+        if (known === null) {
+            if (load.mark && load.mark !== accessMark(beta)) deps.recheck();
+            return;
+        }
 
         const all = access || people || JSON.stringify(limits()) !== before.limits;
 
@@ -150,11 +156,19 @@ export function createBeta(config: Pick<IConfig, "beta">, deps: IBetaDeps): { ti
         if (access || people) deps.recheck();
     }
 
+    const beat = (): Promise<void> => deps.beat({ at: deps.now(), startedAt, version, settings: { mode: beta.mode, seats: beta.seats, roles: beta.roles, limits: limits(), guildId: beta.guildId, mark: accessMark(beta) }, ...deps.info() });
+
     return {
+        /** Beim Start: Lässt sich nichts lesen, startet Ballcam nicht, sonst gälte keine Sperre. */
+        async start() {
+            apply(await deps.load());
+            await beat().catch((error: unknown) => deps.log(`Herzschlag: ${error instanceof Error ? error.message : String(error)}`));
+        },
+
         async tick() {
             try {
                 apply(await deps.load());
-                await deps.beat({ at: deps.now(), startedAt, version, settings: { mode: beta.mode, seats: beta.seats, roles: beta.roles, limits: limits(), guildId: beta.guildId }, ...deps.info() });
+                await beat();
             } catch (error) {
                 if (deps.now() - logged < LOG_EVERY) return;
 
@@ -167,16 +181,19 @@ export function createBeta(config: Pick<IConfig, "beta">, deps: IBetaDeps): { ti
 
 export const databaseBeta: Pick<IBetaDeps, "load" | "beat"> = {
     async load() {
-        const [settings, people, streamers] = await Promise.all([
+        const [settings, people, streamers, pulse] = await Promise.all([
             query<IRawSettings[]>("SELECT mode, seats, roles, limits FROM beta_settings WHERE id = 1"),
             query<{ kind: IBetaPerson["kind"]; discord_id: string | null; twitch_id: string | null }[]>("SELECT kind, discord_id, twitch_id FROM beta_people ORDER BY id"),
             query<{ user_id: string; held_at: number | null }[]>("SELECT user_id, held_at FROM streamers"),
+            query<{ settings: string }[]>("SELECT settings FROM heartbeat WHERE id = 1"),
         ]);
+        const mark = (parse(pulse[0]?.settings ?? "null") as { mark?: unknown } | null)?.mark;
 
         return {
             settings: settings[0] ?? null,
             people: people.map((one) => ({ kind: one.kind, discordId: one.discord_id, twitchId: one.twitch_id })),
             held: new Map(streamers.map((one) => [one.user_id, one.held_at])),
+            mark: typeof mark === "string" ? mark : null,
         };
     },
 

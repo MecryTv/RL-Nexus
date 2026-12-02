@@ -111,6 +111,10 @@ Was beim Bauen von Ballcam (W-0158, 30.11.2026) entschieden wurde, ohne nachzufr
 - **Beta:** Konten löscht das Admin Dashboard nur, wenn sie nicht aktiv sind — gegen Versehen — erst anhalten oder sperren.
 - **Beta:** Beim Löschen im Admin Dashboard bleibt die Verbindung bei Discord bestehen — der Schlüssel ist mit dem Geheimnis von Ballcam versiegelt — trennen kann sie die Person selbst.
 - **Beta:** Gesperrte behalten ihre Daten, bis jemand löscht — sonst verschwände der Grund mit — sie können selbst löschen, die Sperre bleibt.
+- **Beta:** Anhalten überlebt kein Selbstlöschen — Anhalten ist keine Strafe, wer jemanden fernhalten will, sperrt — wer angehalten ist und eine Rolle hat, kann neu anfangen, ohne seine Daten.
+- **Beta:** Die 90 Tage laufen nur, solange die Pause gilt — bei „Offen“ und während einer Sperre ruhen sie, danach beginnen sie neu — ein Konto bleibt länger als 90 Tage, wenn hin und her geschaltet wird.
+- **Beta:** Ballcam startet nicht, wenn sich die Einstellungen der Beta beim Start nicht lesen lassen — sonst gälte kurz keine Sperre — die Datenbank ist ohnehin Voraussetzung.
+- **Beta:** Ändert sich während einer Anmeldung, wer darf (Art, Rollen, Leute von Hand), beginnt sie von vorn — der Discord-Schritt hat mit dem alten Stand geprüft — wer gerade mitten in der Anmeldung ist, muss Discord noch einmal bestätigen.
 
 ## Behoben nach dem Review
 

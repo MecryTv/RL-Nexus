@@ -7,7 +7,7 @@ import type { ICardDoc } from "./studio.ts";
 /** Wie sich die Grenzen verteilen, siehe server/limits.ts. */
 export type ILimits = Readonly<Record<"overlays" | "cards" | "images" | "commands" | "categories" | "placeholders" | "quotes" | "timers", number>>;
 
-export type AuthProblem = "guild" | "role" | "blocked" | "held" | "closed" | "full" | "taken" | "cancelled" | "unavailable";
+export type AuthProblem = "guild" | "role" | "blocked" | "held" | "paused" | "closed" | "full" | "taken" | "cancelled" | "unavailable";
 
 /** Hinweise, die nach einer Rückkehr in der Adresse stehen dürfen (/?hinweis=…). */
 export const AUTH_HINTS: readonly AuthProblem[] = ["blocked", "held", "closed", "full", "taken", "cancelled", "unavailable"];
@@ -23,6 +23,8 @@ export interface IAuthState {
     readonly inviteUrl: string | null;
     /** Der Name des eigenen Kanals, wenn es ihn gibt, er aber gerade keinen Zugang hat. Dann lässt sich das Konto hier löschen. */
     readonly account: string | null;
+    /** „Geschlossen“: Wer ohne Discord dabei ist, meldet sich direkt mit Twitch an. */
+    readonly locked: boolean;
     readonly demo: boolean;
 }
 

@@ -9,7 +9,7 @@ export async function checkAuth(): Promise<void> {
     await check("Ohne alles: Schritt Discord, /api/me ist 401", async () => {
         const b = await browser();
 
-        assert.deepEqual(await b.state(), { beta: true, step: "discord", discord: null, problem: null, inviteUrl: null, account: null, demo: false });
+        assert.deepEqual(await b.state(), { beta: true, step: "discord", discord: null, problem: null, inviteUrl: null, account: null, locked: false, demo: false });
         assert.equal((await b.get("/api/me")).statusCode, 401);
     });
 
@@ -38,7 +38,7 @@ export async function checkAuth(): Promise<void> {
         const b = await browser();
         await b.through("discord");
 
-        assert.deepEqual(await b.state(), { beta: true, step: "twitch", discord: { name: "Mecry", avatar: null, role: "Beta Tester" }, problem: null, inviteUrl: null, account: null, demo: false });
+        assert.deepEqual(await b.state(), { beta: true, step: "twitch", discord: { name: "Mecry", avatar: null, role: "Beta Tester" }, problem: null, inviteUrl: null, account: null, locked: false, demo: false });
         assert.equal(b.store.rows.size, 0, "vor Twitch ist nichts gespeichert");
 
         const back = await b.through("twitch");

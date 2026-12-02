@@ -142,6 +142,9 @@ export const databaseStreamers: IStreamerStore = {
                 if (old) await run("UPDATE streamers SET login = ?, name = ?, avatar = ?, last_login_at = ? WHERE user_id = ?", [user.login, user.name, user.avatar, now, user.id]);
                 else await run("INSERT INTO streamers (user_id, login, name, avatar, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?)", [user.id, user.login, user.name, user.avatar, now, now]);
 
+                // Ohne Discord geht es nur bei offener Beta oder für Konten, die Zugang haben: Eine alte Pause gilt dann nicht mehr.
+                if (!pass && old) await run("UPDATE streamers SET access_ok = 1, paused_at = NULL WHERE user_id = ?", [user.id]);
+
                 if (pass) {
                     await run("UPDATE streamers SET discord_id = ?, discord_name = ?, discord_refresh = ?, access_ok = 1, access_role = ?, access_checked_at = ?, paused_at = NULL WHERE user_id = ?", [pass.id, pass.name, pass.refresh, pass.role, now, user.id]);
                 }

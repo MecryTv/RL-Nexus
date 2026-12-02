@@ -78,6 +78,14 @@ function number(value: string | undefined, fallback: number, name: string): numb
     return parsed;
 }
 
+/** Wie im Admin Dashboard höchstens 500. */
+function seats(value: string | undefined): number {
+    const wanted = number(value, 20, "BETA_SEATS");
+    if (wanted > 500) throw new Error(`BETA_SEATS geht bis 500: ${value}`);
+
+    return wanted;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): IConfig {
     const demo = argv.includes("--demo");
     const developer = argv.includes("--dev");
@@ -128,7 +136,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): ICo
         port: number(env.PORT || argv.find((arg) => arg.startsWith("--port="))?.slice(7), developer ? 3002 : 5178, "PORT"),
         demo,
         sessionSecret,
-        beta: { mode: betaOn ? "closed" : "open", guildId, roles: roles(get("BETA_ROLE_IDS")), seats: number(env.BETA_SEATS, 20, "BETA_SEATS"), inviteUrl: get("DISCORD_INVITE_URL") || null, people: [] },
+        beta: { mode: betaOn ? "closed" : "open", guildId, roles: roles(get("BETA_ROLE_IDS")), seats: seats(env.BETA_SEATS), inviteUrl: get("DISCORD_INVITE_URL") || null, people: [] },
         discord,
         twitch,
         epic: epic ? { ...epic, deploymentId: get("EPIC_DEPLOYMENT_ID") } : null,

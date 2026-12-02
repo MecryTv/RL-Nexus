@@ -25,6 +25,7 @@ const HINTS: Readonly<Record<AuthProblem, readonly [title: string, text: string]
     guild: ["Du bist nicht auf dem Support Discord", ""],
     role: ["Dir fehlt die Rolle Beta Tester", ""],
     blocked: ["Du bist für Ballcam gesperrt", "Wenn du das für einen Irrtum hältst, melde dich auf dem Support Discord."],
+    paused: ["Dein Zugang ist gerade pausiert", "Dir fehlt im Moment eine der Rollen auf dem Support Discord. Hast du sie wieder, melde dich mit Discord an."],
     held: ["Dein Zugang ist gerade angehalten", "Deine Daten sind noch da. Auf dem Support Discord erfährst du, wie es weitergeht."],
     closed: ["Gerade kommt niemand Neues dazu", "Die Closed Beta nimmt im Moment keine neuen Streamer auf. Schau später wieder vorbei."],
 };
@@ -118,7 +119,8 @@ function OwnAccount({ name }: { readonly name: string }): JSX.Element {
 
 export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Element {
     const [params] = useSearchParams();
-    const hint = AUTH_HINTS.find((value) => value === params.get("hinweis"));
+    // Bei offener Beta gibt es keinen Discord-Schritt, der Grund steht dann oben.
+    const hint = AUTH_HINTS.find((value) => value === params.get("hinweis")) ?? (state.beta ? undefined : (state.problem ?? undefined));
 
     // Wohin nach der Anmeldung: der gemerkte Pfad oder die Seite, die gerade aufgerufen wurde.
     const target = params.get("to") ?? (window.location.pathname === "/" ? null : window.location.pathname);
@@ -160,6 +162,16 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
         </Step>
     );
 
+    // „Geschlossen“: Wer ohne Discord dazukam, kommt direkt über Twitch zurück.
+    const withoutDiscord = state.locked && (
+        <p className={styles.alt}>
+            Ohne Discord dabei?{" "}
+            <a className="u-link" href={twitch}>
+                Mit Twitch anmelden
+            </a>
+        </p>
+    );
+
     const steps = state.demo ? (
         <Demo />
     ) : !state.beta ? (
@@ -196,6 +208,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
                         Erneut prüfen
                     </a>
                 </div>
+                {withoutDiscord}
             </Step>
             {locked}
         </>
@@ -208,6 +221,7 @@ export function LoginPage({ state }: { readonly state: IAuthState }): JSX.Elemen
                         Mit Discord anmelden
                     </Big>
                 </div>
+                {withoutDiscord}
             </Step>
             {locked}
         </>

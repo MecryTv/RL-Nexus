@@ -13,7 +13,7 @@ const NOW = 1_800_000_000_000;
 const fresh = (change: Partial<IStreamer> = {}): IStreamer => streamer({ accessCheckedAt: NOW - 7 * HOUR, discordRefresh: seal("alt", SECRET), ...change });
 
 function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "member-down" | "revoked") {
-    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null; role: string | null }[], removed: [] as string[], removedWas: [] as (string | null)[], waits: 0 };
+    const seen = { refreshed: [] as string[], saved: [] as { id: string; accessOk: boolean; pausedAt: number | null; checkedAt: number | null; refresh: string | null; role: string | null }[], removed: [] as string[], removedWas: [] as (string | null)[], removedAt: [] as (number | null)[][], waits: 0 };
     const deps: IRecheckDeps = {
         now: () => NOW,
         wait: async () => {
@@ -36,9 +36,10 @@ function fake(rows: IStreamer[], answer: "ok" | "role" | "guild" | "down" | "mem
         save: async (id, state) => {
             seen.saved.push({ id, ...state });
         },
-        remove: async (id, was) => {
-            seen.removed.push(id);
-            seen.removedWas.push(was);
+        remove: async (gone) => {
+            seen.removed.push(gone.userId);
+            seen.removedWas.push(gone.discordRefresh);
+            seen.removedAt.push([gone.pausedAt, gone.heldAt]);
         },
     };
 
@@ -84,6 +85,42 @@ export async function checkRecheck(): Promise<void> {
         await recheckRound(makeConfig({ BETA: "0" }), deps);
 
         assert.deepEqual([seen.refreshed.length, seen.saved.length], [0, 0]);
+    });
+
+    await check("Offen: Eine alte Pause gilt nicht mehr und wird aufgehoben, gelöscht wird nichts", async () => {
+        const { deps, seen } = fake([fresh({ accessOk: false, pausedAt: NOW - 100 * DAY }), fresh({ userId: "2" })], "role");
+        await recheckRound(makeConfig({ BETA: "0" }), deps, true);
+
+        assert.deepEqual(seen.removed, []);
+        assert.deepEqual(seen.saved.map((one) => [one.id, one.accessOk, one.pausedAt]), [["1001", true, null]]);
+        assert.deepEqual(seen.refreshed, [], "Discord wird dabei nicht gefragt");
+    });
+
+    await check("Geschlossen: Wer ohne Discord dabei ist, bleibt", async () => {
+        const locked = makeConfig();
+        locked.beta.mode = "locked";
+        const { deps, seen } = fake([fresh({ discordId: null, discordRefresh: null, accessCheckedAt: null })], "role");
+        await recheckRound(locked, deps, true);
+
+        assert.deepEqual([seen.saved, seen.removed], [[], []]);
+    });
+
+    await check("Freigabe oder Rolle weg und Discord schweigt: pausiert, statt sieben Tage zu warten", async () => {
+        for (const [accessRole, paused] of [["von Hand", NOW], ["Alte Rolle", NOW], ["Beta Tester", null], [null, null]] as const) {
+            const { deps, seen } = fake([fresh({ accessRole })], "down");
+            await recheckRound(config, deps);
+
+            assert.equal(seen.saved[0]?.pausedAt ?? null, paused, String(accessRole));
+        }
+    });
+
+    await check("Gelöscht wird mit dem Stand, der gelesen wurde, damit eine Änderung dazwischen gewinnt", async () => {
+        const held = fake([fresh({ heldAt: NOW - 91 * DAY })], "ok");
+        await recheckRound(config, held.deps);
+        const paused = fake([fresh({ accessOk: false, pausedAt: NOW - 91 * DAY })], "role");
+        await recheckRound(config, paused.deps);
+
+        assert.deepEqual([held.seen.removedAt, paused.seen.removedAt], [[[null, NOW - 91 * DAY]], [[NOW - 91 * DAY, null]]]);
     });
 
     await check("Gesperrte bleiben unberührt, auch nach 90 Tagen", async () => {

@@ -33,11 +33,36 @@ export async function checkRecheckDb(): Promise<void> {
         assert.deepEqual([row?.accessOk, row?.pausedAt, row?.accessCheckedAt, row?.discordRefresh], [true, null, 9000, "neu"]);
     });
 
-    await check("Löschen nach 90 Tagen trifft niemanden, der sich gerade neu angemeldet hat", async () => {
-        await deps.remove(TEST_ID, "alt");
-        assert.ok(await databaseStreamers.find(TEST_ID));
-        await deps.remove(TEST_ID, "neu");
+    await check("Löschen nach 90 Tagen trifft niemanden, der sich gerade neu angemeldet hat, angehalten, freigegeben oder gesperrt wurde", async () => {
+        const read = async () => (await databaseStreamers.find(TEST_ID))!;
+        const snapshot = await read();
+
+        await deps.remove({ ...snapshot, discordRefresh: "alt" });
+        assert.ok(await databaseStreamers.find(TEST_ID), "neu angemeldet");
+        await deps.remove({ ...snapshot, pausedAt: 1 });
+        assert.ok(await databaseStreamers.find(TEST_ID), "die Frist hat inzwischen neu begonnen");
+        await deps.remove({ ...snapshot, heldAt: 1 });
+        assert.ok(await databaseStreamers.find(TEST_ID), "inzwischen fortgesetzt");
+
+        for (const [discord, twitch] of [[snapshot.discordId, null], [null, TEST_ID]]) {
+            await query("INSERT INTO beta_people (kind, discord_id, twitch_id, name, by_name, at) VALUES ('allowed', ?, ?, 'x', 'y', 1)", [discord, twitch]);
+            await deps.remove(snapshot);
+            assert.ok(await databaseStreamers.find(TEST_ID), "von Hand eingetragen");
+            await query("DELETE FROM beta_people WHERE discord_id <=> ? AND twitch_id <=> ?", [discord, twitch]);
+        }
+
+        await deps.remove(snapshot);
         assert.equal(await databaseStreamers.find(TEST_ID), null);
+    });
+
+    await check("Anmeldung ohne Discord (offene Beta) hebt eine alte Pause auf", async () => {
+        await databaseStreamers.saveLogin({ id: TEST_ID, login: "checkdb", name: "x", avatar: null }, null, 1000, 100_000);
+        await query("UPDATE streamers SET access_ok = 0, paused_at = 5 WHERE user_id = ?", [TEST_ID]);
+        await databaseStreamers.saveLogin({ id: TEST_ID, login: "checkdb", name: "x", avatar: null }, null, 2000, 100_000);
+        const row = await databaseStreamers.find(TEST_ID);
+
+        assert.deepEqual([row?.accessOk, row?.pausedAt], [true, null]);
+        await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);
     });
 
     await query("DELETE FROM streamers WHERE user_id = ?", [TEST_ID]);

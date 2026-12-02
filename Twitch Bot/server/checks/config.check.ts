@@ -28,6 +28,8 @@ export async function checkConfig(): Promise<void> {
             ["Admin", "Developer", "Beta Tester"]
         );
         assert.equal(config.beta.seats, 20);
+        assert.equal(loadConfig({ ...ENV, BETA_SEATS: "500" }, []).beta.seats, 500);
+        assert.throws(() => loadConfig({ ...ENV, BETA_SEATS: "501" }, []), /BETA_SEATS/);
     });
 
     await check("BETA_ROLE_IDS ersetzt die Rollen, Müll wird abgelehnt", () => {

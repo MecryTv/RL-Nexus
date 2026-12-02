@@ -78,7 +78,7 @@ export class MemoryStore implements IStreamerStore {
                 login: user.login,
                 name: user.name,
                 avatar: user.avatar,
-                ...(pass ? { discordId: pass.id, discordName: pass.name, discordRefresh: pass.refresh, accessOk: true, accessRole: pass.role, accessCheckedAt: now, pausedAt: null } : {}),
+                ...(pass ? { discordId: pass.id, discordName: pass.name, discordRefresh: pass.refresh, accessOk: true, accessRole: pass.role, accessCheckedAt: now, pausedAt: null } : { accessOk: true, pausedAt: null }),
             })
         );
 

@@ -3,7 +3,7 @@ import type { IConfig } from "../config.ts";
 import { query } from "../db.ts";
 import { publish } from "../events.ts";
 import { open, seal } from "../session.ts";
-import { isAllowed, isBlocked, judge, type Verdict } from "./access.ts";
+import { isAllowed, isBlocked, judge, stillCounts, type Verdict } from "./access.ts";
 import type { IDiscordApi } from "./discord.ts";
 import { listStreamers, type IStreamer } from "./store.ts";
 
@@ -58,8 +58,8 @@ export interface IRecheckDeps {
     readonly discord: Pick<IDiscordApi, "refresh" | "member">;
     /** was: der versiegelte Schlüssel beim Lesen. Hat sich jemand währenddessen neu angemeldet, gilt seine Anmeldung. */
     save(userId: string, state: ISavedAccess, was: string | null): Promise<void>;
-    /** was: wie bei save. */
-    remove(userId: string, was: string | null): Promise<void>;
+    /** Löscht nur, wenn sich seit dem Lesen nichts geändert hat und niemand von Hand eingetragen ist. */
+    remove(streamer: IStreamer): Promise<void>;
 }
 
 async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer): Promise<void> {
@@ -69,12 +69,22 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
     if (streamer.heldAt !== null) {
         if (deps.now() - streamer.heldAt < KEEP) return;
 
-        await deps.remove(streamer.userId, streamer.discordRefresh);
+        await deps.remove(streamer);
         forget(streamer.userId);
         return;
     }
 
-    if (config.beta.mode === "open") return;
+    // Offen: Eine Pause gilt nicht, also läuft auch ihre Frist nicht. Kommt Closed zurück, beginnt sie neu.
+    if (config.beta.mode === "open") {
+        if (streamer.accessOk && streamer.pausedAt === null) return;
+
+        await deps.save(streamer.userId, { accessOk: true, pausedAt: null, checkedAt: null, refresh: null, role: null }, streamer.discordRefresh);
+        publish(streamer.userId, "me");
+        return;
+    }
+
+    // Geschlossen: Wer ohne Discord dazukam, bleibt. Prüfen ließe er sich ohnehin nicht.
+    if (config.beta.mode === "locked" && streamer.discordId === null) return;
 
     const token = streamer.discordRefresh ? open<string>(streamer.discordRefresh, config.sessionSecret) : null;
 
@@ -95,11 +105,14 @@ async function recheck(config: IConfig, deps: IRecheckDeps, streamer: IStreamer)
         }
     }
 
+    // Die Freigabe oder Rolle, über die der Zugang kam, gibt es nicht mehr: Dafür braucht es Discord nicht.
+    if (typeof result !== "object" && stillCounts(streamer, config.beta) === false) result = { ok: false, reason: "role" };
+
     // Von Hand freigegeben heißt: drin, auch wenn Discord schweigt.
     const next = isAllowed(config.beta, streamer.discordId) ? { accessOk: true, pausedAt: null, remove: false } : nextStep(streamer, result, deps.now());
 
     if (next.remove) {
-        await deps.remove(streamer.userId, streamer.discordRefresh);
+        await deps.remove(streamer);
         forget(streamer.userId);
         return;
     }
@@ -140,8 +153,13 @@ export function databaseRecheck(discord: Pick<IDiscordApi, "refresh" | "member">
                 [state.accessOk ? 1 : 0, state.role, state.pausedAt, state.checkedAt, state.refresh, userId, was]
             );
         },
-        async remove(userId, was) {
-            await query("DELETE FROM streamers WHERE user_id = ? AND discord_refresh <=> ?", [userId, was]);
+        async remove({ userId, discordRefresh, pausedAt, heldAt }) {
+            // Neu angemeldet, fortgesetzt, entsperrt oder von Hand eingetragen: Dann gilt der neue Stand.
+            await query(
+                `DELETE FROM streamers WHERE user_id = ? AND discord_refresh <=> ? AND paused_at <=> ? AND held_at <=> ?
+                    AND NOT EXISTS (SELECT 1 FROM beta_people p WHERE p.twitch_id = streamers.user_id OR p.discord_id = streamers.discord_id)`,
+                [userId, discordRefresh, pausedAt, heldAt]
+            );
         },
     };
 }

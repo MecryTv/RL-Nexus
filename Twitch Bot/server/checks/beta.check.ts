@@ -132,6 +132,39 @@ export async function checkBeta(): Promise<void> {
         return { config, state, heard, beta, stop };
     }
 
+    await check("Der Start scheitert, wenn sich die Einstellungen nicht lesen lassen, sonst gälte keine Sperre", async () => {
+        const t = ticking();
+        t.state.broken = true;
+        await assert.rejects(t.beta.start(), /weg/);
+        t.state.broken = false;
+        t.state.load = { ...t.state.load, people: [blocked] };
+        await t.beta.start();
+        t.stop();
+        assert.deepEqual(t.config.beta.people, [blocked]);
+    });
+
+    await check("Hat sich, während Ballcam aus war, geändert, wer darf, prüft es beim Start alle nach", async () => {
+        const first = ticking();
+        first.state.load = { ...first.state.load, people: [allowed] };
+        await first.beta.start();
+        const mark = first.state.beats[0].settings.mark;
+        first.stop();
+        assert.match(mark, /^[0-9a-f]{16}$/);
+
+        for (const [people, rechecks] of [[[allowed], 0], [[], 1], [[blocked], 1]] as const) {
+            const t = ticking();
+            t.state.load = { ...t.state.load, people, mark };
+            await t.beta.start();
+            t.stop();
+            assert.equal(t.state.rechecks, rechecks, JSON.stringify(people));
+        }
+
+        const fresh = ticking();
+        await fresh.beta.start();
+        fresh.stop();
+        assert.equal(fresh.state.rechecks, 0, "beim allerersten Start gibt es nichts zu vergleichen");
+    });
+
     await check("Der erste Blick meldet nichts, danach jede Änderung", async () => {
         const t = ticking();
         t.state.load = { settings: null, people: [], held: new Map([["1", null], ["2", null]]) };
@@ -196,7 +229,7 @@ export async function checkBeta(): Promise<void> {
 
         assert.deepEqual([first.at, first.startedAt, second.at, second.startedAt], [1000, 1000, 16_000, 1000]);
         assert.deepEqual([first.botLogin, first.twitchOk, first.primeOk, first.mods], ["ballcambot", true, null, ["1001"]]);
-        assert.deepEqual(Object.keys(first.settings).sort(), ["guildId", "limits", "mode", "roles", "seats"]);
+        assert.deepEqual(Object.keys(first.settings).sort(), ["guildId", "limits", "mark", "mode", "roles", "seats"]);
         assert.match(first.version, /^\d+\.\d+\.\d+$/);
         assert.ok(!JSON.stringify(first).includes("secret"));
     });
@@ -296,6 +329,54 @@ export async function checkBeta(): Promise<void> {
         assert.equal((await d.through("twitch")).headers.location, "/?hinweis=full");
     });
 
+    await check("Ändert sich zwischen Discord und Twitch, wer darf, beginnt die Anmeldung von vorn", async () => {
+        const b = await browser();
+        await b.through("discord");
+        const there = await b.get("/api/auth/twitch");
+        const state = new URL(String(there.headers.location)).searchParams.get("state");
+        b.config.beta.roles = b.config.beta.roles.filter((one) => one.id !== BETA_TESTER);
+
+        assert.equal((await b.state()).step, "discord");
+        assert.equal((await b.get(`/api/auth/twitch/callback?code=abc&state=${state}`)).headers.location, "/?hinweis=cancelled");
+        assert.equal((await b.get("/api/auth/twitch")).headers.location, "/");
+        assert.equal(b.store.rows.size, 0);
+    });
+
+    await check("Wer aus einer offenen Sitzung fliegt, sieht den Grund, auch bei offener Beta", async () => {
+        for (const [change, problem] of [["blocked", "blocked"], ["held", "held"], ["paused", "paused"], ["open", "held"]] as const) {
+            const b = await browser();
+            await signIn(b);
+            if (change === "blocked") b.config.beta.people = [blocked];
+            else if (change === "paused") b.store.rows.set("1001", { ...b.store.rows.get("1001")!, accessOk: false, pausedAt: 5 });
+            else b.store.rows.set("1001", { ...b.store.rows.get("1001")!, heldAt: 5 });
+            if (change === "open") b.config.beta.mode = "open";
+
+            assert.deepEqual([(await b.state()).step === "in", (await b.state()).problem], [false, problem], change);
+        }
+    });
+
+    await check("Geschlossen: Wer ohne Discord dabei ist, meldet sich mit Twitch an, sonst niemand", async () => {
+        const b = await browser();
+        b.config.beta.mode = "locked";
+        b.store.rows.set("1001", streamer({ discordId: null }));
+        assert.equal((await b.state()).locked, true);
+        assert.match(String((await b.get("/api/auth/twitch")).headers.location), /^https:\/\/id\.twitch\.tv\//);
+        assert.equal((await b.through("twitch")).headers.location, "/");
+        assert.equal((await b.get("/api/me")).statusCode, 200);
+
+        for (const known of [null, streamer(), streamer({ discordId: null, accessOk: false, pausedAt: 5 })]) {
+            const c = await browser();
+            c.config.beta.mode = "locked";
+            if (known) c.store.rows.set("1001", known);
+            assert.equal((await c.through("twitch")).headers.location, "/?hinweis=closed", JSON.stringify(known));
+            assert.equal((await c.get("/api/me")).statusCode === 200, false);
+        }
+
+        const d = await browser();
+        assert.equal((await d.get("/api/auth/twitch")).headers.location, "/", "bei Closed Beta nur nach Discord");
+        assert.equal((await d.state()).locked, false);
+    });
+
     await check("Grenzen stehen in /api/me und gelten sofort", () =>
         keepLimits(async () => {
             const b = await browser();
@@ -324,6 +405,7 @@ export async function checkBeta(): Promise<void> {
         assert.equal((await b.send("DELETE", "/api/auth/account")).statusCode, 200);
         assert.equal(b.store.rows.size, 0);
         assert.equal(await account(b), null);
+        assert.deepEqual([(await b.state()).problem, (await b.state()).discord], [null, null], "kein Hinweis auf ein Konto, das es nicht mehr gibt");
         assert.equal((await b.send("DELETE", "/api/auth/account")).statusCode, 404);
     });
 

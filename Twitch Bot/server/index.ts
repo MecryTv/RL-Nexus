@@ -45,8 +45,9 @@ const deps = tracker ? { ...realDeps, tracker } : realDeps;
 const bot = buildBot(config, deps);
 const app = await buildApp(config, bot ? { ...deps, talk: bot } : deps);
 
-// In der Demo bleibt alles auf der eigenen Maschine.
-const recheck = config.discord && !config.demo ? startRecheck(config, databaseRecheck(createDiscord(config, config.discord, fetch))) : null;
+/** Ohne CLIENT_ID lässt sich nichts bei Discord prüfen. Dann zählt das wie „nicht erreichbar“, und nach sieben Tagen ist Pause. */
+const offline = { refresh: () => Promise.reject(new Error("CLIENT_ID fehlt")), member: () => Promise.reject(new Error("CLIENT_ID fehlt")) };
+let recheck: ReturnType<typeof startRecheck> | null = null;
 const beta = createBeta(config, {
     ...databaseBeta,
     now: Date.now,
@@ -55,8 +56,12 @@ const beta = createBeta(config, {
     log: (line) => console.error(`❌ ${line}`),
 });
 
-// Vor dem Lauschen: Wer gesperrt ist, soll auch nach einem Neustart nicht kurz hineinkommen.
-if (!config.demo) await beta.tick();
+// Vor dem Lauschen und vor dem Nachprüfen: Wer gesperrt ist, soll auch nach einem Neustart nicht kurz hineinkommen, und geprüft wird mit dem richtigen Stand.
+if (!config.demo) {
+    await beta.start().catch((error: unknown) => fail(new Error(`Beta-Einstellungen nicht lesbar: ${error instanceof Error ? error.message : String(error)}`)));
+    recheck = startRecheck(config, databaseRecheck(config.discord ? createDiscord(config, config.discord, fetch) : offline));
+    if (!config.discord && config.beta.mode !== "open") console.warn("⚠️  CLIENT_ID fehlt: Bei Closed Beta kann sich niemand Neues anmelden.");
+}
 
 // Lokal und hinter nginx reicht die eigene Maschine; im Container setzt HOST 0.0.0.0.
 await app.listen({ port: config.port, host: process.env.HOST ?? "127.0.0.1" }).catch(fail);

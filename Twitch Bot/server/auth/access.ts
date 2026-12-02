@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IConfig } from "../config.ts";
 import type { IStreamer } from "./store.ts";
 
@@ -32,7 +33,7 @@ export type Refusal = "guild" | "role" | "blocked" | "held" | "closed";
 export type Verdict<Reason extends Refusal = Refusal> = { readonly ok: true; readonly role: string } | { readonly ok: false; readonly reason: Reason };
 
 /** So heißt der Zugang ohne Rolle. */
-const BY_HAND = "von Hand";
+export const BY_HAND = "von Hand";
 
 export function isBlocked(beta: Beta, discordId: string | null, twitchId: string | null): boolean {
     return beta.people.some((one) => one.kind === "blocked" && ((discordId !== null && one.discordId === discordId) || (twitchId !== null && one.twitchId === twitchId)));
@@ -64,6 +65,22 @@ export function enter(member: IMember, own: Pick<IStreamer, "heldAt"> | null, be
     if (verdict.ok && own === null && beta.mode === "locked") return { ok: false, reason: "closed" };
 
     return verdict;
+}
+
+/** Ein Fingerabdruck dessen, was über den Zugang entscheidet. Ändert er sich, gilt eine halbe Anmeldung nicht mehr, und beim Start wird nachgeprüft. */
+export function accessMark({ mode, roles, people }: Beta): string {
+    return createHash("sha256")
+        .update(JSON.stringify([mode, roles.map((role) => role.id), people]))
+        .digest("hex")
+        .slice(0, 16);
+}
+
+/**
+ * Gibt es die Rolle noch, über die der Zugang kam? null: unbekannt, etwa bei Konten von vor der Beta im Admin
+ * Dashboard. „von Hand“ ist keine Rolle: Ist die Freigabe noch da, entscheidet sie ohnehin vorher.
+ */
+export function stillCounts(streamer: Pick<IStreamer, "accessRole">, beta: Beta): boolean | null {
+    return streamer.accessRole === null ? null : beta.roles.some((role) => role.name === streamer.accessRole);
 }
 
 export function hasAccess(streamer: Pick<IStreamer, "userId" | "discordId" | "accessOk" | "pausedAt" | "heldAt">, { beta }: Pick<IConfig, "beta">): boolean {
