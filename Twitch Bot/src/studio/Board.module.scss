@@ -69,9 +69,14 @@
         box-shadow: 0 0 0 2px rgb(0 175 255 / 45%);
     }
 
-    /* Wo man ist, zeigt die Auswahl. */
+    /* Wo man ist, zeigt die Auswahl. Ohne Auswahl (nach Escape) ein Ring, gegen die Verkleinerung der Bühne gerechnet. */
     &:focus-visible {
         outline: none;
+    }
+
+    &:focus-visible:not([aria-pressed="true"]) {
+        outline: calc(2px * var(--unscale, 1)) solid var(--c-blue);
+        outline-offset: calc(2px * var(--unscale, 1));
     }
 }
 
@@ -148,6 +153,41 @@
     &[data-handle="ne"],
     &[data-handle="sw"] {
         cursor: nesw-resize;
+    }
+}
+
+/* Klein: Griffe nach außen, damit die Mitte zum Verschieben frei bleibt. */
+.small {
+    .handle {
+        &[data-handle*="n"] {
+            top: -22px;
+        }
+
+        &[data-handle*="s"] {
+            bottom: -22px;
+        }
+
+        &[data-handle*="w"] {
+            left: -22px;
+        }
+
+        &[data-handle*="e"] {
+            right: -22px;
+        }
+    }
+
+    .turn {
+        bottom: -48px;
+    }
+}
+
+/* Mit dem Finger nur die Ecken, die seitlichen lägen zu dicht daneben. */
+@media (pointer: coarse) {
+    .handle[data-handle="n"],
+    .handle[data-handle="s"],
+    .handle[data-handle="e"],
+    .handle[data-handle="w"] {
+        display: none;
     }
 }
 

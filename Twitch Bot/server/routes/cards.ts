@@ -123,10 +123,13 @@ export async function imageRoutes(app: FastifyInstance, { deps }: { readonly dep
         const image = KEY.test(key) ? await deps.cards.image(key) : null;
         if (!image) throw noImage();
 
-        // Der Inhalt zu einem Schlüssel ändert sich nie.
+        // Der Inhalt zu einem Schlüssel ändert sich nie, aber das Bild kann weg sein. Darum jedes Mal nachfragen, die Antwort ist dann leer.
+        const tag = `"${key}"`;
+        reply.header("ETag", tag).header("Cache-Control", "private, no-cache");
+        if (request.headers["if-none-match"] === tag) return reply.code(304).send();
+
         return reply
             .header("Content-Type", image.type)
-            .header("Cache-Control", "private, max-age=604800, immutable")
             .header("Content-Security-Policy", "default-src 'none'; sandbox")
             .header("Cross-Origin-Resource-Policy", "same-origin")
             .send(image.bytes);

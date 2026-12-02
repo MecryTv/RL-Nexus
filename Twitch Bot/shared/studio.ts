@@ -258,6 +258,11 @@ export function keepImages(doc: ICardDoc, keys: readonly string[]): ICardDoc {
     return { ...doc, elements: doc.elements.map((element) => (element.image === "" || keys.includes(element.image) ? element : { ...element, image: "" })) };
 }
 
+/** Ein gelöschtes Bild: Die Bausteine bleiben, nur leer. */
+export function dropImage(doc: ICardDoc, key: string): ICardDoc {
+    return doc.elements.some((element) => element.image === key) ? { ...doc, elements: doc.elements.map((element) => (element.image === key ? { ...element, image: "" } : element)) } : doc;
+}
+
 export function copyName(name: string): string {
     const end = " (Kopie)";
 

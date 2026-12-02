@@ -10,7 +10,7 @@ import { prepareImage } from "./upload";
 import styles from "./Dock.module.scss";
 
 /** Die eigenen Bilder: aussuchen, hochladen, löschen. */
-export function ImagePicker({ value, onPick }: { readonly value?: string; readonly onPick: (image: ICardImage) => void }): JSX.Element {
+export function ImagePicker({ value, onPick, onRemoved }: { readonly value?: string; readonly onPick: (image: ICardImage) => void; readonly onRemoved: (key: string) => void }): JSX.Element {
     const images = useLive<readonly ICardImage[]>("/api/card-images", "cards");
     const toast = useToast();
     const input = useRef<HTMLInputElement>(null);
@@ -32,6 +32,7 @@ export function ImagePicker({ value, onPick }: { readonly value?: string; readon
     const remove = async (image: ICardImage): Promise<void> => {
         await api(`/api/card-images/${image.key}`, { method: "DELETE" });
         images.reload();
+        onRemoved(image.key);
         setAsking(null);
         toast("Bild gelöscht");
     };

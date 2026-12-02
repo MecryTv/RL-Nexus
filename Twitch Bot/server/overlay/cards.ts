@@ -1,4 +1,4 @@
-import { EMPTY_CARD, parseCard, type ICardDoc } from "../../shared/studio.ts";
+import { EMPTY_CARD, dropImage, parseCard, type ICardDoc } from "../../shared/studio.ts";
 import { query, withTransaction } from "../db.ts";
 import type { ImageType } from "../image.ts";
 import { LIMITS } from "../limits.ts";
@@ -41,6 +41,7 @@ export interface ICardStore {
     addImage(userId: string, image: IImageData, now: number): Promise<"ok" | "full">;
     /** Für OBS, ohne Sitzung. Der Schlüssel ist nicht zu erraten. */
     image(key: string): Promise<{ readonly type: ImageType; readonly bytes: Buffer } | null>;
+    /** Nimmt das Bild auch aus den eigenen Karten. Deren Stand bleibt: Beim nächsten Speichern fiele es ohnehin heraus. */
     removeImage(userId: string, key: string): Promise<boolean>;
 }
 
@@ -128,6 +129,16 @@ export const databaseCards: ICardStore = {
     },
 
     async removeImage(userId, key) {
-        return (await query<{ affectedRows: number }>("DELETE FROM card_images WHERE image_key = ? AND user_id = ?", [key, userId])).affectedRows > 0;
+        return withTransaction(async (run) => {
+            const { affectedRows } = await run<{ affectedRows: number }>("DELETE FROM card_images WHERE image_key = ? AND user_id = ?", [key, userId]);
+            if (affectedRows === 0) return false;
+
+            // Der Schlüssel ist Hex, im LIKE also ohne Platzhalter.
+            for (const row of await run<{ id: number; doc: string }[]>("SELECT id, doc FROM cards WHERE user_id = ? AND doc LIKE ? FOR UPDATE", [userId, `%${key}%`])) {
+                await run("UPDATE cards SET doc = ? WHERE id = ?", [JSON.stringify(dropImage(readDoc(row.doc), key)), row.id]);
+            }
+
+            return true;
+        });
     },
 };

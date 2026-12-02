@@ -25,6 +25,7 @@ export function Dock({
     streamer,
     selected,
     onAdd,
+    onImageGone,
     onChange,
     onSelect,
     onTemplate,
@@ -34,6 +35,7 @@ export function Dock({
     readonly streamer: string;
     readonly selected: string | null;
     readonly onAdd: (kind: ElementKind, change?: Partial<IElement>) => void;
+    readonly onImageGone: (key: string) => void;
     readonly onChange: (doc: ICardDoc) => void;
     readonly onSelect: (id: string) => void;
     readonly onTemplate: (doc: ICardDoc, told: string) => void;
@@ -162,6 +164,7 @@ export function Dock({
                         <>
                             <h2>Bild</h2>
                             <ImagePicker
+                                onRemoved={onImageGone}
                                 onPick={(image) => {
                                     const scale = Math.min(1, 600 / Math.max(image.width, image.height));
 

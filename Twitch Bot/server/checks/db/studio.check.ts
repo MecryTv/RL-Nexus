@@ -103,6 +103,17 @@ export async function checkStudioDb(): Promise<void> {
         assert.equal(await databaseCards.image(key("a")), null);
     });
 
+    await check("Ein gelöschtes Bild verschwindet aus den eigenen Karten, der Stand bleibt", async () => {
+        const [{ key: gone }] = await databaseCards.images(TEST_ID);
+        const mine = await create({ ...EMPTY_CARD, elements: [{ ...createElement("image", "a"), image: gone }, createElement("text", "b")] });
+        const theirs = await create({ ...EMPTY_CARD, elements: [{ ...createElement("image", "a"), image: gone }] }, OTHER);
+
+        assert.equal(await databaseCards.removeImage(TEST_ID, gone), true);
+        const [after] = (await databaseCards.list(TEST_ID)).filter((one) => one.id === mine.id);
+        assert.deepEqual([after.doc.elements.map((one) => one.image), after.rev], [["", ""], mine.rev]);
+        assert.equal((await databaseCards.list(OTHER)).find((one) => one.id === theirs.id)?.doc.elements[0].image, gone, "nur die eigenen Karten");
+    });
+
     await check("Konto weg: Karten und Bilder auch", async () => {
         await databaseStreamers.remove(TEST_ID);
 

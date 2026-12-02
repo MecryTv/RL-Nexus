@@ -1,5 +1,6 @@
 import type { IAuthState } from "../../shared/api.ts";
 import { CARDS } from "../../shared/cards.ts";
+import { dropImage } from "../../shared/studio.ts";
 import { buildApp } from "../app.ts";
 import type { IStreamer, IStreamerStore, ISummary } from "../auth/store.ts";
 import type { IDeps, ITalk } from "../deps.ts";
@@ -500,8 +501,11 @@ export class MemoryCards implements ICardStore {
     async removeImage(userId: string, key: string) {
         const before = this.files.length;
         this.files = this.files.filter((file) => !(file.key === key && file.userId === userId));
+        if (this.files.length === before) return false;
 
-        return this.files.length < before;
+        this.rows = this.rows.map((row) => (row.userId === userId ? { ...row, doc: dropImage(row.doc, key) } : row));
+
+        return true;
     }
 }
 

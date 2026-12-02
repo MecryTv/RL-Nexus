@@ -291,12 +291,29 @@ export async function checkStudio(): Promise<void> {
         const out = { get: async (url: string) => b.get(url, new CookieJar()) };
         const file = await out.get(`/api/images/${image.key}`);
         assert.deepEqual([file.statusCode, file.headers["content-type"], file.headers["x-content-type-options"], file.headers["content-security-policy"], file.headers["cross-origin-resource-policy"]], [200, "image/png", "nosniff", "default-src 'none'; sandbox", "same-origin"]);
+        // Nachfragen muss sein, sonst zeigt OBS ein gelöschtes Bild noch tagelang.
+        assert.deepEqual([file.headers["cache-control"], file.headers.etag], ["private, no-cache", `"${image.key}"`]);
+        const again = await b.app.inject({ method: "GET", url: `/api/images/${image.key}`, headers: { "if-none-match": `"${image.key}"` } });
+        assert.deepEqual([again.statusCode, again.rawPayload.length], [304, 0]);
         assert.deepEqual(file.rawPayload, PNG);
         assert.equal((await out.get(`/api/images/${"0".repeat(32)}`)).statusCode, 404);
         assert.equal((await out.get("/api/images/..%2f..%2fpackage.json")).statusCode, 404);
 
         assert.equal((await b.send("DELETE", `/api/card-images/${image.key}`)).statusCode, 200);
         assert.equal((await out.get(`/api/images/${image.key}`)).statusCode, 404);
+    });
+
+    await check("Ein gelöschtes Bild verschwindet aus den Karten, ohne dass ein offenes Studio „woanders gespeichert“ meldet", async () => {
+        const b = await signedIn();
+        const image = (await b.upload()).json() as ICardImage;
+        const card = await b.create("empty");
+        const saved = (await b.save(card, { doc: doc(element("image", { id: "a", image: image.key }), element("text", { id: "b" })) })).json() as ICard;
+
+        assert.equal((await b.send("DELETE", `/api/card-images/${image.key}`)).statusCode, 200);
+        const [after] = await b.list();
+        assert.deepEqual(after.doc.elements.map((one) => one.image), ["", ""]);
+        assert.equal(after.rev, saved.rev, "der Stand bleibt, das Studio darf weiter speichern");
+        assert.equal((await b.save(saved, { name: "Neu" })).statusCode, 200);
     });
 
     await check("Kein SVG, kein Text, nichts Riesiges, kein kaputtes Base64", async () => {

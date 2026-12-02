@@ -42,12 +42,27 @@ function Shape({ element }: { readonly element: IElement }): JSX.Element {
     );
 }
 
+/** Nach einem Fehler neu versuchen: Antwortet der Server wieder, soll das Bild im Stream zurückkommen. */
+const RETRY_MS = 15_000;
+
 function Picture({ element, editing }: { readonly element: IElement; readonly editing: boolean }): JSX.Element | null {
-    const [broken, setBroken] = useState("");
+    const [failed, setFailed] = useState({ key: "", tries: 0 });
+    const broken = failed.key !== "" && failed.key === element.image;
 
-    if (element.image === "" || broken === element.image) return editing ? <div className={styles.blank}>Bild</div> : null;
+    useEffect(() => {
+        if (!broken) return;
 
-    return <img className={styles.image} style={{ objectFit: element.fit }} src={`/api/images/${element.image}`} alt="" draggable={false} onError={() => setBroken(element.image)} />;
+        const timer = setTimeout(() => setFailed((old) => ({ key: "", tries: old.tries + 1 })), RETRY_MS);
+
+        return () => clearTimeout(timer);
+    }, [broken]);
+
+    if (element.image === "" || broken) return editing ? <div className={styles.blank}>Bild</div> : null;
+
+    // Eine neue Adresse je Versuch, sonst nähme der Browser den Fehler aus dem Speicher.
+    const src = `/api/images/${element.image}${failed.tries > 0 ? `?neu=${failed.tries}` : ""}`;
+
+    return <img className={styles.image} style={{ objectFit: element.fit }} src={src} alt="" draggable={false} onError={() => setFailed((old) => ({ ...old, key: element.image }))} />;
 }
 
 /** Sobald die Schriften da sind, passen die Breiten. */
@@ -76,7 +91,8 @@ function Words({ element, text, flame }: { readonly element: IElement; readonly 
             className={styles.words}
             style={{
                 fontFamily: `var(--f-${font})`,
-                fontSize: fitText(shown, font, size, flame ? w - size : w),
+                // Die Flamme ist 0.9em breit, dazu 0.2em Abstand: Sie wächst und schrumpft mit der Schrift.
+                fontSize: fitText(shown, font, size, w, flame ? 1.1 : 0),
                 justifyContent: align === "left" ? "flex-start" : align === "right" ? "flex-end" : "center",
                 textShadow: shadow ? "0 2px 4px rgb(0 0 0 / 70%), 0 4px 18px rgb(0 0 0 / 70%)" : undefined,
             }}

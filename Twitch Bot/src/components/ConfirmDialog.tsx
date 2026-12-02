@@ -9,6 +9,7 @@ export interface IConfirmDialogProps {
     readonly title: string;
     readonly children: ReactNode;
     readonly confirmLabel: string;
+    readonly cancelLabel?: string;
     /** danger für alles, was sich nicht zurücknehmen lässt. */
     readonly tone?: "primary" | "danger";
     readonly busy?: boolean;
@@ -26,7 +27,7 @@ export interface IConfirmDialogProps {
  * dem ersten Knopf, und das ist „Abbrechen“: wer nur Enter drückt, löscht
  * nichts.
  */
-export function ConfirmDialog({ open, title, children, confirmLabel, tone = "primary", busy = false, confirmDisabled = false, wide = false, onConfirm, onCancel }: IConfirmDialogProps): JSX.Element {
+export function ConfirmDialog({ open, title, children, confirmLabel, cancelLabel = "Abbrechen", tone = "primary", busy = false, confirmDisabled = false, wide = false, onConfirm, onCancel }: IConfirmDialogProps): JSX.Element {
     const ref = useRef<HTMLDialogElement>(null);
     const titleId = useId();
 
@@ -61,7 +62,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, tone = "pri
                 <div className={styles.body}>{children}</div>
                 <div className={styles.actions}>
                     <Button variant="ghost" onClick={onCancel} disabled={busy}>
-                        Abbrechen
+                        {cancelLabel}
                     </Button>
                     <Button variant={tone} onClick={onConfirm} busy={busy} disabled={confirmDisabled}>
                         {confirmLabel}

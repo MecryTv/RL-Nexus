@@ -111,9 +111,8 @@ const plainRank = (tier: number): IRankView => ({ tier, name: tierName(tier), di
 /** Champion I, wenn es noch keinen Rang gibt oder keinen darunter. */
 const SAMPLE = 16;
 
-/** Zum Ausprobieren: so, als wäre es gerade mit dem eigenen Rang passiert. */
-export function testEvent(kind: EventKind, state: IOverlayState, at: number): IOverlayEvent {
-    const { shown } = state;
+/** Zum Ausprobieren: so, als wäre es gerade mit dem eigenen Rang passiert. Ohne Playlist die im Overlay. */
+export function testEvent(kind: EventKind, state: IOverlayState, at: number, shown: PlaylistKey = state.shown): IOverlayEvent {
     const view = state.ranks[shown];
     const own = view && view.tier > 1 ? view : plainRank(SAMPLE);
     const below = plainRank(own.tier - 1);

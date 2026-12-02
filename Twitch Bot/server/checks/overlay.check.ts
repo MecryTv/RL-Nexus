@@ -265,6 +265,7 @@ export async function checkOverlay(): Promise<void> {
         assert.deepEqual(brief(testEvent("down", state, 9)), ["down", "2v2", "Champion II", "Champion I", null, 9]);
         assert.deepEqual(brief(testEvent("win", state, 9)), ["win", "2v2", "Champion II", "Champion II", 1300, 9]);
         assert.equal(testEvent("loss", state, 9).kind, "loss");
+        assert.deepEqual(brief(testEvent("win", state, 9, "1v1")), ["win", "1v1", "Champion I", "Champion I", null, 9], "ein Baustein mit fester Playlist probiert seine aus");
         assert.deepEqual([testEvent("down", state, 9).to.family, testEvent("up", shownState(skill({ tier: 16 })), 9).from?.family], ["champion", "diamond"]);
     });
 

@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import type { IOverlayState } from "../../shared/cards";
 import { family } from "../../shared/ranks";
-import { CARD_NAME_MAX, ELEMENTS, MAX_ELEMENTS, RANGES, playlistOf, type ICardDoc, type IElement } from "../../shared/studio";
+import { CARD_NAME_MAX, ELEMENTS, MAX_ELEMENTS, RANGES, playlistOf, type ElementKind, type ICardDoc, type IElement } from "../../shared/studio";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Segmented } from "../components/Segmented";
@@ -40,6 +40,9 @@ const LOOKS = [
     ["text", "Text"],
     ["bars", "vier Balken"],
 ] as const;
+
+/** Haben immer einen Wert, notfalls 0. Ausblenden ohne Wert hätte hier nichts zu tun. */
+const ALWAYS: readonly ElementKind[] = ["wins", "losses", "playlist"];
 
 const MOTIONS = [
     ["none", "nichts"],
@@ -119,6 +122,7 @@ export function Inspector({
     onPatch,
     onClose,
     onTry,
+    onImageGone,
 }: {
     readonly element: IElement;
     readonly state: IOverlayState;
@@ -126,6 +130,7 @@ export function Inspector({
     readonly onClose: () => void;
     /** Spielt einen Sieg. */
     readonly onTry: () => void;
+    readonly onImageGone: (key: string) => void;
 }): JSX.Element {
     const { kind } = element;
     const picture = kind === "shape" || kind === "image" || kind === "crest";
@@ -157,7 +162,7 @@ export function Inspector({
             {kind === "image" && (
                 <section>
                     <h3>Bild</h3>
-                    <ImagePicker value={element.image} onPick={(image) => set("image")(image.key)} />
+                    <ImagePicker value={element.image} onPick={(image) => set("image")(image.key)} onRemoved={onImageGone} />
                     <SelectField label="Einpassen" value={element.fit} options={FITS} onChange={set("fit")} />
                 </section>
             )}
@@ -228,7 +233,7 @@ export function Inspector({
                     <h3>Daten</h3>
                     <SelectField label="Playlist" value={element.playlist} options={PLAYLISTS} onChange={set("playlist")} />
                     {kind === "division" && <SelectField label="Aussehen" value={element.look} options={LOOKS} onChange={set("look")} />}
-                    <Switch label="Ohne Wert ausblenden" checked={element.hideEmpty} onChange={set("hideEmpty")} />
+                    {!ALWAYS.includes(kind) && <Switch label="Ohne Wert ausblenden" checked={element.hideEmpty} onChange={set("hideEmpty")} />}
                 </section>
             )}
 
