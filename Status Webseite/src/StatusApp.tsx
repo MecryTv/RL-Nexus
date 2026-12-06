@@ -624,7 +624,7 @@ export function StatusApp(): JSX.Element {
             </main>
 
             <footer className={styles.foot}>
-                <span>Aktualisiert sich von selbst</span>
+                <span>Aktualisiert sich jede Minute von selbst</span>
                 <span>
                     <a href="mailto:support@nexus-emb.de">support@nexus-emb.de</a> · <a href={`${website}/impressum`}>Impressum</a> · <a href={`${website}/datenschutz`}>Datenschutz</a>
                 </span>
