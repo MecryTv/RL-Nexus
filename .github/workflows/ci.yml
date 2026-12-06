@@ -1,0 +1,86 @@
+# CI für RL Nexus: je geändertem Teil npm ci, Typprüfung, Lint und Build.
+# Der Abschluss-Job "ci" ist der Pflicht-Check im Ruleset für main. Er ist auch grün,
+# wenn kein Teil geändert wurde und deshalb nichts gebaut werden musste.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.f.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE" HEAD)
+          else
+            files=ALLES
+          fi
+          all=false
+          if [ "$files" = ALLES ] || printf '%s\n' "$files" | grep -q '^\.github/workflows/'; then all=true; fi
+          parts=""
+          for pair in "bot:Discord Bot" "admin:Admin Dashboard" "website:Webseite" "status:Status Webseite"; do
+            name=${pair%%:*}; dir=${pair#*:}
+            if [ "$all" = true ] || printf '%s\n' "$files" | awk -v d="$dir/" 'index($0, d) == 1 { f = 1 } END { exit !f }'; then
+              parts="$parts${parts:+,}{\"name\":\"$name\",\"dir\":\"$dir\"}"
+            fi
+          done
+          echo "parts=[$parts]" >> "$GITHUB_OUTPUT"
+          echo "Geänderte Teile: [$parts]"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.parts != '[]'
+    runs-on: ubuntu-latest
+    name: ${{ matrix.part.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.changes.outputs.parts) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.part.dir }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.part.dir }}/package-lock.json
+      - run: npm ci
+      - run: npm run --if-present typecheck
+      - run: npm run --if-present lint
+      - run: npm run --if-present build
+
+  ci:
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "changes=$CHANGES build=$BUILD"
+          [ "$CHANGES" = success ] || exit 1
+          case "$BUILD" in success|skipped) exit 0 ;; *) exit 1 ;; esac
