@@ -9,8 +9,7 @@ import { isTester, testerIds } from "./store.ts";
 /**
  * Rolle @Beta Tester auf dem Support-Discord (W-0161). Sie bekommt, wer einen
  * Beta-Code eingelöst hat und auf dem Server ist. Weggenommen wird sie nur nach
- * einer Aktion (mayRemove): Wer sie von Hand hat, behält sie. Dieselbe Rolle
- * lässt auch in die Closed Beta des Twitch Bots (W-0158).
+ * einer Aktion (mayRemove): Wer sie von Hand hat, behält sie.
  */
 
 const REASON = "RL Nexus Beta Access";
