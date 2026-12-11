@@ -4215,6 +4215,27 @@ details.tmhub__menu[open] > summary svg{transform:rotate(180deg)}
 .tmorder__flat{margin:0;padding-left:20px;display:grid;gap:4px}
 .tmorder__flat li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 @media (max-width:900px){.tmorder{grid-template-columns:1fr}}
+/* Team Move (J-0034): links einstellen, rechts die Vorschau. Die Vorschau sieht
+   aus wie Discord, deshalb dort runde statt abgeschnittener Ecken. */
+.tmmove{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;align-items:start;border-top:1px solid rgba(255,255,255,.045)}
+.tmmove__col{display:grid;gap:6px;align-content:start;min-width:0}
+.tmmove__dc{padding:12px 14px;border-radius:8px;background:#313338;color:#dbdee1;font:14.5px/1.45 "gg sans","Noto Sans",system-ui,sans-serif}
+.tmmove__bot{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:#fff;font-weight:600}
+.tmmove__avatar{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--brand);font-family:var(--f-accent);font-size:11px}
+.tmmove__app{padding:0 4px;border-radius:3px;background:#5865f2;font-size:10px}
+.tmmove__box{display:grid;gap:8px;padding:12px;border:1px solid #3f4147;border-left:4px solid var(--brand);border-radius:8px;background:#2b2d31}
+.tmmove__box--team{border-left-color:var(--blue)}
+.tmmove__title{font-size:17px;color:#fff}
+.tmmove__mention{padding:0 3px;border-radius:3px;background:rgba(88,101,242,.3);color:#c9cdfb}
+.tmmove__select{display:flex;justify-content:space-between;padding:9px 12px;border-radius:6px;background:#1e1f22;color:#949ba4}
+.tmmove__options{margin-top:-6px;border:1px solid #1e1f22;border-radius:6px;color:#fff}
+.tmmove__options div{padding:7px 12px}
+.tmmove__options div + div{border-top:1px solid #383a40}
+.tmmove__buttons{display:flex;flex-wrap:wrap;gap:8px}
+.tmmove__button{padding:6px 16px;border-radius:5px;color:#fff;font-weight:600}
+.tmmove__button--yes{background:#248046}
+.tmmove__button--no{background:#da373c}
+@media (max-width:800px){.tmmove{grid-template-columns:minmax(0,1fr)}}
 .row:has(> .tmsetup){flex-wrap:wrap}
 .row > .tmsetup{flex:1 1 100%}
 .tmsetup .hintline{margin-top:0}

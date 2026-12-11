@@ -12,7 +12,7 @@
 import { BASE } from "../core/Base.js";
 import { icon, link, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
-import { api, button, card, channelPicker, confirmButton, el, IPerson, IRole, loading, personPicker, row, select, stat, toggle } from "../core/Ui.js";
+import { api, button, card, channelPicker, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, row, select, stat, toggle } from "../core/Ui.js";
 import { bodyEditor, IBody, IEmbed } from "../layout/BodyEditor.js";
 import { ICardColumns, ICardDesign, teamCardEditor } from "../layout/TeamCardEditor.js";
 import { galleryUrl, loadGallery, pickImage } from "../layout/ImagePicker.js";
@@ -29,6 +29,7 @@ import {
 } from "../constants/Placeholders.js";
 import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, TEAM_ORDER_DIRECTIONS, TEAM_ORDER_LABELS } from "../../../constants/TeamOrder.js";
 import { TrackerURL } from "../../../constants/Prime.js";
+import { DefaultTeamMoveForm, ITeamMoveForm, TEAM_MOVE_TIMEOUTS } from "../../../constants/TeamMoveForm.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
@@ -128,6 +129,8 @@ interface ISettings {
     moreIds: string[];
     /** W-0095. */
     absences: { enabled: boolean; viewers: string[]; reasonRequired: boolean; reasons: string[]; maxDays: number; aheadDays: number; panel: boolean; card: boolean; matchupWarning: boolean };
+    /** J-0034. Fehlt bei alten Ständen, dann gilt die Vorgabe. */
+    move?: ITeamMoveForm;
 }
 
 /** Wer spielt - dieselbe Liste wie PLAYING_ROLES im Bot (constants/Teams.ts, wird nicht ins Dashboard gebündelt). */
@@ -162,6 +165,8 @@ interface IPayload {
     /** Die Icons des Bots, Ränge und Aufgaben - nur für die Vorschau. */
     icons: IServerEmoji[];
     rankStyles: Record<string, string>;
+    /** Team Move: wählbare Warte-Voices, die Voices der Teams und je Voice die fehlenden Rechte des Bots. */
+    moveVoices: { channels: { id: string; name: string }[]; teamIds: string[]; missing: Record<string, string[]> };
     /** Was dem Vergeben der Rollen im Weg steht. */
     problems: string[];
     /** Was der Bot anlegen darf. */
@@ -1471,6 +1476,167 @@ function mount(guildId: string, view: "teams" | "board"): void {
     }
 
     /* ------------------------------------------------------------
+       J-0034: Team Move
+       ------------------------------------------------------------ */
+    function moveCard(): HTMLElement {
+        const draft = structuredClone(data!.settings);
+        const move: ITeamMoveForm = { ...DefaultTeamMoveForm(), ...draft.move };
+        const voices = data!.moveVoices;
+        const save = button("btn btn--primary", icon("#i-check"), "Speichern");
+        const touch = (): void => {
+            save.disabled = false;
+        };
+
+        draft.move = move;
+        save.disabled = true;
+        save.addEventListener("click", async () => {
+            save.disabled = true;
+
+            if (!(await call("", { action: "settings", settings: draft }))) {
+                save.disabled = false;
+
+                return;
+            }
+
+            toast("info", "Gespeichert", "Gilt ab sofort.");
+            void reload();
+        });
+
+        const warnText = el("span", "");
+        const warn = el("div", "notice", icon("#i-warn"), warnText);
+        const state = el("span", "", "");
+        const enabled = row(
+            "Team Move",
+            " ",
+            el(
+                "label",
+                "snitem__switch",
+                toggle(move.enabled, "Team Move", (on) => {
+                    move.enabled = on;
+                    show();
+                    touch();
+                }),
+                state
+            )
+        );
+        const hint = enabled.querySelector("i")!;
+        const timeout = row(
+            "Anfrage verfällt nach",
+            "Reagiert niemand, wird sie geschlossen",
+            select(
+                TEAM_MOVE_TIMEOUTS.map((seconds): [string, string] => [String(seconds), seconds === 60 ? "1 Minute" : `${seconds / 60} Minuten`]),
+                String(move.timeoutSeconds),
+                (value) => {
+                    move.timeoutSeconds = Number(value);
+                    touch();
+                },
+                "Anfrage verfällt nach"
+            )
+        );
+        const settings = el(
+            "div",
+            "tmmove__col",
+            row(
+                "Warte-Voice",
+                "Wer hier beitritt, wird gefragt",
+                channelPicker(
+                    voices.channels,
+                    move.waitChannelId ? [move.waitChannelId] : [],
+                    (ids) => {
+                        move.waitChannelId = ids[0] ?? null;
+                        show();
+                        touch();
+                    },
+                    1,
+                    "Voice"
+                )
+            ),
+            el("h4", "srhead", "Wie verschoben wird"),
+            radioTiles<ITeamMoveForm["mode"]>(
+                [
+                    ["auto", "Automatisch", "Der Spieler wird sofort verschoben, sobald er ein Team wählt.", "Für offene Server"],
+                    ["accept", "Mit Annahme", "Das Team bekommt eine Anfrage. Jedes Mitglied des Teams darf annehmen oder ablehnen.", "Empfohlen"],
+                ],
+                move.mode,
+                "Wie verschoben wird",
+                (value) => {
+                    move.mode = value;
+                    show();
+                    touch();
+                }
+            ),
+            timeout
+        );
+
+        // Die Vorschau mit Beispielnamen - so ungefähr sehen die Nachrichten des Bots aus.
+        const mention = (): HTMLElement => el("span", "tmmove__mention", "@Max");
+        const message = (className: string, ...children: HTMLElement[]): HTMLElement =>
+            el("div", "tmmove__dc", el("div", "tmmove__bot", el("span", "tmmove__avatar", "RL"), el("span", "", "RL Nexus"), el("span", "tmmove__app", "APP")), el("div", `tmmove__box ${className}`, ...children));
+        const team = el(
+            "div",
+            "tmmove__col",
+            el("h4", "srhead", "Und so beim Team"),
+            message(
+                "tmmove__box--team",
+                el("div", "", mention(), el("span", "", " möchte zu euch.")),
+                el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--yes", "Annehmen"), el("span", "tmmove__button tmmove__button--no", "Ablehnen"))
+            )
+        );
+        const preview = el(
+            "div",
+            "tmmove__col",
+            el("h4", "srhead", "So steht es in Discord"),
+            message(
+                "",
+                el("b", "tmmove__title", "🎧 Team Move"),
+                el("div", "", mention(), el("span", "", ", zu welchem Team willst du?")),
+                el("div", "tmmove__select", el("span", "", "Team wählen"), el("span", "", "▾")),
+                el("div", "tmmove__options", ...["Team Alpha", "Team Nova", "Team Orbit"].map((name) => el("div", "", name)))
+            ),
+            team
+        );
+        const split = el("div", "tmmove", settings, preview);
+
+        /** Der Rechte-Hinweis für den gewählten Warte-Voice und die Team-Voices. */
+        const warning = (): string => {
+            const ids = [...new Set([...(move.waitChannelId ? [move.waitChannelId] : []), ...voices.teamIds])].filter((id) => voices.missing[id]);
+
+            if (!ids.length) return "";
+
+            const and = (parts: string[]): string => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} und ${parts[parts.length - 1]}` : parts[0]);
+            const names = new Map(data!.guild.voice.map((channel) => [channel.id, channel.name]));
+            // Bei vielen Teams nicht jeden Kanal aufzählen.
+            const shown = ids.slice(0, 5).map((id) => `${and(voices.missing[id].map((right) => `„${right}“`))} in „${names.get(id) ?? "unbekannt"}“`);
+            const more = ids.length - shown.length;
+            const blocked = ids.some((id) => voices.missing[id].some((right) => right !== "Nachrichten senden"));
+
+            return `Dem Bot fehlt ${shown.join(", außerdem ")}${more ? ` und etwas in ${more} weiteren Voice${more === 1 ? "" : "s"}` : ""}. ${blocked ? "Dorthin kann er niemanden verschieben." : "Dort kann er nichts in den Chat schreiben."}`;
+        };
+
+        function show(): void {
+            const text = warning();
+
+            state.textContent = move.enabled ? "an" : "aus";
+            hint.textContent = move.enabled ? "Spieler per Auswahl in Team-Voices verschieben" : "Aus: Der Bot reagiert nicht auf den Warte-Voice";
+            warnText.textContent = text;
+            warn.hidden = !move.enabled || !text;
+            split.hidden = !move.enabled;
+            timeout.hidden = team.hidden = move.mode === "auto";
+        }
+
+        show();
+
+        return card(
+            "Team Move",
+            "Wer den Warte-Voice betritt, wählt im Chat ein Team und wird in dessen Voice verschoben.",
+            warn,
+            enabled,
+            split,
+            el("div", "mcsave lvsave", save)
+        );
+    }
+
+    /* ------------------------------------------------------------
        Die Rechnung
        ------------------------------------------------------------ */
     function formula(): HTMLElement {
@@ -2769,7 +2935,7 @@ function mount(guildId: string, view: "teams" | "board"): void {
     function paint(): void {
         if (!data) return;
 
-        host.replaceChildren(head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), absenceCard(), formula()]));
+        host.replaceChildren(head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), absenceCard(), moveCard(), formula()]));
     }
 
     loading(host, 3);

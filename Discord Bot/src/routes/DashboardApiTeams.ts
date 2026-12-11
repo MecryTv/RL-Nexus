@@ -1,5 +1,5 @@
 import path from "path";
-import { ChannelType, ForumChannel, PermissionFlagsBits } from "discord.js";
+import { ChannelType, ForumChannel, Guild, PermissionFlagsBits } from "discord.js";
 import { FastifyReply, FastifyRequest } from "fastify";
 import BotClient from "../client/BotClient";
 import Route from "../structures/Route";
@@ -33,6 +33,7 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { ApplyCategoryDraft, ParseCategoryDraft, TeamError, ViewFacts } from "../services/TeamService";
 import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
+import { ITeamMoveForm, TEAM_MOVE_MODES, TEAM_MOVE_TIMEOUTS } from "../constants/TeamMoveForm";
 import { ITeam, ITeamGroup } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
 import { RenderTeamCard } from "../builder/TeamCard";
@@ -88,6 +89,65 @@ export function HubParts(node: unknown): HubPart[] {
     if (record.type === 12) return [{ type: "image" }];
 
     return HubParts(record.components ?? []);
+}
+
+/** Was der Bot für Team Move in einem Voice braucht, so benannt wie in Discord. */
+const MOVE_RIGHTS: [bigint, string][] = [
+    [PermissionFlagsBits.MoveMembers, "Mitglieder verschieben"],
+    [PermissionFlagsBits.Connect, "Verbinden"],
+    [PermissionFlagsBits.SendMessages, "Nachrichten senden"],
+];
+
+/**
+ * Für die Karte „Team Move“: die wählbaren Warte-Voices, die Voices der Teams und
+ * je Voice die Rechte, die dem Bot fehlen. Alle Voices, damit der Hinweis schon
+ * beim Auswählen stimmt, nicht erst nach dem Speichern.
+ */
+export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
+    const me = guild.members.me;
+    const voices = [...guild.channels.cache.values()]
+        .flatMap((channel) => (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice ? [channel] : []))
+        .sort((a, b) => a.rawPosition - b.rawPosition);
+    const missing: Record<string, string[]> = {};
+
+    for (const channel of voices) {
+        const rights = me ? channel.permissionsFor(me) : null;
+        const lacking = rights ? MOVE_RIGHTS.filter(([flag]) => !rights.has(flag)).map(([, name]) => name) : [];
+
+        if (lacking.length) missing[channel.id] = lacking;
+    }
+
+    return {
+        // Warten geht nur in einem normalen Voice, nicht auf einer Bühne.
+        channels: voices.filter((channel) => channel.type === ChannelType.GuildVoice).map((channel) => ({ id: channel.id, name: channel.name })),
+        teamIds: voices
+            .filter((channel) =>
+                teams.some(({ channels }) => (channels.kind === "category" ? channels.categoryId !== null && channel.parentId === channels.categoryId : channels.voiceIds.includes(channel.id)))
+            )
+            .map((channel) => channel.id),
+        missing,
+    };
+}
+
+/**
+ * Prüft `settings.move`, bevor es gespeichert wird. Ohne `move` gibt es nichts zu
+ * prüfen. Ein schon gespeicherter Warte-Voice darf inzwischen gelöscht sein:
+ * Sonst ließen sich die anderen Karten nicht mehr speichern, sie schicken ihn mit.
+ */
+export function CheckMove(guild: Guild, input: unknown, savedChannelId: string | null): void {
+    if (input === undefined) return;
+    if (typeof input !== "object" || input === null) throw new TeamError("Die Einstellungen für Team Move sind unvollständig.");
+
+    const { enabled, waitChannelId, mode, timeoutSeconds } = input as Record<string, unknown>;
+
+    if (typeof enabled !== "boolean") throw new TeamError("Team Move ist entweder an oder aus.");
+    if (!TEAM_MOVE_MODES.includes(mode as ITeamMoveForm["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
+    if (!TEAM_MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
+    if (waitChannelId === null || (typeof waitChannelId === "string" && waitChannelId === savedChannelId)) return;
+
+    if (typeof waitChannelId !== "string" || guild.channels.cache.get(waitChannelId)?.type !== ChannelType.GuildVoice) {
+        throw new TeamError("Der Warte-Voice muss ein Sprachkanal dieses Servers sein.");
+    }
 }
 
 /**
@@ -176,6 +236,7 @@ export default class DashboardApiTeams extends Route {
                 })
             ),
             rankStyles: RANK_STYLES,
+            moveVoices: MoveVoices(guild, views.map((view) => view.team)),
             // Was dem Vergeben der Rollen im Weg steht, und was der Bot ueberhaupt anlegen darf.
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
@@ -214,8 +275,17 @@ export default class DashboardApiTeams extends Route {
         const id = Number(body.id ?? 0);
 
         switch (body.action) {
-            case "settings":
+            case "settings": {
+                const move = (body.settings as { move?: unknown } | null | undefined)?.move;
+
+                if (move !== undefined) {
+                    const saved = (await service.Settings(guild.id)) as { move?: ITeamMoveForm };
+
+                    CheckMove(guild, move, saved.move?.waitChannelId ?? null);
+                }
+
                 return { ok: true, settings: await service.SaveSettings(guild, body.settings, member) };
+            }
 
             case "hub.preview": {
                 // Der Hub mit dem ungespeicherten Entwurf - Einstellungen und Kategorien -, gerechnet und gepackt wie beim Senden.
