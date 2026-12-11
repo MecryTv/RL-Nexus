@@ -374,18 +374,18 @@ Wer den **Warte-Voice** betritt, wählt im Text-Chat dieses Kanals ein Team und 
 | Einstellung (`move`) | Vorgabe | |
 |---|---|---|
 | `enabled` | aus | |
-| `waitChannelId` | leer | Sprach- oder Bühnenkanal |
+| `waitChannelId` | leer | Sprachkanal (keine Bühne) |
 | `mode` | `accept` | `auto`: sofort verschieben. `accept`: jemand aus dem Zielteam muss annehmen |
-| `timeoutSeconds` | 120 | 60, 120, 300 oder 600. Die Obergrenze je Server steht in `teams.maxMoveTimeoutSeconds` |
+| `timeoutSeconds` | 120 | 60, 120, 300 oder 600. Die Obergrenze je Server steht in `teams.maxMoveTimeoutSeconds`: das Dashboard bietet nur Zeiten bis dahin an. Wird sie nachträglich gesenkt, gilt die längste erlaubte Zeit, und die Karte sagt das |
 
 - **Auswahl:** nur die Teamnamen, ab 26 Teams mehrere Menüs („Teams 1 – 25“ …), dazu „Anfrage abbrechen“. Wählen und abbrechen darf nur, wer gefragt wurde.
 - **Ziel:** der Voice des Teams mit den meisten Spielern (Bots zählen nicht), bei einer Team-Kategorie alle Sprachkanäle darin. Sitzt nirgends jemand, kommt „Niemand da“ mit neuer Auswahl.
 - **Mit Annahme:** Im Chat des Ziel-Voice steht „Jemand klopft an“. Annehmen und ablehnen darf jeder, der mit Discord-Konto im Kader des Teams steht, egal mit welcher Aufgabe. Nach Ablauf kommt „Keine Antwort“ mit neuer Auswahl.
 - **Aufräumen:** Wer den Warte-Voice verlässt, bricht ab, beide Nachrichten verschwinden. Ergebnisse („Verschoben“, „Verschieben nicht möglich“) löscht der Bot nach 30 Sekunden. Je Person gibt es höchstens eine offene Anfrage.
-- **Rechte:** im Warte-Voice „Kanal ansehen“, „Verbinden“ und „Nachrichten senden“; in den Team-Voices „Kanal ansehen“, „Verbinden“, „Mitglieder verschieben“ und mit Annahme „Nachrichten senden“. Ist der Ziel-Voice voll oder fehlt etwas, kommt „Verschieben nicht möglich“.
-- **Neustart:** Offene Anfragen stehen nur im Speicher. Eine übrig gebliebene Nachricht verschwindet beim ersten Klick; wer noch im Warteraum sitzt, betritt ihn neu.
+- **Rechte:** im Warte-Voice und in den Team-Voices „Kanal ansehen“, „Verbinden“, „Mitglieder verschieben“ und „Nachrichten senden“ (Text-Chat des Voice). Die Liste steht in `MOVE_RIGHTS` (`services/teams/TeamMove.ts`), Bot und Dashboard prüfen dieselbe. Ist der Ziel-Voice voll oder fehlt etwas, kommt „Verschieben nicht möglich“.
+- **Neustart:** Offene Anfragen stehen nur im Speicher. Wer auf eine übrig gebliebene Nachricht klickt, bekommt „Anfrage abgelaufen“ und die Nachricht verschwindet; wer noch im Warteraum sitzt, betritt ihn neu.
 
-Dahinter: `events/teams/TeamMoveVoice.ts` und `TeamMoveInteractions.ts` → `services/TeamMoveService.ts` (Ablauf), `services/teams/TeamMove.ts` (Zielwahl, Rechte), `builder/TeamMoveView.ts` (Nachrichten), `constants/TeamMove.ts` (Vorgabe, Säubern). Custom-ID `tmove:<pick|cancel|accept|deny>:<user>:<anfrage>[:<menü>]`.
+Dahinter: `events/teams/TeamMoveVoice.ts` und `TeamMoveInteractions.ts` → `services/TeamMoveService.ts` (Ablauf), `services/teams/TeamMove.ts` (Zielwahl, Rechte), `builder/TeamMoveView.ts` (Nachrichten), `constants/TeamMove.ts` (Vorgabe, Zeiten, Säubern; auch im Dashboard). Custom-ID `tmove:<pick|cancel|accept|deny>:<user>:<anfrage>[:<menü>]`.
 
 ---
 
@@ -403,7 +403,7 @@ Zwei Punkte in der Leiste:
 | `GET <base>/api/guild/:id/teams` | Teams samt gerechneter MMR, Kategorien, Einstellungen, Grenzen, Rollen und Kanäle |
 | `POST <base>/api/guild/:id/teams` | `settings`, `card.preview` (die gezeichnete Karte mit dem Entwurf, auch mit `team` und `categories`), `hub.preview` (der Hub, gepackt wie beim Senden, auch mit `categories`), `categories.save` (Kategorien und Zuordnung gebündelt, danach ein Versand), `group.create`, `group.save`, `group.delete`, `team.create`, `team.save`, `team.delete` (mit `cleanup: { role, channels }`), `team.setup`, `roles.sync`, `publish`, `recall`, `sync`, `members`, `epic` — nur JSON |
 
-**Team Move** ist eine Karte auf der Teams-Seite: an oder aus, Warte-Voice, „Automatisch“ oder „Mit Annahme“ und wann eine Anfrage verfällt (1, 2, 5 oder 10 Minuten). Fehlt dem Bot im Warte-Voice oder in einem Team-Voice „Mitglieder verschieben“, „Verbinden“ oder „Nachrichten senden“, nennt die Karte das oben.
+**Team Move** ist eine Karte auf der Teams-Seite: an oder aus, Warte-Voice, „Automatisch“ oder „Mit Annahme“ und wann eine Anfrage verfällt (1, 2, 5 oder 10 Minuten). Fehlt dem Bot im Warte-Voice oder in einem Team-Voice eines der Rechte von oben, nennt die Karte das.
 
 Gerechnet wird **nur im Bot**: die Seite zeigt die Werte, die aus der Route kommen. Ein mitgeschickter Prime-Stand wird verworfen — sonst könnte der Browser MMR-Zahlen erfinden.
 

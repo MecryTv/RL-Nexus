@@ -1,6 +1,6 @@
 import { escapeMarkdown, MessageFlags } from "discord.js";
 import ComponentV2Builder from "./ComponentV2Builder";
-import { TEAM_MOVE_PREFIX } from "../constants/TeamMove";
+import { MoveMinutes, TEAM_MOVE_PREFIX } from "../constants/TeamMove";
 import { MAX_MENU_TEAMS } from "../constants/Teams";
 
 /**
@@ -52,13 +52,6 @@ export function MoveMenus(teams: IMoveTeam[], single = "Team wählen"): { placeh
     }
 
     return menus;
-}
-
-/** „1 Minute“, „5 Minuten“. */
-export function MoveMinutes(seconds: number): string {
-    const minutes = Math.round(seconds / 60);
-
-    return minutes === 1 ? "1 Minute" : `${minutes} Minuten`;
 }
 
 function Name(name: string): string {
@@ -149,6 +142,11 @@ export function MoveFailedMessage(problem: MoveProblem) {
     };
 
     return Message(new ComponentV2Builder({ accentColor: RED }).heading("⚠ Verschieben nicht möglich", 3).text(texts[problem]));
+}
+
+/** Ersatz für eine alte Nachricht, die sich nicht löschen lässt: ohne Menü und Knöpfe. */
+export function MoveExpiredMessage() {
+    return Message(new ComponentV2Builder({ accentColor: GREY }).text("⌛ Anfrage abgelaufen."));
 }
 
 /** Nur für den, der geklickt hat. */

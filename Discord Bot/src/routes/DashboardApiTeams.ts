@@ -33,8 +33,9 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { ApplyCategoryDraft, ParseCategoryDraft, TeamError, ViewFacts } from "../services/TeamService";
 import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
-import { ITeamMoveForm, TEAM_MOVE_MODES, TEAM_MOVE_TIMEOUTS } from "../constants/TeamMoveForm";
-import { ITeam, ITeamGroup } from "../interfaces/services/teams/ITeams";
+import { AllowedTimeouts, MOVE_MODES, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
+import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
+import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
 import { RenderTeamCard } from "../builder/TeamCard";
 import { GALLERY_ROOT } from "../constants/Gallery";
@@ -91,13 +92,6 @@ export function HubParts(node: unknown): HubPart[] {
     return HubParts(record.components ?? []);
 }
 
-/** Was der Bot für Team Move in einem Voice braucht, so benannt wie in Discord. */
-const MOVE_RIGHTS: [bigint, string][] = [
-    [PermissionFlagsBits.MoveMembers, "Mitglieder verschieben"],
-    [PermissionFlagsBits.Connect, "Verbinden"],
-    [PermissionFlagsBits.SendMessages, "Nachrichten senden"],
-];
-
 /**
  * Für die Karte „Team Move“: die wählbaren Warte-Voices, die Voices der Teams und
  * je Voice die Rechte, die dem Bot fehlen. Alle Voices, damit der Hinweis schon
@@ -111,15 +105,13 @@ export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
     const missing: Record<string, string[]> = {};
 
     for (const channel of voices) {
-        const rights = me ? channel.permissionsFor(me) : null;
-        const lacking = rights ? MOVE_RIGHTS.filter(([flag]) => !rights.has(flag)).map(([, name]) => name) : [];
+        const lacking = MissingMoveRights(me, channel);
 
         if (lacking.length) missing[channel.id] = lacking;
     }
 
     return {
-        // Warten geht nur in einem normalen Voice, nicht auf einer Bühne.
-        channels: voices.filter((channel) => channel.type === ChannelType.GuildVoice).map((channel) => ({ id: channel.id, name: channel.name })),
+        channels: voices.filter(IsWaitVoice).map((channel) => ({ id: channel.id, name: channel.name })),
         teamIds: voices
             .filter((channel) =>
                 teams.some(({ channels }) => (channels.kind === "category" ? channels.categoryId !== null && channel.parentId === channels.categoryId : channels.voiceIds.includes(channel.id)))
@@ -133,19 +125,28 @@ export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
  * Prüft `settings.move`, bevor es gespeichert wird. Ohne `move` gibt es nichts zu
  * prüfen. Ein schon gespeicherter Warte-Voice darf inzwischen gelöscht sein:
  * Sonst ließen sich die anderen Karten nicht mehr speichern, sie schicken ihn mit.
+ * Dasselbe gilt für eine gespeicherte Ablaufzeit über der inzwischen gesenkten
+ * Grenze (maxTimeout).
  */
-export function CheckMove(guild: Guild, input: unknown, savedChannelId: string | null): void {
+export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSettings, "waitChannelId" | "timeoutSeconds"> | undefined, maxTimeout: number): void {
     if (input === undefined) return;
     if (typeof input !== "object" || input === null) throw new TeamError("Die Einstellungen für Team Move sind unvollständig.");
 
     const { enabled, waitChannelId, mode, timeoutSeconds } = input as Record<string, unknown>;
 
     if (typeof enabled !== "boolean") throw new TeamError("Team Move ist entweder an oder aus.");
-    if (!TEAM_MOVE_MODES.includes(mode as ITeamMoveForm["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
-    if (!TEAM_MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
-    if (waitChannelId === null || (typeof waitChannelId === "string" && waitChannelId === savedChannelId)) return;
+    if (!MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
+    if (!MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
 
-    if (typeof waitChannelId !== "string" || guild.channels.cache.get(waitChannelId)?.type !== ChannelType.GuildVoice) {
+    const longest = AllowedTimeouts(maxTimeout).at(-1)!;
+
+    if ((timeoutSeconds as number) > longest && timeoutSeconds !== saved?.timeoutSeconds) {
+        throw new TeamError(`Auf diesem Server kann eine Anfrage höchstens ${MoveMinutes(longest)} offen bleiben.`);
+    }
+
+    if (waitChannelId === null || (typeof waitChannelId === "string" && waitChannelId === saved?.waitChannelId)) return;
+
+    if (typeof waitChannelId !== "string" || !IsWaitVoice(guild.channels.cache.get(waitChannelId))) {
         throw new TeamError("Der Warte-Voice muss ein Sprachkanal dieses Servers sein.");
     }
 }
@@ -255,6 +256,7 @@ export default class DashboardApiTeams extends Route {
                 groups: ModuleValue("teams", "maxGroups", guild.id),
                 teams: ModuleValue("teams", "maxTeams", guild.id),
                 players: ModuleValue("teams", "maxPlayers", guild.id),
+                moveTimeoutSeconds: ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id),
                 absenceDays: ModuleValue("teams", "maxAbsenceDays", guild.id), name: MAX_NAME, tag: MAX_TAG, description: MAX_DESCRIPTION, formula: MAX_FORMULA, menu: MAX_MENU_TEAMS, links: MAX_LINKS, linkLabel: MAX_LINK_LABEL },
             guild: {
                 name: guild.name,
@@ -279,9 +281,9 @@ export default class DashboardApiTeams extends Route {
                 const move = (body.settings as { move?: unknown } | null | undefined)?.move;
 
                 if (move !== undefined) {
-                    const saved = (await service.Settings(guild.id)) as { move?: ITeamMoveForm };
+                    const saved = await service.Settings(guild.id);
 
-                    CheckMove(guild, move, saved.move?.waitChannelId ?? null);
+                    CheckMove(guild, move, saved.move, ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id));
                 }
 
                 return { ok: true, settings: await service.SaveSettings(guild, body.settings, member) };

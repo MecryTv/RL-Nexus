@@ -50,7 +50,7 @@ import { IconImage, RANK_ICON_FILES, RANK_ICON_ROOT, RankIconImage, RankIconName
 import { IsImageFile } from "../constants/Gallery";
 import { ITeam, ITeamGroup, ITeamPlayer, ITeamSettings, ITeamView, TeamRole } from "../interfaces/services/teams/ITeams";
 import DashboardApiTeams, { CheckMove, HubParts, MoveVoices } from "../routes/DashboardApiTeams";
-import { DefaultTeamMoveForm } from "../constants/TeamMoveForm";
+import { DefaultTeamMove } from "../constants/TeamMove";
 import { ApplyCategoryDraft, ParseCategoryDraft, EmojiId, NeedsResend, NormalizeTeamSettings, RefreshDue, RolePlan, RoleTargets, SameMessage, TeamError, TeamOverwrites, TextName, Usable, ViewFacts } from "../services/TeamService";
 import TeamRefresh from "../runnables/TeamRefresh";
 import TaskTypes from "../enums/TaskTypes";
@@ -2265,13 +2265,13 @@ function checkMove(): void {
 
     const voice = (id: string, parentId: string | null, rights: bigint[], type = ChannelType.GuildVoice) =>
         [id, { id, name: `voice-${id}`, type, parentId, rawPosition: Number(id), permissionsFor: () => new PermissionsBitField(rights) }] as const;
-    const all = [PermissionFlagsBits.MoveMembers, PermissionFlagsBits.Connect, PermissionFlagsBits.SendMessages];
+    const all = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.MoveMembers, PermissionFlagsBits.SendMessages];
     const guild = {
         members: { me: {} },
         channels: {
             cache: new Map<string, unknown>([
                 voice("1", null, all),
-                voice("2", "cat", [PermissionFlagsBits.Connect, PermissionFlagsBits.SendMessages]),
+                voice("2", "cat", all.filter((right) => right !== PermissionFlagsBits.MoveMembers)),
                 voice("3", null, [], ChannelType.GuildStageVoice),
                 ["4", { id: "4", type: ChannelType.GuildText }],
             ]),
@@ -2284,11 +2284,11 @@ function checkMove(): void {
 
     check("Warte-Voice: nur normale Sprachkanäle", found.channels.map((channel) => channel.id).join() === "1,2", JSON.stringify(found.channels));
     check("Team-Voices aus Kategorie und Einzelwahl, Gelöschtes fällt weg", found.teamIds.join() === "2,3", found.teamIds.join());
-    check("Fehlende Rechte je Voice, mit Namen", !found.missing["1"] && found.missing["2"]?.join() === "Mitglieder verschieben" && found.missing["3"]?.length === 3, JSON.stringify(found.missing));
+    check("Fehlende Rechte je Voice, mit Namen", !found.missing["1"] && found.missing["2"]?.join() === "Mitglieder verschieben" && found.missing["3"]?.join() === "Kanal ansehen,Verbinden,Mitglieder verschieben,Nachrichten senden", JSON.stringify(found.missing));
 
-    const refused = (input: unknown, saved: string | null = null): boolean => {
+    const refused = (input: unknown, saved: string | null = null, max = 600, savedTimeout = 120): boolean => {
         try {
-            CheckMove(guild, input, saved);
+            CheckMove(guild, input, { waitChannelId: saved, timeoutSeconds: savedTimeout }, max);
 
             return false;
         } catch (error) {
@@ -2297,12 +2297,14 @@ function checkMove(): void {
             return true;
         }
     };
-    const move = { ...DefaultTeamMoveForm(), enabled: true, waitChannelId: "1" };
+    const move = { ...DefaultTeamMove(), enabled: true, waitChannelId: "1" };
 
-    check("Gültig, ohne Kanal und ganz ohne move: geht", !refused(move) && !refused(DefaultTeamMoveForm()) && !refused(undefined));
+    check("Gültig, ohne Kanal und ganz ohne move: geht", !refused(move) && !refused(DefaultTeamMove()) && !refused(undefined));
     check("Textkanal, Bühne oder fremder Kanal als Warte-Voice: abgelehnt", ["4", "3", "999"].every((waitChannelId) => refused({ ...move, waitChannelId })));
     check("Gespeicherter, inzwischen gelöschter Warte-Voice blockiert nicht", !refused({ ...move, waitChannelId: "999" }, "999"));
     check("Andere Ablaufzeit, Art oder Schalter: abgelehnt", refused({ ...move, timeoutSeconds: 90 }) && refused({ ...move, mode: "sofort" }) && refused({ ...move, enabled: "ja" }) && refused(null));
+    check("Ablaufzeit bis zur Grenze geht, darüber abgelehnt", !refused({ ...move, timeoutSeconds: 300 }, null, 300) && refused({ ...move, timeoutSeconds: 600 }, null, 300));
+    check("Gespeicherte Zeit über der gesenkten Grenze blockiert andere Karten nicht", !refused({ ...move, timeoutSeconds: 600 }, null, 300, 600));
 }
 
 /** W-0133: Grenzen aus dem Admin. Gesenkt heißt: Bestehendes bleibt, nur Neues geht nicht. */

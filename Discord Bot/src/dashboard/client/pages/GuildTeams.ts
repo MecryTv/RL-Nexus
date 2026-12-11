@@ -29,7 +29,7 @@ import {
 } from "../constants/Placeholders.js";
 import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, TEAM_ORDER_DIRECTIONS, TEAM_ORDER_LABELS } from "../../../constants/TeamOrder.js";
 import { TrackerURL } from "../../../constants/Prime.js";
-import { DefaultTeamMoveForm, ITeamMoveForm, TEAM_MOVE_TIMEOUTS } from "../../../constants/TeamMoveForm.js";
+import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, ITeamMoveSettings, MoveMinutes } from "../../../constants/TeamMove.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
@@ -130,7 +130,7 @@ interface ISettings {
     /** W-0095. */
     absences: { enabled: boolean; viewers: string[]; reasonRequired: boolean; reasons: string[]; maxDays: number; aheadDays: number; panel: boolean; card: boolean; matchupWarning: boolean };
     /** J-0034. Fehlt bei alten Ständen, dann gilt die Vorgabe. */
-    move?: ITeamMoveForm;
+    move?: ITeamMoveSettings;
 }
 
 /** Wer spielt - dieselbe Liste wie PLAYING_ROLES im Bot (constants/Teams.ts, wird nicht ins Dashboard gebündelt). */
@@ -184,6 +184,7 @@ interface IPayload {
     formula: { keys: string[]; hints: Record<string, string>; presets: { name: string; formula: string; hint: string }[] };
     bodyKinds: Record<string, string>;
     limits: {
+        moveTimeoutSeconds: number;
         absenceDays?: number;
         groups: number;
         teams: number;
@@ -1480,7 +1481,12 @@ function mount(guildId: string, view: "teams" | "board"): void {
        ------------------------------------------------------------ */
     function moveCard(): HTMLElement {
         const draft = structuredClone(data!.settings);
-        const move: ITeamMoveForm = { ...DefaultTeamMoveForm(), ...draft.move };
+        const move: ITeamMoveSettings = { ...DefaultTeamMove(), ...draft.move };
+        const max = data!.limits.moveTimeoutSeconds;
+        const stored = move.timeoutSeconds;
+
+        // Über der Grenze von RL Nexus: die Karte zeigt, was wirklich gilt, und sagt es dazu.
+        move.timeoutSeconds = CappedTimeout(stored, max);
         const voices = data!.moveVoices;
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
@@ -1522,9 +1528,11 @@ function mount(guildId: string, view: "teams" | "board"): void {
         const hint = enabled.querySelector("i")!;
         const timeout = row(
             "Anfrage verfällt nach",
-            "Reagiert niemand, wird sie geschlossen",
+            stored > move.timeoutSeconds
+                ? `Gespeichert sind ${MoveMinutes(stored)}, RL Nexus erlaubt hier höchstens ${MoveMinutes(AllowedTimeouts(max).at(-1)!)}. Es gilt ${MoveMinutes(move.timeoutSeconds)}.`
+                : "Reagiert niemand, wird sie geschlossen",
             select(
-                TEAM_MOVE_TIMEOUTS.map((seconds): [string, string] => [String(seconds), seconds === 60 ? "1 Minute" : `${seconds / 60} Minuten`]),
+                AllowedTimeouts(max).map((seconds): [string, string] => [String(seconds), MoveMinutes(seconds)]),
                 String(move.timeoutSeconds),
                 (value) => {
                     move.timeoutSeconds = Number(value);
@@ -1552,7 +1560,7 @@ function mount(guildId: string, view: "teams" | "board"): void {
                 )
             ),
             el("h4", "srhead", "Wie verschoben wird"),
-            radioTiles<ITeamMoveForm["mode"]>(
+            radioTiles<ITeamMoveSettings["mode"]>(
                 [
                     ["auto", "Automatisch", "Der Spieler wird sofort verschoben, sobald er ein Team wählt.", "Für offene Server"],
                     ["accept", "Mit Annahme", "Das Team bekommt eine Anfrage. Jedes Mitglied des Teams darf annehmen oder ablehnen.", "Empfohlen"],
@@ -1608,9 +1616,8 @@ function mount(guildId: string, view: "teams" | "board"): void {
             // Bei vielen Teams nicht jeden Kanal aufzählen.
             const shown = ids.slice(0, 5).map((id) => `${and(voices.missing[id].map((right) => `„${right}“`))} in „${names.get(id) ?? "unbekannt"}“`);
             const more = ids.length - shown.length;
-            const blocked = ids.some((id) => voices.missing[id].some((right) => right !== "Nachrichten senden"));
 
-            return `Dem Bot fehlt ${shown.join(", außerdem ")}${more ? ` und etwas in ${more} weiteren Voice${more === 1 ? "" : "s"}` : ""}. ${blocked ? "Dorthin kann er niemanden verschieben." : "Dort kann er nichts in den Chat schreiben."}`;
+            return `Dem Bot fehlt ${shown.join(", außerdem ")}${more ? ` und etwas in ${more} weiteren Voice${more === 1 ? "" : "s"}` : ""}. Dort funktioniert Team Move nicht.`;
         };
 
         function show(): void {

@@ -5,6 +5,7 @@ import {
     MoveAskMessage,
     MoveChooseMessage,
     MoveDoneMessage,
+    MoveExpiredMessage,
     MoveFailedMessage,
     MoveNote,
     MoveRetry,
@@ -12,10 +13,11 @@ import {
     MoveWaitingMessage,
     ReadMoveId,
 } from "../builder/TeamMoveView";
-import { MOVE_RESULT_MS } from "../constants/TeamMove";
+import { CappedTimeout, MOVE_RESULT_MS } from "../constants/TeamMove";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
-import { MayDecide, MoveBlocker, TargetVoice } from "./teams/TeamMove";
+import { IsWaitVoice, MayDecide, MoveBlocker, TargetVoice } from "./teams/TeamMove";
+import { ModuleValue } from "../utils/moduleFlags";
 import logger from "../utils/logger";
 
 type MoveInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">;
@@ -41,13 +43,15 @@ interface IMoveRequest extends IMoveRef {
 }
 
 const GONE = "Diese Anfrage ist nicht mehr offen.";
+const EXPIRED = "Anfrage abgelaufen.";
 
 /**
  * Team Move (J-0034): Warte-Voice betreten, Team wählen, verschoben werden -
  * sofort oder nachdem jemand aus dem Team angenommen hat. Siehe docs/Teams.md.
  *
  * ponytail: Offene Anfragen stehen nur im Speicher, sie leben höchstens
- * Minuten. Nach einem Neustart räumt der erste Klick die alte Nachricht weg.
+ * Minuten. Nach einem Neustart räumt der erste Klick die alte Nachricht weg,
+ * egal von wem er kommt.
  */
 export default class TeamMoveService {
     /** Je Server und Person höchstens eine, Schlüssel "server:user". */
@@ -76,7 +80,7 @@ export default class TeamMoveService {
 
         const move = await this.Config(guild.id);
 
-        if (move && after.channelId === move.waitChannelId) await this.Start(guild, member.id, move.waitChannelId);
+        if (move && after.channelId === move.waitChannelId && IsWaitVoice(guild.channels.cache.get(move.waitChannelId))) await this.Start(guild, member.id, move.waitChannelId);
     }
 
     /** Menü und Knöpfe. */
@@ -85,24 +89,22 @@ export default class TeamMoveService {
 
         if (!ref) return;
 
+        const request = this.open.get(`${interaction.guild.id}:${ref.userId}`);
+
+        if (!request) return this.Outdated(interaction);
+
+        if (request.token !== ref.token) {
+            // Eine alte Nachricht, während längst eine neue Anfrage läuft, kommt auch weg.
+            if (![request.prompt?.id, request.ask?.id].includes(interaction.message.id)) return this.Outdated(interaction);
+
+            await interaction.reply(MoveNote(GONE));
+            return;
+        }
+
         const own = ref.action === "pick" || ref.action === "cancel";
 
         if (own && interaction.user.id !== ref.userId) {
             await interaction.reply(MoveNote(`Das ist die Auswahl von <@${ref.userId}>. Betritt selbst den Warteraum.`));
-            return;
-        }
-
-        const request = this.open.get(`${interaction.guild.id}:${ref.userId}`);
-
-        if (!request) {
-            await interaction.reply(MoveNote(GONE));
-            // Übrig von vor einem Neustart.
-            await this.Delete(interaction.message);
-            return;
-        }
-
-        if (request.token !== ref.token) {
-            await interaction.reply(MoveNote(GONE));
             return;
         }
 
@@ -127,13 +129,25 @@ export default class TeamMoveService {
         await this.Decide(interaction, request, ref.action === "accept");
     }
 
+    /** Übrig von vor einem Neustart oder aus einer früheren Anfrage: Hinweis, und die Nachricht kommt weg. */
+    private async Outdated(interaction: MoveInteraction): Promise<void> {
+        // Zwei klicken gleichzeitig oder Discord hakt: aufgeräumt wird trotzdem.
+        await interaction.reply(MoveNote(EXPIRED)).catch((error) => logger.warn(`🎧 Team Move: Hinweis fehlgeschlagen: ${String(error)}`));
+
+        // Lässt sie sich nicht löschen, verschwinden wenigstens Menü und Knöpfe.
+        await interaction.message.delete().catch(() => this.Edit(interaction.message, MoveExpiredMessage()));
+    }
+
     /** Die Einstellungen - null, wenn Modul oder Team Move aus sind. */
     private async Config(guildId: string): Promise<(ITeamMoveSettings & { waitChannelId: string }) | null> {
         if (!(await this.client.settings.Of(guildId)).modules.includes(TEAMS_MODULE)) return null;
 
         const { move } = await this.client.teamService.Settings(guildId);
 
-        return move.enabled && move.waitChannelId ? { ...move, waitChannelId: move.waitChannelId } : null;
+        if (!move.enabled || !move.waitChannelId) return null;
+
+        // Die Grenze kann seit dem Speichern gesunken sein.
+        return { ...move, waitChannelId: move.waitChannelId, timeoutSeconds: CappedTimeout(move.timeoutSeconds, ModuleValue(TEAMS_MODULE, "maxMoveTimeoutSeconds", guildId)) };
     }
 
     private async Start(guild: Guild, userId: string, waitChannelId: string): Promise<void> {

@@ -11,11 +11,13 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import { ChannelType, Collection, Guild, PermissionFlagsBits, PermissionsBitField, VoiceState } from "discord.js";
 import BotClient from "../client/BotClient";
 import { MoveAskMessage, MoveChooseMessage, MoveId, MoveMenus, ReadMoveId } from "../builder/TeamMoveView";
-import { DefaultTeamMove, TeamMoveOf } from "../constants/TeamMove";
+import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, TeamMoveOf } from "../constants/TeamMove";
 import { DefaultTeamSettings } from "../constants/Teams";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
-import { MayDecide, MoveBlocker, TargetVoice } from "../services/teams/TeamMove";
+import { MayDecide, MissingMoveRights, MOVE_RIGHTS, MoveBlocker, TargetVoice } from "../services/teams/TeamMove";
+import { MoveVoices } from "../routes/DashboardApiTeams";
+import { SetFlags } from "../utils/moduleFlags";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 
 const GUILD = "90071992547409951";
@@ -28,6 +30,8 @@ const MAX = "1001";
 const LEA = "1002";
 const TOM = "1003";
 const FREMD = "1004";
+const STAGE = "90071992547409965";
+const ALL_RIGHTS = MOVE_RIGHTS.map(([flag]) => flag);
 
 let failures = 0;
 
@@ -40,6 +44,7 @@ function check(name: string, passed: boolean, detail = ""): void {
 const pause = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface IFakeMessage {
+    id: string;
     channelId: string;
     text: string;
     deleted: boolean;
@@ -58,7 +63,7 @@ function World() {
     const members = new Collection<string, any>();
     const channels = new Collection<string, any>();
     const moves: string[] = [];
-    const world = { messages, states, moves, denied: new Set<string>(), mute: new Set<string>(), moveError: null as Error | null };
+    const world = { messages, states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null };
 
     const channel = (id: string, type: ChannelType, parentId: string | null, rawPosition: number) => {
         const entry = {
@@ -70,13 +75,15 @@ function World() {
             get members() {
                 return members.filter((member) => states.get(member.id)?.channelId === id);
             },
-            permissionsFor: () => new PermissionsBitField(world.denied.has(id) ? [PermissionFlagsBits.ViewChannel] : [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.MoveMembers]),
+            name: `voice-${id}`,
+            permissionsFor: () => new PermissionsBitField(world.denied.has(id) ? [PermissionFlagsBits.ViewChannel] : ALL_RIGHTS.filter((right) => right !== world.lacking.get(id))),
             isSendable: () => type !== ChannelType.GuildCategory,
             isVoiceBased: () => type === ChannelType.GuildVoice,
             send: async (payload: unknown) => {
                 if (world.mute.has(id)) throw new Error("Missing Permissions");
 
                 const message: IFakeMessage = {
+                    id: `m${messages.length}`,
                     channelId: id,
                     text: Json(payload),
                     deleted: false,
@@ -211,12 +218,34 @@ function checkSettings(): void {
     check("Über der Grenze gilt die längste erlaubte Zeit darunter", TeamMoveOf({ timeoutSeconds: 600 }, base, 400).timeoutSeconds === 300);
 
     const service = new TeamService({} as BotClient);
-    const { guild } = World();
+    const world = World();
+    const { guild } = world;
+
+    world.channels.set(STAGE, { id: STAGE, type: ChannelType.GuildStageVoice });
+
     const clean = (move: unknown, previous = DefaultTeamSettings()) => service.CleanSettings(guild, { move }, previous).move;
 
     check("Speichern übernimmt einen Sprachkanal", clean({ ...stored }).waitChannelId === WAIT);
     check("Ein Textkanal taugt nicht als Warte-Voice", clean({ waitChannelId: TEXT }).waitChannelId === null);
+    check("Eine Bühne taugt auch nicht", clean({ waitChannelId: STAGE }, DefaultTeamSettings()).waitChannelId === null);
     check("Ohne move bleibt alles beim alten", clean(undefined, { ...DefaultTeamSettings(), move: { ...base, enabled: true } }).enabled);
+}
+
+function checkLimit(): void {
+    console.log("\n  — Grenze für die Ablaufzeit —");
+
+    check("Angeboten wird nur bis zur Grenze", AllowedTimeouts(600).join() === "60,120,300,600" && AllowedTimeouts(400).join() === "60,120,300" && AllowedTimeouts(60).join() === "60");
+    check("Darüber gilt die längste erlaubte Zeit", CappedTimeout(600, 120) === 120 && CappedTimeout(60, 120) === 60);
+
+    const service = new TeamService({} as BotClient);
+    const { guild } = World();
+    const previous = { ...DefaultTeamSettings(), move: { ...DefaultTeamMove(), timeoutSeconds: 600 } };
+    const saved = (timeoutSeconds: number) => service.CleanSettings(guild, { move: { ...previous.move, timeoutSeconds } }, previous).move.timeoutSeconds;
+
+    SetFlags([{ module: "teams", status: "on", notice: null, values: { maxMoveTimeoutSeconds: 120 } }], [], []);
+    check("Neu gewählt über der Grenze: gekürzt", saved(300) === 120);
+    check("Unverändert gespeichert: bleibt stehen", saved(600) === 600);
+    SetFlags([], [], []);
 }
 
 function checkTarget(): void {
@@ -246,6 +275,18 @@ function checkTarget(): void {
     check("Voll", MoveBlocker(world.guild, full) === "full");
     world.state.denied.add(ALPHA_2);
     check("Ohne Rechte", MoveBlocker(world.guild, full) === "rights");
+    world.state.denied.clear();
+    full.userLimit = 0;
+    check("Mit allen Rechten geht es", MoveBlocker(world.guild, full) === null);
+    check("Die Liste: ansehen, verbinden, verschieben, schreiben", MOVE_RIGHTS.map(([, name]) => name).join() === "Kanal ansehen,Verbinden,Mitglieder verschieben,Nachrichten senden");
+
+    for (const [flag, name] of MOVE_RIGHTS) {
+        world.state.lacking.set(ALPHA_2, flag);
+
+        const hint = MoveVoices(world.guild, [list]).missing[ALPHA_2]?.join();
+
+        check(`Ohne „${name}“: Bot und Dashboard sagen dasselbe`, MoveBlocker(world.guild, full) === "rights" && MissingMoveRights(world.guild.members.me, full).join() === name && hint === name, hint);
+    }
 }
 
 function checkRightsAndMenus(): void {
@@ -318,7 +359,7 @@ async function checkFlow(): Promise<void> {
 
         await voice(MAX, null);
         check("Warteraum verlassen: beide Nachrichten weg", open().length === 0);
-        check("Annehmen danach verschiebt nicht", (await click(LEA, ask, "accept", undefined, acceptId)).includes("nicht mehr offen") && !world.moves.length);
+        check("Annehmen danach verschiebt nicht", (await click(LEA, ask, "accept", undefined, acceptId)).includes("Anfrage abgelaufen") && !world.moves.length);
     }
 
     {
@@ -346,7 +387,7 @@ async function checkFlow(): Promise<void> {
 
         await click(TOM, ask, "deny");
         check("Abgelehnt: neue Auswahl, Anfrage weg", ask.deleted && prompt.text.includes("Abgelehnt") && prompt.text.includes("Anderes Team wählen"));
-        check("Der alte Knopf zählt nicht mehr", (await click(LEA, ask, "accept", undefined, oldAccept)).includes("nicht mehr offen") && !world.moves.length);
+        check("Der alte Knopf zählt nicht mehr", (await click(LEA, ask, "accept", undefined, oldAccept)).includes("Anfrage abgelaufen") && !world.moves.length);
 
         await click(MAX, prompt, "pick", 2);
         check("Leeres Team: „Niemand da“, kein Verschieben", prompt.text.includes("Niemand da") && !world.moves.length && open().length === 1);
@@ -413,6 +454,32 @@ async function checkFlow(): Promise<void> {
     }
 
     {
+        const { world, voice, open } = Setup();
+
+        world.channels.get(WAIT).type = ChannelType.GuildStageVoice;
+        await voice(MAX, WAIT);
+        check("Eine Bühne als Warte-Voice: keine Nachricht", open().length === 0);
+    }
+
+    {
+        SetFlags([{ module: "teams", status: "on", notice: null, values: { maxMoveTimeoutSeconds: 60 } }], [], []);
+
+        const { world, voice, click } = Setup({ timeoutSeconds: 600 });
+        const before = Date.now();
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const until = Number(/<t:(\d+):R>/.exec(world.messages[1]!.text)?.[1]) * 1000;
+
+        check("Gesenkte Grenze gilt auch für alte Einstellungen", until > before && until <= Date.now() + 60_000);
+        await voice(MAX, null);
+        SetFlags([], [], []);
+    }
+
+    await checkRestart();
+
+    {
         const { config, voice, open } = Setup();
 
         config.modules = [];
@@ -424,8 +491,49 @@ async function checkFlow(): Promise<void> {
     }
 }
 
+/** Nach einem Neustart kennt der Dienst die alten Nachrichten nicht mehr. */
+async function checkRestart(): Promise<void> {
+    const old = Setup();
+
+    await old.voice(MAX, WAIT);
+    await old.click(MAX, old.world.messages[0]!, "pick", 1);
+
+    const [prompt, ask] = old.world.messages as [IFakeMessage, IFakeMessage];
+    const id = (message: IFakeMessage, action: string) => new RegExp(`"custom_id":"(tmove:${action}:[^"]+)"`).exec(message.text)![1]!;
+    const cancel = id(prompt, "cancel");
+    const accept = id(ask, "accept");
+    const deny = id(ask, "deny");
+    const fresh = Setup();
+    const stale = async (userId: string, message: IFakeMessage, customId: string, value?: number) => {
+        message.deleted = false;
+
+        const note = await fresh.click(userId, message, "", value, customId);
+
+        return note.includes("Anfrage abgelaufen") && message.deleted;
+    };
+
+    check("Neustart, Abbrechen: „Anfrage abgelaufen“, Nachricht weg", await stale(MAX, prompt, cancel));
+    check("Neustart, Auswahl: ebenso", await stale(MAX, prompt, cancel.replace(":cancel:", ":pick:"), 1));
+    check("Neustart, Klick eines Fremden: ebenso", await stale(FREMD, prompt, cancel));
+    check("Neustart, Annehmen und Ablehnen: ebenso", (await stale(LEA, ask, accept)) && (await stale(FREMD, ask, deny)));
+
+    await fresh.voice(MAX, WAIT);
+    check("Alte Nachricht neben einer neuen Anfrage: nur die alte verschwindet", (await stale(LEA, ask, accept)) && fresh.open().length === 1);
+    check("Nichts wird verschoben", !fresh.world.moves.length && !old.world.moves.length);
+    await old.voice(MAX, null);
+    await fresh.voice(MAX, null);
+
+    prompt.deleted = false;
+    prompt.delete = async () => {
+        throw new Error("Missing Access");
+    };
+    await fresh.click(MAX, prompt, "", undefined, cancel);
+    check("Nicht löschbar: Menü und Knöpfe verschwinden", prompt.text.includes("Anfrage abgelaufen") && !prompt.text.includes("custom_id"), prompt.text);
+}
+
 async function main(): Promise<void> {
     checkSettings();
+    checkLimit();
     checkTarget();
     checkRightsAndMenus();
     await checkFlow();
