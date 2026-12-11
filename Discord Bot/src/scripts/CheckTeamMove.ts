@@ -812,6 +812,13 @@ async function checkRaces(): Promise<void> {
 
         await voice(MAX, ALPHA_1);
         check(`In einen anderen Voice gewechselt (${picked ? "Anfrage läuft" : "noch beim Wählen"}): alles weg`, sent === (picked ? 2 : 1) && open().length === 0 && !world.moves.length);
+
+        const last = world.messages.at(-1)!;
+        const action = picked ? "accept" : "cancel";
+        const id = new RegExp(`"custom_id":"(tmove:${action}:[^"]+)"`).exec(last.text)![1]!;
+        const note = await click(picked ? LEA : MAX, last, action, undefined, id);
+
+        check(`… ein später Klick (${action}) verschiebt nicht`, note.includes("Anfrage abgelaufen") && !world.moves.length, note);
     }
 
     for (const first of ["accept", "deny"] as const) {
