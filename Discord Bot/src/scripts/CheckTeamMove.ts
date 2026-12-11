@@ -695,14 +695,113 @@ async function checkCooldown(): Promise<void> {
     }
 }
 
+/** Was das Dashboard beim Speichern abweisen muss - mit der passenden Meldung. */
+function checkRejects(): void {
+    console.log("\n  — Dashboard weist ab —");
+
+    const { guild, channels } = World();
+    const good = { enabled: true, waitChannelId: WAIT, mode: "accept", timeoutSeconds: 120 };
+    const error = (input: unknown, max = 600): string => {
+        try {
+            CheckMove(guild, input, undefined, max);
+            return "";
+        } catch (thrown) {
+            return (thrown as Error).message;
+        }
+    };
+    const rejects = (name: string, input: unknown, message: string, max?: number) => {
+        const got = error(input, max);
+
+        check(`Abgelehnt: ${name}`, got.includes(message), got || "angenommen");
+    };
+
+    channels.set(STAGE, { id: STAGE, type: ChannelType.GuildStageVoice });
+
+    // Sonst könnte unten alles aus dem falschen Grund scheitern.
+    check("Gültige Einstellungen gehen durch", error(good) === "" && error({ ...good, waitChannelId: null }) === "", error(good));
+
+    rejects("unbekannter mode", { ...good, mode: "sofort" }, "Automatisch");
+    rejects("Ablaufzeit, die es nicht gibt", { ...good, timeoutSeconds: 90 }, "1, 2, 5 oder 10 Minuten");
+    rejects("Ablaufzeit länger als alle erlaubten", { ...good, timeoutSeconds: 3600 }, "1, 2, 5 oder 10 Minuten");
+    rejects("Ablaufzeit über maxMoveTimeoutSeconds", { ...good, timeoutSeconds: 300 }, "höchstens 2 Minuten", 120);
+    rejects("Text statt Objekt", "an", "unvollständig");
+    rejects("null", null, "unvollständig");
+    rejects("enabled als Text", { ...good, enabled: "true" }, "an oder aus");
+    rejects("mode als Zahl", { ...good, mode: 1 }, "Automatisch");
+    rejects("timeoutSeconds als Text", { ...good, timeoutSeconds: "120" }, "1, 2, 5 oder 10 Minuten");
+    rejects("waitChannelId als Zahl", { ...good, waitChannelId: 5 }, "Sprachkanal dieses Servers");
+    rejects("Textkanal als Warte-Voice", { ...good, waitChannelId: TEXT }, "Sprachkanal dieses Servers");
+    rejects("Bühne als Warte-Voice", { ...good, waitChannelId: STAGE }, "Sprachkanal dieses Servers");
+    rejects("Kanal eines fremden Servers", { ...good, waitChannelId: "80000000000000001" }, "Sprachkanal dieses Servers");
+}
+
+async function checkRaces(): Promise<void> {
+    console.log("\n  — Wechsel, Gleichzeitigkeit, zweites Menü —");
+
+    for (const picked of [false, true]) {
+        const { world, voice, click, open } = Setup();
+
+        await voice(MAX, WAIT);
+        if (picked) await click(MAX, world.messages[0]!, "pick", 1);
+
+        const sent = world.messages.length;
+
+        await voice(MAX, ALPHA_1);
+        check(`In einen anderen Voice gewechselt (${picked ? "Anfrage läuft" : "noch beim Wählen"}): alles weg`, sent === (picked ? 2 : 1) && open().length === 0 && !world.moves.length);
+    }
+
+    for (const first of ["accept", "deny"] as const) {
+        const { world, voice, click } = Setup();
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const [prompt, ask] = world.messages as [IFakeMessage, IFakeMessage];
+        const second = first === "accept" ? "deny" : "accept";
+        const notes = await Promise.all([click(LEA, ask, first), click(TOM, ask, second)]);
+        const moved = first === "accept" ? `${MAX}>${ALPHA_2}` : "";
+        const result = first === "accept" ? "Verschoben" : "Abgelehnt";
+        const other = first === "accept" ? "Abgelehnt" : "Verschoben";
+        const name = first === "accept" ? "Annehmen vor Ablehnen" : "Ablehnen vor Annehmen";
+
+        check(`${name} gleichzeitig: nur der erste Klick zählt`, prompt.text.includes(result) && !prompt.text.includes(other) && world.moves.join() === moved, `${world.moves.join()} ${prompt.text}`);
+        check(`${name}: der zweite bekommt einen Hinweis`, notes[0] === "" && notes[1] !== "", notes.join(" | "));
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, config, voice, click } = Setup();
+
+        // 30 Teams, nur bei Nummer 28 sitzt jemand.
+        config.teams = Array.from({ length: 30 }, (_, index) =>
+            Team(index + 1, `Team ${index + 1}`, index === 27 ? {} : { channels: { kind: "channels", categoryId: null, textIds: [], voiceIds: [] } })
+        );
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+        const menu = /"custom_id":"(tmove:pick:[^":]+:[^":]+:1)"/.exec(prompt.text)?.[1];
+
+        check("Über 25 Teams gibt es ein zweites Menü", !!menu && prompt.text.includes("Teams 26 – 30"), prompt.text);
+        await click(MAX, prompt, "pick", 28, menu);
+
+        const ask = world.messages[1];
+
+        check("Wahl aus dem zweiten Menü: das richtige Team wird gefragt", !!ask && ask.channelId === ALPHA_2 && ask.text.includes("Team 28") && prompt.text.includes("Warte auf Team 28"));
+        await click(LEA, ask!, "accept");
+        check("… und nach dem Annehmen wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && prompt.text.includes("Verschoben"), world.moves.join());
+    }
+}
+
 async function main(): Promise<void> {
     checkSettings();
+    checkRejects();
     checkLimit();
     checkTarget();
     checkRightsAndMenus();
     await checkFlow();
     await checkLinks();
     await checkCooldown();
+    await checkRaces();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 
