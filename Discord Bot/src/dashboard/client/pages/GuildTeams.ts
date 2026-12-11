@@ -29,7 +29,8 @@ import {
 } from "../constants/Placeholders.js";
 import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, TEAM_ORDER_DIRECTIONS, TEAM_ORDER_LABELS } from "../../../constants/TeamOrder.js";
 import { TrackerURL } from "../../../constants/Prime.js";
-import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, ITeamMoveSettings, MoveMinutes } from "../../../constants/TeamMove.js";
+import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, MoveMinutes } from "../../../constants/TeamMove.js";
+import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
@@ -1529,7 +1530,7 @@ function mount(guildId: string, view: "teams" | "board"): void {
         const timeout = row(
             "Anfrage verfällt nach",
             stored > move.timeoutSeconds
-                ? `Gespeichert sind ${MoveMinutes(stored)}, RL Nexus erlaubt hier höchstens ${MoveMinutes(AllowedTimeouts(max).at(-1)!)}. Es gilt ${MoveMinutes(move.timeoutSeconds)}.`
+                ? `Gespeichert sind ${MoveMinutes(stored)}, RL Nexus erlaubt hier höchstens ${MoveMinutes(Math.max(...AllowedTimeouts(max)))}. Es gilt ${MoveMinutes(move.timeoutSeconds)}.`
                 : "Reagiert niemand, wird sie geschlossen",
             select(
                 AllowedTimeouts(max).map((seconds): [string, string] => [String(seconds), MoveMinutes(seconds)]),
@@ -1556,7 +1557,8 @@ function mount(guildId: string, view: "teams" | "board"): void {
                         touch();
                     },
                     1,
-                    "Voice"
+                    "Voice",
+                    "🔊 "
                 )
             ),
             el("h4", "srhead", "Wie verschoben wird"),

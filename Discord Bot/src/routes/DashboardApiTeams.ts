@@ -33,7 +33,8 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { ApplyCategoryDraft, ParseCategoryDraft, TeamError, ViewFacts } from "../services/TeamService";
 import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
-import { AllowedTimeouts, MOVE_MODES, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
+import { AllowedTimeouts, MoveMinutes } from "../constants/TeamMove";
+import { TEAM_MOVE_MODES, TEAM_MOVE_TIMEOUTS } from "../constants/TeamMoveForm";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
@@ -135,10 +136,10 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
     const { enabled, waitChannelId, mode, timeoutSeconds } = input as Record<string, unknown>;
 
     if (typeof enabled !== "boolean") throw new TeamError("Team Move ist entweder an oder aus.");
-    if (!MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
-    if (!MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
+    if (!TEAM_MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
+    if (!TEAM_MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
 
-    const longest = AllowedTimeouts(maxTimeout).at(-1)!;
+    const longest = Math.max(...AllowedTimeouts(maxTimeout));
 
     if ((timeoutSeconds as number) > longest && timeoutSeconds !== saved?.timeoutSeconds) {
         throw new TeamError(`Auf diesem Server kann eine Anfrage höchstens ${MoveMinutes(longest)} offen bleiben.`);

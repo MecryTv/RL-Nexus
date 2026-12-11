@@ -16,7 +16,7 @@ import { DefaultTeamSettings } from "../constants/Teams";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
 import { MayDecide, MissingMoveRights, MOVE_RIGHTS, MoveBlocker, TargetVoice } from "../services/teams/TeamMove";
-import { MoveVoices } from "../routes/DashboardApiTeams";
+import { CheckMove, MoveVoices } from "../routes/DashboardApiTeams";
 import { SetFlags } from "../utils/moduleFlags";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 
@@ -229,6 +229,14 @@ function checkSettings(): void {
     check("Ein Textkanal taugt nicht als Warte-Voice", clean({ waitChannelId: TEXT }).waitChannelId === null);
     check("Eine Bühne taugt auch nicht", clean({ waitChannelId: STAGE }, DefaultTeamSettings()).waitChannelId === null);
     check("Ohne move bleibt alles beim alten", clean(undefined, { ...DefaultTeamSettings(), move: { ...base, enabled: true } }).enabled);
+
+    // Wie beim Speichern im Dashboard: prüfen, säubern, als JSON ablegen, wieder lesen.
+    CheckMove(guild, stored, undefined, 600);
+
+    const saved = service.CleanSettings(guild, { move: stored }, DefaultTeamSettings());
+    const loaded = NormalizeTeamSettings(JSON.parse(JSON.stringify(saved))).move;
+
+    check("Speichern und Laden über das Dashboard behält move", JSON.stringify(loaded) === JSON.stringify(stored), JSON.stringify(loaded));
 }
 
 function checkLimit(): void {

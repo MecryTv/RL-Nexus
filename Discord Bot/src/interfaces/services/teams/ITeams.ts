@@ -3,7 +3,7 @@ import { ICustomEmbed, MessageKind } from "../messages/IMessages";
 import { ITeamListSettings } from "../../../constants/TeamList";
 import { ITeamOrder } from "../../../constants/TeamOrder";
 import { IAbsenceSettings } from "./IAbsences";
-import type { ITeamMoveSettings } from "../../../constants/TeamMove";
+import { ITeamMoveSettings } from "./ITeamMove";
 
 export type { ITeamMoveSettings };
 
