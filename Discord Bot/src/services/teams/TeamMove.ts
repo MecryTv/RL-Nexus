@@ -11,21 +11,21 @@ function IsVoice(channel: { type: ChannelType } | undefined): channel is VoiceBa
 
 /**
  * Was der Bot für Team Move in einem Voice braucht, so benannt wie in Discord.
- * „Nachrichten senden“ gilt für den Text-Chat des Voice. Dieselbe Liste prüfen
- * der Bot vor dem Verschieben und der Hinweis im Dashboard.
+ * chat: nur nötig, um in den Text-Chat des Voice zu schreiben - verschieben geht
+ * auch ohne. Der Hinweis im Dashboard nennt alle.
  */
-export const MOVE_RIGHTS: readonly (readonly [bigint, string])[] = [
-    [PermissionFlagsBits.ViewChannel, "Kanal ansehen"],
-    [PermissionFlagsBits.Connect, "Verbinden"],
-    [PermissionFlagsBits.MoveMembers, "Mitglieder verschieben"],
-    [PermissionFlagsBits.SendMessages, "Nachrichten senden"],
+export const MOVE_RIGHTS: readonly { flag: bigint; name: string; chat?: true }[] = [
+    { flag: PermissionFlagsBits.ViewChannel, name: "Kanal ansehen" },
+    { flag: PermissionFlagsBits.Connect, name: "Verbinden" },
+    { flag: PermissionFlagsBits.MoveMembers, name: "Mitglieder verschieben" },
+    { flag: PermissionFlagsBits.SendMessages, name: "Nachrichten senden", chat: true },
 ];
 
-/** Die Namen der Rechte, die dem Bot in diesem Voice fehlen. */
-export function MissingMoveRights(me: GuildMember | null, channel: VoiceBasedChannel): string[] {
+/** Die Rechte aus MOVE_RIGHTS, die dem Bot in diesem Voice fehlen. */
+export function MissingMoveRights(me: GuildMember | null, channel: VoiceBasedChannel): typeof MOVE_RIGHTS {
     const rights = me ? channel.permissionsFor(me) : null;
 
-    return MOVE_RIGHTS.filter(([flag]) => !rights?.has(flag)).map(([, name]) => name);
+    return MOVE_RIGHTS.filter(({ flag }) => !rights?.has(flag));
 }
 
 /** Warten geht nur in einem normalen Sprachkanal, nicht auf einer Bühne. */
@@ -81,7 +81,8 @@ export function MayDecide(team: Pick<ITeam, "players">, userId: string): boolean
 
 /** Warum niemand in diesen Voice verschoben werden kann. null: es geht. */
 export function MoveBlocker(guild: Guild, channel: VoiceBasedChannel): "rights" | "full" | null {
-    if (MissingMoveRights(guild.members.me, channel).length) return "rights";
+    // Ob der Bot in den Chat schreiben darf, zeigt sich erst beim Anfragen ("chat").
+    if (MissingMoveRights(guild.members.me, channel).some((right) => !right.chat)) return "rights";
     // Discord ließe den Bot auch in einen vollen Kanal verschieben - das Team will das nicht.
     if (channel.userLimit && channel.members.size >= channel.userLimit) return "full";
 

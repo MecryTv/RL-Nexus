@@ -167,7 +167,7 @@ interface IPayload {
     icons: IServerEmoji[];
     rankStyles: Record<string, string>;
     /** Team Move: wählbare Warte-Voices, die Voices der Teams und je Voice die fehlenden Rechte des Bots. */
-    moveVoices: { channels: { id: string; name: string }[]; teamIds: string[]; missing: Record<string, string[]> };
+    moveVoices: { channels: { id: string; name: string }[]; teamIds: string[]; missing: Record<string, string[]>; blocked: string[] };
     /** Was dem Vergeben der Rollen im Weg steht. */
     problems: string[];
     /** Was der Bot anlegen darf. */
@@ -1618,8 +1618,9 @@ function mount(guildId: string, view: "teams" | "board"): void {
             // Bei vielen Teams nicht jeden Kanal aufzählen.
             const shown = ids.slice(0, 5).map((id) => `${and(voices.missing[id].map((right) => `„${right}“`))} in „${names.get(id) ?? "unbekannt"}“`);
             const more = ids.length - shown.length;
+            const blocked = ids.some((id) => voices.blocked.includes(id));
 
-            return `Dem Bot fehlt ${shown.join(", außerdem ")}${more ? ` und etwas in ${more} weiteren Voice${more === 1 ? "" : "s"}` : ""}. Dort funktioniert Team Move nicht.`;
+            return `Dem Bot fehlt ${shown.join(", außerdem ")}${more ? ` und etwas in ${more} weiteren Voice${more === 1 ? "" : "s"}` : ""}. ${blocked ? "Dorthin kann er niemanden verschieben." : "Dort kann er nichts in den Chat schreiben."}`;
         };
 
         function show(): void {

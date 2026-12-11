@@ -2,14 +2,17 @@ import type { ITeamMoveSettings } from "../interfaces/services/teams/ITeamMove.j
 
 /**
  * Team Move (J-0034): Vorgabe, Ablaufzeiten und das Säubern der Einstellungen.
- * Auch das Dashboard liest von hier (über TeamMoveForm.ts). Siehe docs/Teams.md.
+ * Bot und Dashboard lesen von hier; die Datei wird mit ins Frontend gebündelt,
+ * deshalb ohne Node und discord.js. Siehe docs/Teams.md.
  */
 
 /** Der Anfang der Custom-IDs: tmove:<aktion>:<user>:<anfrage>[:<menü>]. */
 export const TEAM_MOVE_PREFIX = "tmove";
 
+export const MOVE_MODES: readonly ITeamMoveSettings["mode"][] = ["auto", "accept"];
+
 /** Nach wie vielen Sekunden eine Anfrage verfallen kann - mehr Werte gibt es nicht. */
-export const MOVE_TIMEOUTS = [60, 120, 300, 600] as const;
+export const MOVE_TIMEOUTS: readonly number[] = [60, 120, 300, 600];
 
 /** So lange bleibt ein fertiges Ergebnis stehen. */
 export const MOVE_RESULT_MS = 30_000;
@@ -29,7 +32,7 @@ export function MoveMinutes(seconds: number): string {
 export function AllowedTimeouts(max: number): number[] {
     const allowed = MOVE_TIMEOUTS.filter((value) => value <= max);
 
-    return allowed.length ? allowed : [MOVE_TIMEOUTS[0]];
+    return allowed.length ? allowed : [MOVE_TIMEOUTS[0]!];
 }
 
 /** Die Zeit, die gilt: über der Grenze die längste erlaubte darunter. */
@@ -53,7 +56,7 @@ export function TeamMoveOf(input: unknown, previous: ITeamMoveSettings = Default
     return {
         enabled: typeof raw.enabled === "boolean" ? raw.enabled : previous.enabled,
         waitChannelId: wait === undefined ? previous.waitChannelId : typeof wait === "string" && /^\d{1,20}$/.test(wait) ? wait : null,
-        mode: raw.mode === "auto" || raw.mode === "accept" ? raw.mode : previous.mode,
-        timeoutSeconds: (MOVE_TIMEOUTS as readonly unknown[]).includes(raw.timeoutSeconds) ? CappedTimeout(raw.timeoutSeconds as number, max) : previous.timeoutSeconds,
+        mode: MOVE_MODES.find((mode) => mode === raw.mode) ?? previous.mode,
+        timeoutSeconds: typeof raw.timeoutSeconds === "number" && MOVE_TIMEOUTS.includes(raw.timeoutSeconds) ? CappedTimeout(raw.timeoutSeconds, max) : previous.timeoutSeconds,
     };
 }

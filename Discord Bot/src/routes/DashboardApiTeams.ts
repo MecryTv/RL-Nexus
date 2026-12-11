@@ -33,8 +33,7 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { ApplyCategoryDraft, ParseCategoryDraft, TeamError, ViewFacts } from "../services/TeamService";
 import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
-import { AllowedTimeouts, MoveMinutes } from "../constants/TeamMove";
-import { TEAM_MOVE_MODES, TEAM_MOVE_TIMEOUTS } from "../constants/TeamMoveForm";
+import { AllowedTimeouts, MOVE_MODES, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
@@ -104,11 +103,14 @@ export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
         .flatMap((channel) => (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice ? [channel] : []))
         .sort((a, b) => a.rawPosition - b.rawPosition);
     const missing: Record<string, string[]> = {};
+    // Voices, in die er wegen eines fehlenden Rechts nicht verschieben kann - nicht nur nicht schreiben.
+    const blocked: string[] = [];
 
     for (const channel of voices) {
         const lacking = MissingMoveRights(me, channel);
 
-        if (lacking.length) missing[channel.id] = lacking;
+        if (lacking.length) missing[channel.id] = lacking.map((right) => right.name);
+        if (lacking.some((right) => !right.chat)) blocked.push(channel.id);
     }
 
     return {
@@ -119,6 +121,7 @@ export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
             )
             .map((channel) => channel.id),
         missing,
+        blocked,
     };
 }
 
@@ -136,8 +139,8 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
     const { enabled, waitChannelId, mode, timeoutSeconds } = input as Record<string, unknown>;
 
     if (typeof enabled !== "boolean") throw new TeamError("Team Move ist entweder an oder aus.");
-    if (!TEAM_MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
-    if (!TEAM_MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
+    if (!MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
+    if (!MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
 
     const longest = Math.max(...AllowedTimeouts(maxTimeout));
 

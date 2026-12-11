@@ -31,7 +31,7 @@ const LEA = "1002";
 const TOM = "1003";
 const FREMD = "1004";
 const STAGE = "90071992547409965";
-const ALL_RIGHTS = MOVE_RIGHTS.map(([flag]) => flag);
+const ALL_RIGHTS = MOVE_RIGHTS.map((right) => right.flag);
 
 let failures = 0;
 
@@ -286,14 +286,19 @@ function checkTarget(): void {
     world.state.denied.clear();
     full.userLimit = 0;
     check("Mit allen Rechten geht es", MoveBlocker(world.guild, full) === null);
-    check("Die Liste: ansehen, verbinden, verschieben, schreiben", MOVE_RIGHTS.map(([, name]) => name).join() === "Kanal ansehen,Verbinden,Mitglieder verschieben,Nachrichten senden");
+    check("Die Liste: ansehen, verbinden, verschieben, schreiben", MOVE_RIGHTS.map((right) => right.name).join() === "Kanal ansehen,Verbinden,Mitglieder verschieben,Nachrichten senden");
 
-    for (const [flag, name] of MOVE_RIGHTS) {
+    for (const { flag, name, chat } of MOVE_RIGHTS) {
         world.state.lacking.set(ALPHA_2, flag);
 
-        const hint = MoveVoices(world.guild, [list]).missing[ALPHA_2]?.join();
+        const voices = MoveVoices(world.guild, [list]);
+        const hint = voices.missing[ALPHA_2]?.join();
 
-        check(`Ohne „${name}“: Bot und Dashboard sagen dasselbe`, MoveBlocker(world.guild, full) === "rights" && MissingMoveRights(world.guild.members.me, full).join() === name && hint === name, hint);
+        check(`Ohne „${name}“: das Dashboard nennt es`, MissingMoveRights(world.guild.members.me, full).map((right) => right.name).join() === name && hint === name, hint);
+        check(
+            chat ? `Ohne „${name}“: verschieben geht trotzdem` : `Ohne „${name}“: kein Verschieben`,
+            MoveBlocker(world.guild, full) === (chat ? null : "rights") && voices.blocked.includes(ALPHA_2) === !chat
+        );
     }
 }
 
@@ -428,6 +433,16 @@ async function checkFlow(): Promise<void> {
     {
         const { world, voice, click } = Setup({ mode: "auto" });
 
+        world.state.lacking.set(ALPHA_2, PermissionFlagsBits.SendMessages);
+        world.state.mute.add(ALPHA_2);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        check("Automatisch, Ziel-Voice ohne „Nachrichten senden“: wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && world.messages[0]!.text.includes("Verschoben"), world.moves.join());
+    }
+
+    {
+        const { world, voice, click } = Setup({ mode: "auto" });
+
         world.state.moveError = new Error("kaputt");
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
@@ -437,10 +452,11 @@ async function checkFlow(): Promise<void> {
     {
         const { world, voice, click } = Setup();
 
+        world.state.lacking.set(ALPHA_2, PermissionFlagsBits.SendMessages);
         world.state.mute.add(ALPHA_2);
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Im Team-Chat darf der Bot nicht schreiben: ebenso", world.messages[0]!.text.includes("Verschieben nicht möglich"));
+        check("Mit Annahme, im Team-Chat darf der Bot nicht schreiben: Hinweis auf den Chat", world.messages[0]!.text.includes("Ich kann im Chat dieses Voice nicht schreiben") && !world.moves.length);
     }
 
     {
