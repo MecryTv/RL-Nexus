@@ -1,0 +1,62 @@
+@use "mixins" as *;
+
+.picker {
+    border: 1px solid var(--c-line);
+
+    > input {
+        border-width: 0 0 1px;
+        border-color: var(--c-line);
+
+        &:focus-visible {
+            box-shadow: inset 0 0 0 1px var(--c-blue);
+        }
+    }
+}
+
+.groups {
+    overflow-y: auto;
+    max-height: 190px;
+    padding: 4px 12px 12px;
+
+    h4 {
+        margin: 10px 0 7px;
+        color: var(--c-text-faint);
+
+        @include label(0.74rem, 0.12em);
+    }
+
+    p {
+        padding: 14px 0 4px;
+        color: var(--c-text-dim);
+    }
+}
+
+.tokens {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    button {
+        min-height: 28px;
+        padding: 5px 9px;
+        border: 1px solid rgb(0 175 255 / 28%);
+        background: rgb(0 175 255 / 9%);
+        color: #5ccdff;
+        font-family: var(--f-label);
+        font-size: 0.86rem;
+        font-weight: 600;
+        line-height: 1;
+        overflow-wrap: anywhere;
+        transition: background var(--t-fast);
+
+        @include touch-target;
+
+        &:hover {
+            background: rgb(0 175 255 / 20%);
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+    }
+}

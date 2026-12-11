@@ -1,0 +1,20 @@
+@use "tokens";
+
+/* Ohne base.scss: Dort stehen Seitenhintergrund und „Bewegung aus“, beides hat in OBS nichts zu suchen. */
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+    margin: 0;
+}
+
+html,
+body {
+    overflow: hidden;
+    background: transparent;
+}
+
+img,
+svg {
+    display: block;
+}

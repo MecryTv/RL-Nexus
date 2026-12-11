@@ -1,0 +1,80 @@
+@use "mixins" as *;
+
+.group {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* float holt die legend aus ihrer Sonderrolle im fieldset, dann nimmt sie Abstände wie ein normaler Block. */
+.legend {
+    float: left;
+    width: 100%;
+    margin-bottom: var(--s-2);
+    padding: 0;
+    font-weight: 600;
+}
+
+.hidden {
+    @include sr;
+}
+
+.options {
+    display: inline-flex;
+    clear: both;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--c-line);
+    background: rgb(0 0 0 / 30%);
+}
+
+.option {
+    position: relative;
+
+    input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    span {
+        display: inline-flex;
+        align-items: center;
+        min-height: 32px;
+        padding: 0 13px;
+        color: var(--c-text-dim);
+        cursor: pointer;
+        font-family: var(--f-label);
+        font-size: 0.91rem;
+        font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
+        transition:
+            background var(--t-fast),
+            color var(--t-fast);
+
+        @include touch-target;
+    }
+
+    &:hover span {
+        color: #fff;
+    }
+
+    input:checked + span {
+        background: rgb(255 30 45 / 18%);
+        box-shadow: inset 0 0 0 1px rgb(255 30 45 / 50%);
+        color: #fff;
+    }
+
+    input:focus-visible + span {
+        @include focus-inset;
+    }
+
+    input:disabled + span {
+        color: var(--c-text-faint);
+        cursor: not-allowed;
+    }
+}

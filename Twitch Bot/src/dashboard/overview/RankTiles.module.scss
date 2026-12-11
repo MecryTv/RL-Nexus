@@ -1,0 +1,222 @@
+@use "mixins" as *;
+@use "families" as *;
+
+.tiles {
+    display: grid;
+    grid-template-columns: var(--columns);
+    gap: 16px;
+    margin-bottom: 18px;
+
+    @include motion {
+        transition: grid-template-columns 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @include below(1080px) {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    @include below(620px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.cell {
+    @include families;
+
+    display: grid;
+    min-width: 0;
+}
+
+.first {
+    @include below(1080px) {
+        order: -1;
+        grid-column: 1 / -1;
+    }
+}
+
+.tile {
+    --accent: color-mix(in srgb, var(--rank) 60%, rgb(255 255 255 / 10%));
+    --fill: radial-gradient(90% 90% at 12% 34%, color-mix(in srgb, var(--rank) 24%, transparent), transparent 68%);
+
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    padding: 18px 20px 16px;
+}
+
+.active {
+    --accent: var(--rank);
+    --fill: radial-gradient(80% 110% at 14% 40%, color-mix(in srgb, var(--rank) 42%, transparent), transparent 66%), linear-gradient(120deg, rgb(255 30 45 / 8%), transparent 60%);
+}
+
+.top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+
+    h2 {
+        font-size: 1.25rem;
+        line-height: 1;
+    }
+
+    > :last-child:not(.label) {
+        margin-left: auto;
+    }
+}
+
+.label {
+    color: var(--c-text-faint);
+
+    @include label(0.78rem, 0.14em);
+}
+
+.rank {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+
+    img {
+        flex: none;
+        width: 92px;
+        height: 92px;
+        filter: drop-shadow(0 0 16px color-mix(in srgb, var(--rank) 65%, transparent));
+        object-fit: contain;
+    }
+
+    > div {
+        min-width: 0;
+    }
+
+    b {
+        display: block;
+        color: var(--hi);
+        font-size: 1.38rem;
+        font-weight: 700;
+        line-height: 1.12;
+        text-shadow: 0 0 16px color-mix(in srgb, var(--rank) 70%, transparent);
+    }
+
+    span {
+        color: var(--c-text-dim);
+        font-size: 0.92rem;
+    }
+
+    .active & {
+        img {
+            width: 124px;
+            height: 124px;
+        }
+
+        b {
+            font-size: 1.69rem;
+        }
+    }
+
+    @include below(620px) {
+        img,
+        .active & img {
+            width: 88px;
+            height: 88px;
+        }
+
+        .active & b {
+            font-size: 1.5rem;
+        }
+    }
+}
+
+.pips {
+    display: flex;
+    gap: 6px;
+    margin: 10px 0 8px;
+
+    i {
+        width: 30px;
+        height: 8px;
+        background: rgb(255 255 255 / 16%);
+        transform: skewX(-20deg);
+    }
+
+    .on {
+        background: var(--hi);
+        box-shadow: 0 0 9px var(--rank);
+    }
+}
+
+.mmr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+
+    b {
+        font-size: 2.62rem;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        line-height: 1;
+    }
+
+    > span {
+        margin-bottom: 4px;
+    }
+
+    .active & b {
+        font-size: 3.5rem;
+
+        @include below(620px) {
+            font-size: 2.88rem;
+        }
+    }
+}
+
+.games {
+    --win: var(--c-win);
+    --loss: var(--c-loss);
+    --dm: var(--c-text-dim);
+
+    margin-left: auto;
+}
+
+.foot {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+    gap: 8px;
+    margin: auto 0 0;
+    padding-top: 13px;
+    border-top: 1px solid var(--c-line);
+
+    div {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    dd {
+        margin: 0;
+        font-size: 1.12rem;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        line-height: 1.15;
+        white-space: nowrap;
+    }
+
+    dt {
+        color: var(--c-text-faint);
+        font-family: var(--f-label);
+        font-size: 0.82rem;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+}
+
+.win {
+    color: var(--c-win);
+}
+
+.loss {
+    color: var(--c-loss);
+}

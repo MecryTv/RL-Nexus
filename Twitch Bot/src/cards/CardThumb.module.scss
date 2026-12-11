@@ -1,0 +1,19 @@
+.thumb {
+    position: relative;
+    overflow: hidden;
+    /* Standbild aus dem Spiel, fehlt es, bleibt der Verlauf. */
+    background:
+        linear-gradient(rgb(5 7 11 / 42%), rgb(5 7 11 / 42%)),
+        url("/login/thumb.webp") center / cover,
+        radial-gradient(90% 120% at 50% 0%, #1c3a55, #0c131d 70%);
+}
+
+.card {
+    position: absolute;
+    transform-origin: 0 0;
+    transition: opacity 0.25s;
+}
+
+.dim .card {
+    opacity: 0.3;
+}

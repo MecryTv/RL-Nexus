@@ -12,6 +12,8 @@ export interface IPageTab {
     /** Überstimmt den Abgleich mit der Adresse, etwa wenn mehrere Adressen zu einem Reiter gehören. */
     readonly active?: boolean;
     readonly count?: number;
+    /** Was ein Vorleser hinter der Zahl sagt. Ohne Angabe „ungelesen“. */
+    readonly countNote?: string;
     /** Farbe des Punkts vor dem Namen. */
     readonly dot?: string;
     /** Statt der Zahl ein gelbes Warnzeichen, der Grund steht in `title`. */
@@ -45,7 +47,7 @@ export function PageTabs({ label, tabs }: { readonly label: string; readonly tab
                             tab.count > 0 && (
                                 <span className={styles.count}>
                                     {tab.count}
-                                    <span className="u-sr"> ungelesen</span>
+                                    <span className="u-sr">{tab.countNote ?? " ungelesen"}</span>
                                 </span>
                             )
                         )}

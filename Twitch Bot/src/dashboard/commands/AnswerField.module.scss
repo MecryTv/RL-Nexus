@@ -1,0 +1,40 @@
+@use "mixins" as *;
+
+.field {
+    display: grid;
+    min-width: 0;
+    gap: var(--s-2);
+}
+
+.text {
+    min-height: 92px;
+}
+
+.preview {
+    min-width: 0;
+}
+
+.title {
+    display: block;
+    margin-bottom: var(--s-2);
+    font-weight: 600;
+}
+
+.chat {
+    padding: 13px 15px;
+    /* Der Hintergrund des Twitch-Chats. */
+    background: #18181b;
+    font-family: var(--f-label);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.viewer {
+    color: #5cb3ff;
+}
+
+.bot {
+    color: #ff6570;
+}

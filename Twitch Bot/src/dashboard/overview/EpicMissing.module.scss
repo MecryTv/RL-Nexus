@@ -1,0 +1,38 @@
+@use "mixins" as *;
+
+.panel {
+    --fill: linear-gradient(110deg, rgb(255 197 61 / 14%), transparent 55%);
+
+    display: grid;
+    grid-template-columns: 54px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 18px;
+    padding: 20px;
+
+    h2 {
+        margin-bottom: 3px;
+        font-size: 1.19rem;
+    }
+
+    p {
+        color: var(--c-text-dim);
+    }
+
+    @include below(860px) {
+        grid-template-columns: 54px minmax(0, 1fr);
+
+        > a {
+            grid-column: 1 / -1;
+        }
+    }
+}
+
+.icon {
+    display: grid;
+    width: 54px;
+    height: 54px;
+    background: rgb(255 197 61 / 14%);
+    color: var(--c-warn);
+    place-items: center;
+}

@@ -1,0 +1,96 @@
+@use "mixins" as *;
+
+.empty {
+    padding: 54px 24px;
+    text-align: center;
+
+    h2 {
+        margin-bottom: 8px;
+        font-size: 1.25rem;
+    }
+
+    p {
+        color: var(--c-text-dim);
+    }
+}
+
+.list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    gap: 18px;
+
+    li {
+        display: grid;
+    }
+}
+
+.timer {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    padding: 20px;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+
+    > p {
+        display: -webkit-box;
+        overflow: hidden;
+        margin: 10px 0 14px;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        color: var(--c-text-dim);
+        overflow-wrap: anywhere;
+    }
+
+    @include motion {
+        &:hover {
+            transform: translateY(-3px);
+        }
+    }
+}
+
+.off > p {
+    color: var(--c-text-faint);
+}
+
+.head {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: 14px;
+
+    h2 {
+        min-width: 0;
+        font-size: 1.06rem;
+    }
+
+    h2 button {
+        padding: 0;
+        text-align: left;
+        overflow-wrap: anywhere;
+
+        /* Die ganze Karte öffnet das Blatt. */
+        &::after {
+            position: absolute;
+            inset: 0;
+            content: "";
+        }
+
+        &:focus-visible {
+            outline: none;
+
+            &::after {
+                @include focus-inset;
+            }
+        }
+    }
+
+    input {
+        position: relative;
+    }
+}
+
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}

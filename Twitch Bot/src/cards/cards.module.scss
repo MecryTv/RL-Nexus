@@ -1,0 +1,677 @@
+@use "families" as *;
+
+/* Nach docs/entwurf/cards.css. Jede Karte ist ein Kasten fester Größe (CARDS in shared/cards.ts), gesetzt wird sie von außen. */
+.card {
+    @include families;
+
+    --win: #35e07f;
+    --loss: #ff5566;
+    --ink: #f5f7fb;
+    --dm: #b7bfcc;
+    position: relative;
+    color: var(--ink);
+    font-family: var(--f-label);
+    font-weight: 600;
+    line-height: 1;
+    text-align: left;
+}
+.card * {
+    box-sizing: border-box;
+}
+.card .num {
+    font-family: var(--f-display);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+}
+.card .win {
+    color: var(--win);
+}
+.card .loss {
+    color: var(--loss);
+}
+.card .dim {
+    color: var(--dm);
+}
+.card .fire {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2em;
+    color: #ffb13b;
+    white-space: nowrap;
+}
+.card .fire svg {
+    stroke-width: 2.4;
+}
+.card .crest {
+    display: block;
+    object-fit: contain;
+    position: absolute;
+}
+.card .label {
+    font: 700 23px/1 var(--f-label);
+    letter-spacing: 0.09em;
+    color: var(--dm);
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.cut {
+    --c: 20px;
+    clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c));
+}
+.neon {
+    position: absolute;
+    inset: 0;
+    filter: drop-shadow(0 0 9px color-mix(in srgb, var(--rank) 75%, transparent)) drop-shadow(0 10px 22px rgba(0, 0, 0, 0.55));
+}
+.edge {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(120deg, var(--hi), var(--rank) 40%, var(--rank) 70%, var(--hi));
+}
+.fill {
+    position: absolute;
+    inset: 3px;
+    overflow: hidden;
+}
+.sheen::after {
+    content: "";
+    position: absolute;
+    top: -20%;
+    bottom: -20%;
+    left: 0;
+    width: 130px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+    transform: translateX(-300px) skewX(-18deg);
+    animation: sheen 7s infinite;
+}
+@keyframes sheen {
+    0%,
+    70% {
+        transform: translateX(-300px) skewX(-18deg);
+    }
+    100% {
+        transform: translateX(1300px) skewX(-18deg);
+    }
+}
+.still .sheen::after,
+.still .stripes::before {
+    animation: none;
+}
+.pips {
+    display: flex;
+    gap: 6px;
+}
+.pips i {
+    width: 46px;
+    height: 11px;
+    background: rgba(255, 255, 255, 0.2);
+    transform: skewX(-20deg);
+}
+.pips i.on {
+    background: var(--hi);
+    box-shadow: 0 0 10px var(--rank);
+}
+.rank {
+    color: var(--hi);
+    font: 700 42px/1 var(--f-display);
+    white-space: nowrap;
+    text-shadow: 0 0 16px color-mix(in srgb, var(--rank) 85%, transparent);
+}
+
+.band {
+    width: 1080px;
+    height: 272px;
+}
+.band .main {
+    position: absolute;
+    left: -60px;
+    top: 48px;
+    width: 960px;
+    height: 158px;
+    transform: skewX(-14deg);
+    overflow: hidden;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--deep) 88%, #000) 0, var(--deep) 22%, var(--rank));
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+.stripes::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 16px, transparent 16px 44px);
+    animation: run 5s linear infinite;
+}
+@keyframes run {
+    to {
+        background-position: 44px 0;
+    }
+}
+.band .lip {
+    position: absolute;
+    left: 888px;
+    top: 48px;
+    width: 18px;
+    height: 158px;
+    background: #fff;
+    transform: skewX(-14deg);
+}
+.band .sub {
+    position: absolute;
+    left: -60px;
+    top: 206px;
+    width: 900px;
+    height: 66px;
+    background: rgba(7, 9, 14, 0.94);
+    transform: skewX(-14deg);
+}
+.band .crest {
+    left: 34px;
+    top: 0;
+    width: 250px;
+    height: 250px;
+    filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.6));
+}
+.band .text {
+    position: absolute;
+    left: 304px;
+    top: 84px;
+}
+.band .rank {
+    color: #fff;
+    font-size: 39px;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+.band .pips {
+    margin-top: 18px;
+}
+.band .pips i {
+    width: 54px;
+    height: 13px;
+    background: rgba(0, 0, 0, 0.38);
+}
+.band .pips i.on {
+    background: #fff;
+    box-shadow: none;
+}
+.band .mmr {
+    position: absolute;
+    right: 236px;
+    top: 74px;
+    font-size: 80px;
+    text-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.band .unit {
+    position: absolute;
+    right: 240px;
+    top: 162px;
+    font: 700 24px/1 var(--f-label);
+    letter-spacing: 0.06em;
+}
+.band .alone {
+    top: 110px;
+    font-size: 34px;
+}
+.band .stats {
+    position: absolute;
+    left: 304px;
+    top: 206px;
+    height: 66px;
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    font-size: 36px;
+    white-space: nowrap;
+}
+.band small,
+.tiles small {
+    font: 700 24px/1 var(--f-label);
+    color: var(--dm);
+    margin-left: 8px;
+}
+
+.frame {
+    width: 1010px;
+    height: 208px;
+}
+.frame .box {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 44px;
+    height: 164px;
+}
+.frame .fill {
+    background: linear-gradient(100deg, color-mix(in srgb, var(--deep) 92%, #000) 0, #0a0c13 52%);
+}
+.frame .crest {
+    left: 8px;
+    top: 8px;
+    width: 206px;
+    height: 206px;
+    filter: drop-shadow(0 0 22px color-mix(in srgb, var(--rank) 70%, transparent)) drop-shadow(0 8px 12px rgba(0, 0, 0, 0.6));
+}
+.frame .row {
+    position: absolute;
+    left: 228px;
+    right: 34px;
+    top: 44px;
+    height: 164px;
+    display: grid;
+    grid-template-columns: 300px 196px 1fr;
+    align-items: center;
+}
+.frame .row > div + div {
+    border-left: 2px solid rgba(255, 255, 255, 0.16);
+    height: 104px;
+    padding-left: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+.frame .rank {
+    margin-top: 10px;
+}
+.frame .pips {
+    margin-top: 14px;
+}
+.frame .mmr {
+    font-size: 64px;
+    margin-top: 8px;
+}
+.frame .trio {
+    display: flex;
+    justify-content: space-between;
+    text-align: center;
+}
+.frame .trio b {
+    display: block;
+    font: 700 42px/1 var(--f-display);
+    margin-bottom: 9px;
+}
+.frame .trio .label {
+    font-size: 19px;
+    letter-spacing: 0.04em;
+}
+
+.tiles {
+    width: 860px;
+    height: 356px;
+}
+.tiles .tile {
+    position: absolute;
+    bottom: 94px;
+    width: 274px;
+    height: 224px;
+    text-align: center;
+}
+.tiles .tile .inside {
+    position: absolute;
+    inset: 0;
+    padding: 16px;
+}
+.tiles .tile .fill {
+    background: linear-gradient(180deg, #141824, #090b11);
+}
+.tiles .tile .edge {
+    background: linear-gradient(120deg, #586074, #353b49);
+}
+.tiles .crest {
+    position: static;
+    width: 90px;
+    height: 90px;
+    margin: 8px auto 4px;
+}
+.tiles .name {
+    font: 700 27px/1 var(--f-label);
+    white-space: nowrap;
+}
+.tiles .tile .num {
+    font-size: 38px;
+    margin-top: 6px;
+}
+.tiles .tile.on {
+    height: 262px;
+    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--rank) 75%, transparent));
+}
+.tiles .tile.on .edge {
+    background: linear-gradient(120deg, var(--hi), var(--rank) 45%, var(--hi));
+}
+.tiles .tile.on .fill {
+    background: radial-gradient(90% 80% at 50% 34%, color-mix(in srgb, var(--rank) 62%, transparent), transparent 75%), linear-gradient(180deg, var(--deep), #090b11);
+}
+.tiles .tile.on .crest {
+    width: 118px;
+    height: 118px;
+}
+.tiles .tile.on .num {
+    font-size: 50px;
+}
+.tiles .session {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 80px;
+}
+.tiles .session .fill {
+    background: #0a0c13;
+}
+.tiles .session .edge {
+    background: linear-gradient(90deg, #586074, #353b49);
+}
+.tiles .session .inside {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 34px;
+    font-size: 40px;
+}
+
+.badge {
+    width: 350px;
+    height: 570px;
+}
+.badge .shape {
+    clip-path: polygon(0 7%, 14% 7%, 22% 0, 78% 0, 86% 7%, 100% 7%, 100% 84%, 50% 100%, 0 84%);
+}
+.badge .back {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(150deg, var(--hi), var(--rank) 35%, var(--deep) 60%, var(--rank) 88%, var(--hi));
+}
+.badge .inner {
+    position: absolute;
+    inset: 5px;
+    overflow: hidden;
+    background:
+        radial-gradient(75% 46% at 50% 30%, color-mix(in srgb, var(--rank) 88%, #fff 4%), transparent 78%),
+        linear-gradient(180deg, var(--deep), color-mix(in srgb, var(--deep) 45%, #05060a) 58%, #07080d);
+}
+.badge .content {
+    position: absolute;
+    inset: 0;
+    text-align: center;
+}
+.badge .content > * {
+    position: absolute;
+    left: 0;
+    right: 0;
+}
+.badge .list {
+    top: 24px;
+    font-size: 36px;
+}
+.badge .content > .crest {
+    left: 62px;
+    top: 62px;
+    width: 226px;
+    height: 226px;
+    filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.55));
+}
+.badge .rank {
+    top: 292px;
+    font-size: 38px;
+    color: #fff;
+}
+.badge .pips {
+    top: 344px;
+    justify-content: center;
+}
+.badge .pips i {
+    width: 44px;
+}
+.badge .mmr {
+    top: 374px;
+    font-size: 80px;
+}
+.badge .placement {
+    top: 400px;
+    font: 700 30px/1 var(--f-label);
+}
+.badge .trio {
+    top: 466px;
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    font-size: 32px;
+}
+
+.ring {
+    width: 620px;
+    height: 260px;
+}
+.ring svg.dial {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 260px;
+    height: 260px;
+    filter: drop-shadow(0 0 12px color-mix(in srgb, var(--rank) 60%, transparent)) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.6));
+}
+.ring .crest {
+    left: 50px;
+    top: 50px;
+    width: 160px;
+    height: 160px;
+    filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.6));
+}
+.ring .plate,
+.ring .plateLow {
+    position: absolute;
+    left: 214px;
+    transform: skewX(-14deg);
+}
+.ring .plate {
+    top: 46px;
+    height: 118px;
+    width: 386px;
+    background: linear-gradient(90deg, var(--deep), var(--rank));
+    overflow: hidden;
+}
+.ring .plateLow {
+    top: 164px;
+    height: 58px;
+    width: 356px;
+    background: rgba(7, 9, 14, 0.94);
+}
+.ring .rank {
+    position: absolute;
+    left: 272px;
+    top: 60px;
+    font-size: 33px;
+    color: #fff;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.ring .mmr {
+    position: absolute;
+    left: 270px;
+    top: 102px;
+    font-size: 54px;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+}
+.ring .list {
+    position: absolute;
+    left: 450px;
+    top: 124px;
+    font: 700 27px/1 var(--f-label);
+}
+.ring .alone {
+    left: 270px;
+    top: 112px;
+}
+.ring .stats {
+    position: absolute;
+    left: 262px;
+    top: 164px;
+    height: 58px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 31px;
+    white-space: nowrap;
+}
+
+.plain {
+    width: 1000px;
+    height: 104px;
+    text-shadow:
+        0 0 3px #000,
+        0 2px 4px #000,
+        0 0 14px rgba(0, 0, 0, 0.85);
+}
+.plain .crest {
+    left: 0;
+    top: 0;
+    width: 104px;
+    height: 104px;
+    filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.8));
+}
+.plain .line {
+    position: absolute;
+    left: 122px;
+    top: 0;
+    height: 104px;
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    white-space: nowrap;
+    font-size: 40px;
+}
+.plain .rank {
+    font-size: 36px;
+    color: #fff;
+    text-shadow: inherit;
+}
+.plain .mmr {
+    font-size: 62px;
+}
+.plain .label {
+    color: #fff;
+}
+
+.cam {
+    width: 660px;
+    height: 500px;
+}
+.cam .border {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    width: 640px;
+    height: 372px;
+    background: linear-gradient(150deg, var(--hi), var(--rank) 30%, var(--deep) 60%, var(--rank) 85%, var(--hi));
+    clip-path: polygon(0 24px, 24px 0, 100% 0, 100% 100%, 0 100%, 0 24px, 7px 27px, 7px calc(100% - 7px), calc(100% - 7px) calc(100% - 7px), calc(100% - 7px) 7px, 27px 7px, 7px 27px);
+}
+
+.cam .bar {
+    position: absolute;
+    left: 10px;
+    top: 382px;
+    width: 640px;
+    height: 104px;
+    background: linear-gradient(90deg, var(--deep), var(--rank));
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%);
+    overflow: hidden;
+}
+.cam .crest {
+    left: 0;
+    top: 330px;
+    width: 170px;
+    height: 170px;
+    filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.65));
+}
+.cam .rank {
+    position: absolute;
+    left: 184px;
+    top: 398px;
+    font-size: 33px;
+    color: #fff;
+    text-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+}
+.cam .stats {
+    position: absolute;
+    left: 184px;
+    top: 440px;
+    display: flex;
+    gap: 16px;
+    font-size: 30px;
+    white-space: nowrap;
+    text-shadow: 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+.cam .mmr {
+    position: absolute;
+    right: 38px;
+    top: 402px;
+    font-size: 64px;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+}
+
+.flag {
+    width: 196px;
+    height: 680px;
+}
+.flag .fill {
+    inset: 0 3px 0 0;
+    background: linear-gradient(180deg, var(--rank), var(--deep) 46%, #07080d);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 47px), 0 calc(100% - 3px));
+}
+.flag .edge {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 44px), 0 100%);
+}
+.flag .content {
+    position: absolute;
+    inset: 0;
+    text-align: center;
+}
+.flag .content > * {
+    position: absolute;
+    left: 0;
+    right: 0;
+}
+.flag .list {
+    top: 20px;
+    font-size: 34px;
+}
+.flag .content > .crest {
+    left: 18px;
+    top: 62px;
+    width: 160px;
+    height: 160px;
+    filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.55));
+}
+.flag .name {
+    top: 232px;
+    font: 700 27px/1.05 var(--f-label);
+    white-space: nowrap;
+}
+.flag .pips {
+    top: 272px;
+    justify-content: center;
+    gap: 4px;
+}
+.flag .pips i {
+    width: 34px;
+    height: 10px;
+}
+.flag .mmr {
+    top: 300px;
+    font-size: 58px;
+}
+.flag .placement {
+    top: 316px;
+    font: 700 21px/1 var(--f-label);
+}
+.flag .games {
+    top: 382px;
+    height: 152px;
+}
+.flag .score {
+    top: 552px;
+    font-size: 40px;
+}
+.flag .today {
+    top: 600px;
+    font-size: 32px;
+    padding-right: 10px;
+}

@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+*.log
+# Herkunft der Clips noch nicht bestätigt (W-0158): nur lokal, nicht ins Git
+/public/login/*
+!/public/login/.gitkeep

@@ -16,6 +16,8 @@ const STROKE: Readonly<Record<string, JSX.Element>> = {
             <path d="M12 4v4M9 13.5v1.5M15 13.5v1.5M2 13v3M22 13v3" />
         </>
     ),
+    // Ballcam, der Twitch Bot (W-0160).
+    camera: <path d="M3.5 7h11v10h-11zM14.5 11l6-3.5v9l-6-3.5" />,
     cart: (
         <>
             <path d="M3 4h2.2l2.3 11h11l2-8H6.3" />

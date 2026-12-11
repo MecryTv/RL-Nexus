@@ -1,0 +1,54 @@
+@use "mixins" as *;
+
+.tabs {
+    display: flex;
+    overflow-x: auto;
+    gap: 4px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--c-line);
+    scrollbar-width: none;
+
+    button {
+        position: relative;
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 9px;
+        min-height: 44px;
+        padding: 0 16px;
+        color: var(--c-text-dim);
+        font-weight: 600;
+        transition: color var(--t-fast);
+
+        &:hover {
+            color: #fff;
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+
+        &[aria-selected="true"] {
+            color: #fff;
+
+            &::after {
+                position: absolute;
+                right: 0;
+                bottom: 0;
+                left: 0;
+                height: 2px;
+                background: var(--c-red);
+                content: "";
+            }
+        }
+
+        span {
+            padding: 2px 7px;
+            background: rgb(255 255 255 / 7%);
+            color: var(--c-text-dim);
+            font-family: var(--f-label);
+            font-size: 0.82rem;
+            line-height: 1.3;
+        }
+    }
+}

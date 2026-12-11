@@ -1,0 +1,23 @@
+.head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 18px;
+    margin-bottom: 20px;
+
+    h1 {
+        font-size: 1.69rem;
+    }
+
+    p {
+        margin-top: 4px;
+        color: var(--c-text-dim);
+    }
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    margin-left: auto;
+}

@@ -181,6 +181,16 @@ Es wird **dieselbe Nachricht geändert**. Ihre ID steht in `admin_state`. Lösch
 
 > **Beim Prüfen:** `npm run check:db` schreibt in dieselbe Zeile wie der Betrieb und merkt sich die echte ID vorher, den im Admin Dashboard gewählten Statuskanal legt es für den Lauf beiseite. Die Statusprüfungen, die der Lauf mit nachgestelltem Bot schreibt, löscht er am Ende wieder.
 
+## Ballcam
+
+Unter **Ballcam → Closed Beta** verwaltet das Admin Dashboard die Beta des Twitch Bots (W-0160, Ordner `Twitch Bot`): wer ihn benutzt, wer hineindarf und die Grenzen je Streamer. Gelesen und geschrieben wird direkt in der Datenbank von Ballcam, `TWITCH_DATABASE_NAME` (Standard `rlnexus_twitch`), mit den Zugangsdaten der Hauptdatenbank. Der Nutzer braucht Rechte darauf:
+
+```sql
+GRANT ALL PRIVILEGES ON rlnexus_twitch.* TO 'rlnexus'@'%';
+```
+
+Die Tabellen legt Ballcam beim Start an. Fehlen sie oder die Rechte, steht auf der Seite ein Hinweis, der Rest läuft weiter. Ballcam übernimmt Änderungen nach spätestens 15 Sekunden. Solange hier nichts gespeichert ist, gilt, was in der `.env` von Ballcam steht. Tokens, Schlüssel und Daten von Zuschauern liest das Admin Dashboard nie. `npm run check:db` legt Streamer `check-ballcam-…` an und stellt Einstellungen und Herzschlag danach wieder her.
+
 ## Backups
 
 Unter **Bot → Backups** sichert das Admin Dashboard jeden Discord-Server einzeln (Plan 18, `docs/superpowers/specs/2026-10-18-datenbank-backups-design.md`). Gesichert wird alles mit `guild_id`, auch die Daten der Mitglieder, dazu was daran hängt (Stimmen, Teilnahmen, Teammitglieder, Clip-Stimmen). Welche Tabelle zu welchem der zehn Bereiche gehört, steht in `shared/backups.ts`: Module und Einstellungen, Nachrichten und Panels, Bewerbungen, Voice und Streams, Level und Aktivität, Tickets, Moderation, Community, Teams und Wettbewerb, Clips. Bewusst nicht gesichert: `temp_voices` und `support_waits`, offene Kanäle und Warteschlangen, ein alter Stand davon wäre falsch.

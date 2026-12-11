@@ -1,0 +1,127 @@
+@use "mixins" as *;
+
+.cards {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+        margin-bottom: 8px;
+        padding: 0;
+        font-weight: 600;
+    }
+
+    > div {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+
+        @include below(520px) {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    label {
+        position: relative;
+        cursor: pointer;
+    }
+
+    input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    label > span {
+        display: block;
+        border: 1px solid var(--c-line);
+        background: var(--c-panel-solid);
+        transition: border-color var(--t-fast);
+    }
+
+    label > span > b {
+        display: block;
+        overflow: hidden;
+        padding: 7px 9px;
+        color: var(--c-text-dim);
+        font-size: 0.86rem;
+        font-weight: 600;
+        line-height: 1.2;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    label:hover > span {
+        border-color: var(--c-line-strong);
+    }
+
+    input:checked + span {
+        border-color: var(--c-red);
+        box-shadow: inset 0 0 0 1px var(--c-red);
+
+        > b {
+            color: #fff;
+        }
+    }
+
+    input:focus-visible + span {
+        @include focus-ring;
+    }
+}
+
+.studio {
+    margin-top: -6px;
+}
+
+.switches {
+    display: grid;
+    border: 1px solid var(--c-line);
+
+    label {
+        min-height: 48px;
+        padding: 0 14px;
+
+        & + label {
+            border-top: 1px solid var(--c-line);
+        }
+    }
+}
+
+.try {
+    padding: 14px;
+    border: 1px solid var(--c-line);
+
+    h3 {
+        font-size: 1rem;
+    }
+
+    p {
+        margin: 4px 0 12px;
+        color: var(--c-text-dim);
+        font-size: 0.94rem;
+    }
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+}
+
+.link {
+    p {
+        margin: 4px 0 12px;
+        color: var(--c-text-dim);
+        font-size: 0.94rem;
+    }
+
+    > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+}
+
+.remove {
+    justify-self: start;
+}

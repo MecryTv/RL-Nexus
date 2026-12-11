@@ -8,10 +8,10 @@
 
 import { SNOWFLAKE } from "../shared/limits.ts";
 
-/** Name der Backup-Datenbank. Er landet in SQL, deshalb nur Buchstaben, Ziffern und Unterstrich. */
-function backupDatabaseName(value: string): string {
-    const name = value || "rlnexus_backups";
-    if (!/^[A-Za-z0-9_]{1,64}$/.test(name)) throw new Error(`BACKUP_DATABASE_NAME darf nur Buchstaben, Ziffern und _ enthalten: ${value}`);
+/** Name einer weiteren Datenbank. Er landet in SQL, deshalb nur Buchstaben, Ziffern und Unterstrich. */
+function databaseName(variable: string, value: string, fallback: string): string {
+    const name = value || fallback;
+    if (!/^[A-Za-z0-9_]{1,64}$/.test(name)) throw new Error(`${variable} darf nur Buchstaben, Ziffern und _ enthalten: ${value}`);
 
     return name;
 }
@@ -32,6 +32,8 @@ export interface IDatabaseConfig {
     readonly password: string;
     /** Zweite Datenbank auf demselben Server für die Backups (BACKUP_DATABASE_NAME), gleiche Zugangsdaten. */
     readonly backupName: string;
+    /** Die Datenbank von Ballcam, dem Twitch Bot (TWITCH_DATABASE_NAME, W-0160), gleiche Zugangsdaten. */
+    readonly twitchName: string;
 }
 
 /** Der eigene Mailserver. null heißt: Es geht keine Mail raus. */
@@ -238,7 +240,8 @@ export function loadConfig(env: Env = process.env, argv: readonly string[] = pro
                   name: raw("DATABASE_NAME"),
                   user: raw("DATABASE_USER"),
                   password: raw("DATABASE_PASSWORD"),
-                  backupName: backupDatabaseName(raw("BACKUP_DATABASE_NAME")),
+                  backupName: databaseName("BACKUP_DATABASE_NAME", raw("BACKUP_DATABASE_NAME"), "rlnexus_backups"),
+                  twitchName: databaseName("TWITCH_DATABASE_NAME", raw("TWITCH_DATABASE_NAME"), "rlnexus_twitch"),
               }
             : null;
 

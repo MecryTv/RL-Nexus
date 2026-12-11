@@ -1,0 +1,56 @@
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+
+    img {
+        flex: none;
+        width: 38px;
+        height: 38px;
+        filter: drop-shadow(0 0 12px rgb(255 30 45 / 45%));
+    }
+
+    b {
+        display: block;
+        font-family: var(--f-accent);
+        font-size: 1.08rem;
+        line-height: 1;
+    }
+
+    em {
+        color: var(--c-red);
+        font-style: normal;
+    }
+
+    small {
+        display: block;
+        margin-top: 5px;
+        color: var(--c-text-faint);
+        font-family: var(--f-label);
+        font-size: 0.66rem;
+        font-weight: 600;
+        letter-spacing: 0.2em;
+        line-height: 1;
+        text-transform: uppercase;
+    }
+}
+
+.large {
+    img {
+        width: 54px;
+        height: 54px;
+    }
+
+    b {
+        font-size: 1.56rem;
+    }
+
+    small {
+        margin-top: 6px;
+        font-size: 0.72rem;
+    }
+}
+
+.text {
+    min-width: 0;
+}
