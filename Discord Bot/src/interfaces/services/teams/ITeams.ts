@@ -206,6 +206,16 @@ export interface ITeamRoleSettings {
     positions: Record<TeamRole, string | null>;
 }
 
+/** Team Move: wer den Warte-Voice betritt, wählt ein Team und wird in dessen Voice verschoben. */
+export interface ITeamMoveSettings {
+    enabled: boolean;
+    waitChannelId: string | null;
+    /** "auto": sofort verschieben. "accept": erst muss jemand aus dem Zielteam annehmen. */
+    mode: "auto" | "accept";
+    /** Nach so vielen Sekunden verfällt eine Anfrage: 60, 120, 300 oder 600. */
+    timeoutSeconds: number;
+}
+
 export interface ITeamSettings {
     /** Wohin die Übersicht geht. */
     channelId: string | null;
@@ -246,6 +256,8 @@ export interface ITeamSettings {
     moreIds: string[];
     /** W-0095: Abmeldungen. */
     absences: IAbsenceSettings;
+    /** J-0034: Team Move. */
+    move: ITeamMoveSettings;
 }
 
 /** Was eine Karte über ein Team weiß, nachdem gerechnet wurde. */

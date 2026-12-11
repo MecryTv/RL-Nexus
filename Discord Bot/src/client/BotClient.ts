@@ -36,6 +36,7 @@ import EpicNameService from "../services/EpicNameService";
 import AbsenceService from "../services/AbsenceService";
 import ApplyService from "../services/ApplyService";
 import TeamService from "../services/TeamService";
+import TeamMoveService from "../services/TeamMoveService";
 import LookingForService from "../services/LookingForService";
 import PulseService from "../services/PulseService";
 import PresenceService from "../services/PresenceService";
@@ -149,6 +150,8 @@ export default class BotClient extends Client implements IBotClient {
     absenceService: AbsenceService;
     applyService: ApplyService;
     teamService: TeamService;
+    /** J-0034: Team Move. */
+    teamMoveService: TeamMoveService;
     rankRoleService: RankRoleService;
     lookingForService: LookingForService;
     pulseService: PulseService;
@@ -316,6 +319,7 @@ export default class BotClient extends Client implements IBotClient {
         this.absenceService = new AbsenceService(this);
         this.applyService = new ApplyService(this);
         this.teamService = new TeamService(this);
+        this.teamMoveService = new TeamMoveService(this);
         this.rankRoleService = new RankRoleService(this);
         this.lookingForService = new LookingForService(this);
         this.pulseService = new PulseService(this);

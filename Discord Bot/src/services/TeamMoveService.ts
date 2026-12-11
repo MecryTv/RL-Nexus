@@ -1,0 +1,426 @@
+import { ButtonInteraction, Guild, Message, RESTJSONErrorCodes, StringSelectMenuInteraction, VoiceState } from "discord.js";
+import BotClient from "../client/BotClient";
+import {
+    IMoveRef,
+    MoveAskMessage,
+    MoveChooseMessage,
+    MoveDoneMessage,
+    MoveFailedMessage,
+    MoveNote,
+    MoveRetry,
+    MoveRetryMessage,
+    MoveWaitingMessage,
+    ReadMoveId,
+} from "../builder/TeamMoveView";
+import { MOVE_RESULT_MS } from "../constants/TeamMove";
+import { TEAMS_MODULE } from "../constants/Teams";
+import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
+import { MayDecide, MoveBlocker, TargetVoice } from "./teams/TeamMove";
+import logger from "../utils/logger";
+
+type MoveInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">;
+
+/**
+ * "choosing": das Menü steht da. "waiting": das Team ist gefragt. "busy": der
+ * Bot arbeitet gerade daran, weitere Klicks zählen nicht. "moving": wird
+ * verschoben - das Verlassen des Warteraums ist dann kein Abbruch.
+ */
+type MoveState = "choosing" | "waiting" | "busy" | "moving";
+
+interface IMoveRequest extends IMoveRef {
+    guild: Guild;
+    waitChannelId: string;
+    state: MoveState;
+    /** Die Nachricht im Chat des Warte-Voice. */
+    prompt: Message | null;
+    /** Die Anfrage im Chat des Team-Voice. */
+    ask: Message | null;
+    team: { id: number; name: string } | null;
+    targetId: string | null;
+    timer: NodeJS.Timeout | null;
+}
+
+const GONE = "Diese Anfrage ist nicht mehr offen.";
+
+/**
+ * Team Move (J-0034): Warte-Voice betreten, Team wählen, verschoben werden -
+ * sofort oder nachdem jemand aus dem Team angenommen hat. Siehe docs/Teams.md.
+ *
+ * ponytail: Offene Anfragen stehen nur im Speicher, sie leben höchstens
+ * Minuten. Nach einem Neustart räumt der erste Klick die alte Nachricht weg.
+ */
+export default class TeamMoveService {
+    /** Je Server und Person höchstens eine, Schlüssel "server:user". */
+    private readonly open = new Map<string, IMoveRequest>();
+    private count = 0;
+
+    constructor(
+        private readonly client: BotClient,
+        private readonly resultMs = MOVE_RESULT_MS
+    ) {}
+
+    /** Jeder Wechsel im Sprachkanal: Warte-Voice verlassen heißt abbrechen, betreten heißt fragen. */
+    async Voice(before: VoiceState, after: VoiceState): Promise<void> {
+        if (before.channelId === after.channelId) return;
+
+        const member = after.member ?? before.member;
+
+        if (!member || member.user.bot) return;
+
+        const guild = after.guild;
+        const known = this.open.get(`${guild.id}:${member.id}`);
+
+        if (known && known.state !== "moving" && after.channelId !== known.waitChannelId) await this.Close(known);
+
+        if (!after.channelId || !this.client.databaseService.Ready) return;
+
+        const move = await this.Config(guild.id);
+
+        if (move && after.channelId === move.waitChannelId) await this.Start(guild, member.id, move.waitChannelId);
+    }
+
+    /** Menü und Knöpfe. */
+    async Handle(interaction: MoveInteraction): Promise<void> {
+        const ref = ReadMoveId(interaction.customId);
+
+        if (!ref) return;
+
+        const own = ref.action === "pick" || ref.action === "cancel";
+
+        if (own && interaction.user.id !== ref.userId) {
+            await interaction.reply(MoveNote(`Das ist die Auswahl von <@${ref.userId}>. Betritt selbst den Warteraum.`));
+            return;
+        }
+
+        const request = this.open.get(`${interaction.guild.id}:${ref.userId}`);
+
+        if (!request) {
+            await interaction.reply(MoveNote(GONE));
+            // Übrig von vor einem Neustart.
+            await this.Delete(interaction.message);
+            return;
+        }
+
+        if (request.token !== ref.token) {
+            await interaction.reply(MoveNote(GONE));
+            return;
+        }
+
+        if (ref.action === "cancel") {
+            if (request.state === "moving") {
+                await interaction.deferUpdate();
+                return;
+            }
+
+            const closing = this.Close(request);
+
+            await interaction.deferUpdate().catch(() => undefined);
+            await closing;
+            return;
+        }
+
+        if (ref.action === "pick") {
+            if (interaction.isStringSelectMenu()) await this.Pick(interaction, request);
+            return;
+        }
+
+        await this.Decide(interaction, request, ref.action === "accept");
+    }
+
+    /** Die Einstellungen - null, wenn Modul oder Team Move aus sind. */
+    private async Config(guildId: string): Promise<(ITeamMoveSettings & { waitChannelId: string }) | null> {
+        if (!(await this.client.settings.Of(guildId)).modules.includes(TEAMS_MODULE)) return null;
+
+        const { move } = await this.client.teamService.Settings(guildId);
+
+        return move.enabled && move.waitChannelId ? { ...move, waitChannelId: move.waitChannelId } : null;
+    }
+
+    private async Start(guild: Guild, userId: string, waitChannelId: string): Promise<void> {
+        const teams = await this.client.teamService.Teams(guild.id);
+        const key = `${guild.id}:${userId}`;
+
+        // Erst nach dem Laden prüfen: bis dahin kann die Person weg oder schon gefragt sein.
+        if (!teams.length || this.open.has(key) || !this.InRoom(guild, userId, waitChannelId)) return;
+
+        const request: IMoveRequest = { guild, userId, token: this.Token(), waitChannelId, state: "busy", prompt: null, ask: null, team: null, targetId: null, timer: null };
+
+        this.open.set(key, request);
+
+        const sent = await this.Send(guild, waitChannelId, MoveChooseMessage(request, teams));
+
+        if (!sent) {
+            this.Drop(request);
+            return;
+        }
+
+        if (!this.Current(request)) {
+            await this.Delete(sent);
+            return;
+        }
+
+        request.prompt = sent;
+        request.state = "choosing";
+    }
+
+    private async Pick(interaction: StringSelectMenuInteraction<"cached">, request: IMoveRequest): Promise<void> {
+        // Ein zweiter Klick, während der erste noch läuft. Bis hierher kein await.
+        if (request.state !== "choosing") {
+            await interaction.deferUpdate();
+            return;
+        }
+
+        request.state = "busy";
+        request.token = this.Token();
+
+        try {
+            await interaction.deferUpdate();
+            await this.Ask(request, Number(interaction.values[0]));
+        } catch (error) {
+            // Sonst hinge die Anfrage für immer auf "busy".
+            await this.Close(request);
+            throw error;
+        }
+    }
+
+    /** Das gewählte Team: sofort verschieben oder dort anklopfen. */
+    private async Ask(request: IMoveRequest, teamId: number): Promise<void> {
+        const { guild } = request;
+        const [move, teams] = await Promise.all([this.Config(guild.id), this.client.teamService.Teams(guild.id)]);
+
+        if (!this.Current(request)) return;
+        if (move?.waitChannelId !== request.waitChannelId || !this.InRoom(guild, request.userId, request.waitChannelId)) return this.Close(request);
+
+        const team = teams.find((entry) => entry.id === teamId);
+
+        if (!team) {
+            // Gerade gelöscht - die Liste neu zeigen.
+            if (!teams.length) return this.Close(request);
+
+            request.state = "choosing";
+
+            if (!(await this.Edit(request.prompt, MoveChooseMessage(request, teams)))) await this.Close(request);
+            return;
+        }
+
+        request.team = { id: team.id, name: team.name };
+
+        const target = TargetVoice(guild, team, request.waitChannelId);
+
+        if (!target) return this.Retry(request, "empty", teams, move.timeoutSeconds);
+
+        const blocker = MoveBlocker(guild, target);
+
+        if (blocker) return this.Finish(request, MoveFailedMessage(blocker));
+
+        request.targetId = target.id;
+
+        if (move.mode === "auto") {
+            request.state = "moving";
+            return this.Move(request, target.id, null);
+        }
+
+        const expiresAt = Date.now() + move.timeoutSeconds * 1000;
+        const ask = await this.Send(guild, target.id, MoveAskMessage(request, team.name, expiresAt));
+
+        if (!this.Current(request)) {
+            await this.Delete(ask);
+            return;
+        }
+
+        if (!ask) return this.Finish(request, MoveFailedMessage("chat"));
+
+        request.ask = ask;
+
+        if (!(await this.Edit(request.prompt, MoveWaitingMessage(request, team.name, expiresAt)))) return this.Close(request);
+        if (!this.Current(request)) return;
+
+        request.state = "waiting";
+
+        const token = request.token;
+
+        request.timer = setTimeout(() => {
+            void this.Expire(request, token, move.timeoutSeconds).catch((error) => logger.warn(`🎧 Team Move: Ablauf fehlgeschlagen: ${String(error)}`));
+        }, move.timeoutSeconds * 1000);
+        request.timer.unref();
+    }
+
+    /** Annehmen oder ablehnen - nur wer im Zielteam ist. */
+    private async Decide(interaction: MoveInteraction, request: IMoveRequest, accept: boolean): Promise<void> {
+        const token = request.token;
+        const note = async (text: string): Promise<void> => {
+            await interaction.followUp(MoveNote(text)).catch(() => undefined);
+        };
+
+        await interaction.deferUpdate();
+
+        const teams = await this.client.teamService.Teams(request.guild.id);
+
+        if (!this.Current(request) || request.token !== token) return note(GONE);
+
+        const team: ITeam | undefined = teams.find((entry) => entry.id === request.team?.id);
+
+        if (!team) {
+            await this.Close(request);
+            return note("Dieses Team gibt es nicht mehr.");
+        }
+
+        if (!MayDecide(team, interaction.user.id)) {
+            return note(`Du bist nicht in **${team.name}**. ${accept ? "Annehmen" : "Ablehnen"} dürfen nur Teammitglieder.`);
+        }
+
+        // Zwei klicken gleichzeitig: Wer hier zuerst ankommt, entscheidet. Zwischen Prüfen und Setzen kein await.
+        if (request.state !== "waiting") return note("Darüber entscheidet gerade schon jemand.");
+
+        request.state = accept ? "moving" : "busy";
+        this.Stop(request);
+
+        try {
+            const move = await this.Config(request.guild.id);
+
+            // Wer inzwischen aus dem Warteraum ist, wird nicht verschoben.
+            if (move?.waitChannelId !== request.waitChannelId || !this.InRoom(request.guild, request.userId, request.waitChannelId)) return await this.Close(request);
+            if (!accept) return await this.Retry(request, "denied", teams, move.timeoutSeconds);
+
+            const name = interaction.member.displayName;
+            const target = request.targetId ? request.guild.channels.cache.get(request.targetId) : undefined;
+
+            if (!target?.isVoiceBased()) return await this.Finish(request, MoveFailedMessage("failed"));
+
+            const blocker = MoveBlocker(request.guild, target);
+
+            if (blocker) return await this.Finish(request, MoveFailedMessage(blocker));
+
+            await this.Move(request, target.id, name);
+        } catch (error) {
+            await this.Close(request);
+            throw error;
+        }
+    }
+
+    private async Move(request: IMoveRequest, targetId: string, acceptedBy: string | null): Promise<void> {
+        const member = request.guild.members.cache.get(request.userId);
+
+        if (!member || member.voice.channelId !== request.waitChannelId) return this.Close(request);
+
+        try {
+            await member.voice.setChannel(targetId, acceptedBy ? `Team Move: angenommen von ${acceptedBy}` : "Team Move");
+        } catch (error) {
+            // Im selben Moment gegangen: das ist ein Abbruch, kein Fehler.
+            if (!this.InRoom(request.guild, request.userId, request.waitChannelId)) return this.Close(request);
+
+            logger.warn(`🎧 Team Move: ${request.userId} ließ sich nicht nach ${targetId} verschieben: ${String(error)}`);
+
+            const denied = (error as { code?: unknown }).code === RESTJSONErrorCodes.MissingPermissions;
+
+            return this.Finish(request, MoveFailedMessage(denied ? "rights" : "failed"));
+        }
+
+        await this.Finish(request, MoveDoneMessage(request.userId, request.team?.name ?? "Team", acceptedBy));
+    }
+
+    private async Expire(request: IMoveRequest, token: string, timeoutSeconds: number): Promise<void> {
+        if (!this.Current(request) || request.token !== token || request.state !== "waiting") return;
+
+        request.state = "busy";
+        request.timer = null;
+
+        try {
+            await this.Retry(request, "timeout", await this.client.teamService.Teams(request.guild.id), timeoutSeconds);
+        } catch (error) {
+            await this.Close(request);
+            throw error;
+        }
+    }
+
+    /** Die Anfrage beim Team verschwindet, im Warteraum steht der Grund und eine neue Auswahl. */
+    private async Retry(request: IMoveRequest, reason: MoveRetry, teams: ITeam[], timeoutSeconds: number): Promise<void> {
+        const ask = request.ask;
+        const name = request.team?.name ?? "Das Team";
+
+        request.ask = null;
+        await this.Delete(ask);
+
+        if (!this.Current(request)) return;
+        if (!teams.length) return this.Close(request);
+
+        // Neue Runde, neue Kennung: alte Knöpfe zählen nicht mehr.
+        request.token = this.Token();
+        request.state = "choosing";
+
+        if (!(await this.Edit(request.prompt, MoveRetryMessage(request, teams, reason, name, timeoutSeconds)))) await this.Close(request);
+    }
+
+    /** Fertig: beide Nachrichten zeigen das Ergebnis und verschwinden nach 30 Sekunden. */
+    private async Finish(request: IMoveRequest, view: ReturnType<typeof MoveFailedMessage>): Promise<void> {
+        if (!this.Current(request)) return;
+
+        this.Drop(request);
+
+        const messages = [request.prompt, request.ask].filter((message): message is Message => !!message);
+
+        await Promise.all(messages.map((message) => this.Edit(message, view)));
+
+        setTimeout(() => {
+            for (const message of messages) void this.Delete(message);
+        }, this.resultMs).unref();
+    }
+
+    /** Abbruch: beide Nachrichten weg. */
+    private async Close(request: IMoveRequest): Promise<void> {
+        if (!this.Current(request)) return;
+
+        this.Drop(request);
+        await Promise.all([this.Delete(request.prompt), this.Delete(request.ask)]);
+    }
+
+    private Drop(request: IMoveRequest): void {
+        this.Stop(request);
+
+        if (this.Current(request)) this.open.delete(`${request.guild.id}:${request.userId}`);
+    }
+
+    private Stop(request: IMoveRequest): void {
+        if (request.timer) clearTimeout(request.timer);
+
+        request.timer = null;
+    }
+
+    private Current(request: IMoveRequest): boolean {
+        return this.open.get(`${request.guild.id}:${request.userId}`) === request;
+    }
+
+    private Token(): string {
+        return `${Date.now().toString(36)}${(this.count++).toString(36)}`;
+    }
+
+    private InRoom(guild: Guild, userId: string, channelId: string): boolean {
+        return guild.voiceStates.cache.get(userId)?.channelId === channelId;
+    }
+
+    private async Send(guild: Guild, channelId: string, payload: ReturnType<typeof MoveChooseMessage>): Promise<Message | null> {
+        const channel = guild.channels.cache.get(channelId);
+
+        if (!channel?.isSendable()) return null;
+
+        return channel.send(payload).catch((error) => {
+            logger.warn(`🎧 Team Move: Nachricht in ${channelId} fehlgeschlagen: ${String(error)}`);
+
+            return null;
+        });
+    }
+
+    /** false: die Nachricht ist weg oder lässt sich nicht ändern. */
+    private async Edit(message: Message | null, payload: ReturnType<typeof MoveChooseMessage>): Promise<boolean> {
+        if (!message) return false;
+
+        return message.edit({ components: payload.components, allowedMentions: payload.allowedMentions }).then(
+            () => true,
+            () => false
+        );
+    }
+
+    private async Delete(message: Message | null): Promise<void> {
+        await message?.delete().catch(() => undefined);
+    }
+}

@@ -367,6 +367,28 @@ Spieler melden sich für einen Zeitraum ab, Captains sehen es (W-0095). Gilt fü
 
 ---
 
+## Team Move
+
+Wer den **Warte-Voice** betritt, wählt im Text-Chat dieses Kanals ein Team und wird in dessen Voice verschoben (J-0034). Läuft nur, wenn das Modul `teams` an ist und Team Move eingeschaltet ist.
+
+| Einstellung (`move`) | Vorgabe | |
+|---|---|---|
+| `enabled` | aus | |
+| `waitChannelId` | leer | Sprach- oder Bühnenkanal |
+| `mode` | `accept` | `auto`: sofort verschieben. `accept`: jemand aus dem Zielteam muss annehmen |
+| `timeoutSeconds` | 120 | 60, 120, 300 oder 600. Die Obergrenze je Server steht in `teams.maxMoveTimeoutSeconds` |
+
+- **Auswahl:** nur die Teamnamen, ab 26 Teams mehrere Menüs („Teams 1 – 25“ …), dazu „Anfrage abbrechen“. Wählen und abbrechen darf nur, wer gefragt wurde.
+- **Ziel:** der Voice des Teams mit den meisten Spielern (Bots zählen nicht), bei einer Team-Kategorie alle Sprachkanäle darin. Sitzt nirgends jemand, kommt „Niemand da“ mit neuer Auswahl.
+- **Mit Annahme:** Im Chat des Ziel-Voice steht „Jemand klopft an“. Annehmen und ablehnen darf jeder, der mit Discord-Konto im Kader des Teams steht, egal mit welcher Aufgabe. Nach Ablauf kommt „Keine Antwort“ mit neuer Auswahl.
+- **Aufräumen:** Wer den Warte-Voice verlässt, bricht ab, beide Nachrichten verschwinden. Ergebnisse („Verschoben“, „Verschieben nicht möglich“) löscht der Bot nach 30 Sekunden. Je Person gibt es höchstens eine offene Anfrage.
+- **Rechte:** im Warte-Voice „Kanal ansehen“, „Verbinden“ und „Nachrichten senden“; in den Team-Voices „Kanal ansehen“, „Verbinden“, „Mitglieder verschieben“ und mit Annahme „Nachrichten senden“. Ist der Ziel-Voice voll oder fehlt etwas, kommt „Verschieben nicht möglich“.
+- **Neustart:** Offene Anfragen stehen nur im Speicher. Eine übrig gebliebene Nachricht verschwindet beim ersten Klick; wer noch im Warteraum sitzt, betritt ihn neu.
+
+Dahinter: `events/teams/TeamMoveVoice.ts` und `TeamMoveInteractions.ts` → `services/TeamMoveService.ts` (Ablauf), `services/teams/TeamMove.ts` (Zielwahl, Rechte), `builder/TeamMoveView.ts` (Nachrichten), `constants/TeamMove.ts` (Vorgabe, Säubern). Custom-ID `tmove:<pick|cancel|accept|deny>:<user>:<anfrage>[:<menü>]`.
+
+---
+
 ## Dashboard
 
 Zwei Punkte in der Leiste:
@@ -410,6 +432,7 @@ Gerechnet wird **nur im Bot**: die Seite zeigt die Werte, die aus der Route komm
 
 ```bash
 npm run check:teams   # Formel-Rechner, Team-MMR, Kader saeubern, die Karten, Rollen im Kader, Raenge, Rang-Icons, Aufgaben-Abzeichen, Platzhalter je Spieler, gezeichnete Karte, Menues ab 26 Teams, Team-Hub samt Kette, selbst auffrischen; mit Datenbank: teams.created
+npm run check:teammove # Team Move: Einstellungen, Zielwahl, wer annehmen darf, Menues ab 26 Teams, der Ablauf mit nachgebautem Server
 npm run icons:teams   # die Abzeichen der Aufgaben neu malen: SVG in teamicons/ -> PNG fuer Galerie und Emojis
 npm run check:absences # Abmeldungen: Tage lesen, Regeln, Zusammenlegen, Zurueckmelden, Stand je Team, Einstellungen, Bild; mit Datenbank: anlegen, aendern, loeschen, aufraeumen
 npm run check:epicname # Epic-Name geaendert: erkennen, selbst holen, Fall und DM, Fenster, umbenennen in allen Kadern und /rank link, Platzhalter, Captain, getippte DM
