@@ -1,16 +1,12 @@
-/** Team Move (J-0034): was die Karte im Dashboard und die Prüfung beim Speichern gemeinsam brauchen. */
-export interface ITeamMoveForm {
-    enabled: boolean;
-    waitChannelId: string | null;
-    mode: "auto" | "accept";
-    timeoutSeconds: number;
-}
+/** Team Move (J-0034): was die Karte im Dashboard und die Prüfung beim Speichern gemeinsam brauchen. Die Werte stehen in TeamMove.ts. */
+import type { ITeamMoveSettings } from "../interfaces/services/teams/ITeamMove.js";
+import { DefaultTeamMove, MOVE_TIMEOUTS } from "./TeamMove.js";
+
+export type ITeamMoveForm = ITeamMoveSettings;
 
 export const TEAM_MOVE_MODES: ITeamMoveForm["mode"][] = ["auto", "accept"];
 
 /** Wann eine Anfrage verfallen darf, in Sekunden. */
-export const TEAM_MOVE_TIMEOUTS = [60, 120, 300, 600];
+export const TEAM_MOVE_TIMEOUTS: readonly number[] = MOVE_TIMEOUTS;
 
-export function DefaultTeamMoveForm(): ITeamMoveForm {
-    return { enabled: false, waitChannelId: null, mode: "accept", timeoutSeconds: 120 };
-}
+export const DefaultTeamMoveForm = DefaultTeamMove;

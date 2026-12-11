@@ -3,6 +3,9 @@ import { ICustomEmbed, MessageKind } from "../messages/IMessages";
 import { ITeamListSettings } from "../../../constants/TeamList";
 import { ITeamOrder } from "../../../constants/TeamOrder";
 import { IAbsenceSettings } from "./IAbsences";
+import { ITeamMoveSettings } from "./ITeamMove";
+
+export type { ITeamMoveSettings };
 
 /**
  * RL Team-Übersicht: Kader eines Servers, gegliedert in Gruppen, angezeigt in
@@ -204,16 +207,6 @@ export interface ITeamRoleSettings {
     sync: boolean;
     /** Eine Rolle je Aufgabe, etwa @Captain. Gilt über alle Teams. */
     positions: Record<TeamRole, string | null>;
-}
-
-/** Team Move: wer den Warte-Voice betritt, wählt ein Team und wird in dessen Voice verschoben. */
-export interface ITeamMoveSettings {
-    enabled: boolean;
-    waitChannelId: string | null;
-    /** "auto": sofort verschieben. "accept": erst muss jemand aus dem Zielteam annehmen. */
-    mode: "auto" | "accept";
-    /** Nach so vielen Sekunden verfällt eine Anfrage: 60, 120, 300 oder 600. */
-    timeoutSeconds: number;
 }
 
 export interface ITeamSettings {

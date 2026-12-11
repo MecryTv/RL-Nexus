@@ -167,17 +167,18 @@ export function channelPicker(
     active: string[],
     onChange: (ids: string[]) => void,
     max = 10,
-    label = "Kanal"
+    label = "Kanal",
+    mark = "#"
 ): HTMLElement {
     const host = el("div", "tkchips");
     let current = [...active];
-    const nameOf = (id: string): string => `#${channels.find((channel) => channel.id === id)?.name ?? "gelöschter Kanal"}`;
+    const nameOf = (id: string): string => `${mark}${channels.find((channel) => channel.id === id)?.name ?? "gelöschter Kanal"}`;
 
     function paint(): void {
         const picker = select(
             [
                 ["", current.length >= max ? `Höchstens ${max}` : `+ ${label} hinzufügen`],
-                ...channels.filter((channel) => !current.includes(channel.id)).map((channel): [string, string] => [channel.id, `# ${channel.name}`]),
+                ...channels.filter((channel) => !current.includes(channel.id)).map((channel): [string, string] => [channel.id, `${mark.trim()} ${channel.name}`]),
             ],
             "",
             (value) => {

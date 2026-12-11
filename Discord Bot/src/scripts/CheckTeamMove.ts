@@ -15,6 +15,7 @@ import { DefaultTeamMove, TeamMoveOf } from "../constants/TeamMove";
 import { DefaultTeamSettings } from "../constants/Teams";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
+import { CheckMove } from "../routes/DashboardApiTeams";
 import { MayDecide, MoveBlocker, TargetVoice } from "../services/teams/TeamMove";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 
@@ -217,6 +218,14 @@ function checkSettings(): void {
     check("Speichern übernimmt einen Sprachkanal", clean({ ...stored }).waitChannelId === WAIT);
     check("Ein Textkanal taugt nicht als Warte-Voice", clean({ waitChannelId: TEXT }).waitChannelId === null);
     check("Ohne move bleibt alles beim alten", clean(undefined, { ...DefaultTeamSettings(), move: { ...base, enabled: true } }).enabled);
+
+    // Wie beim Speichern im Dashboard: prüfen, säubern, als JSON ablegen, wieder lesen.
+    CheckMove(guild, stored, null);
+
+    const saved = service.CleanSettings(guild, { move: stored }, DefaultTeamSettings());
+    const loaded = NormalizeTeamSettings(JSON.parse(JSON.stringify(saved))).move;
+
+    check("Speichern und Laden über das Dashboard behält move", JSON.stringify(loaded) === JSON.stringify(stored), JSON.stringify(loaded));
 }
 
 function checkTarget(): void {

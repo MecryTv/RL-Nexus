@@ -279,9 +279,7 @@ export default class DashboardApiTeams extends Route {
                 const move = (body.settings as { move?: unknown } | null | undefined)?.move;
 
                 if (move !== undefined) {
-                    const saved = (await service.Settings(guild.id)) as { move?: ITeamMoveForm };
-
-                    CheckMove(guild, move, saved.move?.waitChannelId ?? null);
+                    CheckMove(guild, move, (await service.Settings(guild.id)).move.waitChannelId);
                 }
 
                 return { ok: true, settings: await service.SaveSettings(guild, body.settings, member) };

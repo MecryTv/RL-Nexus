@@ -755,16 +755,15 @@ export default class TeamService {
         };
     }
 
-    /** Team Move: als Warte-Voice taugt nur ein Sprachkanal dieses Servers. */
+    /** Team Move: als Warte-Voice taugt nur ein normaler Sprachkanal dieses Servers, keine Bühne. */
     private CleanMove(guild: Guild, input: unknown, previous: ITeamMoveSettings): ITeamMoveSettings {
         const move = TeamMoveOf(input, previous, ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id));
 
         if (!IsRecord(input) || input.waitChannelId === undefined) return move;
 
         const channel = move.waitChannelId ? guild.channels.cache.get(move.waitChannelId) : null;
-        const voice = channel?.type === ChannelType.GuildVoice || channel?.type === ChannelType.GuildStageVoice;
 
-        return { ...move, waitChannelId: voice ? move.waitChannelId : null };
+        return { ...move, waitChannelId: channel?.type === ChannelType.GuildVoice ? move.waitChannelId : null };
     }
 
     /**

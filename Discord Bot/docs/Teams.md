@@ -374,7 +374,7 @@ Wer den **Warte-Voice** betritt, wählt im Text-Chat dieses Kanals ein Team und 
 | Einstellung (`move`) | Vorgabe | |
 |---|---|---|
 | `enabled` | aus | |
-| `waitChannelId` | leer | Sprach- oder Bühnenkanal |
+| `waitChannelId` | leer | Sprachkanal, keine Bühne |
 | `mode` | `accept` | `auto`: sofort verschieben. `accept`: jemand aus dem Zielteam muss annehmen |
 | `timeoutSeconds` | 120 | 60, 120, 300 oder 600. Die Obergrenze je Server steht in `teams.maxMoveTimeoutSeconds` |
 

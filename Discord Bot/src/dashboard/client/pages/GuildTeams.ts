@@ -1548,7 +1548,8 @@ function mount(guildId: string, view: "teams" | "board"): void {
                         touch();
                     },
                     1,
-                    "Voice"
+                    "Voice",
+                    "🔊 "
                 )
             ),
             el("h4", "srhead", "Wie verschoben wird"),
