@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Admin Dashboard: Ballcam-Beta, Entwurf</title>
+<style>
+@font-face{font-family:Oxanium;font-weight:400;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-400-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:600;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-600-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:700;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-700-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:600;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-600-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:700;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+:root{--line:rgb(255 255 255/8%);--ls:rgb(255 255 255/14%);--t:#f2f4f7;--t2:#a8b0bc;--t3:#7b8693;--red:#ff1e2d;--blue:#00afff;--win:#35e07f;--warn:#ffc53d}
+body{background:#050608;color:var(--t);font:400 15px/1.45 Oxanium,sans-serif;width:1440px}
+h2.no{padding:26px 24px 12px;color:var(--t3);font:700 13px/1 Rajdhani;letter-spacing:.14em;text-transform:uppercase}
+.app{display:grid;grid-template-columns:74px 210px 1fr;width:1440px;min-height:980px;border-block:1px solid var(--ls);background:#06080c}
+.rail{border-right:1px solid var(--line);padding-top:14px;display:grid;align-content:start;justify-items:center;gap:4px}.rail b{display:grid;place-items:center;gap:4px;width:66px;padding:11px 0;color:var(--t2);font:600 11.5px/1 Rajdhani}.rail b.on{color:#fff;background:rgb(255 30 45/18%);border-radius:8px}
+.side{border-right:1px solid var(--line);padding:18px 10px}.side small{display:block;color:var(--t3);font:600 11.5px/1 Rajdhani;letter-spacing:.14em;padding:0 8px 10px}.side b{display:block;padding:11px 12px;font-weight:400;color:var(--t2)}.side b.on{background:rgb(255 30 45/13%);box-shadow:inset 2px 0 var(--red);color:#fff;border-radius:4px}
+main{padding:26px 32px 40px}.hd{display:flex;align-items:flex-start;margin-bottom:18px}.hd h1{font-size:26px}.hd p{color:var(--t2)}.hd small{color:var(--t3)}
+.sp{margin-left:auto}.btn{display:inline-flex;align-items:center;height:38px;padding:0 16px;font:700 13px/1 Rajdhani;letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px);background:linear-gradient(100deg,#ff1e2d,#d81424);color:#fff}.btn.o{background:rgb(255 255 255/9%)}.lnk{font:700 12.5px/1 Rajdhani;letter-spacing:.08em;text-transform:uppercase;color:var(--t2);margin-left:18px}.lnk.d{color:#ff8c96}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px}.tabs b{padding:11px 15px;font-weight:600;color:var(--t2);position:relative}.tabs b.on{color:#fff}.tabs b.on::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--red)}.tabs i{font:600 12.5px/1 Rajdhani;background:rgb(255 255 255/7%);padding:3px 7px;margin-left:8px;color:var(--t2);font-style:normal}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:18px}.stats div{border:1px solid var(--line);background:#080c11;padding:13px 15px}.stats small{display:block;color:var(--t3);font:600 12px/1 Rajdhani;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px}.stats b{font-size:20px}.stats em{font-style:normal;color:var(--t2);font-size:13.5px;margin-left:6px}
+.ok{color:var(--win)}.bad{color:#ff8c96}
+.tools{display:flex;gap:10px;margin-bottom:14px}.fld{height:40px;border:1px solid var(--ls);background:#0a0f15;color:var(--t3);padding:9px 12px;width:290px}.seg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line)}.seg b{padding:8px 13px;font:600 14px/1 Rajdhani;color:var(--t2)}.seg b.on{background:rgb(255 30 45/26%);box-shadow:inset 0 0 0 1px rgb(255 30 45/60%);color:#fff}
+.frame{border:1px solid var(--line);background:#080c11}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px 14px}thead th{color:var(--t3);font:600 12px/1.3 Rajdhani;letter-spacing:.12em;text-transform:uppercase}tbody td{border-top:1px solid var(--line)}td small{display:block;color:var(--t3);font-size:13px}td.r{text-align:right;white-space:nowrap}
+.av{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:linear-gradient(140deg,#7d2cff,#ff3c6e);font-weight:700;margin-right:10px;vertical-align:middle}
+.chip{display:inline-flex;padding:3px 9px;border:1px solid var(--line);background:rgb(255 255 255/5%);color:var(--t2);font:600 13px/1.3 Rajdhani;white-space:nowrap}.chip.g{border-color:rgb(53 224 127/40%);background:rgb(53 224 127/11%);color:#9df0bf}.chip.y{border-color:rgb(255 197 61/40%);background:rgb(255 197 61/10%);color:#ffdc8c}.chip.x{border-color:rgb(255 77 94/45%);background:rgb(255 77 94/12%);color:#ff9aa4}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.box{border:1px solid var(--line);background:#080c11;padding:18px}.box h3{font-size:17px;margin-bottom:4px}.box p{color:var(--t2);margin-bottom:12px}
+.mode{display:grid;gap:8px}.mode div{display:flex;gap:12px;border:1px solid var(--line);padding:12px 14px}.mode div.on{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}.mode b{display:block}.mode small{color:var(--t2)}.mode i{width:16px;height:16px;border-radius:50%;border:1px solid var(--ls);margin-top:3px;flex:none}.mode .on i{border:5px solid var(--red)}
+.ln{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.ln>:last-child{margin-left:auto}.num{display:inline-flex;border:1px solid var(--ls);background:#0a0f15}.num span{padding:7px 14px}.num u{text-decoration:none;padding:7px 12px;color:var(--t3);border-inline:1px solid var(--line)}
+</style>
+</head>
+<body>
+<h2 class="no">A1 · Eigener Bereich „Ballcam“ mit drei Reitern · Reiter Streamer</h2>
+<section class="app" id="A1">
+  <div class="rail"><b>Start</b><b>Bot</b><b class="on">Ballcam</b><b>Shop</b><b>Web</b><b>Daten</b><b>Sperren</b><b>Dev</b></div>
+  <div class="side"><small>BALLCAM</small><b class="on">Closed Beta</b></div>
+  <main>
+    <div class="hd"><div><h1>Closed Beta</h1><p>Wer Ballcam benutzt und wer hineindarf.</p></div><span class="btn sp">Person freigeben</span></div>
+    <div class="stats"><div><small>Plätze</small><b>7</b><em>von 20</em></div><div><small>Gerade live</small><b>2</b></div><div><small>Bot-Konto</small><b class="ok">ballcambot</b></div><div><small>Prime</small><b class="ok">antwortet</b></div><div><small>Ballcam</small><b class="ok">läuft</b><em>vor 12 s</em></div></div>
+    <div class="tabs"><b class="on">Streamer<i>7</i></b><b>Zugang<i>4</i></b><b>Grenzen</b></div>
+    <div class="tools"><span class="fld">Name, Twitch oder ID</span><span class="seg"><b class="on">Alle</b><b>Aktiv</b><b>Pausiert</b><b>Gesperrt</b></span></div>
+    <div class="frame"><table><thead><tr><th>Streamer</th><th>Zugang über</th><th>Epic</th><th>Bot</th><th>Zuletzt da</th><th>Stand</th><th></th></tr></thead><tbody>
+      <tr><td><span class="av">M</span><b>MecryTv</b> <span class="chip x" style="padding:1px 7px">LIVE</span></td><td>@Developer</td><td>MiqoRL</td><td class="ok">Moderator</td><td>gerade</td><td><span class="chip g">Aktiv</span></td><td class="r"><span class="lnk">Pausieren</span><span class="lnk d">Sperren</span></td></tr>
+      <tr><td><span class="av">N</span><b>NovaPlays</b></td><td>@Beta Tester</td><td>Nova.</td><td class="ok">Moderator</td><td>vor 3 Std.</td><td><span class="chip g">Aktiv</span></td><td class="r"><span class="lnk">Pausieren</span><span class="lnk d">Sperren</span></td></tr>
+      <tr><td><span class="av">K</span><b>Kibo</b></td><td>von Hand<small>„Clip-Partner“, MecryTv</small></td><td><span class="bad">fehlt</span></td><td>aus</td><td>gestern</td><td><span class="chip g">Aktiv</span></td><td class="r"><span class="lnk">Pausieren</span><span class="lnk d">Sperren</span></td></tr>
+      <tr><td><span class="av">V</span><b>Vyrox</b></td><td>Rolle weg<small>seit 24. Nov.</small></td><td>Vyrox</td><td>aus</td><td>vor 8 Tagen</td><td><span class="chip y">Pausiert</span><small>Daten bis 22. Feb.</small></td><td class="r"><span class="lnk">Fortsetzen</span><span class="lnk d">Sperren</span></td></tr>
+      <tr><td><span class="av">T</span><b>Trollkonto</b></td><td>von Hand gesperrt<small>„Beleidigungen im Chat“</small></td><td>–</td><td>aus</td><td>vor 12 Tagen</td><td><span class="chip x">Gesperrt</span></td><td class="r"><span class="lnk">Entsperren</span><span class="lnk d">Konto löschen</span></td></tr>
+    </tbody></table></div>
+  </main>
+</section>
+
+<h2 class="no">A1 · Reiter Zugang</h2>
+<section class="app" id="A1Z" style="min-height:760px">
+  <div class="rail"><b>Start</b><b>Bot</b><b class="on">Ballcam</b><b>Shop</b><b>Web</b></div>
+  <div class="side"><small>BALLCAM</small><b class="on">Closed Beta</b></div>
+  <main>
+    <div class="hd"><div><h1>Closed Beta</h1><p>Wer Ballcam benutzt und wer hineindarf.</p></div><span class="btn sp">Person freigeben</span></div>
+    <div class="tabs"><b>Streamer<i>7</i></b><b class="on">Zugang<i>4</i></b><b>Grenzen</b></div>
+    <div class="two">
+      <div class="box"><h3>Wer sich anmelden darf</h3><p>Gilt sofort, auch für alle, die schon drin sind.</p><div class="mode"><div class="on"><i></i><span><b>Closed Beta</b><small>Nur mit einer der Rollen oder von Hand freigegeben.</small></span></div><div><i></i><span><b>Geschlossen</b><small>Niemand Neues. Wer schon drin ist, bleibt.</small></span></div><div><i></i><span><b>Offen</b><small>Jeder mit einem Twitch-Konto, ohne Discord.</small></span></div></div><div class="ln" style="margin-top:12px"><span>Plätze</span><span class="num"><u>−</u><span>20</span><u>+</u></span></div></div>
+      <div class="box"><h3>Rollen auf dem Support-Discord</h3><p>Eine davon reicht. Achtung: @Beta Tester bekommt jeder, der einen Beta-Code für den Discord Bot eingelöst hat.</p><div class="ln"><span>@Admin</span><span class="lnk">Entfernen</span></div><div class="ln"><span>@Developer</span><span class="lnk">Entfernen</span></div><div class="ln"><span>@Beta Tester <span class="chip y">14 Personen über den Bot</span></span><span class="lnk">Entfernen</span></div><div class="ln"><span style="color:var(--t3)">Rollen-ID hinzufügen</span><span class="lnk">Hinzufügen</span></div></div>
+    </div>
+    <div class="box" style="margin-top:14px"><h3>Von Hand</h3><p>Geht vor den Rollen. Freigegeben kommt ohne Rolle hinein, gesperrt nie.</p><table><tbody><tr><td style="border:0"><span class="av">K</span><b>Kibo</b></td><td style="border:0"><span class="chip g">Freigegeben</span></td><td style="border:0">Clip-Partner</td><td style="border:0;color:var(--t3)">30. Nov., MecryTv</td><td class="r" style="border:0"><span class="lnk">Ändern</span><span class="lnk">Entfernen</span></td></tr><tr><td><span class="av">T</span><b>Trollkonto</b></td><td><span class="chip x">Gesperrt</span></td><td>Beleidigungen im Chat</td><td style="color:var(--t3)">19. Nov., MecryTv</td><td class="r"><span class="lnk">Ändern</span><span class="lnk">Entfernen</span></td></tr></tbody></table></div>
+  </main>
+</section>
+
+<h2 class="no">A1 · Reiter Grenzen</h2>
+<section class="app" id="A1G" style="min-height:560px">
+  <div class="rail"><b>Start</b><b>Bot</b><b class="on">Ballcam</b><b>Shop</b><b>Web</b></div>
+  <div class="side"><small>BALLCAM</small><b class="on">Closed Beta</b></div>
+  <main>
+    <div class="hd"><div><h1>Closed Beta</h1><p>Wer Ballcam benutzt und wer hineindarf.</p></div></div>
+    <div class="tabs"><b>Streamer<i>7</i></b><b>Zugang<i>4</i></b><b class="on">Grenzen</b></div>
+    <div class="two"><div class="box"><h3>Je Streamer</h3><p>Was schon da ist, bleibt, auch über der Grenze.</p><div class="ln"><span>Overlays</span><span class="num"><u>−</u><span>5</span><u>+</u></span></div><div class="ln"><span>Eigene Karten</span><span class="num"><u>−</u><span>5</span><u>+</u></span></div><div class="ln"><span>Bilder für Karten</span><span class="num"><u>−</u><span>10</span><u>+</u></span></div><div class="ln"><span>Eigene Befehle</span><span class="num"><u>−</u><span>50</span><u>+</u></span></div></div><div class="box"><h3>Chat</h3><p>Was schon da ist, bleibt, auch über der Grenze.</p><div class="ln"><span>Timer</span><span class="num"><u>−</u><span>10</span><u>+</u></span></div><div class="ln"><span>Kategorien</span><span class="num"><u>−</u><span>15</span><u>+</u></span></div><div class="ln"><span>Eigene Platzhalter</span><span class="num"><u>−</u><span>20</span><u>+</u></span></div><div class="ln"><span>Zitate</span><span class="num"><u>−</u><span>200</span><u>+</u></span></div></div></div>
+  </main>
+</section>
+
+<h2 class="no">A2 · Eine Seite unter Bot, alles untereinander</h2>
+<section class="app" id="A2">
+  <div class="rail"><b>Start</b><b class="on">Bot</b><b>Shop</b><b>Web</b><b>Daten</b><b>Sperren</b><b>Dev</b></div>
+  <div class="side"><small>BOT</small><b>Server</b><b>Module</b><b>Backups</b><b>Gruppen</b><b>Server-Freigaben</b><b>Beta Access</b><b class="on">Ballcam-Beta</b><b>Meldungen</b><b>Status</b></div>
+  <main>
+    <div class="hd"><div><h1>Ballcam-Beta</h1><p>Der Twitch Bot: wer hineindarf und wer ihn benutzt.</p><small>7 von 20 Plätzen, 2 gerade live, Bot-Konto ballcambot.</small></div><span class="btn sp">Person freigeben</span></div>
+    <div class="two" style="margin-bottom:14px"><div class="box"><h3>Wer sich anmelden darf</h3><div class="mode" style="margin-top:10px"><div class="on"><i></i><span><b>Closed Beta</b><small>Rollen oder von Hand freigegeben</small></span></div><div><i></i><span><b>Geschlossen</b><small>niemand Neues</small></span></div><div><i></i><span><b>Offen</b><small>jeder mit Twitch</small></span></div></div></div><div class="box"><h3>Rollen</h3><div class="ln"><span>@Admin</span><span class="lnk">Entfernen</span></div><div class="ln"><span>@Developer</span><span class="lnk">Entfernen</span></div><div class="ln"><span>@Beta Tester <span class="chip y">14 über den Bot</span></span><span class="lnk">Entfernen</span></div></div></div>
+    <div class="frame"><table><thead><tr><th>Streamer</th><th>Zugang über</th><th>Epic</th><th>Zuletzt da</th><th>Stand</th><th></th></tr></thead><tbody><tr><td><span class="av">M</span><b>MecryTv</b></td><td>@Developer</td><td>MiqoRL</td><td>gerade</td><td><span class="chip g">Aktiv</span></td><td class="r"><span class="lnk">Pausieren</span><span class="lnk d">Sperren</span></td></tr><tr><td><span class="av">V</span><b>Vyrox</b></td><td>Rolle weg</td><td>Vyrox</td><td>vor 8 Tagen</td><td><span class="chip y">Pausiert</span></td><td class="r"><span class="lnk">Fortsetzen</span><span class="lnk d">Sperren</span></td></tr></tbody></table></div>
+    <div class="box" style="margin-top:14px"><h3>Grenzen je Streamer</h3><div class="ln"><span>Overlays</span><span class="num"><u>−</u><span>5</span><u>+</u></span></div><div class="ln"><span>Eigene Befehle</span><span class="num"><u>−</u><span>50</span><u>+</u></span></div></div>
+  </main>
+</section>
+</body>
+</html>

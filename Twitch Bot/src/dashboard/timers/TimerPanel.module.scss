@@ -1,0 +1,42 @@
+@use "mixins" as *;
+
+.foot {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.last {
+    margin-left: auto;
+}
+
+.range {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 14px;
+
+    input {
+        width: 100%;
+        min-height: 32px;
+        accent-color: var(--c-red);
+
+        @include touch-target;
+
+        &:focus-visible {
+            @include focus-ring;
+        }
+    }
+
+    b {
+        min-width: 70px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+    }
+}
+
+.hint {
+    color: var(--c-text-dim);
+    font-size: 0.92rem;
+}

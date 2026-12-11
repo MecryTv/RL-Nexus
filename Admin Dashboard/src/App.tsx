@@ -58,6 +58,9 @@ const router = createBrowserRouter(
                 <Route path="gruppen" lazy={page(() => import("./pages/GroupsPage"), "GroupsPage")} />
                 <Route path="backups" lazy={page(() => import("./backups/BackupsPage"), "BackupsPage")} />
                 <Route path="beta" lazy={page(() => import("./beta/BetaPage"), "BetaPage")} />
+                <Route path="ballcam" lazy={page(() => import("./ballcam/BallcamPage"), "BallcamStreamers")} />
+                <Route path="ballcam/zugang" lazy={page(() => import("./ballcam/BallcamPage"), "BallcamAccess")} />
+                <Route path="ballcam/grenzen" lazy={page(() => import("./ballcam/BallcamPage"), "BallcamLimits")} />
                 <Route path="module" lazy={page(() => import("./modules/BotModulesPage"), "BotModulesPage")} />
                 <Route path="freigaben" lazy={page(() => import("./servers/FreigabenPage"), "FreigabenPage")} />
                 <Route path="backups/:guildId" lazy={page(() => import("./backups/ServerBackupsPage"), "ServerBackupsPage")} />

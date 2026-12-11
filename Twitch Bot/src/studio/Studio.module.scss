@@ -1,0 +1,130 @@
+@use "../styles/mixins" as *;
+
+.studio {
+    position: fixed;
+    display: grid;
+    background: #06090d;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    inset: 0;
+
+    &:focus {
+        outline: none;
+    }
+}
+
+.top {
+    display: flex;
+    min-height: 62px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--c-line);
+    background: var(--c-panel);
+    gap: 10px 12px;
+}
+
+.icon {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border: 1px solid var(--c-line);
+    color: var(--c-text-dim);
+    place-items: center;
+
+    &:hover:not(:disabled) {
+        color: #fff;
+    }
+
+    &:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+    }
+
+    &:focus-visible {
+        @include focus-inset;
+    }
+
+    @media (pointer: coarse) {
+        width: 44px;
+        height: 44px;
+    }
+}
+
+.name {
+    min-width: 0;
+
+    input {
+        width: 220px;
+        max-width: 100%;
+        border-color: transparent;
+        border-bottom: 1px dashed var(--c-line-strong);
+        background: transparent;
+        font-size: 1.1rem;
+        font-weight: 700;
+    }
+}
+
+.state {
+    color: var(--c-text-faint);
+    white-space: nowrap;
+}
+
+.steps {
+    display: flex;
+    margin-left: auto;
+    gap: 6px;
+}
+
+.sample select {
+    width: 200px;
+}
+
+.body {
+    position: relative;
+    min-height: 0;
+
+    @include below(1023px) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(150px, 1fr) auto auto;
+    }
+}
+
+@include below(860px) {
+    .top {
+        padding: 8px 10px;
+        gap: 8px;
+    }
+
+    .name {
+        flex: 1 1 70px;
+
+        input {
+            width: 100%;
+        }
+    }
+
+    .state {
+        display: none;
+    }
+
+    .steps {
+        margin-left: 0;
+    }
+
+    /* Zweite Zeile: womit die Vorschau läuft und der Test. */
+    .sample,
+    .test {
+        order: 1;
+    }
+
+    .sample {
+        flex: 1 1 50%;
+
+        select {
+            width: 100%;
+            min-width: 0;
+        }
+    }
+}

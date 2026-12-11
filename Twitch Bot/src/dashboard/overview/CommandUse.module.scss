@@ -1,0 +1,41 @@
+.title {
+    margin-bottom: 16px;
+    font-size: 1.06rem;
+}
+
+.none {
+    padding: 14px 0 6px;
+    color: var(--c-text-dim);
+}
+
+.list {
+    display: grid;
+    gap: 13px;
+
+    li {
+        display: grid;
+        grid-template-columns: minmax(94px, 130px) minmax(0, 1fr) 34px;
+        align-items: center;
+        gap: 12px;
+    }
+
+    code {
+        overflow: hidden;
+        font-family: var(--f-display);
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    b {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        text-align: right;
+    }
+}
+
+.track i {
+    display: block;
+    height: 8px;
+    background: var(--c-blue);
+}

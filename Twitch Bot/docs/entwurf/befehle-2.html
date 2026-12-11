@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Befehle, Entwurf 2</title>
+<style>
+@font-face{font-family:Oxanium;font-weight:400;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-400-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:600;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-600-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:700;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-700-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:600;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-600-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:700;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+:root{--line:rgb(255 255 255/8%);--ls:rgb(255 255 255/14%);--t:#f2f4f7;--t2:#a8b0bc;--t3:#7b8693;--red:#ff1e2d;--blue:#00afff;--win:#35e07f}
+body{background:#050608;color:var(--t);font:400 16px/1.45 Oxanium,sans-serif;width:1440px}
+.frame{position:relative;padding:30px 34px 34px;border-bottom:1px solid var(--ls);background:radial-gradient(60% 70% at 100% 70%,rgb(255 30 45/13%),transparent 70%),radial-gradient(50% 60% at 0 0,rgb(0 130 200/13%),transparent 70%)}
+.no{color:var(--t3);font:700 13px/1 Rajdhani;letter-spacing:.14em;text-transform:uppercase;margin-bottom:16px}
+.hd{display:flex;align-items:center;margin-bottom:18px}.hd h1{font-size:27px;line-height:1.2}.hd p{color:var(--t2)}.sp{margin-left:auto}
+.btn{display:inline-flex;align-items:center;gap:9px;height:42px;padding:0 18px;font:700 14px/1 Rajdhani;letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);background:linear-gradient(100deg,#ff1e2d,#d81424);color:#fff}
+.btn.o{background:rgb(255 255 255/9%)}.btn.s{height:34px;padding:0 13px;font-size:13px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px}.tabs b{padding:12px 16px;font-weight:600;color:var(--t2);position:relative}.tabs b.on{color:#fff}.tabs b.on::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--red)}.tabs i{font:600 13px/1 Rajdhani;background:rgb(255 255 255/7%);padding:3px 7px;margin-left:8px;color:var(--t2)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}.fld{height:40px;width:270px;border:1px solid var(--ls);background:#0a0f15;color:var(--t3);padding:9px 12px}
+.seg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line);background:rgb(0 0 0/30%)}.seg b{padding:8px 13px;font:600 14.5px/1 Rajdhani;color:var(--t2)}.seg b.on{background:rgb(255 30 45/26%);box-shadow:inset 0 0 0 1px rgb(255 30 45/60%);color:#fff}
+.pan{background:linear-gradient(165deg,rgb(255 255 255/4%),transparent 40%),#080d12;border:1px solid var(--ls);clip-path:polygon(13px 0,calc(100% - 13px) 0,100% 13px,100% calc(100% - 13px),calc(100% - 13px) 100%,13px 100%,0 calc(100% - 13px),0 13px)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px 14px;vertical-align:middle}th:first-child,td:first-child{padding-left:22px;width:80px}
+thead th{color:var(--t3);font:600 12.5px/1.3 Rajdhani;letter-spacing:.12em;text-transform:uppercase}tbody td{border-top:1px solid var(--line)}
+.g td{padding:18px 22px 8px;font-weight:700;font-size:17px}.g small{font-weight:500;font-size:14px;color:var(--t3);margin-left:8px}.g .r{float:right;color:#5ccdff;font-weight:600;font-size:14.5px}
+.g td small{display:inline}
+code{font:700 17px/1.2 Oxanium}td small{display:block;color:var(--t3);font-size:13.5px}.ans{color:var(--t2)}
+.sw{display:inline-block;width:42px;height:24px;border-radius:12px;border:1px solid rgb(53 224 127/60%);background:rgb(53 224 127/28%);position:relative}.sw::after{content:"";position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;background:var(--win)}.sw.off{border-color:var(--ls);background:rgb(255 255 255/5%)}.sw.off::after{right:20px;background:#7b8693}
+.chip{display:inline-flex;padding:4px 10px;border:1px solid var(--line);background:rgb(255 255 255/5%);color:var(--t2);font:600 13.8px/1.3 Rajdhani;white-space:nowrap}.chip.m{border-color:rgb(53 224 127/40%);background:rgb(53 224 127/11%);color:#9df0bf}
+.empty td{color:var(--t3);padding:10px 22px 16px}
+.two{display:grid;grid-template-columns:1fr 520px;gap:0}
+.lib{padding:22px 24px}.lib h3{font-size:17px;margin:20px 0 8px}.lib h3:first-of-type{margin-top:14px}.lib h3 small{color:var(--t3);font-weight:500;font-size:14px;margin-left:6px}
+.row{display:grid;grid-template-columns:130px 1fr auto;gap:14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.row span{color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row em{font-style:normal;color:var(--win);font:600 14px/1 Rajdhani}
+.drw{background:#080d12;border-left:1px solid var(--ls)}.drw header{display:flex;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid var(--line);font-size:20px;font-weight:700}.drw header .sw{margin-left:auto}
+.bd{padding:20px 24px;display:grid;gap:20px}.f>b{display:block;font-weight:600;margin-bottom:8px}.f .in{border:1px solid var(--ls);background:#0a0f15;padding:10px 12px;min-height:42px;color:var(--t)}.f .in.h{min-height:72px}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:10px}.pick div{border:1px solid var(--line);padding:12px 14px;background:rgb(255 255 255/2%)}.pick div.on{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}.pick b{display:block}.pick small{color:var(--t2)}
+.drw footer{display:flex;gap:10px;padding:16px 24px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+
+<section class="frame" id="a">
+  <p class="no">1 · Standard: nur noch fünf, immer da</p>
+  <div class="hd"><div><h1>Befehle</h1><p>4 an, 0 von 50 eigenen benutzt</p></div><span class="btn sp">Neuer Befehl</span></div>
+  <div class="tabs"><b class="on">Standard<i>5</i></b><b>Eigene<i>0</i></b><b>Vorlagen<i>19</i></b><b>Platzhalter<i>42</i></b></div>
+  <div class="pan"><table><thead><tr><th>An</th><th style="width:170px">Befehl</th><th>Antwort</th><th style="width:230px">Für wen</th><th>Pause</th><th>Benutzt</th></tr></thead><tbody>
+    <tr class="g"><td colspan="6">Zuschauer<small>über die Leute im Chat</small></td></tr>
+    <tr><td><span class="sw off"></span></td><td><code>!watchtime</code><small>!zeit</small></td><td class="ans">{user} hat schon {user.watchtime} zugeschaut</td><td><span class="chip">User</span> <span class="chip">Bot als Mod</span></td><td class="ans">30 s</td><td>0</td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!followage</code><small>!follow</small></td><td class="ans">{user} folgt seit {user.follow}</td><td><span class="chip">User</span> <span class="chip">Bot als Mod</span></td><td class="ans">30 s</td><td>1</td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!accountage</code></td><td class="ans">Das Konto von {user} gibt es seit {user.age}</td><td><span class="chip">User</span></td><td class="ans">30 s</td><td>0</td></tr>
+    <tr class="g"><td colspan="6">Stream<small>über deinen Kanal</small></td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!uptime</code></td><td class="ans">Live seit {stream.uptime}</td><td><span class="chip">User</span></td><td class="ans">10 s</td><td>3</td></tr>
+    <tr class="g"><td colspan="6">Chat<small>Kleinigkeiten</small></td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!commands</code><small>!befehle</small></td><td class="ans">{commands}</td><td><span class="chip">User</span></td><td class="ans">30 s</td><td>2</td></tr>
+  </tbody></table></div>
+</section>
+
+<section class="frame" id="b">
+  <p class="no">2 · Eigene: was du eingerichtet hast, nach Kategorie, für User oder nur für Mods</p>
+  <div class="hd"><div><h1>Befehle</h1><p>9 an, 5 von 50 eigenen benutzt</p></div><span class="btn sp">Neuer Befehl</span></div>
+  <div class="tabs"><b>Standard<i>5</i></b><b class="on">Eigene<i>5</i></b><b>Vorlagen<i>19</i></b><b>Platzhalter<i>42</i></b></div>
+  <div class="tools"><span class="fld">Befehl oder Text suchen</span><span class="seg"><b class="on">Alle</b><b>User</b><b>Nur Mods</b></span><span class="btn o s sp">Neue Kategorie</span></div>
+  <div class="pan"><table><thead><tr><th>An</th><th style="width:170px">Befehl</th><th>Antwort</th><th style="width:230px">Für wen</th><th>Pause</th><th>Benutzt</th></tr></thead><tbody>
+    <tr class="g"><td colspan="6">Rocket League<small>2 Befehle</small><span class="r">Umbenennen</span></td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!rank</code><small>!rang !elo</small></td><td class="ans">{streamer} {rl.playlist}: {rl.rank} {rl.division}, {rl.mmr} MMR</td><td><span class="chip">User</span></td><td class="ans">10 s</td><td>41</td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!session</code><small>!stand !wl</small></td><td class="ans">Seit {stream.uptime}: {rl.wins} Siege, {rl.losses} Niederlagen</td><td><span class="chip">User</span></td><td class="ans">10 s</td><td>18</td></tr>
+    <tr class="g"><td colspan="6">Moderation<small>2 Befehle</small><span class="r">Umbenennen</span></td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!so</code><small>!shoutout</small></td><td class="ans">Schaut bei {target} vorbei: twitch.tv/{target}</td><td><span class="chip m">Nur Mods</span> <span class="chip">Bot als Mod</span></td><td class="ans">30 s</td><td>6</td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!regeln</code></td><td class="ans">Bleibt nett zueinander.</td><td><span class="chip m">Nur Mods</span></td><td class="ans">10 s</td><td>1</td></tr>
+    <tr class="g"><td colspan="6">Links<small>1 Befehl, eigene Kategorie</small><span class="r">Umbenennen</span></td></tr>
+    <tr><td><span class="sw"></span></td><td><code>!dc</code><small>!discord</small></td><td class="ans">Komm auf den Discord: {my.discord}</td><td><span class="chip">User</span></td><td class="ans">30 s</td><td>7</td></tr>
+  </tbody></table></div>
+</section>
+
+<section class="frame" id="c">
+  <p class="no">3 · Vorlagen: alles Übrige richtest du selbst ein, mit einem Klick als Anfang</p>
+  <div class="two">
+    <div class="lib pan" style="clip-path:none;border-right:0">
+      <div class="tools" style="margin:0"><span class="fld">Vorlage suchen</span><span class="btn sp">Leerer Befehl</span></div>
+      <h3>Rocket League<small>aus deinem Epic-Konto</small></h3>
+      <div class="row"><code>!rank</code><span>MecryTv 2v2: Champion II Div IV, 1315 MMR</span><em>Eingerichtet</em></div>
+      <div class="row"><code>!mmr</code><span>1v1 1012 | 2v2 1315 | 3v3 1174</span><span class="btn o s">Einrichten</span></div>
+      <div class="row"><code>!peak</code><span>Höchststand im 2v2: 1331 MMR</span><span class="btn o s">Einrichten</span></div>
+      <div class="row" style="color:var(--t3)"><code>…</code><span>!session, !last, !reward, !stats, !online</span></div>
+      <h3>Stream<small>über deinen Kanal</small></h3>
+      <div class="row"><code>!title</code><span>Ranked 2v2 bis GC</span><span class="btn o s">Einrichten</span></div>
+      <div class="row" style="color:var(--t3)"><code>…</code><span>!game, !followers</span></div>
+      <h3>Moderation<small>für dein Team</small></h3>
+      <div class="row"><code>!clip</code><span>Clip ist da: clips.twitch.tv/beispiel</span><span class="btn o s">Einrichten</span></div>
+      <div class="row" style="color:var(--t3)"><code>…</code><span>!so, !cmd, !counter</span></div>
+      <h3>Chat<small>Kleinigkeiten</small></h3>
+      <div class="row" style="color:var(--t3)"><code>…</code><span>!lurk, !quote, !roll, dazu !top bei Zuschauer</span></div>
+    </div>
+    <div class="drw">
+      <header>!mmr einrichten<span class="sw"></span></header>
+      <div class="bd">
+        <div class="f"><b>Name</b><div class="in">mmr</div></div>
+        <div class="f"><b>Für wen</b><div class="pick"><div class="on"><b>User</b><small>Jeder im Chat</small></div><div><b>Nur Mods</b><small>Moderatoren und du</small></div></div></div>
+        <div class="f"><b>Kategorie</b><div class="in">Rocket League ▾</div></div>
+        <div class="f"><b>Antwort</b><div class="in h">1v1 {rl.mmr.1v1} | 2v2 {rl.mmr.2v2} | 3v3 {rl.mmr.3v3}</div></div>
+        <div class="f"><b>So steht es im Chat</b><div class="in" style="background:#18181b;border:0;font:600 16px/1.5 Rajdhani"><span style="color:#5cb3ff">zuschauer_1</span>: !mmr<br><span style="color:#ff6570">ballcambot</span>: 1v1 1012 | 2v2 1315 | 3v3 1174</div></div>
+      </div>
+      <footer><span class="btn">Einrichten</span><span class="btn o">Im Chat testen</span></footer>
+    </div>
+  </div>
+</section>
+</body>
+</html>

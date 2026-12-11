@@ -1,0 +1,77 @@
+@use "mixins" as *;
+
+.list {
+    display: grid;
+    gap: 14px;
+    max-width: 900px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    padding: 20px;
+
+    h2 {
+        font-size: 1.06rem;
+    }
+
+    p {
+        margin-top: 2px;
+        color: var(--c-text-dim);
+    }
+
+    @include below(620px) {
+        grid-template-columns: 44px minmax(0, 1fr);
+    }
+}
+
+.action {
+    @include below(620px) {
+        display: grid;
+        grid-column: 1 / -1;
+    }
+}
+
+.icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    background: rgb(255 255 255 / 5%);
+    color: var(--c-text-dim);
+    place-items: center;
+}
+
+.danger {
+    color: var(--c-loss);
+}
+
+.hint {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    max-width: 900px;
+    margin-bottom: 14px;
+    padding: 18px 20px;
+
+    > svg {
+        flex: none;
+    }
+
+    > div {
+        margin-right: auto;
+    }
+
+    p {
+        color: var(--c-text-dim);
+    }
+}
+
+.good {
+    color: var(--c-win);
+}
+
+.warn {
+    color: var(--c-warn);
+}

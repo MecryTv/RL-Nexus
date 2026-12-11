@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Karten-Studio, Entwurf</title>
+<style>
+@font-face{font-family:Oxanium;font-weight:400;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-400-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:600;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-600-normal.woff2)}
+@font-face{font-family:Oxanium;font-weight:700;src:url(../../node_modules/@fontsource/oxanium/files/oxanium-latin-700-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:600;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-600-normal.woff2)}
+@font-face{font-family:Rajdhani;font-weight:700;src:url(../../node_modules/@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+:root{--line:rgb(255 255 255/8%);--ls:rgb(255 255 255/14%);--t:#f2f4f7;--t2:#a8b0bc;--t3:#7b8693;--red:#ff1e2d;--blue:#00afff;--win:#35e07f;--pan:#080d12}
+body{background:#050608;color:var(--t);font:400 15px/1.45 Oxanium,sans-serif;width:1440px}
+h2.no{padding:26px 24px 12px;color:var(--t3);font:700 13px/1 Rajdhani;letter-spacing:.14em;text-transform:uppercase}
+.studio{position:relative;width:1440px;height:860px;display:grid;grid-template:60px 1fr/1fr;border-block:1px solid var(--ls);background:#06090d;overflow:hidden}
+.top{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line);background:#080d12}
+.top .name{font-weight:700;font-size:18px;border-bottom:1px dashed var(--ls);padding-bottom:2px}.top small{color:var(--t3)}
+.ico{display:inline-grid;place-items:center;width:36px;height:36px;color:var(--t2);border:1px solid var(--line)}
+.ico.dim{opacity:.35}.sp{margin-left:auto}
+.btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 16px;font:700 13.5px/1 Rajdhani;letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px);background:linear-gradient(100deg,#ff1e2d,#d81424);color:#fff}
+.btn.o{background:rgb(255 255 255/9%)}.btn.s{height:32px;padding:0 12px;font-size:12.5px}
+.sel{height:36px;border:1px solid var(--ls);background:#0a0f15;padding:7px 12px;color:var(--t)}.sel::after{content:"▾";color:var(--t3);margin-left:10px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.k1{display:grid;grid-template-columns:74px 252px 1fr 306px;min-height:0}
+.rail{border-right:1px solid var(--line);background:#070b10;padding-top:10px;display:grid;align-content:start}
+.rail b{display:grid;place-items:center;gap:5px;padding:13px 0;color:var(--t2);font:600 12px/1 Rajdhani}.rail b.on{color:#fff;background:rgb(255 30 45/16%);box-shadow:inset 3px 0 var(--red)}
+.draw{border-right:1px solid var(--line);padding:16px;overflow:hidden}.draw h3,.insp h3{font:600 12.5px/1 Rajdhani;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);margin:16px 0 9px}.draw h3:first-child,.insp h3:first-child{margin-top:0}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tiles div{border:1px solid var(--line);background:rgb(255 255 255/2.5%);padding:10px;height:74px;display:grid;align-content:space-between;font:600 13px/1.1 Rajdhani;color:var(--t2)}.tiles em{font:700 19px/1 Oxanium;font-style:normal;color:#fff}.tiles img{height:30px}
+.mid{position:relative;display:grid;place-items:center;background:radial-gradient(60% 60% at 50% 45%,rgb(255 255 255/4%),transparent 70%),repeating-conic-gradient(#0a0d11 0 25%,#080b0f 0 50%) 0/22px 22px;min-width:0}
+.stage{position:relative;width:768px;height:432px;overflow:hidden;box-shadow:0 0 0 1px var(--ls),0 20px 60px #000}
+.stage>.in{position:absolute;width:1920px;height:1080px;transform:scale(.4);transform-origin:0 0}
+.stage .bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.el{position:absolute}
+.card .pl{left:70px;top:806px;width:900px;height:170px;background:linear-gradient(100deg,#1c0b3a,#5a2bb8 55%,#8a4dff);clip-path:polygon(0 0,100% 0,calc(100% - 46px) 100%,0 100%)}
+.card .lip{left:70px;top:976px;width:700px;height:56px;background:rgb(5 8 12/88%);clip-path:polygon(0 0,100% 0,calc(100% - 18px) 100%,0 100%)}
+.card .cr{left:92px;top:770px;width:220px}
+.card .nm{left:340px;top:838px;font:700 54px/1 Oxanium;color:#fff}
+.card .dv{left:340px;top:906px;font:600 34px/1 Rajdhani;color:#d8c8ff}
+.card .mm{left:730px;top:842px;font:700 86px/1 Oxanium;color:#fff}
+.card .st{left:340px;top:986px;font:700 34px/1 Oxanium;color:#35e07f}.card .st i{font-style:normal;color:#ff4d5e;margin-left:40px}.card .st u{text-decoration:none;color:#ffc53d;margin-left:40px}
+.card .tx{left:1430px;top:60px;font:700 46px/1 Rajdhani;letter-spacing:.1em;color:#fff;text-shadow:0 4px 18px #000}
+.pick{position:absolute;box-shadow:0 0 0 2px #00afff;left:288px;top:332px;width:114px;height:42px}
+.pick i{position:absolute;width:9px;height:9px;background:#fff;box-shadow:0 0 0 2px #00afff}.pick i:nth-child(1){left:-5px;top:-5px}.pick i:nth-child(2){right:-5px;top:-5px}.pick i:nth-child(3){left:-5px;bottom:-5px}.pick i:nth-child(4){right:-5px;bottom:-5px}
+.mini{position:absolute;left:-4px;top:-44px;display:flex;gap:1px;background:#0a0f15;border:1px solid var(--ls)}.mini .ico{border:0;width:31px;height:31px}
+.guide{position:absolute;background:#ff3cac}
+.foot{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:12px;padding:10px 16px;color:var(--t3);font-size:13.5px;border-top:1px solid var(--line);background:rgb(6 9 13/80%)}
+.insp{border-left:1px solid var(--line);padding:16px;overflow:hidden;background:#070b10}
+.insp header{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-weight:700;font-size:17px}.insp header small{font-weight:500;color:var(--t3);font-size:13px}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:7px}.fi{border:1px solid var(--line);background:#0a0f15;padding:6px 9px;font-weight:600}.fi small{display:block;color:var(--t3);font:600 11.5px/1 Rajdhani;margin-bottom:3px}
+.seg{display:flex;gap:2px;padding:3px;border:1px solid var(--line);background:rgb(0 0 0/30%)}.seg b{flex:1;text-align:center;padding:7px 4px;font:600 13.5px/1 Rajdhani;color:var(--t2)}.seg b.on{background:rgb(255 30 45/26%);box-shadow:inset 0 0 0 1px rgb(255 30 45/60%);color:#fff}
+.row{display:flex;align-items:center;gap:10px;min-height:36px}.row>span:first-child{color:var(--t2);margin-right:auto}
+.sw{display:inline-block;width:38px;height:22px;border-radius:11px;border:1px solid rgb(53 224 127/60%);background:rgb(53 224 127/28%);position:relative}.sw::after{content:"";position:absolute;top:2px;right:2px;width:16px;height:16px;border-radius:50%;background:var(--win)}.sw.off{border-color:var(--ls);background:rgb(255 255 255/5%)}.sw.off::after{right:18px;background:#7b8693}
+.dots{display:flex;gap:7px}.dots i{width:26px;height:26px;border:1px solid var(--ls)}.dots i.on{box-shadow:0 0 0 2px #06090d,0 0 0 4px var(--red)}
+.rng{height:4px;background:rgb(255 255 255/12%);position:relative;width:118px}.rng::before{content:"";position:absolute;inset:0 30% 0 0;background:var(--red)}.rng::after{content:"";position:absolute;left:calc(70% - 7px);top:-5px;width:14px;height:14px;border-radius:50%;background:#fff}
+/* K2 */
+.k2{position:relative;min-height:0}.k2 .mid{position:absolute;inset:0}.k2 .stage{width:1088px;height:612px;margin:-30px 250px 0 0}.k2 .stage>.in{transform:scale(.5667)}
+.float{position:absolute;background:rgb(8 13 18/96%);border:1px solid var(--ls);box-shadow:0 14px 40px rgb(0 0 0/60%)}
+.k2 .insp{position:absolute;right:16px;top:16px;bottom:96px;width:296px;border:1px solid var(--ls)}
+.dock{left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:2px;padding:6px}.dock b{display:grid;place-items:center;gap:5px;min-width:76px;padding:9px 8px;font:600 12.5px/1 Rajdhani;color:var(--t2)}.dock b.on{background:rgb(255 30 45/18%);color:#fff}.dock hr{border:0;width:1px;background:var(--line);margin:6px 4px}
+.pop{left:372px;bottom:98px;width:470px;padding:14px}.pop .tiles{grid-template-columns:repeat(4,1fr)}
+.k2 .pick{left:408px;top:470px;width:162px;height:60px}
+/* Einstieg */
+.start{padding:26px 34px 34px;display:grid;grid-template-columns:1fr;gap:18px}
+.shelf{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}.shelf .c{border:1px solid var(--ls);background:#0a0f15}.shelf .c .p{position:relative;height:146px;overflow:hidden;background:linear-gradient(150deg,#0b3a5c,#10141b 48%,#4a0f17)}.shelf .c b{display:block;padding:11px 13px 0}.shelf .c small{display:block;padding:0 13px 12px;color:var(--t2)}
+.shelf .c.new{border-style:dashed;display:grid;place-items:center;text-align:center;color:var(--t2)}
+</style>
+</head>
+<body>
+<svg style="display:none"><defs>
+<symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol><symbol id="undo" viewBox="0 0 24 24"><path d="M8 8H15a5 5 0 010 10H9M8 8l4-4M8 8l4 4"/></symbol><symbol id="redo" viewBox="0 0 24 24"><path d="M16 8H9a5 5 0 000 10h6M16 8l-4-4M16 8l-4 4"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="lay" viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4"/></symbol><symbol id="img" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01"/></symbol><symbol id="tpl" viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol><symbol id="dup" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol><symbol id="del" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></symbol><symbol id="txt" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13"/></symbol><symbol id="rect" viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/></symbol><symbol id="rank" viewBox="0 0 24 24"><path d="M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z"/></symbol><symbol id="game" viewBox="0 0 24 24"><path d="M5 19V11M10 19V5M15 19v-6M20 19V8"/></symbol>
+</defs></svg>
+
+<h2 class="no">K1 · Studio wie bei RL Nexus: Fächer links, Bühne, Inspektor rechts</h2>
+<section class="studio" id="K1">
+  <div class="top">
+    <span class="ico"><svg><use href="#back"/></svg></span><span class="name">Mein Band</span><small>gespeichert vor 2 Min.</small>
+    <span class="ico sp"><svg><use href="#undo"/></svg></span><span class="ico dim"><svg><use href="#redo"/></svg></span>
+    <span class="sel">Vorschau: Dein Rang</span><span class="btn o s">Aufstieg testen</span><span class="btn">Speichern</span>
+  </div>
+  <div class="k1">
+    <div class="rail"><b class="on"><svg><use href="#plus"/></svg>Bausteine</b><b><svg><use href="#tpl"/></svg>Vorlagen</b><b><svg><use href="#lay"/></svg>Ebenen</b><b><svg><use href="#img"/></svg>Bilder</b></div>
+    <div class="draw">
+      <h3>Rang</h3><div class="tiles"><div><img src="../../src/assets/ranks/17.webp" alt="">Abzeichen</div><div><em>Champ II</em>Rangname</div><div><em>1315</em>MMR</div><div><em style="letter-spacing:4px;color:#b68cff">▰▰▰▱</em>Division</div><div><em>2v2</em>Playlist</div><div><em>1331</em>Höchststand</div></div>
+      <h3>Dieser Stream</h3><div class="tiles"><div><em style="color:#35e07f">7</em>Siege</div><div><em style="color:#ff4d5e">4</em>Niederlagen</div><div><em style="color:#35e07f">+27</em>MMR heute</div><div><em style="color:#ffc53d">3x</em>Serie</div><div><em style="color:#35e07f;letter-spacing:2px">▮▯▮▮</em>Letzte Spiele</div><div><em>64 %</em>Siegquote</div></div>
+      <h3>Frei</h3><div class="tiles"><div><em>Abc</em>Text</div><div><svg><use href="#rect"/></svg>Fläche</div></div>
+    </div>
+    <div class="mid">
+      <div class="stage"><img class="bg" src="../../public/login/stage.webp" alt=""><div class="in card"><div class="el pl"></div><div class="el lip"></div><img class="el cr" src="../../src/assets/ranks/17.webp" alt=""><div class="el nm">Champion II</div><div class="el dv">Division IV</div><div class="el mm">1315</div><div class="el st">7 Siege<i>4 Niederlagen</i><u>3x</u></div><div class="el tx">MECRYTV</div></div>
+        <div class="guide" style="left:0;right:0;top:353px;height:1px"></div><div class="pick"><i></i><i></i><i></i><i></i><div class="mini"><span class="ico"><svg><use href="#up"/></svg></span><span class="ico"><svg><use href="#down"/></svg></span><span class="ico"><svg><use href="#dup"/></svg></span><span class="ico"><svg><use href="#del"/></svg></span></div></div></div>
+      <div class="foot">1920 × 1080<span class="sp">Rasten an</span><span>40 %</span><span class="ico" style="width:28px;height:28px">−</span><span class="ico" style="width:28px;height:28px">+</span></div>
+    </div>
+    <div class="insp">
+      <header><svg><use href="#rank"/></svg>MMR <small>zählt hoch, wenn sie sich ändert</small></header>
+      <h3>Position und Größe</h3><div class="g4"><div class="fi"><small>X</small>730</div><div class="fi"><small>Y</small>842</div><div class="fi"><small>B</small>240</div><div class="fi"><small>H</small>90</div></div><div class="row" style="margin-top:8px"><span>Deckkraft</span><span class="rng"></span></div><div class="row"><span>Drehung</span><span class="fi" style="width:74px">0°</span></div>
+      <h3>Schrift</h3><div class="g2"><div class="fi">Oxanium ▾</div><div class="fi">86 px</div></div><div class="seg" style="margin-top:8px"><b>Links</b><b class="on">Mitte</b><b>Rechts</b></div><div class="row" style="margin-top:6px"><span>Großbuchstaben</span><i class="sw off"></i></div><div class="row"><span>Schatten</span><i class="sw"></i></div>
+      <h3>Farbe</h3><div class="seg"><b>Rangfarbe</b><b class="on">Eigene</b></div><div class="dots" style="margin-top:10px"><i class="on" style="background:#fff"></i><i style="background:#ff1e2d"></i><i style="background:#8a4dff"></i><i style="background:#00afff"></i><i style="background:#35e07f"></i><i style="background:#ffc53d"></i></div>
+      <h3>Daten</h3><div class="row"><span>Playlist</span><span class="fi">wie im Overlay ▾</span></div><div class="row"><span>Ohne Wert ausblenden</span><i class="sw"></i></div>
+      <h3>Bewegung</h3><div class="row"><span>Bei Sieg und Niederlage</span><span class="fi">hüpfen ▾</span></div>
+    </div>
+  </div>
+</section>
+
+<h2 class="no">K2 · Große Bühne: Bausteine unten als Dock, Inspektor schwebt</h2>
+<section class="studio" id="K2">
+  <div class="top">
+    <span class="ico"><svg><use href="#back"/></svg></span><span class="name">Mein Band</span><small>gespeichert vor 2 Min.</small>
+    <span class="ico sp"><svg><use href="#undo"/></svg></span><span class="ico dim"><svg><use href="#redo"/></svg></span>
+    <span class="sel">Vorschau: Dein Rang</span><span class="btn o s">Aufstieg testen</span><span class="btn">Speichern</span>
+  </div>
+  <div class="k2">
+    <div class="mid"><div class="stage"><img class="bg" src="../../public/login/stage.webp" alt=""><div class="in card"><div class="el pl"></div><div class="el lip"></div><img class="el cr" src="../../src/assets/ranks/17.webp" alt=""><div class="el nm">Champion II</div><div class="el dv">Division IV</div><div class="el mm">1315</div><div class="el st">7 Siege<i>4 Niederlagen</i><u>3x</u></div><div class="el tx">MECRYTV</div></div><div class="pick"><i></i><i></i><i></i><i></i><div class="mini"><span class="ico"><svg><use href="#up"/></svg></span><span class="ico"><svg><use href="#down"/></svg></span><span class="ico"><svg><use href="#dup"/></svg></span><span class="ico"><svg><use href="#del"/></svg></span></div></div></div></div>
+    <div class="float pop"><h3 style="margin:0 0 9px;font:600 12.5px/1 Rajdhani;letter-spacing:.12em;text-transform:uppercase;color:var(--t3)">Rang</h3><div class="tiles"><div><img src="../../src/assets/ranks/17.webp" alt="">Abzeichen</div><div><em>Champ II</em>Rangname</div><div><em>1315</em>MMR</div><div><em style="letter-spacing:3px;color:#b68cff">▰▰▰▱</em>Division</div></div></div>
+    <div class="float dock"><b class="on"><svg><use href="#rank"/></svg>Rang</b><b><svg><use href="#game"/></svg>Stream</b><b><svg><use href="#txt"/></svg>Text</b><b><svg><use href="#rect"/></svg>Fläche</b><b><svg><use href="#img"/></svg>Bild</b><hr><b><svg><use href="#lay"/></svg>Ebenen</b><b><svg><use href="#tpl"/></svg>Vorlagen</b></div>
+    <div class="insp float">
+      <header><svg><use href="#rank"/></svg>MMR</header>
+      <h3>Position und Größe</h3><div class="g4"><div class="fi"><small>X</small>730</div><div class="fi"><small>Y</small>842</div><div class="fi"><small>B</small>240</div><div class="fi"><small>H</small>90</div></div><div class="row" style="margin-top:8px"><span>Deckkraft</span><span class="rng"></span></div>
+      <h3>Schrift</h3><div class="g2"><div class="fi">Oxanium ▾</div><div class="fi">86 px</div></div><div class="seg" style="margin-top:8px"><b>Links</b><b class="on">Mitte</b><b>Rechts</b></div><div class="row" style="margin-top:6px"><span>Schatten</span><i class="sw"></i></div>
+      <h3>Farbe</h3><div class="seg"><b>Rangfarbe</b><b class="on">Eigene</b></div><div class="dots" style="margin-top:10px"><i class="on" style="background:#fff"></i><i style="background:#ff1e2d"></i><i style="background:#8a4dff"></i><i style="background:#00afff"></i><i style="background:#35e07f"></i></div>
+      <h3>Daten</h3><div class="row"><span>Playlist</span><span class="fi">wie im Overlay ▾</span></div><div class="row"><span>Ohne Wert ausblenden</span><i class="sw"></i></div>
+    </div>
+  </div>
+</section>
+
+<h2 class="no">Einstieg auf der Seite Overlays, für beide gleich</h2>
+<section class="start" id="KE">
+  <div style="display:flex;align-items:center"><b style="font-size:19px">Eigene Karten</b><span style="color:var(--t3);margin-left:12px">2 von 5 benutzt</span><span class="btn sp">Neue Karte</span></div>
+  <div class="shelf">
+    <div class="c"><div class="p"><img src="../../public/login/stage.webp" style="width:100%;height:100%;object-fit:cover" alt=""></div><b>Mein Band</b><small>in OBS, 9 Bausteine</small></div>
+    <div class="c"><div class="p"><img src="../../public/login/stage.webp" style="width:100%;height:100%;object-fit:cover;filter:hue-rotate(60deg)" alt=""></div><b>Wartebildschirm</b><small>nicht benutzt, 5 Bausteine</small></div>
+    <div class="c new"><div><svg style="width:30px;height:30px"><use href="#plus"/></svg><br>Leere Karte</div></div>
+    <div class="c"><div class="p" style="display:grid;place-items:center"><div style="width:74%;height:34px;background:linear-gradient(100deg,#1c0b3a,#8a4dff);clip-path:polygon(0 0,100% 0,94% 100%,0 100%)"></div></div><b>Vorlage: Leiste</b><small>wie das Band, frei änderbar</small></div>
+    <div class="c"><div class="p" style="display:grid;place-items:center"><div style="width:30%;height:108px;background:linear-gradient(180deg,#8a4dff,#1c0b3a)"></div></div><b>Vorlage: Hochkant</b><small>für den Bildrand</small></div>
+  </div>
+</section>
+</body>
+</html>

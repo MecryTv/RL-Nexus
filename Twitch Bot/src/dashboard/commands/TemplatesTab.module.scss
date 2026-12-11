@@ -1,0 +1,104 @@
+@use "mixins" as *;
+
+.panel {
+    padding: 20px;
+}
+
+.search {
+    max-width: 290px;
+
+    @include below(520px) {
+        max-width: none;
+    }
+}
+
+.group {
+    margin-top: 22px;
+
+    h3 {
+        font-size: 1.06rem;
+
+        small {
+            margin-left: 6px;
+            color: var(--c-text-faint);
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+    }
+
+    ul {
+        margin-top: 8px;
+    }
+
+    li {
+        display: grid;
+        grid-template-columns: 130px minmax(0, 1fr) auto 124px;
+        align-items: center;
+        gap: 4px 16px;
+        padding: 10px 0;
+        border-top: 1px solid var(--c-line);
+
+        > :last-child {
+            justify-self: end;
+        }
+
+        @include below(760px) {
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+    }
+
+    code {
+        font-family: var(--f-display);
+        font-size: 1.06rem;
+        font-weight: 700;
+    }
+}
+
+.text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+
+    span {
+        color: var(--c-text-dim);
+    }
+
+    small {
+        display: block;
+        margin-top: 2px;
+        color: var(--c-text-faint);
+        font-size: 0.88rem;
+        line-height: 1.4;
+    }
+
+    @include below(760px) {
+        grid-row: 2;
+        grid-column: 1 / -1;
+    }
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+
+    @include below(760px) {
+        grid-row: 3;
+        grid-column: 1 / -1;
+        justify-content: flex-start;
+
+        &:empty {
+            display: none;
+        }
+    }
+}
+
+.done.done {
+    color: var(--c-win);
+}
+
+.none {
+    padding: 26px 0;
+    color: var(--c-text-dim);
+    text-align: center;
+}

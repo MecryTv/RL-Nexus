@@ -1,0 +1,122 @@
+@use "mixins" as *;
+
+.foot {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.last {
+    margin-left: auto;
+}
+
+.who {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+        margin-bottom: 8px;
+        padding: 0;
+        font-weight: 600;
+    }
+
+    > div {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+
+    label {
+        position: relative;
+        cursor: pointer;
+    }
+
+    input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    label > span {
+        display: block;
+        height: 100%;
+        padding: 12px 14px;
+        border: 1px solid var(--c-line);
+        background: rgb(255 255 255 / 2%);
+        transition: border-color var(--t-fast);
+    }
+
+    b {
+        display: block;
+        font-weight: 600;
+    }
+
+    small {
+        color: var(--c-text-dim);
+        font-size: 0.9rem;
+    }
+
+    label:hover > span {
+        border-color: var(--c-line-strong);
+    }
+
+    input:checked + span {
+        border-color: var(--c-red);
+        box-shadow: inset 0 0 0 1px var(--c-red);
+    }
+
+    input:focus-visible + span {
+        @include focus-ring;
+    }
+
+    input:disabled + span {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+}
+
+.pauses {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.quotes {
+    h3 {
+        margin-bottom: 8px;
+        font-size: 1rem;
+    }
+
+    p {
+        color: var(--c-text-dim);
+    }
+
+    li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 6px 0;
+        border-top: 1px solid var(--c-line);
+        overflow-wrap: anywhere;
+    }
+
+    button {
+        display: grid;
+        width: 40px;
+        height: 40px;
+        flex: none;
+        place-items: center;
+        color: var(--c-text-dim);
+
+        &:hover {
+            color: var(--c-loss);
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+    }
+}

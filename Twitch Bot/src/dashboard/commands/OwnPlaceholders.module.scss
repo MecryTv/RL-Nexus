@@ -1,0 +1,129 @@
+@use "mixins" as *;
+
+.panel {
+    min-width: 0;
+    padding: 20px;
+}
+
+.head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+
+    h2 {
+        font-size: 1.06rem;
+    }
+}
+
+.hint {
+    margin: 6px 0 10px;
+    color: var(--c-text-dim);
+    font-size: 0.92rem;
+}
+
+.none {
+    padding: 18px 0 6px;
+    color: var(--c-text-dim);
+    overflow-wrap: anywhere;
+}
+
+.form {
+    display: grid;
+    gap: 14px;
+    margin-bottom: 14px;
+    padding: 16px;
+    border: 1px solid var(--c-line);
+    background: rgb(255 255 255 / 2%);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 40px;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 12px 0;
+    border-top: 1px solid var(--c-line);
+
+    code {
+        color: #5ccdff;
+        font-family: var(--f-display);
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+}
+
+.name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.remove {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    color: var(--c-text-dim);
+
+    @include touch-target;
+
+    &:hover {
+        color: var(--c-loss);
+    }
+
+    &:focus-visible {
+        @include focus-inset;
+    }
+}
+
+.value,
+.count {
+    grid-column: 1 / -1;
+}
+
+.count {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    button {
+        display: grid;
+        width: 38px;
+        height: 38px;
+        place-items: center;
+        border: 1px solid var(--c-line);
+        background: rgb(255 255 255 / 3%);
+        font-size: 1.1rem;
+
+        @include touch-target;
+
+        &:hover {
+            border-color: var(--c-line-strong);
+        }
+
+        &:focus-visible {
+            @include focus-inset;
+        }
+    }
+
+    b {
+        min-width: 34px;
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+    }
+
+    span {
+        color: var(--c-text-faint);
+        font-size: 0.88rem;
+        overflow-wrap: anywhere;
+    }
+}

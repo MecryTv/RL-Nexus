@@ -1,0 +1,31 @@
+.card {
+    position: absolute;
+    transition:
+        opacity 0.35s,
+        transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.gone {
+    opacity: 0;
+    transform: translateX(-80px);
+}
+
+.gone[data-enter="fade"] {
+    transform: none;
+}
+
+.gone[data-enter="right"] {
+    transform: translateX(80px);
+}
+
+.gone[data-enter="up"] {
+    transform: translateY(-80px);
+}
+
+.gone[data-enter="down"] {
+    transform: translateY(80px);
+}
+
+.hidden {
+    display: none;
+}
