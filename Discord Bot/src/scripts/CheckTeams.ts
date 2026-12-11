@@ -14,7 +14,7 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import path from "path";
 import { existsSync } from "fs";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, MessageFlags, PermissionFlagsBits, Role } from "discord.js";
+import { ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, MessageFlags, PermissionFlagsBits, PermissionsBitField, Role } from "discord.js";
 import { ModuleValue, SetFlags } from "../utils/moduleFlags";
 import { settingDef } from "../constants/ModuleSettings";
 import BotClient from "../client/BotClient";
@@ -49,7 +49,8 @@ import {
 import { IconImage, RANK_ICON_FILES, RANK_ICON_ROOT, RankIconImage, RankIconName, ROLE_ICON_COLORS, ROLE_ICON_FILES, ROLE_ICON_ROOT, RoleBadge, RoleIconImage, RoleIconName } from "../services/RankIconService";
 import { IsImageFile } from "../constants/Gallery";
 import { ITeam, ITeamGroup, ITeamPlayer, ITeamSettings, ITeamView, TeamRole } from "../interfaces/services/teams/ITeams";
-import DashboardApiTeams, { HubParts } from "../routes/DashboardApiTeams";
+import DashboardApiTeams, { CheckMove, HubParts, MoveVoices } from "../routes/DashboardApiTeams";
+import { DefaultTeamMoveForm } from "../constants/TeamMoveForm";
 import { ApplyCategoryDraft, ParseCategoryDraft, EmojiId, NeedsResend, NormalizeTeamSettings, RefreshDue, RolePlan, RoleTargets, SameMessage, TeamError, TeamOverwrites, TextName, Usable, ViewFacts } from "../services/TeamService";
 import TeamRefresh from "../runnables/TeamRefresh";
 import TaskTypes from "../enums/TaskTypes";
@@ -2258,6 +2259,52 @@ async function checkEpic(): Promise<void> {
     check("Mitglied, das erst geholt wird: der Epic-Name", (await epic(FETCHED)).epicName === "epic-71");
 }
 
+/** J-0034: Rechte-Hinweis und Prüfung der Karte „Team Move“. */
+function checkMove(): void {
+    console.log("\n  — J-0034: Team Move im Dashboard —");
+
+    const voice = (id: string, parentId: string | null, rights: bigint[], type = ChannelType.GuildVoice) =>
+        [id, { id, name: `voice-${id}`, type, parentId, rawPosition: Number(id), permissionsFor: () => new PermissionsBitField(rights) }] as const;
+    const all = [PermissionFlagsBits.MoveMembers, PermissionFlagsBits.Connect, PermissionFlagsBits.SendMessages];
+    const guild = {
+        members: { me: {} },
+        channels: {
+            cache: new Map<string, unknown>([
+                voice("1", null, all),
+                voice("2", "cat", [PermissionFlagsBits.Connect, PermissionFlagsBits.SendMessages]),
+                voice("3", null, [], ChannelType.GuildStageVoice),
+                ["4", { id: "4", type: ChannelType.GuildText }],
+            ]),
+        },
+    } as unknown as Guild;
+    const found = MoveVoices(guild, [
+        { channels: { kind: "category", categoryId: "cat", textIds: [], voiceIds: [] } },
+        { channels: { kind: "channels", categoryId: null, textIds: [], voiceIds: ["3", "999"] } },
+    ]);
+
+    check("Warte-Voice: nur normale Sprachkanäle", found.channels.map((channel) => channel.id).join() === "1,2", JSON.stringify(found.channels));
+    check("Team-Voices aus Kategorie und Einzelwahl, Gelöschtes fällt weg", found.teamIds.join() === "2,3", found.teamIds.join());
+    check("Fehlende Rechte je Voice, mit Namen", !found.missing["1"] && found.missing["2"]?.join() === "Mitglieder verschieben" && found.missing["3"]?.length === 3, JSON.stringify(found.missing));
+
+    const refused = (input: unknown, saved: string | null = null): boolean => {
+        try {
+            CheckMove(guild, input, saved);
+
+            return false;
+        } catch (error) {
+            if (!(error instanceof TeamError)) throw error;
+
+            return true;
+        }
+    };
+    const move = { ...DefaultTeamMoveForm(), enabled: true, waitChannelId: "1" };
+
+    check("Gültig, ohne Kanal und ganz ohne move: geht", !refused(move) && !refused(DefaultTeamMoveForm()) && !refused(undefined));
+    check("Textkanal, Bühne oder fremder Kanal als Warte-Voice: abgelehnt", ["4", "3", "999"].every((waitChannelId) => refused({ ...move, waitChannelId })));
+    check("Gespeicherter, inzwischen gelöschter Warte-Voice blockiert nicht", !refused({ ...move, waitChannelId: "999" }, "999"));
+    check("Andere Ablaufzeit, Art oder Schalter: abgelehnt", refused({ ...move, timeoutSeconds: 90 }) && refused({ ...move, mode: "sofort" }) && refused({ ...move, enabled: "ja" }) && refused(null));
+}
+
 /** W-0133: Grenzen aus dem Admin. Gesenkt heißt: Bestehendes bleibt, nur Neues geht nicht. */
 async function checkLimits(client: BotClient): Promise<void> {
     console.log("\n  — Grenzen aus dem Admin (W-0133) —");
@@ -2880,6 +2927,7 @@ async function main(): Promise<void> {
     await checkRoleIcons(client);
     await checkActor();
     await checkEpic();
+    checkMove();
     await checkRefresh(client);
 
     if (await client.databaseService.Connect()) {
