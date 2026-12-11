@@ -59,6 +59,8 @@ export default class TeamMoveService {
     private readonly open = new Map<string, IMoveRequest>();
     /** Abklingzeit: "server:user" → Ende. Alle dauern gleich lang, also steht das älteste vorn. */
     private readonly cooldowns = new Map<string, number>();
+    /** Wer während der Abklingzeit im Warteraum sitzt: "server:user" → Timer bis zu ihrem Ende. */
+    private readonly pending = new Map<string, NodeJS.Timeout>();
     private count = 0;
 
     constructor(
@@ -76,18 +78,26 @@ export default class TeamMoveService {
         if (!member || member.user.bot) return;
 
         const guild = after.guild;
-        const known = this.open.get(`${guild.id}:${member.id}`);
+        const key = `${guild.id}:${member.id}`;
+        const known = this.open.get(key);
+
+        this.Unschedule(key);
 
         if (known && known.state !== "moving" && after.channelId !== known.waitChannelId) {
             this.Cooldown(known);
             await this.Close(known);
         }
 
-        if (!after.channelId || !this.client.databaseService.Ready) return;
+        if (after.channelId) await this.Enter(guild, member.id, after.channelId);
+    }
+
+    /** Ist das der Warte-Voice, wird gefragt. */
+    private async Enter(guild: Guild, userId: string, channelId: string): Promise<void> {
+        if (!this.client.databaseService.Ready) return;
 
         const move = await this.Config(guild.id);
 
-        if (move && after.channelId === move.waitChannelId && IsWaitVoice(guild.channels.cache.get(move.waitChannelId))) await this.Start(guild, member.id, move.waitChannelId);
+        if (move && channelId === move.waitChannelId && IsWaitVoice(guild.channels.cache.get(channelId))) await this.Start(guild, userId, channelId);
     }
 
     /** Menü und Knöpfe. */
@@ -164,7 +174,11 @@ export default class TeamMoveService {
         const key = `${guild.id}:${userId}`;
 
         // Erst nach dem Laden prüfen: bis dahin kann die Person weg oder schon gefragt sein.
-        if (!teams.length || this.open.has(key) || this.CooldownLeft(key) || !this.InRoom(guild, userId, waitChannelId)) return;
+        if (!teams.length || this.open.has(key) || !this.InRoom(guild, userId, waitChannelId)) return;
+
+        const left = this.CooldownLeft(key);
+
+        if (left) return this.Schedule(guild, userId, waitChannelId, left);
 
         const request: IMoveRequest = { guild, userId, token: this.Token(), waitChannelId, state: "busy", prompt: null, ask: null, team: null, targetId: null, timer: null };
 
@@ -444,6 +458,28 @@ export default class TeamMoveService {
         }
 
         return Math.max(0, (this.cooldowns.get(key) ?? now) - now);
+    }
+
+    /** Fragt nach der Abklingzeit, falls die Person dann noch wartet. Je Person läuft höchstens ein Timer. */
+    private Schedule(guild: Guild, userId: string, waitChannelId: string, ms: number): void {
+        const key = `${guild.id}:${userId}`;
+
+        this.Unschedule(key);
+
+        const timer = setTimeout(() => {
+            this.pending.delete(key);
+
+            // Enter prüft alles neu: Einstellungen, offene Anfrage, noch im Raum.
+            if (this.InRoom(guild, userId, waitChannelId)) void this.Enter(guild, userId, waitChannelId).catch((error) => logger.warn(`🎧 Team Move: Frage nach der Abklingzeit fehlgeschlagen: ${String(error)}`));
+        }, ms);
+
+        timer.unref();
+        this.pending.set(key, timer);
+    }
+
+    private Unschedule(key: string): void {
+        clearTimeout(this.pending.get(key));
+        this.pending.delete(key);
     }
 
     private Token(): string {

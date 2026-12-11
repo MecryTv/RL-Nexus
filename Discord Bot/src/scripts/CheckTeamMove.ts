@@ -606,6 +606,7 @@ async function checkCooldown(): Promise<void> {
     console.log("\n  — Abklingzeit —");
 
     const locks = (service: TeamMoveService) => (service as unknown as { cooldowns: Map<string, number> }).cooldowns;
+    const timers = (service: TeamMoveService) => (service as unknown as { pending: Map<string, unknown> }).pending;
 
     {
         const { world, voice, click, open } = Setup({}, 20, 80);
@@ -620,10 +621,20 @@ async function checkCooldown(): Promise<void> {
         check("Andere sind nicht gesperrt", open().length === 1);
         await voice(TOM, null);
 
-        await pause(100);
+        await pause(120);
+        check("Wer drin bleibt, wird nach Ablauf gefragt", open().length === 1 && world.messages.at(-1)!.text.includes(`<@${MAX}>`));
         await voice(MAX, null);
+    }
+
+    {
+        const { world, voice, open } = Setup({}, 20, 80);
+
         await voice(MAX, WAIT);
-        check("Nach Ablauf wird wieder gefragt", open().length === 1);
+        await voice(MAX, null);
+        await pause(100);
+        await voice(MAX, WAIT);
+        check("Nach Ablauf wird beim Betreten sofort gefragt", world.messages.length === 2 && open().length === 1);
+        await voice(MAX, null);
     }
 
     {
@@ -633,6 +644,59 @@ async function checkCooldown(): Promise<void> {
         await voice(MAX, null);
         await voice(MAX, WAIT);
         check("Nach Verlassen: keine neue Nachricht", world.messages.length === 1 && open().length === 0);
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, service, voice, open } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+
+        // Mehrmals rein und raus, dazu ein Ereignis ohne Kanalwechsel (stumm schalten).
+        for (const channelId of [WAIT, null, WAIT, ALPHA_1, WAIT, WAIT]) await voice(MAX, channelId);
+
+        check("Während der Sperre läuft je Person ein Timer", timers(service).size === 1 && world.messages.length === 1);
+        await pause(120);
+        check("Nach der Sperre genau eine neue Nachricht", world.messages.length === 2 && open().length === 1 && timers(service).size === 0, `${world.messages.length}`);
+        await voice(MAX, null);
+    }
+
+    for (const [label, channelId] of [["ganz", null], ["in einen anderen Voice", ALPHA_1]] as const) {
+        const { world, service, voice, open } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        await voice(MAX, channelId);
+
+        const left = timers(service).size;
+
+        await pause(120);
+        check(`Vor Ablauf ${label} gegangen: Timer weg, keine Nachricht`, left === 0 && world.messages.length === 1 && open().length === 0);
+    }
+
+    {
+        const { world, voice } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        // Weg, aber das Ereignis ist noch nicht da.
+        world.join(MAX, null);
+        await pause(120);
+        check("Beim Ablauf nicht mehr im Warteraum: keine Nachricht", world.messages.length === 1);
+    }
+
+    {
+        const { world, config, voice } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        config.move.enabled = false;
+        await pause(120);
+        check("Inzwischen ausgeschaltet: keine Nachricht", world.messages.length === 1);
     }
 
     {
