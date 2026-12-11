@@ -17,6 +17,9 @@ export const MOVE_TIMEOUTS: readonly number[] = [60, 120, 300, 600];
 /** So lange bleibt ein fertiges Ergebnis stehen. */
 export const MOVE_RESULT_MS = 30_000;
 
+/** So lange nach Abbrechen, Ablehnen oder Verlassen gibt es für diese Person keine neue Anfrage. */
+export const MOVE_COOLDOWN_MS = 30_000;
+
 export function DefaultTeamMove(): ITeamMoveSettings {
     return { enabled: false, waitChannelId: null, mode: "accept", timeoutSeconds: 120 };
 }

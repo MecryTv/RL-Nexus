@@ -11,9 +11,10 @@ import {
     MoveRetry,
     MoveRetryMessage,
     MoveWaitingMessage,
+    Name,
     ReadMoveId,
 } from "../builder/TeamMoveView";
-import { CappedTimeout, MOVE_RESULT_MS } from "../constants/TeamMove";
+import { CappedTimeout, MOVE_COOLDOWN_MS, MOVE_RESULT_MS } from "../constants/TeamMove";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { IsWaitVoice, MayDecide, MoveBlocker, TargetVoice } from "./teams/TeamMove";
@@ -56,11 +57,14 @@ const EXPIRED = "Anfrage abgelaufen.";
 export default class TeamMoveService {
     /** Je Server und Person höchstens eine, Schlüssel "server:user". */
     private readonly open = new Map<string, IMoveRequest>();
+    /** Abklingzeit: "server:user" → Ende. Alle dauern gleich lang, also steht das älteste vorn. */
+    private readonly cooldowns = new Map<string, number>();
     private count = 0;
 
     constructor(
         private readonly client: BotClient,
-        private readonly resultMs = MOVE_RESULT_MS
+        private readonly resultMs = MOVE_RESULT_MS,
+        private readonly cooldownMs = MOVE_COOLDOWN_MS
     ) {}
 
     /** Jeder Wechsel im Sprachkanal: Warte-Voice verlassen heißt abbrechen, betreten heißt fragen. */
@@ -74,7 +78,10 @@ export default class TeamMoveService {
         const guild = after.guild;
         const known = this.open.get(`${guild.id}:${member.id}`);
 
-        if (known && known.state !== "moving" && after.channelId !== known.waitChannelId) await this.Close(known);
+        if (known && known.state !== "moving" && after.channelId !== known.waitChannelId) {
+            this.Cooldown(known);
+            await this.Close(known);
+        }
 
         if (!after.channelId || !this.client.databaseService.Ready) return;
 
@@ -113,6 +120,8 @@ export default class TeamMoveService {
                 await interaction.deferUpdate();
                 return;
             }
+
+            this.Cooldown(request);
 
             const closing = this.Close(request);
 
@@ -155,7 +164,7 @@ export default class TeamMoveService {
         const key = `${guild.id}:${userId}`;
 
         // Erst nach dem Laden prüfen: bis dahin kann die Person weg oder schon gefragt sein.
-        if (!teams.length || this.open.has(key) || !this.InRoom(guild, userId, waitChannelId)) return;
+        if (!teams.length || this.open.has(key) || this.CooldownLeft(key) || !this.InRoom(guild, userId, waitChannelId)) return;
 
         const request: IMoveRequest = { guild, userId, token: this.Token(), waitChannelId, state: "busy", prompt: null, ask: null, team: null, targetId: null, timer: null };
 
@@ -181,6 +190,15 @@ export default class TeamMoveService {
         // Ein zweiter Klick, während der erste noch läuft. Bis hierher kein await.
         if (request.state !== "choosing") {
             await interaction.deferUpdate();
+            return;
+        }
+
+        const left = this.CooldownLeft(`${request.guild.id}:${request.userId}`);
+
+        if (left) {
+            const seconds = Math.ceil(left / 1000);
+
+            await interaction.reply(MoveNote(`Warte noch ${seconds === 1 ? "1 Sekunde" : `${seconds} Sekunden`}, dann kannst du neu anfragen.`));
             return;
         }
 
@@ -280,7 +298,7 @@ export default class TeamMoveService {
         }
 
         if (!MayDecide(team, interaction.user.id)) {
-            return note(`Du bist nicht in **${team.name}**. ${accept ? "Annehmen" : "Ablehnen"} dürfen nur Teammitglieder.`);
+            return note(`Du bist nicht in **${Name(team.name)}**. ${accept ? "Annehmen" : "Ablehnen"} dürfen nur Teammitglieder.`);
         }
 
         // Zwei klicken gleichzeitig: Wer hier zuerst ankommt, entscheidet. Zwischen Prüfen und Setzen kein await.
@@ -294,7 +312,10 @@ export default class TeamMoveService {
 
             // Wer inzwischen aus dem Warteraum ist, wird nicht verschoben.
             if (move?.waitChannelId !== request.waitChannelId || !this.InRoom(request.guild, request.userId, request.waitChannelId)) return await this.Close(request);
-            if (!accept) return await this.Retry(request, "denied", teams, move.timeoutSeconds);
+            if (!accept) {
+                this.Cooldown(request);
+                return await this.Retry(request, "denied", teams, move.timeoutSeconds);
+            }
 
             const name = interaction.member.displayName;
             const target = request.targetId ? request.guild.channels.cache.get(request.targetId) : undefined;
@@ -402,6 +423,27 @@ export default class TeamMoveService {
 
     private Current(request: IMoveRequest): boolean {
         return this.open.get(`${request.guild.id}:${request.userId}`) === request;
+    }
+
+    private Cooldown(request: IMoveRequest): void {
+        const key = `${request.guild.id}:${request.userId}`;
+
+        // Neu hinten anstellen, sonst stimmt die Reihenfolge nicht mehr.
+        this.cooldowns.delete(key);
+        this.cooldowns.set(key, Date.now() + this.cooldownMs);
+    }
+
+    /** Wie viele Millisekunden die Person noch warten muss, 0: gar nicht. Räumt dabei Abgelaufenes weg. */
+    private CooldownLeft(key: string): number {
+        const now = Date.now();
+
+        for (const [other, until] of this.cooldowns) {
+            if (until > now) break;
+
+            this.cooldowns.delete(other);
+        }
+
+        return Math.max(0, (this.cooldowns.get(key) ?? now) - now);
     }
 
     private Token(): string {

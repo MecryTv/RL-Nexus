@@ -10,8 +10,8 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
 import { ChannelType, Collection, Guild, PermissionFlagsBits, PermissionsBitField, VoiceState } from "discord.js";
 import BotClient from "../client/BotClient";
-import { MoveAskMessage, MoveChooseMessage, MoveId, MoveMenus, ReadMoveId } from "../builder/TeamMoveView";
-import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, TeamMoveOf } from "../constants/TeamMove";
+import { MoveAskMessage, MoveChooseMessage, MoveDoneMessage, MoveId, MoveMenus, MoveRetryMessage, MoveWaitingMessage, Name, ReadMoveId } from "../builder/TeamMoveView";
+import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, MOVE_COOLDOWN_MS, TeamMoveOf } from "../constants/TeamMove";
 import { DefaultTeamSettings } from "../constants/Teams";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
@@ -150,7 +150,7 @@ function Team(id: number, name: string, over: Partial<ITeam> = {}): ITeam {
 }
 
 /** Der Dienst mit nachgebautem Bot; Klicks laufen wie echte Interaktionen. */
-function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20) {
+function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs = 0) {
     const world = World();
     const config = {
         modules: ["teams"],
@@ -162,7 +162,7 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20) {
         settings: { Of: async () => ({ modules: config.modules }) },
         teamService: { Settings: async () => ({ move: config.move }), Teams: async () => config.teams },
     } as unknown as BotClient;
-    const service = new TeamMoveService(client, resultMs);
+    const service = new TeamMoveService(client, resultMs, cooldownMs);
     const voice = async (id: string, channelId: string | null) => {
         const before = world.states.get(id)?.channelId ?? null;
 
@@ -555,12 +555,154 @@ async function checkRestart(): Promise<void> {
     check("Nicht löschbar: Menü und Knöpfe verschwinden", prompt.text.includes("Anfrage abgelaufen") && !prompt.text.includes("custom_id"), prompt.text);
 }
 
+/** Nur die Texte, die Discord als Markdown liest - Menü-Einträge sind reiner Text. */
+function Contents(json: string): string {
+    return [...json.matchAll(/"content":("(?:[^"\\]|\\.)*")/g)].map((match) => JSON.parse(match[1]!) as string).join("\n");
+}
+
+/** Eine "[" ohne ungerade Zahl Backslashes davor kann einen Link eröffnen. */
+function HasLink(text: string): boolean {
+    return [...text.matchAll(/(\\*)\[[^\n]*?\]\(/g)].some((match) => match[1]!.length % 2 === 0);
+}
+
+async function checkLinks(): Promise<void> {
+    console.log("\n  — Maskierte Links —");
+
+    const ref = { userId: MAX, token: "t" };
+    const names = {
+        "ein Link": "[Text](https://evil.example)",
+        "zwei Links": "[a](https://a.example) [b](https://b.example)",
+        "Backslash davor": "\\[Text](https://evil.example)",
+        "spitze Klammern": "[Text](<https://evil.example>)",
+    };
+
+    for (const [label, name] of Object.entries(names)) {
+        const views = [
+            MoveWaitingMessage(ref, name, 0),
+            MoveAskMessage(ref, name, 0),
+            MoveDoneMessage(MAX, name, name),
+            ...(["denied", "timeout", "empty"] as const).map((reason) => MoveRetryMessage(ref, [{ id: 1, name: "A" }], reason, name, 60)),
+        ];
+        const texts = views.map((view) => Contents(Json(view)));
+
+        check(`Name mit Link (${label}): in keiner Nachricht ein Link`, texts.every((text) => text.includes(Name(name)) && !HasLink(text)), texts.find(HasLink));
+    }
+
+    check("Normale Namen bleiben lesbar", Name("Team Alpha (EU) #1") === "Team Alpha (EU) #1");
+
+    const { world, config, voice, click } = Setup();
+
+    config.teams = [Team(1, names["zwei Links"])];
+    await voice(MAX, WAIT);
+    await click(MAX, world.messages[0]!, "pick", 1);
+
+    const note = Contents(`[${await click(FREMD, world.messages[1]!, "accept")}]`);
+
+    check("Auch der Hinweis an Nicht-Mitglieder zeigt keinen Link", note.includes("Du bist nicht in") && !HasLink(note), note);
+    await voice(MAX, null);
+}
+
+async function checkCooldown(): Promise<void> {
+    console.log("\n  — Abklingzeit —");
+
+    const locks = (service: TeamMoveService) => (service as unknown as { cooldowns: Map<string, number> }).cooldowns;
+
+    {
+        const { world, voice, click, open } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "cancel");
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        check("Nach Abbrechen: keine neue Nachricht", world.messages.length === 1 && open().length === 0);
+
+        await voice(TOM, WAIT);
+        check("Andere sind nicht gesperrt", open().length === 1);
+        await voice(TOM, null);
+
+        await pause(100);
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        check("Nach Ablauf wird wieder gefragt", open().length === 1);
+    }
+
+    {
+        const { world, voice, open } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        check("Nach Verlassen: keine neue Nachricht", world.messages.length === 1 && open().length === 0);
+    }
+
+    {
+        const { world, voice, click, open } = Setup({}, 20, 80);
+
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+
+        await click(MAX, prompt, "pick", 1);
+        await click(LEA, world.messages[1]!, "deny");
+
+        const note = await click(MAX, prompt, "pick", 1);
+
+        check("Nach Ablehnen: Hinweis mit Restzeit, keine neue Anfrage", note.includes("Warte noch 1 Sekunde") && world.messages.length === 2 && open().length === 1, note);
+
+        await pause(100);
+        await click(MAX, prompt, "pick", 1);
+        check("Danach geht die Auswahl wieder", world.messages.length === 3 && world.messages[2]!.text.includes("Jemand klopft an"));
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, voice, click } = Setup({ mode: "auto" }, 20, 80);
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        await voice(MAX, ALPHA_2);
+        await voice(MAX, WAIT);
+        check("Nach dem Verschieben gibt es keine Sperre", world.messages.length === 2);
+    }
+
+    {
+        const { service, voice } = Setup({}, 20, 40);
+
+        for (const id of [MAX, TOM]) {
+            await voice(id, WAIT);
+            await voice(id, null);
+        }
+
+        const before = locks(service).size;
+
+        await pause(60);
+        await voice(FREMD, WAIT);
+        check("Abgelaufene Einträge werden entfernt", before === 2 && locks(service).size === 0, `${before} → ${locks(service).size}`);
+        await voice(FREMD, null);
+    }
+
+    {
+        const { world, voice, click } = Setup({}, 20, MOVE_COOLDOWN_MS);
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        await click(LEA, world.messages[1]!, "deny");
+
+        const note = await click(MAX, world.messages[0]!, "pick", 1);
+
+        check("Die Sperre dauert 30 Sekunden", note.includes("Warte noch 30 Sekunden"), note);
+        await voice(MAX, null);
+    }
+}
+
 async function main(): Promise<void> {
     checkSettings();
     checkLimit();
     checkTarget();
     checkRightsAndMenus();
     await checkFlow();
+    await checkLinks();
+    await checkCooldown();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

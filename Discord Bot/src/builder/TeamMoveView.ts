@@ -1,4 +1,4 @@
-import { escapeMarkdown, MessageFlags } from "discord.js";
+import { MessageFlags } from "discord.js";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { MoveMinutes, TEAM_MOVE_PREFIX } from "../constants/TeamMove";
 import { MAX_MENU_TEAMS } from "../constants/Teams";
@@ -54,8 +54,14 @@ export function MoveMenus(teams: IMoveTeam[], single = "Team wählen"): { placeh
     return menus;
 }
 
-function Name(name: string): string {
-    return escapeMarkdown(name);
+/**
+ * Anzeige- und Teamnamen sind fremder Text: jedes Markdown-Zeichen wird
+ * maskiert, damit weder Formatierung noch `[Text](https://…)` als Link erscheint.
+ * Nicht escapeMarkdown: dessen maskedLink erwischt nur den ersten Link einer
+ * Zeile und lässt einen Backslash davor die Maskierung aufheben.
+ */
+export function Name(name: string): string {
+    return name.replace(/[\\`*_~|[\]]/g, "\\$&");
 }
 
 function Until(at: number): string {

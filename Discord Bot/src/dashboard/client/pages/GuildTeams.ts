@@ -1564,7 +1564,7 @@ function mount(guildId: string, view: "teams" | "board"): void {
             el("h4", "srhead", "Wie verschoben wird"),
             radioTiles<ITeamMoveSettings["mode"]>(
                 [
-                    ["auto", "Automatisch", "Der Spieler wird sofort verschoben, sobald er ein Team wählt.", "Für offene Server"],
+                    ["auto", "Automatisch", "Der Spieler wird sofort verschoben, sobald er ein Team wählt – auch in private Team-Voices.", "Für offene Server"],
                     ["accept", "Mit Annahme", "Das Team bekommt eine Anfrage. Jedes Mitglied des Teams darf annehmen oder ablehnen.", "Empfohlen"],
                 ],
                 move.mode,
