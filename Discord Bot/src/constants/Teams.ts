@@ -20,6 +20,7 @@ import { RankText } from "./Prime";
 import { DefaultTeamList } from "./TeamList";
 import { DefaultTeamOrder } from "./TeamOrder";
 import { DefaultAbsenceSettings } from "./Absences";
+import { DefaultTeamMove } from "./TeamMove";
 
 /**
  * RL Team-Übersicht: Grenzen, Beschriftungen und die Vorgaben. Siehe docs/Teams.md.
@@ -304,6 +305,7 @@ export function DefaultTeamSettings(): ITeamSettings {
         hubLine: DEFAULT_HUB_LINE,
         moreIds: [],
         absences: DefaultAbsenceSettings(),
+        move: DefaultTeamMove(),
     };
 }
 

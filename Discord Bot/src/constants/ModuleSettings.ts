@@ -44,6 +44,8 @@ export const MODULE_SETTINGS: Readonly<Record<string, readonly IModuleSettingDef
         def("maxAbsenceDays", "Abwesenheit höchstens", "Tage", 365, 1, 730, true, false),
         // W-0146: wie oft sich die gepostete Übersicht selbst auffrischt (runnables/TeamRefresh.ts).
         def("refreshMinutes", "Übersicht auffrischen alle", "Min.", 30, 15, 240, true, false),
+        // J-0034: Team Move bietet 60, 120, 300 und 600 Sekunden an.
+        def("maxMoveTimeoutSeconds", "Team Move: Anfrage offen höchstens", "s", 600, 60, 600, true, false),
     ],
     "anti-villain": [
         def("raidWindowSeconds", "Raid erkannt in", "s", 30, 5, 300, true, false),

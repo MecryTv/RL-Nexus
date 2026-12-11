@@ -71,6 +71,7 @@ import {
     ITeamGroup,
     ITeamLink,
     ITeamPlayer,
+    ITeamMoveSettings,
     ITeamRoleSettings,
     ITeamSettings,
     ITeamView,
@@ -96,6 +97,8 @@ import { settingDef } from "../constants/ModuleSettings";
 import { ModuleValue } from "../utils/moduleFlags";
 import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
+import { TeamMoveOf } from "../constants/TeamMove";
+import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
 
@@ -512,6 +515,7 @@ export function NormalizeTeamSettings(stored: unknown | null): ITeamSettings {
         moreIds: Array.isArray(raw.moreIds) ? raw.moreIds.filter((id): id is string => typeof id === "string" && /^\d{1,20}$/.test(id)) : [],
         // Beim Lesen nur an der harten Obergrenze kappen; was der Server darf, prüft das Speichern (Review W-0133).
         absences: AbsenceSettingsOf(raw.absences, defaults.absences, ABSENCE_CAP),
+        move: TeamMoveOf(raw.move, defaults.move),
     };
 }
 
@@ -748,7 +752,25 @@ export default class TeamService {
             // Die weiteren Nachrichten im Kanal führt der Bot selbst, der Browser kennt sie nicht.
             moreIds: previous.moreIds,
             absences: AbsenceSettingsOf(raw.absences, previous.absences, ModuleValue("teams", "maxAbsenceDays", guild.id)),
+            move: this.CleanMove(guild, raw.move, previous.move),
         };
+    }
+
+    /**
+     * Team Move: als Warte-Voice taugt nur ein normaler Sprachkanal dieses Servers.
+     * Eine unveränderte Ablaufzeit bleibt, auch wenn die Grenze inzwischen darunter
+     * liegt: andere Karten schicken sie mit und sollen sie nicht still kürzen. Es
+     * gilt trotzdem höchstens die Grenze (TeamMoveService), die Karte sagt das.
+     */
+    private CleanMove(guild: Guild, input: unknown, previous: ITeamMoveSettings): ITeamMoveSettings {
+        const unchanged = IsRecord(input) && input.timeoutSeconds === previous.timeoutSeconds;
+        const move = TeamMoveOf(input, previous, unchanged ? previous.timeoutSeconds : ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id));
+
+        if (!IsRecord(input) || input.waitChannelId === undefined) return move;
+
+        const channel = move.waitChannelId ? guild.channels.cache.get(move.waitChannelId) : null;
+
+        return { ...move, waitChannelId: IsWaitVoice(channel) ? move.waitChannelId : null };
     }
 
     /**

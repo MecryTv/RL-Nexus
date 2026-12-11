@@ -3,6 +3,9 @@ import { ICustomEmbed, MessageKind } from "../messages/IMessages";
 import { ITeamListSettings } from "../../../constants/TeamList";
 import { ITeamOrder } from "../../../constants/TeamOrder";
 import { IAbsenceSettings } from "./IAbsences";
+import { ITeamMoveSettings } from "./ITeamMove";
+
+export type { ITeamMoveSettings };
 
 /**
  * RL Team-Übersicht: Kader eines Servers, gegliedert in Gruppen, angezeigt in
@@ -246,6 +249,8 @@ export interface ITeamSettings {
     moreIds: string[];
     /** W-0095: Abmeldungen. */
     absences: IAbsenceSettings;
+    /** J-0034: Team Move. */
+    move: ITeamMoveSettings;
 }
 
 /** Was eine Karte über ein Team weiß, nachdem gerechnet wurde. */
