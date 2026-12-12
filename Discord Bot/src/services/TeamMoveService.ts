@@ -21,7 +21,7 @@ import { RenderMoveCard } from "../builder/TeamMoveCard";
 import { CappedTimeout, MOVE_COOLDOWN_MS, MOVE_MAX_DOTS, MOVE_RESULT_MS } from "../constants/TeamMove";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
-import { InTeamVoice, IsWaitVoice, MayDecide, MoveBlocker, TargetVoice, TeamMentions, VoicePlayers } from "./teams/TeamMove";
+import { InTeamVoice, IsWaitVoice, MayDecide, MissingMoveRights, MoveBlocker, TargetVoice, TeamMentions, VoicePlayers } from "./teams/TeamMove";
 import { ModuleValue } from "../utils/moduleFlags";
 import logger from "../utils/logger";
 
@@ -61,6 +61,8 @@ interface IMoveRequest extends IMoveRef {
 const GONE = "Diese Anfrage ist nicht mehr offen.";
 const EXPIRED = "Anfrage abgelaufen.";
 const TESTERS_MS = 60_000;
+const DISCONNECT_RIGHTS = "Deine Anfrage ist abgebrochen, aber ich konnte dich nicht aus dem Warteraum trennen: Mir fehlt das Recht „Mitglieder verschieben“. Verlasse den Voice bitte selbst und sag einem Admin Bescheid.";
+const DISCONNECT_FAILED = "Deine Anfrage ist abgebrochen, aber ich konnte dich nicht aus dem Warteraum trennen. Verlasse den Voice bitte selbst.";
 
 /**
  * Team Move (J-0034): Warte-Voice betreten, Team wählen, verschoben werden -
@@ -159,7 +161,11 @@ export default class TeamMoveService {
 
             await interaction.deferUpdate().catch(() => undefined);
             await closing;
-            if (inRoom) await this.Disconnect(request);
+
+            const problem = inRoom ? await this.Disconnect(request) : null;
+
+            // Die Anfrage ist zu, aber die Person sitzt noch im Warte-Voice: das sagt ihr der Bot.
+            if (problem) await interaction.followUp(MoveNote(problem)).catch((error) => logger.warn(`🎧 Team Move: Hinweis zum Trennen fehlgeschlagen: ${String(error)}`));
             return;
         }
 
@@ -333,7 +339,9 @@ export default class TeamMoveService {
         request.ask = ask;
 
         if (!(await this.Show(request, MoveWaitingMessage(request, team.name, expiresAt, guild.name)))) return this.Close(request);
-        if (!this.Current(request)) return;
+
+        // Während Show() abgebrochen: Close kannte die neue Status-Antwort noch nicht.
+        if (!this.Current(request)) return this.DeleteStatus(request.hook, request.statusId);
 
         request.state = "waiting";
 
@@ -428,17 +436,41 @@ export default class TeamMoveService {
         await this.Finish(request, MoveDoneMessage(request.userId, request.team?.name ?? "Team", acceptedBy, request.guild.name));
     }
 
-    /** Beim Abbruch aus dem Warte-Voice werfen. Scheitert das (z. B. Recht fehlt), wird nur geloggt. */
-    private async Disconnect(request: IMoveRequest): Promise<void> {
+    /**
+     * Beim Abbruch aus dem Warte-Voice werfen. Der Rückgabewert ist ein Hinweis für die
+     * Person, wenn das Trennen nicht geklappt hat (z. B. fehlt „Mitglieder verschieben“), sonst null.
+     */
+    private async Disconnect(request: IMoveRequest): Promise<string | null> {
+        const { guild, userId, waitChannelId } = request;
+
         try {
             // Inzwischen woanders oder gegangen: dann nichts trennen.
-            if (!this.InRoom(request.guild, request.userId, request.waitChannelId)) return;
+            if (!this.InRoom(guild, userId, waitChannelId)) return null;
 
-            const member = await this.MemberOf(request.guild, request.userId);
+            // Das Mitglied über Gilde und Kennung holen (aus einer DM gibt es keinen interaction.member).
+            const member = await this.MemberOf(guild, userId);
 
-            if (member?.voice.channelId === request.waitChannelId) await member.voice.disconnect("Team Move: Anfrage abgebrochen");
+            if (!member) {
+                logger.warn(`🎧 Team Move: ${userId} ließ sich nach dem Abbruch nicht trennen: Mitglied nicht gefunden`);
+
+                return DISCONNECT_FAILED;
+            }
+
+            if (member.voice.channelId !== waitChannelId) return null;
+
+            await member.voice.disconnect("Team Move: Anfrage abgebrochen");
+
+            return null;
         } catch (error) {
-            logger.warn(`🎧 Team Move: ${request.userId} ließ sich nach dem Abbruch nicht trennen: ${String(error)}`);
+            const channel = guild.channels.cache.get(waitChannelId);
+            const missing = channel?.isVoiceBased() ? MissingMoveRights(guild.members.me, channel).filter((right) => !right.chat) : [];
+            const cause = (error as { code?: unknown }).code;
+
+            logger.warn(
+                `🎧 Team Move: ${userId} ließ sich nach dem Abbruch nicht trennen (Fehlercode ${String(cause ?? "unbekannt")}${missing.length ? `, dem Bot fehlt im Warte-Voice ${waitChannelId}: ${missing.map((right) => right.name).join(", ")}` : ""}): ${String(error)}`
+            );
+
+            return missing.length || cause === RESTJSONErrorCodes.MissingPermissions ? DISCONNECT_RIGHTS : DISCONNECT_FAILED;
         }
     }
 
@@ -493,6 +525,7 @@ export default class TeamMoveService {
         request.state = "choosing";
 
         if (!(await this.Show(request, MoveRetryMessage(request, teams, reason, name, timeoutSeconds, request.guild.name)))) await this.Close(request);
+        else if (!this.Current(request)) await this.DeleteStatus(request.hook, request.statusId);
     }
 
     /** Fertig: beide Nachrichten zeigen das Ergebnis und verschwinden nach 30 Sekunden. */
