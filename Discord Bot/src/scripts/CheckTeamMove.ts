@@ -73,7 +73,7 @@ function World() {
     const channels = new Collection<string, any>();
     const moves: string[] = [];
     const ephemerals: IFakeMessage[] = [];
-    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null, disconnects: [] as string[], disconnectError: null as (Error & { code?: number }) | null, followDelay: 0, onLeave: null as null | ((id: string, before: string | null) => Promise<void>) };
+    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null, disconnects: [] as string[], disconnectError: null as (Error & { code?: number }) | null, gate: null as null | { entered: Promise<void>; enter: () => void; release: Promise<void>; open: () => void }, onLeave: null as null | ((id: string, before: string | null) => Promise<void>) };
 
     let counter = 0;
     const make = (channelId: string, payload: unknown, list: IFakeMessage[] = messages, ephemeral = false): IFakeMessage => {
@@ -250,7 +250,10 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
             followUp: async (payload: unknown) => {
                 const isStatus = status(payload);
 
-                if (isStatus && world.followDelay) await pause(world.followDelay);
+                if (world.state.gate) {
+                    world.state.gate.enter();
+                    await world.state.gate.release;
+                }
 
                 if (!isStatus) notes.push(Json(payload));
 
@@ -1427,21 +1430,32 @@ async function checkDisconnect(): Promise<void> {
         check("DM: Trennen scheitert → Hinweis in der DM-Antwort", note.includes("nicht aus dem Warteraum trennen"), note);
     }
 
-    {
-        // Warteraum verlassen, während die Status-Antwort noch entsteht: sie darf nicht stehen bleiben.
+    // Warteraum verlassen, während die erste Status-Antwort entsteht: sie darf nicht stehen bleiben.
+    // Das followUp hängt an einem Tor, das der Test selbst öffnet - das Verlassen passiert sicher dazwischen.
+    for (const [name, team] of [
+        ["Ask (Wartestatus)", 1],
+        ["Retry (Niemand da, erster Wechsel zu ephemer)", 2],
+        ["Ask (Team gelöscht, Liste neu)", 99],
+    ] as const) {
         const { world, voice, click, open } = Setup();
 
         await voice(MAX, WAIT);
-        world.state.followDelay = 60;
 
-        const prompt = world.messages[0]!;
-        const picking = click(MAX, prompt, "pick", 1);
+        let enter = () => {};
+        let openGate = () => {};
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const release = new Promise<void>((resolve) => (openGate = resolve));
 
-        await pause(25);
+        world.state.gate = { entered, enter, release, open: openGate };
+
+        const picking = click(MAX, world.messages[0]!, "pick", team);
+
+        await entered;
         await voice(MAX, null);
+        openGate();
         await picking;
-        await pause(100);
-        check("Abbruch während Show(): sie wird gelöscht", world.ephemerals.length > 0 && world.ephemerals.every((message) => message.deleted) && open().length === 0, JSON.stringify(world.ephemerals.map((message) => message.deleted)));
+        await pause(30);
+        check(`Abbruch während Show() in ${name}: Status-Antwort wird gelöscht`, world.ephemerals.length === 1 && world.ephemerals.every((message) => message.deleted) && open().length === 0, JSON.stringify(world.ephemerals.map((message) => message.deleted)));
     }
 }
 

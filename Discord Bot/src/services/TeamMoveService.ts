@@ -300,6 +300,7 @@ export default class TeamMoveService {
             request.state = "choosing";
 
             if (!(await this.Show(request, MoveChooseMessage(request, teams, this.Look(request), await this.Card(request, "choose"))))) await this.Close(request);
+            else if (!this.Current(request)) await this.DeleteStatus(request.hook, request.statusId);
             return;
         }
 
