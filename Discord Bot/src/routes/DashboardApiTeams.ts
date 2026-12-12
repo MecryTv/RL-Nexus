@@ -33,7 +33,7 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { ApplyCategoryDraft, ParseCategoryDraft, TeamError, ViewFacts } from "../services/TeamService";
 import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
-import { AllowedTimeouts, MOVE_MODES, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
+import { AllowedTimeouts, MOVE_DELIVERIES, MOVE_FOOTER_MAX, MOVE_KINDS, MOVE_MODES, MOVE_TEXT_MAX, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
@@ -125,6 +125,27 @@ export function MoveVoices(guild: Guild, teams: Pick<ITeam, "channels">[]) {
     };
 }
 
+/** Bild und Texte von Team Move: fehlt etwas, bleibt es beim alten; was da ist, muss passen. */
+function CheckMoveTexts(input: Record<string, unknown>): void {
+    const { image, messages } = input;
+
+    if (image !== undefined && typeof image !== "boolean") throw new TeamError("Das Bild bei Team Move ist entweder an oder aus.");
+    if (messages === undefined) return;
+    if (messages === null || typeof messages !== "object" || Array.isArray(messages)) throw new TeamError("Die Nachrichten von Team Move sind unvollständig.");
+
+    for (const kind of MOVE_KINDS) {
+        const entry = (messages as Record<string, unknown>)[kind];
+
+        if (entry === undefined) continue;
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new TeamError("Die Nachrichten von Team Move sind unvollständig.");
+
+        const { text, footer } = entry as Record<string, unknown>;
+
+        if (text !== undefined && (typeof text !== "string" || text.length > MOVE_TEXT_MAX)) throw new TeamError(`Der Text einer Nachricht darf höchstens ${MOVE_TEXT_MAX} Zeichen lang sein.`);
+        if (footer !== undefined && (typeof footer !== "string" || footer.length > MOVE_FOOTER_MAX)) throw new TeamError(`Die Fußzeile einer Nachricht darf höchstens ${MOVE_FOOTER_MAX} Zeichen lang sein.`);
+    }
+}
+
 /**
  * Prüft `settings.move`, bevor es gespeichert wird. Ohne `move` gibt es nichts zu
  * prüfen. Ein schon gespeicherter Warte-Voice darf inzwischen gelöscht sein:
@@ -136,10 +157,14 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
     if (input === undefined) return;
     if (typeof input !== "object" || input === null) throw new TeamError("Die Einstellungen für Team Move sind unvollständig.");
 
-    const { enabled, waitChannelId, mode, timeoutSeconds } = input as Record<string, unknown>;
+    const { enabled, waitChannelId, mode, timeoutSeconds, delivery } = input as Record<string, unknown>;
 
     if (typeof enabled !== "boolean") throw new TeamError("Team Move ist entweder an oder aus.");
     if (!MOVE_MODES.includes(mode as ITeamMoveSettings["mode"])) throw new TeamError("Wähle „Automatisch“ oder „Mit Annahme“.");
+    // Ohne delivery (ältere Dashboard-Seite) bleibt der alte Wert.
+    if (delivery !== undefined && !MOVE_DELIVERIES.includes(delivery as ITeamMoveSettings["delivery"])) throw new TeamError("Wähle, ob die Teamauswahl im Warte-Voice oder per DM kommt.");
+    CheckMoveTexts(input as Record<string, unknown>);
+
     if (!MOVE_TIMEOUTS.includes(timeoutSeconds as number)) throw new TeamError("Eine Anfrage kann nach 1, 2, 5 oder 10 Minuten verfallen.");
 
     const longest = Math.max(...AllowedTimeouts(maxTimeout));

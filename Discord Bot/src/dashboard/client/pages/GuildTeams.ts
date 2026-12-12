@@ -29,7 +29,7 @@ import {
 } from "../constants/Placeholders.js";
 import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, TEAM_ORDER_DIRECTIONS, TEAM_ORDER_LABELS } from "../../../constants/TeamOrder.js";
 import { TrackerURL } from "../../../constants/Prime.js";
-import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, MoveMinutes } from "../../../constants/TeamMove.js";
+import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, FillMove, MOVE_FOOTER_MAX, MOVE_MAX_PINGS, MOVE_PLACEHOLDERS, MOVE_TEXT_MAX, MoveMessageKind, MoveMessagesOf, MoveMinutes } from "../../../constants/TeamMove.js";
 import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
@@ -246,13 +246,24 @@ export function renderTeamBoard(guildId: string): void {
     mount(guildId, "board");
 }
 
+/** Der Abschnitt „Team Move" - Ablauf und Nachrichten. */
+export function renderTeamMove(guildId: string): void {
+    mount(guildId, "move");
+}
+
 /** Was Teams oder Kategorien ändert - danach lädt der andere Abschnitt nach (siehe mount). */
 const TEAM_WRITES = new Set(["settings", "categories.save", "group.create", "group.save", "group.delete", "team.create", "team.save", "team.delete", "team.setup"]);
 const TEAMS_CHANGED = "rlnexus:teams-changed";
 
-function mount(guildId: string, view: "teams" | "board"): void {
-    const host = need<HTMLElement>(view === "board" ? "#teamBoardBody" : "#teamsBody");
-    const note = need<HTMLElement>(view === "board" ? "#teamBoardNote" : "#teamsNote");
+const MOUNTS = {
+    teams: { body: "#teamsBody", note: "#teamsNote" },
+    board: { body: "#teamBoardBody", note: "#teamBoardNote" },
+    move: { body: "#teamMoveBody", note: "#teamMoveNote" },
+} as const;
+
+function mount(guildId: string, view: keyof typeof MOUNTS): void {
+    const host = need<HTMLElement>(MOUNTS[view].body);
+    const note = need<HTMLElement>(MOUNTS[view].note);
     const request = api(`${BASE}/api/guild/${encodeURIComponent(guildId)}/teams`, note);
     // Teams-Seite und Anzeige laufen nebeneinander, jede mit eigenem Stand. Speichert die eine, sagt sie es der anderen.
     const call = async <T,>(query: string, body?: Record<string, unknown>): Promise<T | null> => {
@@ -269,6 +280,8 @@ function mount(guildId: string, view: "teams" | "board"): void {
     let openTeam: number | null = null;
     // Welcher Reiter der Anzeige offen ist - bleibt nach dem Speichern derselbe.
     let boardTab: "where" | "messages" | "list" = "where";
+    // Welcher Reiter von Team Move offen ist.
+    let moveTab: "flow" | "messages" = "flow";
     // Welches Team im Karten-Editor dran ist - bleibt nach dem Speichern dasselbe.
     let cardTeam: number | null = null;
 
@@ -1480,9 +1493,8 @@ function mount(guildId: string, view: "teams" | "board"): void {
     /* ------------------------------------------------------------
        J-0034: Team Move
        ------------------------------------------------------------ */
-    function moveCard(): HTMLElement {
-        const draft = structuredClone(data!.settings);
-        const move: ITeamMoveSettings = { ...DefaultTeamMove(), ...draft.move };
+    function moveCard(draft: ISettings): HTMLElement {
+        const move = draft.move as ITeamMoveSettings;
         const max = data!.limits.moveTimeoutSeconds;
         const stored = move.timeoutSeconds;
 
@@ -1494,7 +1506,6 @@ function mount(guildId: string, view: "teams" | "board"): void {
             save.disabled = false;
         };
 
-        draft.move = move;
         save.disabled = true;
         save.addEventListener("click", async () => {
             save.disabled = true;
@@ -1560,6 +1571,19 @@ function mount(guildId: string, view: "teams" | "board"): void {
                     "Voice",
                     "🔊 "
                 )
+            ),
+            el("h4", "srhead", "Wo gefragt wird"),
+            radioTiles<ITeamMoveSettings["delivery"]>(
+                [
+                    ["voice", "Im Warte-Voice-Chat", "Die Auswahl steht im Chat des Warte-Voice. Nach der Teamwahl wird sie gelöscht, der Status ist nur für den Spieler sichtbar.", "Standard"],
+                    ["dm", "Per DM", "Die Auswahl kommt als Direktnachricht. Sind DMs gesperrt, fragt der Bot im Chat des Warte-Voice.", "Hält den Chat sauber"],
+                ],
+                move.delivery,
+                "Wo gefragt wird",
+                (value) => {
+                    move.delivery = value;
+                    touch();
+                }
             ),
             el("h4", "srhead", "Wie verschoben wird"),
             radioTiles<ITeamMoveSettings["mode"]>(
@@ -1638,12 +1662,278 @@ function mount(guildId: string, view: "teams" | "board"): void {
 
         return card(
             "Team Move",
-            "Wer den Warte-Voice betritt, wählt im Chat ein Team und wird in dessen Voice verschoben.",
+            "Wer den Warte-Voice betritt, wählt ein Team und wird in dessen Voice verschoben. Bei einer Anfrage werden alle gepingt, die gerade im Team-Voice sind.",
             warn,
             enabled,
             split,
             el("div", "mcsave lvsave", save)
         );
+    }
+
+    /**
+     * Reiter „Nachrichten" von Team Move: Bild an/aus und je Nachricht Text und
+     * Fußzeile mit Platzhaltern, „Auf Standard zurücksetzen" und Live-Vorschau.
+     */
+    function moveMessagesCard(draft: ISettings): HTMLElement {
+        const move = draft.move as ITeamMoveSettings;
+        const save = button("btn btn--primary", icon("#i-check"), "Speichern");
+        const touch = (): void => {
+            save.disabled = false;
+        };
+        const guildName = data!.guild.name || "RL Nexus";
+        const redraws: (() => void)[] = [];
+        let dmView = false;
+
+        save.disabled = true;
+        save.addEventListener("click", async () => {
+            save.disabled = true;
+
+            if (!(await call("", { action: "settings", settings: draft }))) {
+                save.disabled = false;
+
+                return;
+            }
+
+            toast("info", "Gespeichert", "Gilt ab sofort.");
+            void reload();
+        });
+
+        // Mit Markern, damit die Vorschau Erwähnungen und Fettes hervorheben kann.
+        const mark = (text: string): string => `\u0001${text}\u0002`;
+        const rich = (text: string): DocumentFragment => {
+            const fragment = document.createDocumentFragment();
+
+            for (const [index, part] of text.split(/\u0001(.*?)\u0002/s).entries()) {
+                if (index % 2) {
+                    fragment.append(el("span", "tmmove__mention", part));
+                    continue;
+                }
+
+                for (const [bold, piece] of part.split(/\*\*(.+?)\*\*/s).entries()) {
+                    if (!piece) continue;
+
+                    fragment.append(bold % 2 ? el("b", "", piece) : document.createTextNode(piece));
+                }
+            }
+
+            return fragment;
+        };
+        const hud = (title: string, sub: string, dots: number): HTMLElement =>
+            el(
+                "div",
+                "tmmove__hud",
+                el("span", "tmmove__hudkicker", "TEAM MOVE"),
+                el("span", "tmmove__hudavatar", "M"),
+                el("span", "tmmove__hudarrow"),
+                el("span", "tmmove__hudtile", el("b", "", title), el("small", "", sub), el("span", "tmmove__hudsdots", ...Array.from({ length: dots }, () => el("i", ""))))
+            );
+
+        const section = (kind: MoveMessageKind, title: string, lead: string): HTMLElement => {
+            const entry = move.messages[kind];
+            const text = el("textarea", "text tmmove__text");
+            const footer = el("input", "text");
+            const reset = button("btn", icon("#i-refresh"), "Auf Standard zurücksetzen");
+            const preview = el("div", "tmmove__col");
+            const chips = el("div", "tmmove__chips");
+            let last: HTMLTextAreaElement | HTMLInputElement = text;
+
+            text.rows = 4;
+            text.maxLength = MOVE_TEXT_MAX;
+            text.value = entry.text;
+            text.setAttribute("aria-label", `${title}: Text`);
+            footer.type = "text";
+            footer.maxLength = MOVE_FOOTER_MAX;
+            footer.value = entry.footer;
+            footer.placeholder = "Leer: keine Fußzeile";
+            footer.setAttribute("aria-label", `${title}: Fußzeile`);
+
+            const values = (): Record<string, string> => ({
+                user: dmView && kind === "choose" ? "Max" : mark("@Max"),
+                team: "**Team Phoenix**",
+                server: guildName,
+                guild: guildName,
+                timeout: MoveMinutes(move.timeoutSeconds),
+                members: `${mark("@Lea")} ${mark("@Tom")}`,
+                members_count: "2",
+            });
+            const draw = (): void => {
+                const body = FillMove(entry.text, kind, values());
+                const line = FillMove(entry.footer, kind, values());
+                const top = kind === "ask" ? el("div", "", rich(`${mark("@Lea")} ${mark("@Tom")}`)) : null;
+                const image = move.image
+                    ? hud(kind === "ask" ? "Team Phoenix" : "Team wählen", kind === "ask" ? "3 im Voice" : "unten im Menü", kind === "ask" ? 3 : 0)
+                    : el("b", "tmmove__title", kind === "ask" ? "🚪 Jemand klopft an" : "🎧 Team Move");
+                const rest =
+                    kind === "choose"
+                        ? [el("div", "tmmove__select", el("span", "", "Team wählen"), el("span", "", "▾")), el("div", "tmmove__buttons", el("span", "tmmove__button", "Abbrechen"))]
+                        : [el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--yes", "Annehmen"), el("span", "tmmove__button tmmove__button--no", "Ablehnen"))];
+
+                preview.replaceChildren(
+                    el("h4", "srhead", "So steht es in Discord"),
+                    el(
+                        "div",
+                        "tmmove__dc",
+                        el("div", "tmmove__bot", el("span", "tmmove__avatar", "RL"), el("span", "", "RL Nexus"), el("span", "tmmove__app", "APP")),
+                        el("div", "tmmove__box", ...(top ? [top] : []), image, el("div", "tmmove__body", rich(body)), ...rest, ...(line ? [el("small", "tmmove__foot", rich(line))] : []))
+                    )
+                );
+            };
+            const change = (): void => {
+                entry.text = text.value;
+                entry.footer = footer.value;
+                draw();
+                touch();
+            };
+
+            for (const field of [text, footer]) {
+                field.addEventListener("input", change);
+                field.addEventListener("focus", () => {
+                    last = field;
+                });
+            }
+
+            chips.replaceChildren(
+                ...MOVE_PLACEHOLDERS.filter((placeholder) => placeholder.kinds.includes(kind) && placeholder.key !== "guild").map((placeholder) => {
+                    const chip = button("tmmove__chip", `{${placeholder.key}}`);
+
+                    chip.title = placeholder.label;
+                    chip.addEventListener("click", () => {
+                        const at = last.selectionStart ?? last.value.length;
+                        const end = last.selectionEnd ?? at;
+                        const next = `${last.value.slice(0, at)}{${placeholder.key}}${last.value.slice(end)}`.slice(0, last.maxLength);
+
+                        last.value = next;
+                        last.focus();
+                        last.setSelectionRange(at + placeholder.key.length + 2, at + placeholder.key.length + 2);
+                        change();
+                    });
+
+                    return chip;
+                })
+            );
+            reset.addEventListener("click", () => {
+                Object.assign(entry, DefaultMoveMessages()[kind]);
+                text.value = entry.text;
+                footer.value = entry.footer;
+                draw();
+                touch();
+            });
+
+            const notes = MOVE_PLACEHOLDERS.filter((placeholder) => placeholder.kinds.includes(kind)).map((placeholder) => `{${placeholder.key}} – ${placeholder.label}`);
+
+            draw();
+            redraws.push(draw);
+
+            return el(
+                "div",
+                "tmmove",
+                el("div", "tmmove__col", el("h4", "srhead", title), el("p", "hintline", lead), text, footer, el("p", "hintline", "Platzhalter anklicken fügt sie ein:"), chips, el("ul", "tmmove__notes", ...notes.map((note) => el("li", "", note))), reset),
+                preview
+            );
+        };
+
+        const image = row(
+            "Bild über der Karte",
+            "Die HUD-Karte mit Avatar, Pfeil und Teamkachel. Aus: die Karte kommt mit demselben Text ohne Bild; das passiert auch, wenn das Bild einmal nicht gezeichnet werden kann.",
+            el(
+                "label",
+                "snitem__switch",
+                toggle(move.image, "Bild über der Karte", (on) => {
+                    move.image = on;
+                    redraws.forEach((draw) => draw());
+                    touch();
+                })
+            )
+        );
+        const view = row(
+            "Vorschau der Teamauswahl",
+            "Im Chat steht {user} als Erwähnung, in der DM als Name.",
+            select(
+                [
+                    ["chat", "Im Warte-Voice-Chat"],
+                    ["dm", "Per DM"],
+                ],
+                "chat",
+                (value) => {
+                    dmView = value === "dm";
+                    redraws.forEach((draw) => draw());
+                },
+                "Vorschau der Teamauswahl"
+            )
+        );
+
+        return card(
+            "Nachrichten",
+            `Texte und Fußzeilen der Karten. Bei einer Anfrage pingt der Bot die Teammitglieder, die gerade im Team-Voice sitzen (höchstens ${MOVE_MAX_PINGS}, der Rest steht als „+N weitere“ ohne Ping da). Warte-, Ergebnis- und Fehlertexte bleiben fest, sie zeigen nur den Server in der Fußzeile.`,
+            image,
+            view,
+            section("choose", "Teamauswahl", "Die erste Karte: Wer den Warte-Voice betritt, wählt hier sein Team."),
+            section("ask", "Anfrage an das Team", "Die Karte im Chat des Team-Voice, über der die Teammitglieder im Voice genannt werden."),
+            el("div", "mcsave lvsave", save)
+        );
+    }
+
+    /**
+     * Der Abschnitt „Team Move": Reiter „Ablauf" (die Einstellungen) und
+     * „Nachrichten" (Bild, Texte, Fußzeilen mit Vorschau). Beide Reiter bearbeiten
+     * denselben Entwurf; gespeichert wird er als Ganzes, ein Wechsel verliert nichts.
+     */
+    function moveView(): HTMLElement[] {
+        const tabs = el("div", "tktabs");
+        const pane = el("div", "tkpane");
+        const list: ["flow" | "messages", string, string][] = [
+            ["flow", "#i-settings", "Ablauf"],
+            ["messages", "#i-message", "Nachrichten"],
+        ];
+        const draft = structuredClone(data!.settings);
+        // Alte Daten: fehlende Felder bekommen die Vorgabe, wie beim Bot.
+        const stored = { ...DefaultTeamMove(), ...draft.move };
+
+        draft.move = { ...stored, messages: MoveMessagesOf(stored.messages, undefined), image: stored.image !== false };
+
+        const flow = moveCard(draft);
+        const texts = moveMessagesCard(draft);
+
+        tabs.setAttribute("aria-label", "Bereiche von Team Move");
+        pane.id = "tmMovePane";
+        pane.setAttribute("role", "tabpanel");
+
+        const open = (next: typeof moveTab, focus = false): void => {
+            if (next !== moveTab) clickSound("primary");
+
+            moveTab = next;
+            tabs.replaceChildren(
+                ...list.map(([id, symbol, label]) => {
+                    const knob = button("tktab", icon(symbol), el("span", "", label));
+
+                    knob.id = `tmmovetab-${id}`;
+                    knob.tabIndex = id === moveTab ? 0 : -1;
+                    knob.setAttribute("role", "tab");
+                    knob.setAttribute("aria-selected", String(id === moveTab));
+                    knob.setAttribute("aria-controls", pane.id);
+                    knob.addEventListener("click", () => open(id, true));
+
+                    return knob;
+                })
+            );
+            pane.setAttribute("aria-labelledby", `tmmovetab-${moveTab}`);
+            pane.replaceChildren(moveTab === "flow" ? flow : texts);
+
+            if (focus) document.getElementById(`tmmovetab-${moveTab}`)?.focus();
+        };
+
+        tabs.addEventListener("keydown", (event) => {
+            const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+
+            if (!step) return;
+
+            event.preventDefault();
+            open(list[(list.findIndex(([id]) => id === moveTab) + step + list.length) % list.length]![0], true);
+        });
+
+        open(moveTab);
+
+        return [tabs, pane];
     }
 
     /* ------------------------------------------------------------
@@ -2945,7 +3235,9 @@ function mount(guildId: string, view: "teams" | "board"): void {
     function paint(): void {
         if (!data) return;
 
-        host.replaceChildren(head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), absenceCard(), moveCard(), formula()]));
+        host.replaceChildren(
+            ...(view === "move" ? moveView() : [head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), absenceCard(), formula()])])
+        );
     }
 
     loading(host, 3);

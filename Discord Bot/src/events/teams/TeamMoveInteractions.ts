@@ -17,7 +17,6 @@ export default class TeamMoveInteractions extends Event {
     async Execute(interaction: Interaction): Promise<void> {
         if (!interaction.isButton() && !interaction.isStringSelectMenu()) return;
         if (!interaction.customId.startsWith(`${TEAM_MOVE_PREFIX}:`)) return;
-        if (!interaction.inCachedGuild()) return;
 
         try {
             await this.client.teamMoveService.Handle(interaction);
