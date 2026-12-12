@@ -21,7 +21,7 @@ import { RenderMoveCard } from "../builder/TeamMoveCard";
 import { CappedTimeout, MOVE_COOLDOWN_MS, MOVE_MAX_DOTS, MOVE_RESULT_MS } from "../constants/TeamMove";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
-import { IsWaitVoice, MayDecide, MoveBlocker, TargetVoice, TeamMentions, VoicePlayers } from "./teams/TeamMove";
+import { InTeamVoice, IsWaitVoice, MayDecide, MoveBlocker, TargetVoice, TeamMentions, VoicePlayers } from "./teams/TeamMove";
 import { ModuleValue } from "../utils/moduleFlags";
 import logger from "../utils/logger";
 
@@ -60,6 +60,7 @@ interface IMoveRequest extends IMoveRef {
 
 const GONE = "Diese Anfrage ist nicht mehr offen.";
 const EXPIRED = "Anfrage abgelaufen.";
+const TESTERS_MS = 60_000;
 
 /**
  * Team Move (J-0034): Warte-Voice betreten, Team wählen, verschoben werden -
@@ -77,6 +78,8 @@ export default class TeamMoveService {
     /** Wer während der Abklingzeit im Warteraum sitzt: "server:user" → Timer bis zu ihrem Ende. */
     private readonly pending = new Map<string, NodeJS.Timeout>();
     private count = 0;
+    /** Developer und Dev-Tester, kurz gemerkt (J-0040): nicht bei jedem Klick aus der Datenbank. */
+    private testers: { at: number; ids: Set<string> } | null = null;
 
     constructor(
         private readonly client: BotClient,
@@ -150,10 +153,13 @@ export default class TeamMoveService {
 
             this.Cooldown(request);
 
+            // Erst schließen (Drop läuft sofort), dann trennen: das VoiceStateUpdate findet keine Anfrage mehr.
+            const inRoom = this.InRoom(request.guild, request.userId, request.waitChannelId);
             const closing = this.Close(request);
 
             await interaction.deferUpdate().catch(() => undefined);
             await closing;
+            if (inRoom) await this.Disconnect(request);
             return;
         }
 
@@ -310,7 +316,7 @@ export default class TeamMoveService {
 
         const expiresAt = Date.now() + move.timeoutSeconds * 1000;
         // Gepingt werden die Teammitglieder, die jetzt im Voice sitzen - nicht der Wartende.
-        const who = MoveWho(TeamMentions(target, team, request.userId));
+        const who = MoveWho(TeamMentions(target, team, request.userId, await this.Testers()));
         const image = await this.Card(request, "ask", team.name, VoicePlayers(target));
 
         if (!this.Current(request)) return;
@@ -359,7 +365,13 @@ export default class TeamMoveService {
             return note("Dieses Team gibt es nicht mehr.");
         }
 
-        if (!MayDecide(team, interaction.user.id)) {
+        // Developer und Dev-Tester zählen wie Kader, wenn sie im Team-Voice sitzen; über die eigene Anfrage entscheidet niemand.
+        const isKader = MayDecide(team, interaction.user.id);
+        const testers = !isKader && InTeamVoice(request.guild, team, interaction.user.id) ? await this.Testers() : undefined;
+
+        if (interaction.user.id === request.userId) return note("Über deine eigene Anfrage entscheidest du nicht.");
+
+        if (!MayDecide(team, interaction.user.id, testers)) {
             return note(`Du bist nicht in **${Name(team.name)}**. ${accept ? "Annehmen" : "Ablehnen"} dürfen nur Teammitglieder.`);
         }
 
@@ -414,6 +426,41 @@ export default class TeamMoveService {
         }
 
         await this.Finish(request, MoveDoneMessage(request.userId, request.team?.name ?? "Team", acceptedBy, request.guild.name));
+    }
+
+    /** Beim Abbruch aus dem Warte-Voice werfen. Scheitert das (z. B. Recht fehlt), wird nur geloggt. */
+    private async Disconnect(request: IMoveRequest): Promise<void> {
+        try {
+            // Inzwischen woanders oder gegangen: dann nichts trennen.
+            if (!this.InRoom(request.guild, request.userId, request.waitChannelId)) return;
+
+            const member = await this.MemberOf(request.guild, request.userId);
+
+            if (member?.voice.channelId === request.waitChannelId) await member.voice.disconnect("Team Move: Anfrage abgebrochen");
+        } catch (error) {
+            logger.warn(`🎧 Team Move: ${request.userId} ließ sich nach dem Abbruch nicht trennen: ${String(error)}`);
+        }
+    }
+
+    /** Developer (Env) und Dev-Tester (dashboard_groups), eine Minute gemerkt. Ohne Datenbank nur die Developer. */
+    private async Testers(): Promise<Set<string>> {
+        if (this.testers && Date.now() - this.testers.at < TESTERS_MS) return this.testers.ids;
+
+        const ids = new Set<string>(this.client.config?.DEV_USER_IDs ?? []);
+
+        try {
+            if (this.client.databaseService.Ready) {
+                const rows = await this.client.databaseService.Query<{ user_id: string }>("SELECT user_id FROM dashboard_groups WHERE group_name = 'devtester'");
+
+                for (const row of rows) ids.add(row.user_id);
+            }
+        } catch (error) {
+            logger.warn(`🎧 Team Move: Dev-Tester nicht geladen, es gelten nur die Developer: ${String(error)}`);
+        }
+
+        this.testers = { at: Date.now(), ids };
+
+        return ids;
     }
 
     private async Expire(request: IMoveRequest, token: string, timeoutSeconds: number): Promise<void> {

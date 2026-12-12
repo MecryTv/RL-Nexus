@@ -33,6 +33,13 @@ export function IsWaitVoice(channel: { type: ChannelType } | null | undefined): 
     return channel?.type === ChannelType.GuildVoice;
 }
 
+/** Sitzt die Person in einem Voice dieses Teams? */
+export function InTeamVoice(guild: Guild, team: Pick<ITeam, "channels">, userId: string): boolean {
+    const channelId = guild.voiceStates.cache.get(userId)?.channelId;
+
+    return !!channelId && TeamVoices(guild, team).some((channel) => channel.id === channelId);
+}
+
 /** Die Sprachkanäle eines Teams: einzeln gewählte, bei "category" alle in der Kategorie. */
 export function TeamVoices(guild: Guild, team: Pick<ITeam, "channels">): VoiceBasedChannel[] {
     const { kind, categoryId, voiceIds } = team.channels;
@@ -74,9 +81,16 @@ export function TargetVoice(guild: Guild, team: Pick<ITeam, "channels">, waitCha
     return best;
 }
 
-/** Annehmen und ablehnen darf, wer mit Discord-Konto im Kader steht - jede Aufgabe. */
-export function MayDecide(team: Pick<ITeam, "players">, userId: string): boolean {
-    return team.players.some((player) => player.discordId === userId);
+/** Keine Tester: für alle, die nur den Kader kennen. */
+const NO_TESTERS: ReadonlySet<string> = new Set();
+
+/**
+ * Annehmen und ablehnen darf, wer mit Discord-Konto im Kader steht - jede Aufgabe.
+ * testers: Developer und Dev-Tester (J-0040), die zählen wie Kader jedes Teams. Wo sie
+ * dafür sitzen müssen (im Team-Voice), prüft der Aufrufer.
+ */
+export function MayDecide(team: Pick<ITeam, "players">, userId: string, testers: ReadonlySet<string> = NO_TESTERS): boolean {
+    return testers.has(userId) || team.players.some((player) => player.discordId === userId);
 }
 
 /** Warum niemand in diesen Voice verschoben werden kann. null: es geht. */
@@ -94,8 +108,8 @@ export function MoveBlocker(guild: Guild, channel: VoiceBasedChannel): "rights" 
  * Kader), die in diesem Moment im Voice sitzen - nicht der Anfragende, keine Bots.
  * Alle; die Grenze fürs Pingen setzt MoveWho().
  */
-export function TeamMentions(channel: VoiceBasedChannel, team: Pick<ITeam, "players">, exceptUserId: string): string[] {
-    return channel.members.filter((member) => !member.user.bot && member.id !== exceptUserId && MayDecide(team, member.id)).map((member) => member.id);
+export function TeamMentions(channel: VoiceBasedChannel, team: Pick<ITeam, "players">, exceptUserId: string, testers: ReadonlySet<string> = NO_TESTERS): string[] {
+    return channel.members.filter((member) => !member.user.bot && member.id !== exceptUserId && MayDecide(team, member.id, testers)).map((member) => member.id);
 }
 
 /** Wie viele Spieler im Voice sitzen (Bots zählen nicht) - die Zahl im Bild. */
