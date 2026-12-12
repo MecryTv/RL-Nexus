@@ -31,6 +31,8 @@ const MAX = "1001";
 const LEA = "1002";
 const TOM = "1003";
 const FREMD = "1004";
+const DEVELOPER = "1005";
+const DEVTESTER = "1006";
 const STAGE = "90071992547409965";
 const ALL_RIGHTS = MOVE_RIGHTS.map((right) => right.flag);
 
@@ -71,7 +73,7 @@ function World() {
     const channels = new Collection<string, any>();
     const moves: string[] = [];
     const ephemerals: IFakeMessage[] = [];
-    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null };
+    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null, disconnects: [] as string[], disconnectError: null as Error | null, onLeave: null as null | ((id: string, before: string | null) => Promise<void>) };
 
     let counter = 0;
     const make = (channelId: string, payload: unknown, list: IFakeMessage[] = messages, ephemeral = false): IFakeMessage => {
@@ -151,6 +153,17 @@ function World() {
                         moves.push(`${id}>${target}`);
                         states.set(id, { channelId: target });
                     },
+                    // Wie Discord: danach kommt das VoiceStateUpdate zurück.
+                    disconnect: async () => {
+                        await pause(1);
+                        if (world.disconnectError) throw world.disconnectError;
+                        world.disconnects.push(id);
+
+                        const before = states.get(id)?.channelId ?? null;
+
+                        states.delete(id);
+                        await world.onLeave?.(id, before);
+                    },
                 },
             });
         }
@@ -179,9 +192,22 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
         modules: ["teams"],
         move: { ...DefaultTeamMove(), enabled: true, waitChannelId: WAIT, ...move } as ITeamMoveSettings,
         teams: [Team(1, "Team Alpha"), Team(2, "Team Nova", { channels: { kind: "channels", categoryId: null, textIds: [], voiceIds: [] } })],
+        devIds: [] as string[],
+        testers: [] as string[],
+        dbDown: false,
     };
     const client = {
-        databaseService: { Ready: true },
+        get config() {
+            return { DEV_USER_IDs: config.devIds };
+        },
+        databaseService: {
+            Ready: true,
+            Query: async () => {
+                if (config.dbDown) throw new Error("Datenbank weg");
+
+                return config.testers.map((user_id) => ({ user_id }));
+            },
+        },
         settings: { Of: async () => ({ modules: config.modules }) },
         teamService: { Settings: async () => ({ move: config.move }), Teams: async () => config.teams },
     } as unknown as BotClient;
@@ -196,6 +222,9 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
 
         world.join(id, channelId);
         await service.Voice({ channelId: before } as VoiceState, { channelId, guild: world.guild, member: world.members.get(id) } as unknown as VoiceState);
+    };
+    world.onLeave = async (id, before) => {
+        await service.Voice({ channelId: before } as VoiceState, { channelId: null, guild: world.guild, member: world.members.get(id) } as unknown as VoiceState);
     };
     /** Klickt in der Nachricht das Element, dessen Custom-ID mit der Aktion anfängt. */
     const click = async (userId: string, message: IFakeMessage, action: string, value?: number, customId?: string) => {
@@ -1240,6 +1269,226 @@ async function checkCards(): Promise<void> {
     }
 }
 
+async function checkDisconnect(): Promise<void> {
+    console.log("\n  — Abbruch trennt aus dem Warte-Voice —");
+
+    {
+        const { world, voice, click, open, seen } = Setup();
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const sent = world.messages.length;
+
+        await click(MAX, seen()!, "cancel");
+        await pause(20);
+        check("„Anfrage abbrechen“ trennt aus dem Warte-Voice", world.disconnects.join() === MAX && !world.states.has(MAX), world.disconnects.join());
+        check("… Anfrage zu, keine neue Nachricht, nichts verschoben", open().length === 0 && world.messages.length === sent && !world.moves.length);
+    }
+
+    {
+        const { world, voice, click, open } = Setup();
+
+        await voice(MAX, WAIT);
+
+        const sent = world.messages.length;
+
+        await click(MAX, world.messages[0]!, "cancel");
+        await pause(20);
+        check("„Abbrechen“ in der Teamauswahl trennt ebenfalls", world.disconnects.join() === MAX && !world.states.has(MAX) && open().length === 0 && world.messages.length === sent, world.disconnects.join());
+    }
+
+    {
+        const { world, voice, click, open, seen } = Setup({ mode: "accept" });
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        // Schon im Warteraum weg (anderer Voice, Ereignis noch nicht da): nichts zu trennen.
+        world.join(MAX, ALPHA_1);
+        await click(MAX, seen()!, "cancel");
+        await pause(20);
+        check("Nicht mehr im Warte-Voice: kein Trennen", !world.disconnects.length && world.states.get(MAX)?.channelId === ALPHA_1 && open().length === 0 && ask.deleted);
+    }
+
+    {
+        const { world, voice, click, seen } = Setup();
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        await click(TOM, world.messages[1]!, "deny");
+        await pause(20);
+        check("Ablehnung durch das Team trennt nicht", !world.disconnects.length && world.states.get(MAX)?.channelId === WAIT && !!seen()?.text.includes("Abgelehnt"));
+    }
+
+    {
+        const { world, voice, click, seen } = Setup({ timeoutSeconds: 0.05 });
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        await pause(80);
+        check("Ablauf der Zeit trennt nicht", !world.disconnects.length && world.states.get(MAX)?.channelId === WAIT && !!seen()?.text.includes("Keine Antwort"));
+    }
+
+    {
+        const { world, voice, click } = Setup({ mode: "auto" });
+
+        await voice(MAX, WAIT);
+        world.state.moveError = new Error("kaputt");
+        await click(MAX, world.messages[0]!, "pick", 1);
+        check("Verschieben (auch gescheitert) trennt nicht", !world.disconnects.length);
+    }
+
+    {
+        const { world, voice, service, click, open, seen } = Setup();
+        const state = service as unknown as { open: Map<string, { state: string }> };
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const status = seen()!;
+
+        state.open.get(`${GUILD}:${MAX}`)!.state = "moving";
+        await click(MAX, status, "cancel");
+        await pause(20);
+        check("Abbrechen bei „moving“ ändert nichts", !world.disconnects.length && open().length === 1 && world.states.get(MAX)?.channelId === WAIT);
+    }
+
+    {
+        const { world, voice, click, open, seen } = Setup({}, 20, 60_000);
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        world.state.disconnectError = new Error("Missing Permissions");
+        await click(MAX, seen()!, "cancel");
+        await pause(20);
+        check("Trennen scheitert (kein Recht): Anfrage trotzdem zu, kein Absturz", open().length === 0 && !world.disconnects.length);
+
+        const sent = world.messages.length;
+
+        world.state.disconnectError = null;
+        await voice(MAX, null);
+        await voice(MAX, WAIT);
+        await pause(20);
+        check("Abklingzeit gilt trotzdem", world.messages.length === sent);
+    }
+}
+
+async function checkTesters(): Promise<void> {
+    console.log("\n  — Developer und Dev-Tester —");
+
+    for (const [name, id, setup] of [
+        ["Dev-Tester", DEVTESTER, (config: { testers: string[] }) => config.testers.push(DEVTESTER)],
+        ["Developer", DEVELOPER, (config: { devIds: string[] }) => config.devIds.push(DEVELOPER)],
+    ] as const) {
+        const { world, config, voice, click, seen } = Setup();
+
+        // Lea und Tom verlassen den Voice; nur der Tester sitzt im Team-Call.
+        world.join(LEA, null);
+        setup(config as never);
+        world.join(id, ALPHA_1);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check(`${name} im Team-Voice ohne Kader: Voice zählt als belegt, Anfrage geht dorthin`, !!ask && ask.channelId === ALPHA_1 && !!seen()?.text.includes("Warte auf Team Alpha"));
+        check(`${name} wird gepingt`, ask.mentions.includes(id), ask.mentions.join());
+        check("Ein normaler Nicht-Kader-Nutzer darf weiterhin nicht", (await click(FREMD, ask, "accept")).includes("Annehmen dürfen nur Teammitglieder") && !world.moves.length);
+        await click(id, ask, "accept");
+        check(`${name} darf annehmen: verschoben`, world.moves.join() === `${MAX}>${ALPHA_1}` && !!seen()?.text.includes("Verschoben"), world.moves.join());
+    }
+
+    {
+        // Ablehnen darf er auch; sitzt er nicht im Team-Voice, zählt er nicht.
+        const { world, config, voice, click, seen } = Setup();
+
+        config.testers.push(DEVTESTER);
+        world.join(DEVTESTER, ALPHA_1);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        world.join(DEVTESTER, WAIT);
+        check("Dev-Tester außerhalb des Team-Voice darf nicht", (await click(DEVTESTER, ask, "deny")).includes("dürfen nur Teammitglieder") && !seen()?.text.includes("Abgelehnt"));
+        world.join(DEVTESTER, ALPHA_1);
+        await click(DEVTESTER, ask, "deny");
+        check("Im Team-Voice darf er ablehnen", !!seen()?.text.includes("Abgelehnt") && !world.moves.length);
+    }
+
+    {
+        // Der Anfragende selbst: kein Ping, keine Entscheidung.
+        const { world, config, voice, click, seen } = Setup();
+
+        world.join(LEA, null);
+        config.testers.push(DEVTESTER);
+        world.join(ALPHA_1, null);
+        world.join(DEVTESTER, ALPHA_1);
+        await voice(DEVTESTER, WAIT);
+        world.join(MAX, ALPHA_2);
+        await click(DEVTESTER, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1];
+
+        check("Nur der Anfragende ist Tester: Voice mit anderem Spieler wird gefragt, ohne Selbst-Ping", !!ask && !ask.mentions.includes(DEVTESTER), ask?.mentions.join());
+        check("… und er entscheidet nicht über die eigene Anfrage", !!ask && (await click(DEVTESTER, ask, "accept")).includes("eigene Anfrage") && !world.moves.length && !!seen());
+    }
+
+    {
+        const { world, config, voice, click } = Setup();
+
+        world.join(LEA, null);
+        config.devIds.push(DEVELOPER);
+        config.testers.push(DEVTESTER);
+        config.dbDown = true;
+        world.join(DEVTESTER, ALPHA_1);
+        world.join(DEVELOPER, ALPHA_1);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check("Datenbank weg: nur Developer aus der Env, kein Absturz", ask.mentions.includes(DEVELOPER) && !ask.mentions.includes(DEVTESTER), ask.mentions.join());
+    }
+
+    {
+        const { world, config, service, voice, click } = Setup();
+        let queries = 0;
+        const db = (service as unknown as { client: { databaseService: { Query: () => Promise<unknown[]> } } }).client.databaseService;
+        const query = db.Query;
+
+        db.Query = async () => {
+            queries++;
+
+            return query();
+        };
+        config.testers.push(DEVTESTER);
+        world.join(DEVTESTER, ALPHA_1);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        await click(FREMD, ask, "accept");
+        await click(FREMD, ask, "deny");
+        await click(DEVTESTER, ask, "deny");
+        check("Dev-Tester-Liste wird gemerkt, nicht pro Klick geladen", queries === 1, String(queries));
+    }
+
+    {
+        const { world, voice, click } = Setup();
+
+        world.join(LEA, null);
+        world.join(FREMD, ALPHA_1);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        check("Normale Nutzer im Voice: „Niemand da“ gilt unverändert nicht, aber ohne Kader kein Ping", world.messages[1]?.mentions.length === 0);
+    }
+}
+
 async function main(): Promise<void> {
     checkSettings();
     checkRejects();
@@ -1251,6 +1500,8 @@ async function main(): Promise<void> {
     await checkCooldown();
     await checkRaces();
     await checkDelivery();
+    await checkDisconnect();
+    await checkTesters();
     await checkCards();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
