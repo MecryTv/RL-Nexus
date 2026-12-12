@@ -369,43 +369,50 @@ Spieler melden sich für einen Zeitraum ab, Captains sehen es (W-0095). Gilt fü
 
 ## Team Move
 
-Wer den **Warte-Voice** betritt, wählt im Text-Chat dieses Kanals ein Team und wird in dessen Voice verschoben (J-0034). Läuft nur, wenn das Modul `teams` an ist und Team Move eingeschaltet ist.
+Wer den **Warte-Voice** betritt, wählt ein Team (im Text-Chat dieses Kanals oder per DM) und wird in dessen Voice verschoben (J-0034). Läuft nur, wenn das Modul `teams` an ist und Team Move eingeschaltet ist.
 
 | Einstellung (`move`) | Vorgabe | |
 |---|---|---|
 | `enabled` | aus | |
 | `waitChannelId` | leer | Sprachkanal, keine Bühne |
 | `mode` | `accept` | `auto`: sofort verschieben. `accept`: jemand aus dem Zielteam muss annehmen |
+| `delivery` | `voice` | Wo die Teamauswahl erscheint: `voice` im Chat des Warte-Voice, `dm` als Direktnachricht. Alte Einstellungen ohne das Feld gelten als `voice` |
+| `image` | an | Die HUD-Karte (Bild) über Teamauswahl und Anfrage. Aus oder nicht zeichenbar: dieselbe Karte ohne Bild |
+| `messages` | Standardtexte | `{ choose: { text, footer }, ask: { text, footer } }`: Text höchstens 400, Fußzeile höchstens 120 Zeichen (`MOVE_TEXT_MAX`, `MOVE_FOOTER_MAX`). Ein leerer Text wird der Standard, eine leere Fußzeile bleibt leer. Alte Daten ohne diese Felder gelten als Vorgabe |
 | `timeoutSeconds` | 120 | 60, 120, 300 oder 600. Die Obergrenze je Server steht in `teams.maxMoveTimeoutSeconds`: das Dashboard bietet nur Zeiten bis dahin an. Wird sie nachträglich gesenkt, gilt die längste erlaubte Zeit, und die Karte sagt das |
 
+- **Zustellung:** `voice`: Die Auswahl steht im Chat des Warte-Voice. Sobald das Team gewählt ist, löscht der Bot sie; Wartestatus, „Abgelehnt“, „Keine Antwort“ und das Ergebnis gehen als **ephemere** Antwort nur an den Spieler (bei Abgelehnt und Keine Antwort samt neuer Auswahl), der Chat bleibt leer. `dm`: Die Auswahl kommt per DM (mit Servernamen) und wird dort bearbeitet; die Klicks kommen ohne `interaction.guild` an, der Dienst findet die Anfrage über Person und Kennung und holt Mitglied und Rechte aus der gespeicherten Gilde. Nimmt der Spieler keine DMs an, fragt der Bot wie bei `voice` im Chat des Warte-Voice.
+- **Karten (Entwurf D „HUD-Karte“, Akzent #ff1e2d):** Teamauswahl = Bild, Text, Team-Menü, „Abbrechen“, Fußzeile. Team-Anfrage = erste Zeile mit den Erwähnungen, Bild, Text, „Annehmen“ (grün) und „Ablehnen“ (rot), Fußzeile. Das Bild (`builder/TeamMoveCard.ts`, PNG, doppelt so fein) zeigt Avatar und Name des Wartenden, einen gestrichelten roten Pfeil und die Kachel des Teams: Teamname (bei der Auswahl „Team wählen“), „N im Voice“ (alle Spieler dort, keine Bots) und höchstens 8 grüne Punkte. Schlägt das Zeichnen fehl, geht die Karte mit demselben Text ohne Bild raus (mit der Überschrift „Team Move“ bzw. „Jemand klopft an“ davor). Warte-, Abgelehnt-, Ergebnis- und Fehlerkarten sind ohne Bild und tragen den Servernamen als Fußzeile.
+- **Platzhalter** (`MOVE_PLACEHOLDERS`, ersetzt von `FillMove()` in `constants/TeamMove.ts`, auch im Dashboard): `{user}` (Teamauswahl im Chat: Erwähnung, per DM der Name; in der Anfrage immer Erwähnung), `{team}` (nur Anfrage), `{server}` und Alias `{guild}`, `{timeout}` (`MoveMinutes`, etwa „2 Minuten“), `{members}` (die genannten Teammitglieder samt „+N weitere“, nur Anfrage) und `{members_count}` (alle Teammitglieder im Voice, auch die über der Ping-Grenze). Was die Nachricht nicht kennt, bleibt leer, ein Unbekanntes wie `{foo}` bleibt stehen. Standard Teamauswahl: „{user}, wohin soll es gehen? Wähle ein Team, ich frage dort für dich nach.“ / „{server} · {timeout}“. Standard Anfrage: „{user} möchte zu {team}. Wer von euch gerade im Voice ist, darf entscheiden.“ / „{server} · läuft ab in {timeout}“.
 - **Auswahl:** nur die Teamnamen, ab 26 Teams mehrere Menüs („Teams 1 – 25“ …), dazu „Anfrage abbrechen“. Wählen und abbrechen darf nur, wer gefragt wurde.
 - **Ziel:** der Voice des Teams mit den meisten Spielern (Bots zählen nicht), bei einer Team-Kategorie alle Sprachkanäle darin. Sitzt nirgends jemand, kommt „Niemand da“ mit neuer Auswahl.
-- **Mit Annahme:** Im Chat des Ziel-Voice steht „Jemand klopft an“. Annehmen und ablehnen darf jeder, der mit Discord-Konto im Kader des Teams steht, egal mit welcher Aufgabe. Nach Ablauf kommt „Keine Antwort“ mit neuer Auswahl.
-- **Aufräumen:** Wer den Warte-Voice verlässt, bricht ab, beide Nachrichten verschwinden. Ergebnisse („Verschoben“, „Verschieben nicht möglich“) löscht der Bot nach 30 Sekunden. Je Person gibt es höchstens eine offene Anfrage.
+- **Mit Annahme:** Im Chat des Ziel-Voice steht „Jemand klopft an“; gepingt werden nur Teammitglieder (mit Discord-Konto im Kader), die im Moment der Anfrage in diesem Voice sitzen, nicht der Wartende und keine Bots (`TeamMentions()` in `services/teams/TeamMove.ts`). `allowedMentions.users` enthält genau diese IDs, kein `parse`: keine Rollen, kein @everyone. Höchstens 25 (`MOVE_MAX_PINGS`), der Rest steht als „+N weitere“ ohne Ping da (`MoveWho()`). Sitzt niemand im Voice, kommt „Niemand da“. Annehmen und ablehnen darf jeder, der mit Discord-Konto im Kader des Teams steht, egal mit welcher Aufgabe. Nach Ablauf kommt „Keine Antwort“ mit neuer Auswahl.
+- **Aufräumen:** Wer den Warte-Voice verlässt, bricht ab, alle Nachrichten (Auswahl, ephemerer Status, Anfrage beim Team, DM) verschwinden. Ergebnisse („Verschoben“, „Verschieben nicht möglich“) löscht der Bot nach 30 Sekunden (die ephemere Antwort ebenso, solange Discord sie noch zulässt). Je Person gibt es höchstens eine offene Anfrage.
 - **Abklingzeit:** Nach Abbrechen, Ablehnen oder Verlassen des Warte-Voice gibt es für diese Person auf diesem Server 30 Sekunden lang keine neue Anfrage (`MOVE_COOLDOWN_MS`). Wer in der Zeit neu betritt und drin bleibt, bekommt die Auswahl von selbst, sobald die Sperre abläuft. Wer vorher wieder geht, bekommt nichts. Wer abbricht und im Raum sitzen bleibt, wird erst beim nächsten Betreten wieder gefragt. Wer nach einer Ablehnung gleich neu wählt, sieht nur für sich die Restzeit.
 - **Namen:** Team- und Anzeigenamen werden maskiert (`Name()` in `builder/TeamMoveView.ts`), `[Text](https://…)` erscheint nie als Link.
 - **Rechte:** im Warte-Voice und in den Team-Voices „Kanal ansehen“, „Verbinden“, „Mitglieder verschieben“ und „Nachrichten senden“ (Text-Chat des Voice). Die Liste steht in `MOVE_RIGHTS` (`services/teams/TeamMove.ts`), Bot und Dashboard nutzen dieselbe; die Karte nennt alle vier. Vor dem Verschieben prüft der Bot im Ziel-Voice die ersten drei. „Nachrichten senden“ braucht er dort nur mit Annahme, für die Anfrage. Ist der Ziel-Voice voll oder fehlt etwas Nötiges, kommt „Verschieben nicht möglich“.
 - **Neustart:** Offene Anfragen und die Timer der Abklingzeit stehen nur im Speicher. Wer auf eine übrig gebliebene Nachricht klickt, bekommt „Anfrage abgelaufen“ und die Nachricht verschwindet; wer noch im Warteraum sitzt, betritt ihn neu.
 
-Dahinter: `events/teams/TeamMoveVoice.ts` und `TeamMoveInteractions.ts` → `services/TeamMoveService.ts` (Ablauf), `services/teams/TeamMove.ts` (Zielwahl, Rechte), `builder/TeamMoveView.ts` (Nachrichten), `constants/TeamMove.ts` (Vorgabe, Zeiten, Säubern; auch im Dashboard). Custom-ID `tmove:<pick|cancel|accept|deny>:<user>:<anfrage>[:<menü>]`.
+Dahinter: `builder/TeamMoveCard.ts` (das Bild), `events/teams/TeamMoveVoice.ts` und `TeamMoveInteractions.ts` → `services/TeamMoveService.ts` (Ablauf), `services/teams/TeamMove.ts` (Zielwahl, Rechte), `builder/TeamMoveView.ts` (Nachrichten), `constants/TeamMove.ts` (Vorgabe, Zeiten, Säubern; auch im Dashboard). Custom-ID `tmove:<pick|cancel|accept|deny>:<user>:<anfrage>[:<menü>]`.
 
 ---
 
 ## Dashboard
 
-Zwei Punkte in der Leiste:
+Drei Punkte in der Leiste:
 
 | Punkt | |
 |---|---|
 | **RL Team-Übersicht** (`/guild/<id>/teams`) | Kategorien, Teams mit Kader und die Rechnung |
 | **Anzeige** (`/guild/<id>/team-board`) | Kanal & Darstellung (samt Senden und Einsammeln), Nachrichten (Kopf, Bilder, Kategorien, Menü und Knopf, Karten-Editor), beim Hub dazu Zeile im Hub |
+| **Team Move** (`/guild/<id>/team-move`) | Reiter „Ablauf“ (an/aus, Warte-Voice, Zustellung, Modus, Verfallszeit, Vorschau) und „Nachrichten“ (Bild an/aus, Text und Fußzeile je Karte mit Platzhalter-Liste, „Auf Standard zurücksetzen“ und Live-Vorschau für Chat und DM). Beide Reiter bearbeiten einen Entwurf, ein Speichern gilt für beide |
 
 | Route | |
 |---|---|
 | `GET <base>/api/guild/:id/teams` | Teams samt gerechneter MMR, Kategorien, Einstellungen, Grenzen, Rollen und Kanäle |
 | `POST <base>/api/guild/:id/teams` | `settings`, `card.preview` (die gezeichnete Karte mit dem Entwurf, auch mit `team` und `categories`), `hub.preview` (der Hub, gepackt wie beim Senden, auch mit `categories`), `categories.save` (Kategorien und Zuordnung gebündelt, danach ein Versand), `group.create`, `group.save`, `group.delete`, `team.create`, `team.save`, `team.delete` (mit `cleanup: { role, channels }`), `team.setup`, `roles.sync`, `publish`, `recall`, `sync`, `members`, `epic` — nur JSON |
 
-**Team Move** ist eine Karte auf der Teams-Seite: an oder aus, Warte-Voice, „Automatisch“ (verschiebt auch in private Team-Voices) oder „Mit Annahme“ und wann eine Anfrage verfällt (1, 2, 5 oder 10 Minuten). Fehlt dem Bot im Warte-Voice oder in einem Team-Voice eines der Rechte von oben, nennt die Karte das.
+**Team Move** hat seinen eigenen Punkt (Teil `team-move`, `renderTeamMove()` in `GuildTeams.ts`; der Stand wird mit den anderen Teams-Seiten über `rlnexus:teams-changed` abgeglichen): an oder aus, Warte-Voice, Zustellung (Warte-Voice-Chat oder DM), „Automatisch“ (verschiebt auch in private Team-Voices) oder „Mit Annahme“ und wann eine Anfrage verfällt (1, 2, 5 oder 10 Minuten). Fehlt dem Bot im Warte-Voice oder in einem Team-Voice eines der Rechte von oben, nennt die Karte das.
 
 Gerechnet wird **nur im Bot**: die Seite zeigt die Werte, die aus der Route kommen. Ein mitgeschickter Prime-Stand wird verworfen — sonst könnte der Browser MMR-Zahlen erfinden.
 
@@ -436,7 +443,7 @@ Gerechnet wird **nur im Bot**: die Seite zeigt die Werte, die aus der Route komm
 
 ```bash
 npm run check:teams   # Formel-Rechner, Team-MMR, Kader saeubern, die Karten, Rollen im Kader, Raenge, Rang-Icons, Aufgaben-Abzeichen, Platzhalter je Spieler, gezeichnete Karte, Menues ab 26 Teams, Team-Hub samt Kette, selbst auffrischen; mit Datenbank: teams.created
-npm run check:teammove # Team Move: Einstellungen, Zielwahl, wer annehmen darf, Menues ab 26 Teams, der Ablauf mit nachgebautem Server
+npm run check:teammove # Team Move: Einstellungen (auch alte ohne delivery), Zielwahl, wer annehmen darf, Menues ab 26 Teams, der Ablauf mit nachgebautem Server, DM samt Rueckfall, Pings (Grenze 25), Loeschen nach der Auswahl, Platzhalter (Chat gegen DM), eigene Texte, Bild und Rueckfall ohne Bild
 npm run icons:teams   # die Abzeichen der Aufgaben neu malen: SVG in teamicons/ -> PNG fuer Galerie und Emojis
 npm run check:absences # Abmeldungen: Tage lesen, Regeln, Zusammenlegen, Zurueckmelden, Stand je Team, Einstellungen, Bild; mit Datenbank: anlegen, aendern, loeschen, aufraeumen
 npm run check:epicname # Epic-Name geaendert: erkennen, selbst holen, Fall und DM, Fenster, umbenennen in allen Kadern und /rank link, Platzhalter, Captain, getippte DM

@@ -1,6 +1,8 @@
-import { ButtonInteraction, Guild, Message, RESTJSONErrorCodes, StringSelectMenuInteraction, VoiceState } from "discord.js";
+import { ButtonInteraction, Guild, GuildMember, Message, MessageFlags, RESTJSONErrorCodes, StringSelectMenuInteraction, VoiceState } from "discord.js";
 import BotClient from "../client/BotClient";
 import {
+    IMoveLook,
+    IMovePayload,
     IMoveRef,
     MoveAskMessage,
     MoveChooseMessage,
@@ -11,17 +13,20 @@ import {
     MoveRetry,
     MoveRetryMessage,
     MoveWaitingMessage,
+    MoveWho,
     Name,
     ReadMoveId,
 } from "../builder/TeamMoveView";
-import { CappedTimeout, MOVE_COOLDOWN_MS, MOVE_RESULT_MS } from "../constants/TeamMove";
+import { RenderMoveCard } from "../builder/TeamMoveCard";
+import { CappedTimeout, MOVE_COOLDOWN_MS, MOVE_MAX_DOTS, MOVE_RESULT_MS } from "../constants/TeamMove";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
-import { IsWaitVoice, MayDecide, MoveBlocker, TargetVoice } from "./teams/TeamMove";
+import { IsWaitVoice, MayDecide, MoveBlocker, TargetVoice, TeamMentions, VoicePlayers } from "./teams/TeamMove";
 import { ModuleValue } from "../utils/moduleFlags";
 import logger from "../utils/logger";
 
-type MoveInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached">;
+/** Auch aus einer DM: dann gibt es keine guild, die Anfrage wird über die Person gefunden. */
+type MoveInteraction = ButtonInteraction | StringSelectMenuInteraction;
 
 /**
  * "choosing": das Menü steht da. "waiting": das Team ist gefragt. "busy": der
@@ -34,8 +39,18 @@ interface IMoveRequest extends IMoveRef {
     guild: Guild;
     waitChannelId: string;
     state: MoveState;
-    /** Die Nachricht im Chat des Warte-Voice. */
+    /** Der Anzeigename des Wartenden (für Bild und {user} in der DM). */
+    userName: string;
+    /** Die Einstellungen, wie sie bei der letzten Prüfung galten: Texte, Bild, Zeit. */
+    move: ITeamMoveSettings;
+    /** Wo die Teamauswahl erscheint. "dm" fällt auf "voice" zurück, wenn die DM nicht ankommt. */
+    delivery: ITeamMoveSettings["delivery"];
+    /** Die Nachricht mit der Auswahl: in der DM oder im Chat des Warte-Voice (dort nur bis zur Teamwahl). */
     prompt: Message | null;
+    /** Im Warte-Voice-Chat: die Antwort nur für die Person (Wartestatus, Ergebnis), ersetzt die Auswahl. */
+    statusId: string | null;
+    /** Die letzte Auswahl-Interaktion der Person: über sie lässt sich die ephemere Antwort ändern. */
+    hook: MoveInteraction | null;
     /** Die Anfrage im Chat des Team-Voice. */
     ask: Message | null;
     team: { id: number; name: string } | null;
@@ -66,7 +81,9 @@ export default class TeamMoveService {
     constructor(
         private readonly client: BotClient,
         private readonly resultMs = MOVE_RESULT_MS,
-        private readonly cooldownMs = MOVE_COOLDOWN_MS
+        private readonly cooldownMs = MOVE_COOLDOWN_MS,
+        /** Zeichnet das Bild; wirft es, geht die Karte ohne Bild raus. */
+        private readonly render: typeof RenderMoveCard = RenderMoveCard
     ) {}
 
     /** Jeder Wechsel im Sprachkanal: Warte-Voice verlassen heißt abbrechen, betreten heißt fragen. */
@@ -97,7 +114,7 @@ export default class TeamMoveService {
 
         const move = await this.Config(guild.id);
 
-        if (move && channelId === move.waitChannelId && IsWaitVoice(guild.channels.cache.get(channelId))) await this.Start(guild, userId, channelId);
+        if (move && channelId === move.waitChannelId && IsWaitVoice(guild.channels.cache.get(channelId))) await this.Start(guild, userId, channelId, move);
     }
 
     /** Menü und Knöpfe. */
@@ -106,13 +123,13 @@ export default class TeamMoveService {
 
         if (!ref) return;
 
-        const request = this.open.get(`${interaction.guild.id}:${ref.userId}`);
+        const request = interaction.guildId ? this.open.get(`${interaction.guildId}:${ref.userId}`) : this.OfDm(ref, interaction.message.id);
 
         if (!request) return this.Outdated(interaction);
 
         if (request.token !== ref.token) {
             // Eine alte Nachricht, während längst eine neue Anfrage läuft, kommt auch weg.
-            if (![request.prompt?.id, request.ask?.id].includes(interaction.message.id)) return this.Outdated(interaction);
+            if (![request.prompt?.id, request.ask?.id, request.statusId].includes(interaction.message.id)) return this.Outdated(interaction);
 
             await interaction.reply(MoveNote(GONE));
             return;
@@ -148,6 +165,13 @@ export default class TeamMoveService {
         await this.Decide(interaction, request, ref.action === "accept");
     }
 
+    /** Eine DM trägt keine Gilde: die Anfrage dieser Person, deren Nachricht oder Kennung passt. */
+    private OfDm(ref: IMoveRef, messageId: string): IMoveRequest | undefined {
+        const mine = [...this.open.values()].filter((request) => request.userId === ref.userId && request.delivery === "dm");
+
+        return mine.find((request) => request.token === ref.token) ?? mine.find((request) => request.prompt?.id === messageId);
+    }
+
     /** Übrig von vor einem Neustart oder aus einer früheren Anfrage: Hinweis, und die Nachricht kommt weg. */
     private async Outdated(interaction: MoveInteraction): Promise<void> {
         // Zwei klicken gleichzeitig oder Discord hakt: aufgeräumt wird trotzdem.
@@ -169,8 +193,9 @@ export default class TeamMoveService {
         return { ...move, waitChannelId: move.waitChannelId, timeoutSeconds: CappedTimeout(move.timeoutSeconds, ModuleValue(TEAMS_MODULE, "maxMoveTimeoutSeconds", guildId)) };
     }
 
-    private async Start(guild: Guild, userId: string, waitChannelId: string): Promise<void> {
-        const teams = await this.client.teamService.Teams(guild.id);
+    private async Start(guild: Guild, userId: string, waitChannelId: string, move: ITeamMoveSettings): Promise<void> {
+        const delivery = move.delivery;
+        const [teams, member] = await Promise.all([this.client.teamService.Teams(guild.id), this.MemberOf(guild, userId)]);
         const key = `${guild.id}:${userId}`;
 
         // Erst nach dem Laden prüfen: bis dahin kann die Person weg oder schon gefragt sein.
@@ -180,11 +205,21 @@ export default class TeamMoveService {
 
         if (left) return this.Schedule(guild, userId, waitChannelId, left);
 
-        const request: IMoveRequest = { guild, userId, token: this.Token(), waitChannelId, state: "busy", prompt: null, ask: null, team: null, targetId: null, timer: null };
+        const request: IMoveRequest = { guild, userId, token: this.Token(), waitChannelId, state: "busy", userName: member?.displayName ?? userId, move, delivery, prompt: null, statusId: null, hook: null, ask: null, team: null, targetId: null, timer: null };
 
         this.open.set(key, request);
 
-        const sent = await this.Send(guild, waitChannelId, MoveChooseMessage(request, teams));
+        let sent: Message | null = null;
+        const image = await this.Card(request, "choose");
+
+        if (delivery === "dm") {
+            sent = await this.Dm(guild, userId, MoveChooseMessage(request, teams, this.Look(request), image));
+
+            // DMs gesperrt: die Auswahl kommt wie sonst in den Chat des Warte-Voice.
+            if (!sent) request.delivery = "voice";
+        }
+
+        sent ??= await this.Send(guild, waitChannelId, MoveChooseMessage(request, teams, this.Look(request), image));
 
         if (!sent) {
             this.Drop(request);
@@ -200,7 +235,7 @@ export default class TeamMoveService {
         request.state = "choosing";
     }
 
-    private async Pick(interaction: StringSelectMenuInteraction<"cached">, request: IMoveRequest): Promise<void> {
+    private async Pick(interaction: StringSelectMenuInteraction, request: IMoveRequest): Promise<void> {
         // Ein zweiter Klick, während der erste noch läuft. Bis hierher kein await.
         if (request.state !== "choosing") {
             await interaction.deferUpdate();
@@ -218,6 +253,10 @@ export default class TeamMoveService {
 
         request.state = "busy";
         request.token = this.Token();
+        request.hook = interaction;
+
+        // Aus der ephemeren Antwort gewählt: sie ist der Status.
+        if (interaction.message.flags?.has(MessageFlags.Ephemeral)) request.statusId = interaction.message.id;
 
         try {
             await interaction.deferUpdate();
@@ -237,6 +276,9 @@ export default class TeamMoveService {
         if (!this.Current(request)) return;
         if (move?.waitChannelId !== request.waitChannelId || !this.InRoom(guild, request.userId, request.waitChannelId)) return this.Close(request);
 
+        // Texte und Zeit gelten, wie sie jetzt eingestellt sind.
+        request.move = move;
+
         const team = teams.find((entry) => entry.id === teamId);
 
         if (!team) {
@@ -245,7 +287,7 @@ export default class TeamMoveService {
 
             request.state = "choosing";
 
-            if (!(await this.Edit(request.prompt, MoveChooseMessage(request, teams)))) await this.Close(request);
+            if (!(await this.Show(request, MoveChooseMessage(request, teams, this.Look(request), await this.Card(request, "choose"))))) await this.Close(request);
             return;
         }
 
@@ -257,7 +299,7 @@ export default class TeamMoveService {
 
         const blocker = MoveBlocker(guild, target);
 
-        if (blocker) return this.Finish(request, MoveFailedMessage(blocker));
+        if (blocker) return this.Finish(request, MoveFailedMessage(blocker, request.guild.name));
 
         request.targetId = target.id;
 
@@ -267,18 +309,24 @@ export default class TeamMoveService {
         }
 
         const expiresAt = Date.now() + move.timeoutSeconds * 1000;
-        const ask = await this.Send(guild, target.id, MoveAskMessage(request, team.name, expiresAt));
+        // Gepingt werden die Teammitglieder, die jetzt im Voice sitzen - nicht der Wartende.
+        const who = MoveWho(TeamMentions(target, team, request.userId));
+        const image = await this.Card(request, "ask", team.name, VoicePlayers(target));
+
+        if (!this.Current(request)) return;
+
+        const ask = await this.Send(guild, target.id, MoveAskMessage(request, team.name, this.Look(request), who, image));
 
         if (!this.Current(request)) {
             await this.Delete(ask);
             return;
         }
 
-        if (!ask) return this.Finish(request, MoveFailedMessage("chat"));
+        if (!ask) return this.Finish(request, MoveFailedMessage("chat", request.guild.name));
 
         request.ask = ask;
 
-        if (!(await this.Edit(request.prompt, MoveWaitingMessage(request, team.name, expiresAt)))) return this.Close(request);
+        if (!(await this.Show(request, MoveWaitingMessage(request, team.name, expiresAt, guild.name)))) return this.Close(request);
         if (!this.Current(request)) return;
 
         request.state = "waiting";
@@ -331,14 +379,14 @@ export default class TeamMoveService {
                 return await this.Retry(request, "denied", teams, move.timeoutSeconds);
             }
 
-            const name = interaction.member.displayName;
+            const name = request.guild.members.cache.get(interaction.user.id)?.displayName ?? interaction.user.globalName ?? interaction.user.username;
             const target = request.targetId ? request.guild.channels.cache.get(request.targetId) : undefined;
 
-            if (!target?.isVoiceBased()) return await this.Finish(request, MoveFailedMessage("failed"));
+            if (!target?.isVoiceBased()) return await this.Finish(request, MoveFailedMessage("failed", request.guild.name));
 
             const blocker = MoveBlocker(request.guild, target);
 
-            if (blocker) return await this.Finish(request, MoveFailedMessage(blocker));
+            if (blocker) return await this.Finish(request, MoveFailedMessage(blocker, request.guild.name));
 
             await this.Move(request, target.id, name);
         } catch (error) {
@@ -348,7 +396,7 @@ export default class TeamMoveService {
     }
 
     private async Move(request: IMoveRequest, targetId: string, acceptedBy: string | null): Promise<void> {
-        const member = request.guild.members.cache.get(request.userId);
+        const member = await this.MemberOf(request.guild, request.userId);
 
         if (!member || member.voice.channelId !== request.waitChannelId) return this.Close(request);
 
@@ -362,10 +410,10 @@ export default class TeamMoveService {
 
             const denied = (error as { code?: unknown }).code === RESTJSONErrorCodes.MissingPermissions;
 
-            return this.Finish(request, MoveFailedMessage(denied ? "rights" : "failed"));
+            return this.Finish(request, MoveFailedMessage(denied ? "rights" : "failed", request.guild.name));
         }
 
-        await this.Finish(request, MoveDoneMessage(request.userId, request.team?.name ?? "Team", acceptedBy));
+        await this.Finish(request, MoveDoneMessage(request.userId, request.team?.name ?? "Team", acceptedBy, request.guild.name));
     }
 
     private async Expire(request: IMoveRequest, token: string, timeoutSeconds: number): Promise<void> {
@@ -397,21 +445,26 @@ export default class TeamMoveService {
         request.token = this.Token();
         request.state = "choosing";
 
-        if (!(await this.Edit(request.prompt, MoveRetryMessage(request, teams, reason, name, timeoutSeconds)))) await this.Close(request);
+        if (!(await this.Show(request, MoveRetryMessage(request, teams, reason, name, timeoutSeconds, request.guild.name)))) await this.Close(request);
     }
 
     /** Fertig: beide Nachrichten zeigen das Ergebnis und verschwinden nach 30 Sekunden. */
-    private async Finish(request: IMoveRequest, view: ReturnType<typeof MoveFailedMessage>): Promise<void> {
+    private async Finish(request: IMoveRequest, view: IMovePayload): Promise<void> {
         if (!this.Current(request)) return;
 
         this.Drop(request);
 
-        const messages = [request.prompt, request.ask].filter((message): message is Message => !!message);
+        const { prompt, ask, hook, statusId } = request;
 
-        await Promise.all(messages.map((message) => this.Edit(message, view)));
+        await Promise.all([this.Edit(ask, view), this.Show(request, view)]);
+
+        // Die Auswahl kann inzwischen durch die ephemere Antwort ersetzt sein.
+        const status = request.statusId ?? statusId;
 
         setTimeout(() => {
-            for (const message of messages) void this.Delete(message);
+            void this.Delete(request.prompt ?? prompt);
+            void this.Delete(ask);
+            void this.DeleteStatus(hook ?? request.hook, status);
         }, this.resultMs).unref();
     }
 
@@ -420,7 +473,7 @@ export default class TeamMoveService {
         if (!this.Current(request)) return;
 
         this.Drop(request);
-        await Promise.all([this.Delete(request.prompt), this.Delete(request.ask)]);
+        await Promise.all([this.Delete(request.prompt), this.Delete(request.ask), this.DeleteStatus(request.hook, request.statusId)]);
     }
 
     private Drop(request: IMoveRequest): void {
@@ -490,7 +543,7 @@ export default class TeamMoveService {
         return guild.voiceStates.cache.get(userId)?.channelId === channelId;
     }
 
-    private async Send(guild: Guild, channelId: string, payload: ReturnType<typeof MoveChooseMessage>): Promise<Message | null> {
+    private async Send(guild: Guild, channelId: string, payload: IMovePayload): Promise<Message | null> {
         const channel = guild.channels.cache.get(channelId);
 
         if (!channel?.isSendable()) return null;
@@ -502,11 +555,97 @@ export default class TeamMoveService {
         });
     }
 
+    /** Worauf sich die Texte beziehen - die DM-Eigenschaft folgt der tatsächlichen Zustellung. */
+    private Look(request: IMoveRequest): IMoveLook {
+        return { server: request.guild.name, userName: request.userName, dm: request.delivery === "dm", timeoutSeconds: request.move.timeoutSeconds, settings: request.move };
+    }
+
+    /**
+     * Das Bild der Karte (Entwurf D). null: aus den Einstellungen abgeschaltet
+     * oder das Zeichnen ging schief - dann geht die Karte mit demselben Text ohne Bild raus.
+     */
+    private async Card(request: IMoveRequest, kind: "choose" | "ask", team = "", players = 0): Promise<Buffer | null> {
+        if (!request.move.image) return null;
+
+        const member = request.guild.members.cache.get(request.userId);
+
+        try {
+            return await this.render({
+                kicker: kind === "choose" ? "Team Move · Warteraum" : "Team Move · Beitrittsanfrage",
+                userName: request.userName,
+                avatarUrl: member?.displayAvatarURL?.({ extension: "png", size: 256 }) ?? null,
+                title: kind === "choose" ? "Team wählen" : team,
+                subtitle: kind === "choose" ? "unten im Menü" : `${players} im Voice`,
+                dots: kind === "choose" ? 0 : Math.min(players, MOVE_MAX_DOTS),
+            });
+        } catch (error) {
+            logger.warn(`🎧 Team Move: Bild nicht gezeichnet, die Karte geht ohne: ${String(error)}`);
+
+            return null;
+        }
+    }
+
+    /** Die Auswahl per DM an die Person; null, wenn sie keine annimmt. */
+    private async Dm(guild: Guild, userId: string, payload: IMovePayload): Promise<Message | null> {
+        const user = guild.members.cache.get(userId)?.user ?? (await this.MemberOf(guild, userId))?.user;
+
+        if (!user) return null;
+
+        return user.send(payload).catch((error) => {
+            logger.info(`🎧 Team Move: DM an ${userId} nicht möglich, die Auswahl kommt in den Warte-Voice: ${String(error)}`);
+
+            return null;
+        });
+    }
+
+    private async MemberOf(guild: Guild, userId: string): Promise<GuildMember | null> {
+        return guild.members.cache.get(userId) ?? (await guild.members.fetch(userId).catch(() => null));
+    }
+
+    /**
+     * Zeigt der Person die Ansicht. DM: die Nachricht wird geändert. Warte-Voice-Chat:
+     * die erste Ansicht nach der Teamwahl ist eine ephemere Antwort, die öffentliche
+     * Auswahl wird gelöscht; danach wird diese Antwort geändert. false: ging nicht.
+     */
+    private async Show(request: IMoveRequest, payload: IMovePayload): Promise<boolean> {
+        if (request.delivery === "dm" || !request.hook) return this.Edit(request.prompt, payload);
+
+        const { hook } = request;
+
+        if (request.statusId) {
+            return hook.webhook.editMessage(request.statusId, { components: payload.components, allowedMentions: payload.allowedMentions, files: payload.files ?? [], attachments: [] }).then(
+                () => true,
+                () => false
+            );
+        }
+
+        try {
+            const status = await hook.followUp({ ...payload, flags: payload.flags | MessageFlags.Ephemeral });
+
+            request.statusId = status.id;
+        } catch (error) {
+            logger.warn(`🎧 Team Move: Antwort für ${request.userId} fehlgeschlagen: ${String(error)}`);
+
+            return false;
+        }
+
+        // Die öffentliche Auswahl hat ihren Zweck erfüllt.
+        await this.Delete(request.prompt);
+        request.prompt = null;
+
+        return true;
+    }
+
+    private async DeleteStatus(hook: MoveInteraction | null, statusId: string | null): Promise<void> {
+        if (hook && statusId) await hook.webhook.deleteMessage(statusId).catch(() => undefined);
+    }
+
     /** false: die Nachricht ist weg oder lässt sich nicht ändern. */
-    private async Edit(message: Message | null, payload: ReturnType<typeof MoveChooseMessage>): Promise<boolean> {
+    private async Edit(message: Message | null, payload: IMovePayload): Promise<boolean> {
         if (!message) return false;
 
-        return message.edit({ components: payload.components, allowedMentions: payload.allowedMentions }).then(
+        // attachments: [] nimmt das Bild der vorigen Ansicht weg, files bringt ein neues mit.
+        return message.edit({ components: payload.components, allowedMentions: payload.allowedMentions, files: payload.files ?? [], attachments: [] }).then(
             () => true,
             () => false
         );

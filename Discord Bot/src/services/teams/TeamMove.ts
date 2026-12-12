@@ -88,3 +88,17 @@ export function MoveBlocker(guild: Guild, channel: VoiceBasedChannel): "rights" 
 
     return null;
 }
+
+/**
+ * Wer bei einer Anfrage genannt und gepingt wird: Teammitglieder (mit Discord-Konto im
+ * Kader), die in diesem Moment im Voice sitzen - nicht der Anfragende, keine Bots.
+ * Alle; die Grenze fürs Pingen setzt MoveWho().
+ */
+export function TeamMentions(channel: VoiceBasedChannel, team: Pick<ITeam, "players">, exceptUserId: string): string[] {
+    return channel.members.filter((member) => !member.user.bot && member.id !== exceptUserId && MayDecide(team, member.id)).map((member) => member.id);
+}
+
+/** Wie viele Spieler im Voice sitzen (Bots zählen nicht) - die Zahl im Bild. */
+export function VoicePlayers(channel: VoiceBasedChannel): number {
+    return Players(channel);
+}

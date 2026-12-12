@@ -142,6 +142,12 @@ export const MODULES: IModule[] = [
                 description: "Wo die Übersicht steht, wie sie aussieht und was darin steht.",
                 icon: "#i-layout",
             },
+            {
+                id: "team-move",
+                name: "Team Move",
+                description: "Wer den Warte-Voice betritt, wählt ein Team und wird verschoben: Ablauf, Zustellung und Nachrichten.",
+                icon: "#i-move",
+            },
         ],
     },
     {

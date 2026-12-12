@@ -249,6 +249,7 @@ export function renderGuild(data: IPayload): void {
         // RL Team-Uebersicht: die Teams selbst und ihre Anzeige im Kanal.
         whenShown(["teams"], () => void import("./GuildTeams.js").then((module) => module.renderTeams(guild.id)));
         whenShown(["team-board"], () => void import("./GuildTeams.js").then((module) => module.renderTeamBoard(guild.id)));
+        whenShown(["team-move"], () => void import("./GuildTeams.js").then((module) => module.renderTeamMove(guild.id)));
         whenShown(["rank-roles"], () => void import("./GuildRankRoles.js").then((module) => module.renderRankRoles(guild.id)));
         whenShown(["clips"], () => void import("./GuildClips.js").then((module) => module.renderClips(guild.id)));
         whenShown(["clip-messages"], () => void import("./GuildClips.js").then((module) => module.renderClipMessages(guild.id)));

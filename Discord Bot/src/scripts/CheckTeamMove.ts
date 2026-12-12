@@ -10,12 +10,13 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
 import { ChannelType, Collection, Guild, PermissionFlagsBits, PermissionsBitField, VoiceState } from "discord.js";
 import BotClient from "../client/BotClient";
-import { MoveAskMessage, MoveChooseMessage, MoveDoneMessage, MoveId, MoveMenus, MoveRetryMessage, MoveWaitingMessage, Name, ReadMoveId } from "../builder/TeamMoveView";
-import { AllowedTimeouts, CappedTimeout, DefaultTeamMove, MOVE_COOLDOWN_MS, TeamMoveOf } from "../constants/TeamMove";
+import { IMoveLook, MoveAskMessage, MoveChooseMessage, MoveFailedMessage, MoveWho, MoveDoneMessage, MoveId, MoveMenus, MoveRetryMessage, MoveWaitingMessage, Name, ReadMoveId } from "../builder/TeamMoveView";
+import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, FillMove, MOVE_FOOTER_MAX, MOVE_TEXT_MAX, MoveMessagesOf, MOVE_COOLDOWN_MS, TeamMoveOf } from "../constants/TeamMove";
 import { DefaultTeamSettings } from "../constants/Teams";
+import type { IMoveCardInput } from "../builder/TeamMoveCard";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
-import { MayDecide, MissingMoveRights, MOVE_RIGHTS, MoveBlocker, TargetVoice } from "../services/teams/TeamMove";
+import { MayDecide, MissingMoveRights, MOVE_RIGHTS, MoveBlocker, TargetVoice, TeamMentions } from "../services/teams/TeamMove";
 import { CheckMove, MoveVoices } from "../routes/DashboardApiTeams";
 import { SetFlags } from "../utils/moduleFlags";
 import { ITeam, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
@@ -48,6 +49,12 @@ interface IFakeMessage {
     channelId: string;
     text: string;
     deleted: boolean;
+    /** Ephemere Antwort (nur für eine Person sichtbar). */
+    ephemeral?: boolean;
+    /** Wer gepingt werden darf (allowedMentions.users) und wie viele Dateien mitgingen. */
+    mentions: string[];
+    files: number;
+    flags: { has(flag: unknown): boolean };
     edit(payload: unknown): Promise<void>;
     delete(): Promise<void>;
 }
@@ -63,8 +70,33 @@ function World() {
     const members = new Collection<string, any>();
     const channels = new Collection<string, any>();
     const moves: string[] = [];
-    const world = { messages, states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null };
+    const ephemerals: IFakeMessage[] = [];
+    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null };
 
+    let counter = 0;
+    const make = (channelId: string, payload: unknown, list: IFakeMessage[] = messages, ephemeral = false): IFakeMessage => {
+        const message: IFakeMessage = {
+            id: `${ephemeral ? "e" : "m"}${++counter}`,
+            channelId,
+            text: Json(payload),
+            deleted: false,
+            ephemeral,
+            mentions: (payload as { allowedMentions?: { users?: string[] } }).allowedMentions?.users ?? [],
+            files: (payload as { files?: unknown[] }).files?.length ?? 0,
+            flags: { has: () => ephemeral },
+            async edit(next) {
+                if (this.deleted) throw new Error("Unknown Message");
+                this.text = Json(next);
+            },
+            async delete() {
+                this.deleted = true;
+            },
+        };
+
+        list.push(message);
+
+        return message;
+    };
     const channel = (id: string, type: ChannelType, parentId: string | null, rawPosition: number) => {
         const entry = {
             id,
@@ -82,23 +114,7 @@ function World() {
             send: async (payload: unknown) => {
                 if (world.mute.has(id)) throw new Error("Missing Permissions");
 
-                const message: IFakeMessage = {
-                    id: `m${messages.length}`,
-                    channelId: id,
-                    text: Json(payload),
-                    deleted: false,
-                    async edit(next) {
-                        if (this.deleted) throw new Error("Unknown Message");
-                        this.text = Json(next);
-                    },
-                    async delete() {
-                        this.deleted = true;
-                    },
-                };
-
-                messages.push(message);
-
-                return message;
+                return make(id, payload);
             },
         };
 
@@ -111,13 +127,20 @@ function World() {
     channel(CATEGORY, ChannelType.GuildCategory, null, 0);
     channel(TEXT, ChannelType.GuildText, CATEGORY, 0);
 
-    const guild = { id: GUILD, channels: { cache: channels }, voiceStates: { cache: states }, members: { cache: members, me: { id: "bot" } } } as unknown as Guild;
+    const guild = { id: GUILD, name: "Testserver", channels: { cache: channels }, voiceStates: { cache: states }, members: { cache: members, me: { id: "bot" }, fetch: async (id: string) => members.get(id) ?? Promise.reject(new Error("Unknown Member")) } } as unknown as Guild;
     const join = (id: string, channelId: string | null, bot = false) => {
         if (!members.has(id)) {
             members.set(id, {
                 id,
                 displayName: id === LEA ? "Lea" : id,
-                user: { bot },
+                user: {
+                    bot,
+                    send: async (payload: unknown) => {
+                        if (world.dmBlocked.has(id)) throw new Error("Cannot send messages to this user");
+
+                        return make(`dm:${id}`, payload);
+                    },
+                },
                 voice: {
                     get channelId() {
                         return states.get(id)?.channelId ?? null;
@@ -136,7 +159,7 @@ function World() {
         else states.delete(id);
     };
 
-    return { ...world, state: world, guild, channels, members, join };
+    return { ...world, state: world, guild, channels, members, join, make };
 }
 
 function Team(id: number, name: string, over: Partial<ITeam> = {}): ITeam {
@@ -150,7 +173,7 @@ function Team(id: number, name: string, over: Partial<ITeam> = {}): ITeam {
 }
 
 /** Der Dienst mit nachgebautem Bot; Klicks laufen wie echte Interaktionen. */
-function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs = 0) {
+function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs = 0, render?: (input: IMoveCardInput) => Promise<Buffer>) {
     const world = World();
     const config = {
         modules: ["teams"],
@@ -162,7 +185,12 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
         settings: { Of: async () => ({ modules: config.modules }) },
         teamService: { Settings: async () => ({ move: config.move }), Teams: async () => config.teams },
     } as unknown as BotClient;
-    const service = new TeamMoveService(client, resultMs, cooldownMs);
+    const renders: IMoveCardInput[] = [];
+    const service = new TeamMoveService(client, resultMs, cooldownMs, async (input) => {
+        renders.push(input);
+
+        return render ? render(input) : Buffer.from("png");
+    });
     const voice = async (id: string, channelId: string | null) => {
         const before = world.states.get(id)?.channelId ?? null;
 
@@ -176,27 +204,56 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
 
         if (!id) throw new Error(`Kein ${action} in: ${message.text}`);
 
+        const inDm = message.channelId.startsWith("dm:");
+        const status = (payload: unknown) => !!(payload as { allowedMentions?: unknown }).allowedMentions;
+
         await service.Handle({
             customId: id,
-            user: { id: userId },
-            guild: world.guild,
+            user: { id: userId, globalName: null, username: userId },
+            guild: inDm ? null : world.guild,
+            guildId: inDm ? null : GUILD,
             member: world.members.get(userId) ?? { displayName: userId },
             message,
             values: [String(value)],
             isStringSelectMenu: () => value !== undefined,
             reply: async (payload: unknown) => void notes.push(Json(payload)),
-            followUp: async (payload: unknown) => void notes.push(Json(payload)),
+            // Der Wartestatus (mit allowedMentions) ist eine eigene ephemere Nachricht, alles andere ein Hinweis.
+            followUp: async (payload: unknown) => {
+                const isStatus = status(payload);
+
+                if (!isStatus) notes.push(Json(payload));
+
+                return Object.assign(world.make("ephemeral", payload, world.ephemerals, true), { status: isStatus });
+            },
+            webhook: {
+                editMessage: async (messageId: string, payload: unknown) => {
+                    const target = world.ephemerals.find((entry) => entry.id === messageId);
+
+                    if (!target || target.deleted) throw new Error("Unknown Message");
+
+                    target.text = Json(payload);
+                },
+                deleteMessage: async (messageId: string) => {
+                    const target = world.ephemerals.find((entry) => entry.id === messageId);
+
+                    if (!target || target.deleted) throw new Error("Unknown Message");
+
+                    target.deleted = true;
+                },
+            },
             deferUpdate: async () => undefined,
         } as never);
 
         return notes.join();
     };
     const open = () => world.messages.filter((message) => !message.deleted);
+    /** Was die Person gerade sieht: ihre ephemere Antwort, sonst die Nachricht im Chat. */
+    const seen = (): IFakeMessage | undefined => world.ephemerals.filter((message) => (message as { status?: boolean }).status).at(-1);
 
     // Lea sitzt im zweiten Team-Voice.
     world.join(LEA, ALPHA_2);
 
-    return { world, config, service, voice, click, open };
+    return { world, config, service, voice, click, open, seen, renders };
 }
 
 function checkSettings(): void {
@@ -204,11 +261,11 @@ function checkSettings(): void {
 
     const base = DefaultTeamMove();
 
-    check("Vorgabe: aus, mit Annahme, 2 Minuten", JSON.stringify(base) === JSON.stringify({ enabled: false, waitChannelId: null, mode: "accept", timeoutSeconds: 120 }));
+    check("Vorgabe: aus, mit Annahme, 2 Minuten, Auswahl im Warte-Voice", JSON.stringify(base) === JSON.stringify({ enabled: false, waitChannelId: null, mode: "accept", timeoutSeconds: 120, delivery: "voice", image: true, messages: DefaultMoveMessages() }));
     check("Alte Daten ohne move bekommen die Vorgabe", JSON.stringify(NormalizeTeamSettings({ channelId: null }).move) === JSON.stringify(base));
     check("Ohne Zeile ebenso", JSON.stringify(NormalizeTeamSettings(null).move) === JSON.stringify(base));
 
-    const stored = { enabled: true, waitChannelId: WAIT, mode: "auto", timeoutSeconds: 600 };
+    const stored = { enabled: true, waitChannelId: WAIT, mode: "auto", timeoutSeconds: 600, delivery: "dm", image: false, messages: { choose: { text: "Hallo {user}", footer: "" }, ask: { text: "{user} → {team}", footer: "{guild}" } } };
 
     check("Gespeichertes bleibt", JSON.stringify(NormalizeTeamSettings({ move: stored }).move) === JSON.stringify(stored));
 
@@ -324,14 +381,14 @@ function checkRightsAndMenus(): void {
     check("200 Teams passen in eine Nachricht", (most.match(/"custom_id":"tmove:pick:/g) ?? []).length === 8);
     check("Die Custom-ID liest sich zurück", ReadMoveId(MoveId("pick", { userId: MAX, token: "t" }, 3))?.userId === MAX);
     check("Fremde Custom-IDs nicht", ReadMoveId("teams:menu") === null);
-    check("Die Anfrage pingt niemanden", MoveAskMessage({ userId: MAX, token: "t" }, "A", 0).allowedMentions.users.length === 0);
+    check("Die Anfrage pingt niemanden", MoveAskMessage({ userId: MAX, token: "t" }, "A").allowedMentions.users.length === 0);
 }
 
 async function checkFlow(): Promise<void> {
     console.log("\n  — Ablauf —");
 
     {
-        const { world, voice, click, open } = Setup();
+        const { world, voice, click, open, seen } = Setup();
 
         await voice(MAX, WAIT);
         await voice(MAX, WAIT);
@@ -347,18 +404,18 @@ async function checkFlow(): Promise<void> {
 
         const ask = world.messages[1]!;
 
-        check("Doppelklick: nur eine Anfrage, im Chat des vollsten Team-Voice", open().length === 2 && ask.channelId === ALPHA_2 && ask.text.includes("Jemand klopft an"));
-        check("Der Warteraum zeigt „Warte auf“", prompt.text.includes("Warte auf Team Alpha"));
+        check("Doppelklick: nur eine Anfrage, im Chat des vollsten Team-Voice; die Auswahl ist gelöscht", prompt.deleted && open().length === 1 && ask.channelId === ALPHA_2 && ask.text.includes("tmove:accept"));
+        check("Der Wartestatus kommt ephemer an die Person", world.ephemerals.filter((entry) => (entry as { status?: boolean }).status).length === 1 && !!seen()?.text.includes("Warte auf Team Alpha") && !open().some((message) => message.text.includes("Warte auf")));
         check("Ein Nicht-Mitglied darf nicht annehmen", (await click(FREMD, ask, "accept")).includes("Annehmen dürfen nur Teammitglieder") && !world.moves.length);
         check("Auch nicht ablehnen", (await click(FREMD, ask, "deny")).includes("Ablehnen dürfen nur Teammitglieder") && !ask.deleted);
 
         await Promise.all([click(LEA, ask, "accept"), click(TOM, ask, "accept")]);
 
         check("Zwei nehmen gleichzeitig an: einmal verschoben", world.moves.join() === `${MAX}>${ALPHA_2}`, world.moves.join());
-        check("Beide Nachrichten zeigen das Ergebnis", [prompt, ask].every((message) => message.text.includes("Verschoben") && message.text.includes("Angenommen von")));
+        check("Beide Nachrichten zeigen das Ergebnis", [seen()!, ask].every((message) => message.text.includes("Verschoben") && message.text.includes("Angenommen von")));
 
         await pause(40);
-        check("Das Ergebnis verschwindet wieder", open().length === 0);
+        check("Das Ergebnis verschwindet wieder", open().length === 0 && !!seen()?.deleted);
     }
 
     {
@@ -371,7 +428,7 @@ async function checkFlow(): Promise<void> {
         const acceptId = /"custom_id":"(tmove:accept:[^"]+)"/.exec(ask.text)![1]!;
 
         await voice(MAX, null);
-        check("Warteraum verlassen: beide Nachrichten weg", open().length === 0);
+        check("Warteraum verlassen: alle Nachrichten weg, auch der ephemere Status", open().length === 0 && !!world.ephemerals.every((entry) => entry.deleted));
         check("Annehmen danach verschiebt nicht", (await click(LEA, ask, "accept", undefined, acceptId)).includes("Anfrage abgelaufen") && !world.moves.length);
     }
 
@@ -387,76 +444,77 @@ async function checkFlow(): Promise<void> {
     }
 
     {
-        const { world, voice, click, open } = Setup();
+        const { world, voice, click, open, seen } = Setup();
 
         await voice(MAX, WAIT);
 
-        const prompt = world.messages[0]!;
+        const first = world.messages[0]!;
 
-        await click(MAX, prompt, "pick", 1);
+        await click(MAX, first, "pick", 1);
 
+        const prompt = seen()!;
         const ask = world.messages[1]!;
         const oldAccept = /"custom_id":"(tmove:accept:[^"]+)"/.exec(ask.text)![1]!;
 
         await click(TOM, ask, "deny");
-        check("Abgelehnt: neue Auswahl, Anfrage weg", ask.deleted && prompt.text.includes("Abgelehnt") && prompt.text.includes("Anderes Team wählen"));
+        check("Abgelehnt: neue Auswahl (ephemer), Anfrage weg, nichts bleibt im Chat", ask.deleted && open().length === 0 && prompt.text.includes("Abgelehnt") && prompt.text.includes("Anderes Team wählen"));
         check("Der alte Knopf zählt nicht mehr", (await click(LEA, ask, "accept", undefined, oldAccept)).includes("Anfrage abgelaufen") && !world.moves.length);
 
         await click(MAX, prompt, "pick", 2);
-        check("Leeres Team: „Niemand da“, kein Verschieben", prompt.text.includes("Niemand da") && !world.moves.length && open().length === 1);
+        check("Leeres Team: „Niemand da“, kein Verschieben", prompt.text.includes("Niemand da") && !world.moves.length && open().length === 0);
 
         await click(MAX, prompt, "cancel");
-        check("Abbrechen löscht die Nachricht", open().length === 0);
+        check("Abbrechen löscht die Nachricht", open().length === 0 && prompt.deleted);
     }
 
     {
-        const { world, voice, click, open } = Setup({ mode: "auto" });
+        const { world, voice, click, open, seen } = Setup({ mode: "auto" });
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Automatisch: sofort verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && world.messages.length === 1 && world.messages[0]!.text.includes("Verschoben"));
+        check("Automatisch: sofort verschoben, Ergebnis ephemer, Auswahl gelöscht", world.moves.join() === `${MAX}>${ALPHA_2}` && world.messages.length === 1 && world.messages[0]!.deleted && !!seen()?.text.includes("Verschoben"));
 
         // Das eigene Verschieben kommt als Ereignis zurück und darf das Ergebnis nicht löschen.
         await voice(MAX, ALPHA_2);
-        check("Das Ergebnis bleibt erst stehen", open().length === 1);
+        check("Das Ergebnis bleibt erst stehen", open().length === 0 && !seen()!.deleted);
     }
 
     {
-        const { world, voice, click } = Setup({ mode: "auto" });
+        const { world, voice, click, seen } = Setup({ mode: "auto" });
 
         world.state.denied.add(ALPHA_2);
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Fehlende Rechte: „Verschieben nicht möglich“", world.messages[0]!.text.includes("Verschieben nicht möglich") && !world.moves.length);
+        check("Fehlende Rechte: „Verschieben nicht möglich“", seen()!.text.includes("Verschieben nicht möglich") && !world.moves.length);
     }
 
     {
-        const { world, voice, click } = Setup({ mode: "auto" });
+        const { world, voice, click, seen } = Setup({ mode: "auto" });
 
         world.state.lacking.set(ALPHA_2, PermissionFlagsBits.SendMessages);
         world.state.mute.add(ALPHA_2);
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Automatisch, Ziel-Voice ohne „Nachrichten senden“: wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && world.messages[0]!.text.includes("Verschoben"), world.moves.join());
+        check("Automatisch, Ziel-Voice ohne „Nachrichten senden“: wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && seen()!.text.includes("Verschoben"), world.moves.join());
     }
 
     {
-        const { world, voice, click } = Setup({ mode: "auto" });
+        const { world, voice, click, seen } = Setup({ mode: "auto" });
 
         world.state.moveError = new Error("kaputt");
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Discord lehnt das Verschieben ab: ebenso", world.messages[0]!.text.includes("Verschieben nicht möglich"));
+        check("Discord lehnt das Verschieben ab: ebenso", seen()!.text.includes("Verschieben nicht möglich"));
     }
 
     {
-        const { world, voice, click } = Setup();
+        const { world, voice, click, seen } = Setup();
 
         world.state.lacking.set(ALPHA_2, PermissionFlagsBits.SendMessages);
         world.state.mute.add(ALPHA_2);
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        check("Mit Annahme, im Team-Chat darf der Bot nicht schreiben: Hinweis auf den Chat", world.messages[0]!.text.includes("Ich kann im Chat dieses Voice nicht schreiben") && !world.moves.length);
+        check("Mit Annahme, im Team-Chat darf der Bot nicht schreiben: Hinweis auf den Chat", seen()!.text.includes("Ich kann im Chat dieses Voice nicht schreiben") && !world.moves.length);
     }
 
     {
@@ -469,12 +527,12 @@ async function checkFlow(): Promise<void> {
 
     {
         // 0,05 Sekunden statt einer Minute.
-        const { world, voice, click, open } = Setup({ timeoutSeconds: 0.05 });
+        const { world, voice, click, open, seen } = Setup({ timeoutSeconds: 0.05 });
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
         await pause(90);
-        check("Keine Reaktion: „Keine Antwort“, Anfrage weg", open().length === 1 && world.messages[0]!.text.includes("Keine Antwort") && world.messages[1]!.deleted);
+        check("Keine Reaktion: „Keine Antwort“ (ephemer), Anfrage weg", open().length === 0 && !!seen()?.text.includes("Keine Antwort") && world.messages[1]!.deleted);
     }
 
     {
@@ -488,13 +546,13 @@ async function checkFlow(): Promise<void> {
     {
         SetFlags([{ module: "teams", status: "on", notice: null, values: { maxMoveTimeoutSeconds: 60 } }], [], []);
 
-        const { world, voice, click } = Setup({ timeoutSeconds: 600 });
+        const { world, voice, click, seen } = Setup({ timeoutSeconds: 600 });
         const before = Date.now();
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
 
-        const until = Number(/<t:(\d+):R>/.exec(world.messages[1]!.text)?.[1]) * 1000;
+        const until = Number(/<t:(\d+):R>/.exec(seen()!.text)?.[1]) * 1000;
 
         check("Gesenkte Grenze gilt auch für alte Einstellungen", until > before && until <= Date.now() + 60_000);
         await voice(MAX, null);
@@ -579,7 +637,7 @@ async function checkLinks(): Promise<void> {
     for (const [label, name] of Object.entries(names)) {
         const views = [
             MoveWaitingMessage(ref, name, 0),
-            MoveAskMessage(ref, name, 0),
+            MoveAskMessage(ref, name),
             MoveDoneMessage(MAX, name, name),
             ...(["denied", "timeout", "empty"] as const).map((reason) => MoveRetryMessage(ref, [{ id: 1, name: "A" }], reason, name, 60)),
         ];
@@ -700,22 +758,20 @@ async function checkCooldown(): Promise<void> {
     }
 
     {
-        const { world, voice, click, open } = Setup({}, 20, 80);
+        const { world, voice, click, open, seen } = Setup({}, 20, 80);
 
         await voice(MAX, WAIT);
-
-        const prompt = world.messages[0]!;
-
-        await click(MAX, prompt, "pick", 1);
+        await click(MAX, world.messages[0]!, "pick", 1);
         await click(LEA, world.messages[1]!, "deny");
 
+        const prompt = seen()!;
         const note = await click(MAX, prompt, "pick", 1);
 
-        check("Nach Ablehnen: Hinweis mit Restzeit, keine neue Anfrage", note.includes("Warte noch 1 Sekunde") && world.messages.length === 2 && open().length === 1, note);
+        check("Nach Ablehnen: Hinweis mit Restzeit, keine neue Anfrage", note.includes("Warte noch 1 Sekunde") && world.messages.length === 2 && open().length === 0, note);
 
         await pause(100);
         await click(MAX, prompt, "pick", 1);
-        check("Danach geht die Auswahl wieder", world.messages.length === 3 && world.messages[2]!.text.includes("Jemand klopft an"));
+        check("Danach geht die Auswahl wieder", world.messages.length === 3 && world.messages[2]!.text.includes("tmove:accept"));
         await voice(MAX, null);
     }
 
@@ -746,13 +802,13 @@ async function checkCooldown(): Promise<void> {
     }
 
     {
-        const { world, voice, click } = Setup({}, 20, MOVE_COOLDOWN_MS);
+        const { world, voice, click, seen } = Setup({}, 20, MOVE_COOLDOWN_MS);
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
         await click(LEA, world.messages[1]!, "deny");
 
-        const note = await click(MAX, world.messages[0]!, "pick", 1);
+        const note = await click(MAX, seen()!, "pick", 1);
 
         check("Die Sperre dauert 30 Sekunden", note.includes("Warte noch 30 Sekunden"), note);
         await voice(MAX, null);
@@ -822,12 +878,13 @@ async function checkRaces(): Promise<void> {
     }
 
     for (const first of ["accept", "deny"] as const) {
-        const { world, voice, click } = Setup();
+        const { world, voice, click, seen } = Setup();
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
 
-        const [prompt, ask] = world.messages as [IFakeMessage, IFakeMessage];
+        const ask = world.messages[1]!;
+        const prompt = seen()!;
         const second = first === "accept" ? "deny" : "accept";
         const notes = await Promise.all([click(LEA, ask, first), click(TOM, ask, second)]);
         const moved = first === "accept" ? `${MAX}>${ALPHA_2}` : "";
@@ -841,7 +898,7 @@ async function checkRaces(): Promise<void> {
     }
 
     {
-        const { world, config, voice, click } = Setup();
+        const { world, config, voice, click, seen } = Setup();
 
         // 30 Teams, nur bei Nummer 28 sitzt jemand.
         config.teams = Array.from({ length: 30 }, (_, index) =>
@@ -857,9 +914,329 @@ async function checkRaces(): Promise<void> {
 
         const ask = world.messages[1];
 
-        check("Wahl aus dem zweiten Menü: das richtige Team wird gefragt", !!ask && ask.channelId === ALPHA_2 && ask.text.includes("Team 28") && prompt.text.includes("Warte auf Team 28"));
+        check("Wahl aus dem zweiten Menü: das richtige Team wird gefragt", !!ask && ask.channelId === ALPHA_2 && ask.text.includes("Team 28") && !!seen()?.text.includes("Warte auf Team 28"));
         await click(LEA, ask!, "accept");
-        check("… und nach dem Annehmen wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && prompt.text.includes("Verschoben"), world.moves.join());
+        check("… und nach dem Annehmen wird verschoben", world.moves.join() === `${MAX}>${ALPHA_2}` && !!seen()?.text.includes("Verschoben"), world.moves.join());
+    }
+}
+
+async function checkDelivery(): Promise<void> {
+    console.log("\n  — Zustellung, Pings, Aufräumen —");
+
+    // Alte Einstellungen ohne delivery.
+    const legacy = { enabled: true, waitChannelId: WAIT, mode: "auto", timeoutSeconds: 300 };
+
+    check("Alte Einstellungen ohne delivery: Warte-Voice", NormalizeTeamSettings({ move: legacy }).move.delivery === "voice");
+    check("Unsinn bei delivery: Warte-Voice", TeamMoveOf({ delivery: "mail" }, DefaultTeamMove()).delivery === "voice");
+    check("Gespeichertes dm bleibt, fehlendes Feld ändert nichts", TeamMoveOf({ delivery: "dm" }).delivery === "dm" && TeamMoveOf({ mode: "auto" }, { ...DefaultTeamMove(), delivery: "dm" }).delivery === "dm");
+
+    const { guild } = World();
+    const check_ = (input: unknown): string => {
+        try {
+            CheckMove(guild, input, undefined, 600);
+            return "";
+        } catch (thrown) {
+            return (thrown as Error).message;
+        }
+    };
+    const good = { enabled: true, waitChannelId: WAIT, mode: "accept", timeoutSeconds: 120 };
+
+    check("Dashboard: delivery dm und voice gehen durch, fehlendes auch", check_({ ...good, delivery: "dm" }) === "" && check_({ ...good, delivery: "voice" }) === "" && check_(good) === "");
+    check("Dashboard: unbekannte delivery wird abgewiesen", check_({ ...good, delivery: "mail" }).includes("DM"));
+
+    // Pings.
+    {
+        const { world, voice, click } = Setup();
+
+        world.join(TOM, ALPHA_2);
+        world.join("2000", ALPHA_2, true);
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check("Anfrage erwähnt alle im Team-Voice, nicht den Bot", ask.text.includes(`<@${LEA}>`) && ask.text.includes(`<@${TOM}>`) && !ask.text.includes("<@2000>"));
+        check("Die erste Zeile nennt die Teammitglieder im Voice, nicht den Wartenden", Contents(ask.text).split("\n")[0]!.includes(`<@${LEA}>`) && !Contents(ask.text).split("\n")[0]!.includes(`<@${MAX}>`));
+
+        const message = MoveAskMessage({ userId: MAX, token: "t" }, "Alpha", undefined, MoveWho([LEA, TOM]));
+
+        check("allowedMentions: nur diese Nutzer, keine Rollen, kein @everyone", JSON.stringify(message.allowedMentions) === JSON.stringify({ users: [LEA, TOM], parse: [] }));
+
+        const crowd = { members: new Collection(Array.from({ length: 130 }, (_, index) => [String(5000 + index), { id: String(5000 + index), user: { bot: false } }])) } as never;
+        const everyone = { players: Array.from({ length: 130 }, (_, index) => ({ discordId: String(5000 + index), role: "player" })) } as never;
+        const many = MoveAskMessage({ userId: MAX, token: "t" }, "Alpha", undefined, MoveWho(TeamMentions(crowd, everyone, MAX)));
+
+        check("Höchstens 25 Pings, der Rest nur als „+N weitere“", TeamMentions(crowd, everyone, MAX).length === 130 && many.allowedMentions.users.length === 25 && Contents(Json(many)).includes("+105 weitere") && !Contents(Json(many)).includes("<@5025>"));
+        check("Ohne Mitglieder: kein Ping, keine Erwähnungszeile", MoveAskMessage({ userId: MAX, token: "t" }, "Alpha").allowedMentions.users.length === 0);
+        await voice(MAX, null);
+    }
+
+    // Auswahl im Warte-Voice: gelöscht nach der Wahl, Rest ephemer, Chat bleibt leer.
+    {
+        const { world, voice, click, open, seen } = Setup({}, 20);
+
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+
+        await click(MAX, prompt, "pick", 1);
+        check("Warte-Voice: Auswahl nach der Teamwahl gelöscht, Status ephemer", prompt.deleted && !!seen()?.text.includes("Warte auf Team Alpha") && open().length === 1);
+
+        await click(TOM, world.messages[1]!, "deny");
+        check("Ablehnung: nichts bleibt im Warte-Chat, die neue Auswahl ist ephemer", open().length === 0 && !!seen()?.text.includes("Abgelehnt"));
+
+        await click(MAX, seen()!, "pick", 1);
+        await click(LEA, world.messages[2]!, "accept");
+        check("Zweite Runde klappt aus der ephemeren Antwort", world.moves.join() === `${MAX}>${ALPHA_2}` && !!seen()?.text.includes("Verschoben"));
+        await pause(40);
+        check("Ergebnis wird danach gelöscht, im Chat liegt nichts", open().length === 0 && !!seen()?.deleted);
+    }
+
+    // DM.
+    {
+        const { world, voice, click, open, seen } = Setup({ delivery: "dm" }, 20);
+
+        await voice(MAX, WAIT);
+
+        const dm = world.messages[0]!;
+
+        check("DM: Auswahl kommt per DM, nicht in den Warte-Chat", dm.channelId === `dm:${MAX}` && dm.text.includes("Team Move") && dm.text.includes("Testserver") && world.messages.length === 1);
+        check("DM: ein Fremder darf nicht wählen", (await click(FREMD, dm, "pick", 1)).includes("Das ist die Auswahl von"));
+
+        await click(MAX, dm, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check("DM: Teamauswahl ohne guild, Anfrage im Team-Chat", ask.channelId === ALPHA_2 && ask.text.includes("tmove:accept") && dm.text.includes("Warte auf Team Alpha") && !dm.deleted && !world.ephemerals.length);
+
+        await click(TOM, ask, "deny");
+        check("DM: Ablehnung bearbeitet die DM mit neuer Auswahl", dm.text.includes("Abgelehnt") && ask.deleted && !dm.deleted);
+
+        await click(MAX, dm, "pick", 1);
+        await click(LEA, world.messages[2]!, "accept");
+        check("DM: angenommen, verschoben, Ergebnis in der DM", world.moves.join() === `${MAX}>${ALPHA_2}` && dm.text.includes("Verschoben") && !seen());
+        await pause(40);
+        check("DM: Ergebnis verschwindet wieder", open().length === 0);
+    }
+
+    {
+        const { world, voice, click, open } = Setup({ delivery: "dm" });
+
+        await voice(MAX, WAIT);
+
+        const dm = world.messages[0]!;
+
+        await click(MAX, dm, "cancel");
+        check("DM: Abbrechen löscht die DM", dm.deleted && open().length === 0);
+    }
+
+    {
+        const { world, voice, open } = Setup({ delivery: "dm" });
+
+        await voice(MAX, WAIT);
+        await voice(MAX, null);
+        check("DM: Warteraum verlassen löscht die DM", world.messages[0]!.deleted && open().length === 0);
+    }
+
+    {
+        // Nach einem Neustart kennt der Dienst die alte DM nicht mehr.
+        const old = Setup({ delivery: "dm" });
+
+        await old.voice(MAX, WAIT);
+
+        const fresh = Setup({ delivery: "dm" });
+        const note = await fresh.click(MAX, old.world.messages[0]!, "cancel");
+
+        check("DM nach Neustart: „Anfrage abgelaufen“, DM weg", note.includes("Anfrage abgelaufen") && old.world.messages[0]!.deleted);
+    }
+
+    // DM gesperrt: Rückfall auf den Warte-Voice-Chat.
+    {
+        const { world, voice, click, open, seen } = Setup({ delivery: "dm" }, 20);
+
+        world.dmBlocked.add(MAX);
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+
+        check("DMs gesperrt: die Auswahl kommt in den Warte-Voice-Chat", prompt.channelId === WAIT && open().length === 1);
+
+        await click(MAX, prompt, "pick", 1);
+        check("… und verhält sich wie dort: Auswahl gelöscht, Status ephemer", prompt.deleted && !!seen()?.text.includes("Warte auf Team Alpha"));
+        await click(LEA, world.messages[1]!, "accept");
+        check("… verschoben", world.moves.join() === `${MAX}>${ALPHA_2}`);
+        await voice(MAX, null);
+    }
+
+    {
+        // Die Person ist nicht (mehr) bekannt: auch das ist ein Rückfall, kein Fehler.
+        const { world, voice, open } = Setup({ delivery: "dm" });
+
+        world.members.get(MAX);
+        world.join(MAX, null);
+        world.members.delete(MAX);
+        await voice(MAX, WAIT).catch(() => undefined);
+        check("DM ohne bekanntes Mitglied: still ohne Absturz", open().length <= 1);
+    }
+}
+
+async function checkCards(): Promise<void> {
+    console.log("\n  — Karten, Texte, Bild —");
+
+    const ref = { userId: MAX, token: "t" };
+    const look = (over: Partial<IMoveLook> = {}): IMoveLook => ({ server: "RL Nexus", userName: "Max", dm: false, timeoutSeconds: 120, settings: { messages: DefaultMoveMessages() }, ...over });
+    const teams = [{ id: 1, name: "Team Alpha" }];
+
+    // Platzhalter, Chat gegen DM.
+    {
+        const chat = MoveChooseMessage(ref, teams, look());
+        const dm = MoveChooseMessage(ref, teams, look({ dm: true }));
+        const chatText = Contents(Json(chat));
+        const dmText = Contents(Json(dm));
+
+        check("Standardtext: Teamauswahl im Chat mit Erwähnung, Fußzeile mit Server und Zeit", chatText.includes(`<@${MAX}>, wohin soll es gehen? Wähle ein Team, ich frage dort für dich nach.`) && chatText.includes("RL Nexus · 2 Minuten"), chatText);
+        check("In der DM steht {user} als Name, ohne Erwähnung und ohne Ping", dmText.includes("Max, wohin soll es gehen?") && !dmText.includes(`<@${MAX}>`) && dm.allowedMentions.users.length === 0);
+        check("Im Chat pingt nur die erste Frage den Gefragten", JSON.stringify(chat.allowedMentions.users) === JSON.stringify([MAX]));
+        check("Teamauswahl: Menü und Knopf „Abbrechen“", Json(chat).includes('"custom_id":"tmove:pick:') && Json(chat).includes('"label":"Abbrechen"'));
+        check("Ein Name mit Markdown bleibt unschädlich", Contents(Json(MoveChooseMessage(ref, teams, look({ dm: true, userName: "[x](https://evil.example)" })))).includes("\\[x\\]"));
+
+        const all = { user: "<@1>", team: "T", server: "S", guild: "S2", timeout: "5 Minuten", members: "@a", members_count: "1" };
+
+        check("Alle Platzhalter, {guild} wie {server}", FillMove("{user}|{team}|{server}|{guild}|{timeout}|{members}|{members_count}", "ask", all) === "<@1>|T|S|S2|5 Minuten|@a|1");
+        check("Unbekanntes bleibt stehen, in der Teamauswahl bleiben {team} und {members} leer", FillMove("{foo} {team}{members_count}!", "choose", all) === "{foo} !");
+    }
+
+    // Eigene Texte und die Fußzeile.
+    {
+        const messages = { choose: { text: "Hey {user} bei {guild}", footer: "" }, ask: { text: "{members_count} da: {members} - {team}", footer: "bis {timeout}" } };
+        const custom = look({ settings: { messages } });
+        const choose = Contents(Json(MoveChooseMessage(ref, teams, custom)));
+        const ask = Contents(Json(MoveAskMessage(ref, "Team Alpha", custom, MoveWho([LEA, TOM]))));
+
+        check("Eigener Text der Teamauswahl, leere Fußzeile: keine", choose.includes(`Hey <@${MAX}> bei RL Nexus`) && !choose.includes("·") && choose.split("\n").length === 2, choose);
+        check("Eigener Text der Anfrage mit {members}, {members_count}, {team}", ask.includes(`2 da: <@${LEA}> <@${TOM}> - **Team Alpha**`) && ask.includes("bis 2 Minuten"), ask);
+        check("Team-Anfrage: erste Zeile = Erwähnungen, dann der Text", ask.split("\n")[0] === `<@${LEA}> <@${TOM}>`);
+        check("Team-Anfrage: Annehmen grün, Ablehnen rot", Json(MoveAskMessage(ref, "A", custom)).includes('"style":3') && Json(MoveAskMessage(ref, "A", custom)).includes('"style":4'));
+        check("Karten haben den Akzent #ff1e2d", [MoveChooseMessage(ref, teams, custom), MoveAskMessage(ref, "A", custom)].every((view) => Json(view).includes(`"accent_color":${0xff1e2d}`)));
+
+        const standard = Contents(Json(MoveAskMessage(ref, "Team Alpha", look(), MoveWho([LEA]))));
+
+        check("Standardtext der Anfrage und Fußzeile", standard.includes(`<@${MAX}> möchte zu **Team Alpha**. Wer von euch gerade im Voice ist, darf entscheiden.`) && standard.includes("RL Nexus · läuft ab in 2 Minuten"), standard);
+        check("Warten, Abgelehnt und Ergebnis tragen den Server in der Fußzeile", [MoveWaitingMessage(ref, "A", 0, "RL Nexus"), MoveRetryMessage(ref, teams, "denied", "A", 60, "RL Nexus"), MoveDoneMessage(MAX, "A", null, "RL Nexus"), MoveFailedMessage("full", "RL Nexus")].every((view) => Contents(Json(view)).includes("RL Nexus")));
+    }
+
+    // Einstellungen: Vorgabe, alte Daten, Längen.
+    {
+        const old = NormalizeTeamSettings({ move: { enabled: true, waitChannelId: WAIT, mode: "accept", timeoutSeconds: 120 } }).move;
+
+        check("Alte Daten ohne Bild und Texte: Bild an, Standardtexte", old.image === true && JSON.stringify(old.messages) === JSON.stringify(DefaultMoveMessages()));
+        check("Ein Text allein ändert nur ihn", MoveMessagesOf({ ask: { text: "Neu" } }, undefined).ask.text === "Neu" && MoveMessagesOf({ ask: { text: "Neu" } }, undefined).choose.text === DefaultMoveMessages().choose.text);
+
+        const kept = MoveMessagesOf({ choose: { footer: 5 } }, { choose: { text: "Mein Text", footer: "Mein Fuß" } });
+
+        check("Kein Text: der alte Wert bleibt", kept.choose.text === "Mein Text" && kept.choose.footer === "Mein Fuß");
+        check("Leerer Text wird der Standard, leere Fußzeile bleibt leer", MoveMessagesOf({ choose: { text: "  ", footer: "" } }, undefined).choose.text === DefaultMoveMessages().choose.text && MoveMessagesOf({ choose: { text: "x", footer: "" } }, undefined).choose.footer === "");
+        check("Zu lange Texte werden gekürzt", MoveMessagesOf({ ask: { text: "x".repeat(2000), footer: "y".repeat(2000) } }, undefined).ask.text.length === MOVE_TEXT_MAX && MoveMessagesOf({ ask: { text: "x", footer: "y".repeat(2000) } }, undefined).ask.footer.length === MOVE_FOOTER_MAX);
+
+        const { guild } = World();
+        const error = (move: unknown): string => {
+            try {
+                CheckMove(guild, { enabled: true, waitChannelId: WAIT, mode: "accept", timeoutSeconds: 120, ...(move as object) }, undefined, 600);
+
+                return "";
+            } catch (thrown) {
+                return (thrown as Error).message;
+            }
+        };
+
+        check("Dashboard: gültige Texte und fehlende gehen durch", error({ image: false, messages: { choose: { text: "a", footer: "" } } }) === "" && error({}) === "");
+        check("Dashboard weist ab: Bild als Text, zu langer Text, Fußzeile, kein Objekt", error({ image: "ja" }).includes("Bild") && error({ messages: { ask: { text: "x".repeat(MOVE_TEXT_MAX + 1) } } }).includes(String(MOVE_TEXT_MAX)) && error({ messages: { ask: { footer: "x".repeat(MOVE_FOOTER_MAX + 1) } } }).includes(String(MOVE_FOOTER_MAX)) && error({ messages: "x" }).includes("unvollständig") && error({ messages: { choose: 3 } }).includes("unvollständig"));
+    }
+
+    // Im Ablauf: Bild, Rückfall, eigene Texte, Pings.
+    {
+        const { world, voice, click, renders } = Setup();
+
+        world.join(TOM, ALPHA_2);
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+
+        check("Mit Bild: Datei dabei, Karte verweist auf sie, Bild zeigt „Team wählen“", prompt.files === 1 && prompt.text.includes("attachment://team-move.png") && renders[0]!.title === "Team wählen" && renders[0]!.userName === MAX && renders[0]!.dots === 0);
+        await click(MAX, prompt, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check("Anfrage: Bild mit Teamname, Spielerzahl und Punkten", ask.files === 1 && renders[1]!.title === "Team Alpha" && renders[1]!.subtitle === "2 im Voice" && renders[1]!.dots === 2, JSON.stringify(renders[1]));
+        check("Die Zustandskarten danach tragen kein Bild mehr", (await click(TOM, ask, "accept"), !ask.text.includes("attachment://") && ask.text.includes("Verschoben")));
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, voice, click } = Setup({}, 20, 0, async () => {
+            throw new Error("Skia kaputt");
+        });
+
+        await voice(MAX, WAIT);
+
+        const prompt = world.messages[0]!;
+        const withImage = Contents(Json(MoveChooseMessage({ userId: MAX, token: "x" }, [{ id: 1, name: "Team Alpha" }], look({ userName: MAX }), Buffer.from("png"))));
+
+        check("Rendern schlägt fehl: Karte ohne Bild, gleicher Text", prompt.files === 0 && !prompt.text.includes("attachment://") && Contents(prompt.text).includes("wohin soll es gehen?") && prompt.text.includes("Team Move") && withImage.includes("wohin soll es gehen?"));
+        await click(MAX, prompt, "pick", 1);
+        check("Auch die Anfrage geht ohne Bild raus, mit Annehmen und Ablehnen", world.messages[1]!.files === 0 && world.messages[1]!.text.includes("tmove:accept") && world.messages[1]!.text.includes("tmove:deny"));
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, voice, renders } = Setup({ image: false });
+
+        await voice(MAX, WAIT);
+        check("Bild aus: nichts gezeichnet, keine Datei", renders.length === 0 && world.messages[0]!.files === 0);
+        await voice(MAX, null);
+    }
+
+    {
+        const { world, config, voice, click } = Setup({ messages: { choose: { text: "Wohin, {user}?", footer: "{server}" }, ask: { text: "{user} → {team} ({members_count})", footer: "" } } });
+
+        void config;
+        await voice(MAX, WAIT);
+        check("Eigener Text kommt aus den Einstellungen des Servers", Contents(world.messages[0]!.text).includes(`Wohin, <@${MAX}>?`) && Contents(world.messages[0]!.text).includes("Testserver"));
+        await click(MAX, world.messages[0]!, "pick", 1);
+        check("… ebenso in der Anfrage", Contents(world.messages[1]!.text).includes(`<@${MAX}> → **Team Alpha** (1)`));
+        await voice(MAX, null);
+    }
+
+    {
+        // 30 Teammitglieder im Voice, dazu einer, der nicht im Kader steht: gepingt werden 25.
+        const { world, config, voice, click, renders } = Setup();
+        const ids = Array.from({ length: 30 }, (_, index) => String(7000 + index));
+
+        config.teams = [Team(1, "Team Alpha", { players: ids.map((discordId) => ({ discordId, role: "player" })) as never })];
+
+        for (const id of ids) world.join(id, ALPHA_2);
+
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+
+        const ask = world.messages[1]!;
+
+        check("Ping-Grenze 25: genau 25 Nutzer erlaubt, ohne den Wartenden und ohne Fremde", ask.mentions.length === 25 && !ask.mentions.includes(MAX) && !ask.mentions.includes(LEA) && new Set(ask.mentions).size === 25, `${ask.mentions.length}`);
+        check("Der Rest steht als „+5 weitere“ ohne Ping da", Contents(ask.text).includes("+5 weitere") && !Contents(ask.text).includes("<@7025>") && Contents(ask.text).includes("(30)") === false);
+        check("Im Bild höchstens 8 Punkte", renders[1]!.dots === 8 && renders[1]!.subtitle === "31 im Voice", JSON.stringify(renders[1]));
+        await voice(MAX, null);
+    }
+
+    {
+        // Niemand im Team-Voice: wie bisher „Niemand da“.
+        const { world, config, voice, click, seen } = Setup();
+
+        world.join(LEA, null);
+        void config;
+        await voice(MAX, WAIT);
+        await click(MAX, world.messages[0]!, "pick", 1);
+        check("Niemand im Voice: „Niemand da“, keine Anfrage", !!seen()?.text.includes("Niemand da") && world.messages.length === 1);
+        await voice(MAX, null);
     }
 }
 
@@ -873,6 +1250,8 @@ async function main(): Promise<void> {
     await checkLinks();
     await checkCooldown();
     await checkRaces();
+    await checkDelivery();
+    await checkCards();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 
