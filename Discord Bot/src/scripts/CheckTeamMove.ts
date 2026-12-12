@@ -73,7 +73,7 @@ function World() {
     const channels = new Collection<string, any>();
     const moves: string[] = [];
     const ephemerals: IFakeMessage[] = [];
-    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null, disconnects: [] as string[], disconnectError: null as Error | null, onLeave: null as null | ((id: string, before: string | null) => Promise<void>) };
+    const world = { messages, ephemerals, dmBlocked: new Set<string>(), states, moves, denied: new Set<string>(), lacking: new Map<string, bigint>(), mute: new Set<string>(), moveError: null as Error | null, disconnects: [] as string[], disconnectError: null as (Error & { code?: number }) | null, gate: null as null | { entered: Promise<void>; enter: () => void; release: Promise<void>; open: () => void }, onLeave: null as null | ((id: string, before: string | null) => Promise<void>) };
 
     let counter = 0;
     const make = (channelId: string, payload: unknown, list: IFakeMessage[] = messages, ephemeral = false): IFakeMessage => {
@@ -249,6 +249,11 @@ function Setup(move: Partial<ITeamMoveSettings> = {}, resultMs = 20, cooldownMs 
             // Der Wartestatus (mit allowedMentions) ist eine eigene ephemere Nachricht, alles andere ein Hinweis.
             followUp: async (payload: unknown) => {
                 const isStatus = status(payload);
+
+                if (world.state.gate) {
+                    world.state.gate.enter();
+                    await world.state.gate.release;
+                }
 
                 if (!isStatus) notes.push(Json(payload));
 
@@ -1361,18 +1366,96 @@ async function checkDisconnect(): Promise<void> {
 
         await voice(MAX, WAIT);
         await click(MAX, world.messages[0]!, "pick", 1);
-        world.state.disconnectError = new Error("Missing Permissions");
-        await click(MAX, seen()!, "cancel");
+        world.state.disconnectError = Object.assign(new Error("Missing Permissions"), { code: 50013 });
+        world.state.lacking.set(WAIT, PermissionFlagsBits.MoveMembers);
+
+        const note = await click(MAX, seen()!, "cancel");
+
         await pause(20);
         check("Trennen scheitert (kein Recht): Anfrage trotzdem zu, kein Absturz", open().length === 0 && !world.disconnects.length);
+        check("… die Person bekommt einen Hinweis mit dem fehlenden Recht", note.includes("nicht aus dem Warteraum trennen") && note.includes("Mitglieder verschieben"), note);
 
         const sent = world.messages.length;
 
         world.state.disconnectError = null;
+        world.state.lacking.delete(WAIT);
         await voice(MAX, null);
         await voice(MAX, WAIT);
         await pause(20);
         check("Abklingzeit gilt trotzdem", world.messages.length === sent);
+    }
+
+    {
+        const { world, voice, click, open } = Setup({}, 20, 60_000);
+
+        await voice(MAX, WAIT);
+        world.state.disconnectError = new Error("Unknown");
+
+        const note = await click(MAX, world.messages[0]!, "cancel");
+
+        check("Anderer Fehler: Hinweis ohne Rechte-Behauptung", open().length === 0 && note.includes("nicht aus dem Warteraum trennen") && !note.includes("Mitglieder verschieben"), note);
+    }
+
+    {
+        const { world, voice, click, open } = Setup({}, 20, 60_000);
+
+        await voice(MAX, WAIT);
+
+        const note = await click(MAX, world.messages[0]!, "cancel");
+
+        check("Klappt das Trennen, gibt es keinen Hinweis", note === "" && open().length === 0 && world.disconnects.join() === MAX, note);
+    }
+
+    {
+        // Auswahl per DM: keine Gilde in der Interaktion, das Mitglied kommt über Gilde und Kennung.
+        const { world, voice, click, open } = Setup({ delivery: "dm" });
+
+        await voice(MAX, WAIT);
+
+        const dm = world.messages[0]!;
+
+        await click(MAX, dm, "cancel");
+        await pause(20);
+        check("DM: Abbrechen trennt aus dem Warte-Voice", dm.deleted && open().length === 0 && world.disconnects.join() === MAX && !world.states.has(MAX), world.disconnects.join());
+    }
+
+    {
+        const { world, voice, click } = Setup({ delivery: "dm" }, 20, 60_000);
+
+        await voice(MAX, WAIT);
+        world.state.disconnectError = Object.assign(new Error("Missing Permissions"), { code: 50013 });
+
+        const note = await click(MAX, world.messages[0]!, "cancel");
+
+        check("DM: Trennen scheitert → Hinweis in der DM-Antwort", note.includes("nicht aus dem Warteraum trennen"), note);
+    }
+
+    // Warteraum verlassen, während die erste Status-Antwort entsteht: sie darf nicht stehen bleiben.
+    // Das followUp hängt an einem Tor, das der Test selbst öffnet - das Verlassen passiert sicher dazwischen.
+    for (const [name, team] of [
+        ["Ask (Wartestatus)", 1],
+        ["Retry (Niemand da, erster Wechsel zu ephemer)", 2],
+        ["Ask (Team gelöscht, Liste neu)", 99],
+    ] as const) {
+        const { world, voice, click, open } = Setup();
+
+        await voice(MAX, WAIT);
+
+        let enter = () => {};
+        let openGate = () => {};
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const release = new Promise<void>((resolve) => (openGate = resolve));
+
+        world.state.gate = { entered, enter, release, open: openGate };
+
+        const picking = click(MAX, world.messages[0]!, "pick", team);
+
+        await entered;
+        await voice(MAX, null);
+        openGate();
+        await picking;
+        await pause(30);
+        check(`Abbruch während Show() in ${name}: Status-Antwort wird gelöscht`, world.ephemerals.length === 1 && world.ephemerals.every((message) => message.deleted) && open().length === 0, JSON.stringify(world.ephemerals.map((message) => message.deleted)));
     }
 }
 
