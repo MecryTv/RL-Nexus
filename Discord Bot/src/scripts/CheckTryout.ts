@@ -551,6 +551,37 @@ async function checkChannel(): Promise<void> {
 
     {
         const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
+
+        await service.EnsureGuild(world.guild);
+
+        const channel = world.channels.get(state.teams[0]!.channels.tryoutChannelId!);
+        const send = channel.send;
+        let reached: () => void = () => undefined;
+        let release: () => void = () => undefined;
+        const arrived = new Promise<void>((resolve) => (reached = resolve));
+        const gate = new Promise<void>((resolve) => (release = resolve));
+
+        channel.sent.length = 0;
+        state.teams[0]!.channels.tryoutMessageId = null;
+        channel.send = async (payload: any) => {
+            reached();
+            await gate;
+
+            return send(payload);
+        };
+
+        const sync = service.SyncInfo(world.guild, channel, state.teams[0]!);
+
+        await arrived;
+        // Während des Sendens speichert jemand (Dashboard) neue Text-Kanäle des Teams.
+        state.teams[0]!.channels = { ...state.teams[0]!.channels, textIds: ["777", "888"] };
+        release();
+        await sync;
+        check("Ändern sich die textIds vor channel.send, bleiben sie erhalten und die neue Nachricht-ID kommt dazu", channel.sent.length === 1 && state.teams[0]!.channels.textIds.join() === "777,888" && state.teams[0]!.channels.tryoutMessageId === channel.sent[0].id, json(state.teams[0]!.channels));
+    }
+
+    {
+        const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
         const existing = world.addChannel("555", CATEGORY, "tryouts");
 
         await service.EnsureGuild(world.guild);
