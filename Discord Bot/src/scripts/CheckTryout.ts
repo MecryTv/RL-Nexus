@@ -82,8 +82,7 @@ function World(rights = true) {
     const overwrites = () => {
         const map = new Map<string, Record<string, boolean>>();
         const types = new Map<string, OverwriteType>();
-
-        return {
+        const overwrite = {
             map,
             types,
             /** Wie discord.js: die Einträge des Kanals mit id und Art. */
@@ -96,8 +95,22 @@ function World(rights = true) {
                 map.set(id, { ...map.get(id), ...flags });
                 if (options?.type !== undefined) types.set(id, options.type);
             },
-            delete: async (id: string) => void map.delete(id),
+            /** Hält das nächste Löschen an (Tor): reached meldet, dass es dort wartet. */
+            hold: null as null | { reached: () => void; open: Promise<void> },
+            delete: async (id: string) => {
+                const gate = overwrite.hold;
+
+                if (gate) {
+                    overwrite.hold = null;
+                    gate.reached();
+                    await gate.open;
+                }
+
+                map.delete(id);
+            },
         };
+
+        return overwrite;
     };
     const add = (id: string, type: ChannelType, parentId: string | null, name: string, extra: object = {}) => {
         const channel: any = { id, type, parentId, name, rawPosition: 0, permissionOverwrites: overwrites(), ...extra };
@@ -891,6 +904,32 @@ async function checkSweep(): Promise<void> {
 
     await service.EnsureAll();
     check("EnsureAll räumt mit auf", !has(channel, JANA));
+    check("EnsureAll räumt mit auf", !has(channel, JANA));
+
+    // Race: Das Löschen bei Team A hängt, währenddessen wird bei Team B ein Tryout fertig angelegt (Zeile da, busy weg).
+    {
+        const other = Setup();
+
+        await other.service.EnsureGuild(other.world.guild);
+
+        const [first, second] = other.state.teams;
+        const a = other.world.channels.get(first!.channels.tryoutChannelId!);
+        const b = other.world.channels.get(second!.channels.tryoutChannelId!);
+        let release!: () => void;
+        let reached!: () => void;
+        const waiting = new Promise<void>((resolve) => (reached = resolve));
+
+        await a.permissionOverwrites.edit(JANA, { ViewChannel: true }, member);
+        a.permissionOverwrites.hold = { reached: () => reached(), open: new Promise<void>((resolve) => (release = resolve)) };
+
+        const sweep = other.service.SweepGuild(other.world.guild);
+
+        await waiting;
+        await other.service.Start(other.world.guild, { teamId: 2, target: who(other.world, MAX), staff: who(other.world, LEA) });
+        check("Race: bei Team B ist das Tryout angelegt, bei Team A hängt das Löschen", has(b, MAX) && has(a, JANA) && (other.service as any).busy.size === 0);
+        release();
+        check("Race: das verwaiste Overwrite bei Team A fällt, das frisch angelegte bei Team B bleibt", (await sweep) === 1 && !has(a, JANA) && has(b, MAX) && other.state.rows.length === 1);
+    }
 }
 
 async function checkEnd(): Promise<void> {

@@ -341,11 +341,12 @@ export default class TryoutService {
             const keep = new Set<string>([me.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))]);
 
             for (const tryout of running) if (tryout.channelId === channel.id) keep.add(tryout.userId);
-            // Wird gerade angelegt: der Eintrag steht schon, die Zeile noch nicht.
-            for (const key of this.busy) if (key.startsWith(`${guild.id}:`)) keep.add(key.slice(key.lastIndexOf(":") + 1));
 
             for (const entry of [...channel.permissionOverwrites.cache.values()]) {
                 if (entry.type !== OverwriteType.Member || keep.has(entry.id)) continue;
+                // Direkt vor dem Löschen frisch prüfen: die Schleife wartet auf Discord, in der Zwischenzeit kann ein Tryout angelegt worden sein
+                // (Eintrag steht, Zeile noch nicht = busy; danach steht die Zeile in der DB).
+                if (this.busy.has(`${guild.id}:${team.id}:${entry.id}`) || (await this.client.teamTryouts.Active(guild.id, team.id, entry.id))) continue;
 
                 if (await channel.permissionOverwrites.delete(entry.id, "Kein laufendes Tryout mehr").then(() => true, () => false)) removed++;
             }
