@@ -102,6 +102,8 @@ import ServerIdMapModel from "../models/ServerIdMap";
 import ServerRestoresModel from "../models/ServerRestores";
 import EpicNameCasesModel from "../models/EpicNameCases";
 import TeamAbsences from "../models/TeamAbsences";
+import TeamTryouts from "../models/TeamTryouts";
+import TryoutService from "../services/TryoutService";
 import AvDebrisModel from "../models/AvDebris";
 import { SixMansPlayers, SixMansRounds } from "../models/SixMans";
 import RouletteEvenings from "../models/RouletteEvenings";
@@ -152,6 +154,7 @@ export default class BotClient extends Client implements IBotClient {
     teamService: TeamService;
     /** J-0034: Team Move. */
     teamMoveService: TeamMoveService;
+    tryoutService: TryoutService;
     rankRoleService: RankRoleService;
     lookingForService: LookingForService;
     pulseService: PulseService;
@@ -223,6 +226,7 @@ export default class BotClient extends Client implements IBotClient {
     serverRestores: ServerRestoresModel;
     epicNameCases: EpicNameCasesModel;
     teamAbsences: TeamAbsences;
+    teamTryouts: TeamTryouts;
     avDebris: AvDebrisModel;
     sixPlayers: SixMansPlayers;
     sixRounds: SixMansRounds;
@@ -320,6 +324,7 @@ export default class BotClient extends Client implements IBotClient {
         this.applyService = new ApplyService(this);
         this.teamService = new TeamService(this);
         this.teamMoveService = new TeamMoveService(this);
+        this.tryoutService = new TryoutService(this);
         this.rankRoleService = new RankRoleService(this);
         this.lookingForService = new LookingForService(this);
         this.pulseService = new PulseService(this);
@@ -388,6 +393,7 @@ export default class BotClient extends Client implements IBotClient {
         this.serverRestores = new ServerRestoresModel(this);
         this.epicNameCases = new EpicNameCasesModel(this);
         this.teamAbsences = new TeamAbsences(this);
+        this.teamTryouts = new TeamTryouts(this);
         this.avDebris = new AvDebrisModel(this);
         this.sixPlayers = new SixMansPlayers(this);
         this.sixRounds = new SixMansRounds(this);

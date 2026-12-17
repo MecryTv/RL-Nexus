@@ -35,6 +35,18 @@ import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
 import { AllowedTimeouts, MOVE_DELIVERIES, MOVE_FOOTER_MAX, MOVE_KINDS, MOVE_MODES, MOVE_TEXT_MAX, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
+import {
+    TRYOUT_ACCESS,
+    TRYOUT_ARCHIVE_MINUTES,
+    TRYOUT_ENDINGS,
+    TRYOUT_FOOTER_MAX,
+    TRYOUT_KINDS,
+    TRYOUT_PINGS,
+    TRYOUT_PLACEHOLDERS,
+    TRYOUT_TEXT_MAX,
+    TRYOUT_TITLE_MAX,
+} from "../constants/Tryout";
+import { MissingTryoutRights } from "../services/teams/Tryout";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
 import { RenderTeamCard } from "../builder/TeamCard";
@@ -181,6 +193,38 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
 }
 
 /**
+ * Prüft `settings.tryout`, bevor es gespeichert wird (J-0044). Ohne `tryout` gibt es nichts
+ * zu prüfen; was fehlt, bleibt beim alten Wert, was da ist, muss passen.
+ */
+export function CheckTryout(input: unknown): void {
+    if (input === undefined) return;
+    if (typeof input !== "object" || input === null || Array.isArray(input)) throw new TeamError("Die Einstellungen für Tryouts sind unvollständig.");
+
+    const { enabled, ping, access, archiveMinutes, onEnd, messages } = input as Record<string, unknown>;
+
+    if (enabled !== undefined && typeof enabled !== "boolean") throw new TeamError("Tryouts sind entweder an oder aus.");
+    if (ping !== undefined && !TRYOUT_PINGS.includes(ping as never)) throw new TeamError("Wähle, wen ein Tryout pingt: Team-Rolle, Führung oder niemanden.");
+    if (access !== undefined && !TRYOUT_ACCESS.includes(access as never)) throw new TeamError("Wähle, wer Tryouts anlegen darf.");
+    if (archiveMinutes !== undefined && !TRYOUT_ARCHIVE_MINUTES.includes(archiveMinutes as number)) throw new TeamError("Ein Thread archiviert sich nach 1, 3 oder 7 Tagen.");
+    if (onEnd !== undefined && !TRYOUT_ENDINGS.includes(onEnd as never)) throw new TeamError("Wähle, was beim Beenden mit dem Thread passiert.");
+    if (messages === undefined) return;
+    if (messages === null || typeof messages !== "object" || Array.isArray(messages)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
+
+    for (const kind of TRYOUT_KINDS) {
+        const entry = (messages as Record<string, unknown>)[kind];
+
+        if (entry === undefined) continue;
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
+
+        const { title, text, footer } = entry as Record<string, unknown>;
+
+        if (title !== undefined && (typeof title !== "string" || title.length > TRYOUT_TITLE_MAX)) throw new TeamError(`Der Titel einer Nachricht darf höchstens ${TRYOUT_TITLE_MAX} Zeichen lang sein.`);
+        if (text !== undefined && (typeof text !== "string" || text.length > TRYOUT_TEXT_MAX)) throw new TeamError(`Der Text einer Nachricht darf höchstens ${TRYOUT_TEXT_MAX} Zeichen lang sein.`);
+        if (footer !== undefined && (typeof footer !== "string" || footer.length > TRYOUT_FOOTER_MAX)) throw new TeamError(`Die Fußzeile einer Nachricht darf höchstens ${TRYOUT_FOOTER_MAX} Zeichen lang sein.`);
+    }
+}
+
+/**
  * RL Team-Übersicht im Dashboard: Gruppen und Teams pflegen, die Rechnung
  * einstellen und die Übersicht in den Kanal schicken. Siehe docs/Teams.md.
  */
@@ -267,6 +311,8 @@ export default class DashboardApiTeams extends Route {
             ),
             rankStyles: RANK_STYLES,
             moveVoices: MoveVoices(guild, views.map((view) => view.team)),
+            // J-0044: was die Karte „Tryouts“ braucht - Grenzen, Platzhalter, was dem Bot fehlt. Die laufenden Tryouts: Aktion "tryouts.list".
+            tryout: { limits: { title: TRYOUT_TITLE_MAX, text: TRYOUT_TEXT_MAX, footer: TRYOUT_FOOTER_MAX }, placeholders: TRYOUT_PLACEHOLDERS, missing: MissingTryoutRights(me) },
             // Was dem Vergeben der Rollen im Weg steht, und was der Bot ueberhaupt anlegen darf.
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
@@ -315,7 +361,29 @@ export default class DashboardApiTeams extends Route {
                     CheckMove(guild, move, saved.move, ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id));
                 }
 
-                return { ok: true, settings: await service.SaveSettings(guild, body.settings, member) };
+                const tryout = (body.settings as { tryout?: unknown } | null | undefined)?.tryout;
+
+                CheckTryout(tryout);
+
+                const saved = await service.SaveSettings(guild, body.settings, member);
+
+                // J-0044: Frisch eingeschaltet - Teams ohne Forum bekommen eins, ohne auf den nächsten Lauf zu warten.
+                if (tryout !== undefined && saved.tryout.enabled) void this.client.tryoutService.EnsureGuild(guild, true).catch(() => undefined);
+
+                return { ok: true, settings: saved };
+            }
+
+            // J-0044: die laufenden Tryouts des Servers, das älteste zuerst.
+            case "tryouts.list":
+                return { ok: true, tryouts: await this.client.tryoutService.Active(guild) };
+
+            // J-0044: ein Tryout beenden (id = Tryout-ID aus der Liste). problems: was in Discord nicht klappte, das Tryout ist trotzdem zu.
+            case "tryout.end": {
+                const result = await this.client.tryoutService.End(guild, id);
+
+                logger.user(`🎯 Tryout ${id} auf ${guild.id} beendet (von ${actor.id})`);
+
+                return { ok: true, tryout: result.tryout, problems: result.problems };
             }
 
             case "hub.preview": {
