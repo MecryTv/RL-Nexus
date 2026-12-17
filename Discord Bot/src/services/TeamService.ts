@@ -755,8 +755,16 @@ export default class TeamService {
             moreIds: previous.moreIds,
             absences: AbsenceSettingsOf(raw.absences, previous.absences, ModuleValue("teams", "maxAbsenceDays", guild.id)),
             move: this.CleanMove(guild, raw.move, previous.move),
-            tryout: TryoutOf(raw.tryout, previous.tryout),
+            tryout: this.CleanTryout(guild, raw.tryout, previous.tryout),
         };
+    }
+
+    /** Tryouts: die zusätzliche Ping-Rolle muss auf diesem Server stehen, sonst gilt keine. */
+    private CleanTryout(guild: Guild, input: unknown, previous: ITeamSettings["tryout"]): ITeamSettings["tryout"] {
+        const tryout = TryoutOf(input, previous);
+        const role = tryout.pings.extraRole;
+
+        return role && !guild.roles.cache.has(role) ? { ...tryout, pings: { ...tryout.pings, extraRole: null } } : tryout;
     }
 
     /**

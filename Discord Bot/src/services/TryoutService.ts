@@ -1,6 +1,7 @@
 import {
     AutocompleteInteraction,
     ButtonInteraction,
+    RoleSelectMenuInteraction,
     ChannelType,
     Guild,
     GuildMember,
@@ -14,13 +15,19 @@ import {
     ThreadChannel,
 } from "discord.js";
 import BotClient from "../client/BotClient";
-import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_KINDS, TRYOUT_PREFIX, TryoutThreadName } from "../constants/Tryout";
+import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_PREFIX, TRYOUT_TEAM_PINGS, TryoutThreadName } from "../constants/Tryout";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
-import type { ITryout, ITryoutEntry, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
+import type { ITryout, ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
+import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
 import {
+    ChannelBanner,
     ITryoutLook,
+    PingsSummary,
     ReadTryoutId,
+    ThreadBanner,
+    TRYOUT_CHANNEL_IMAGE,
+    TRYOUT_THREAD_IMAGE,
     TryoutAskMessage,
     TryoutChannelMessage,
     TryoutClosingMessage,
@@ -29,15 +36,17 @@ import {
     TryoutModal,
     TryoutNote,
     TryoutPanelMessage,
+    TryoutPingsMessage,
     TryoutPreviewMessage,
-    TryoutWelcomeMessage,
+    TryoutSavedMessage,
+    TryoutThreadMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
 import { EndingOf, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError, TextName } from "./TeamService";
 import logger from "../utils/logger";
 
-type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
+type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleSelectMenuInteraction | ModalSubmitInteraction;
 
 /** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
@@ -59,7 +68,22 @@ export default class TryoutService {
     /** Team → frühestens wieder versuchen. */
     private readonly failed = new Map<number, number>();
 
-    constructor(private readonly client: BotClient) {}
+    constructor(
+        private readonly client: BotClient,
+        /** Zeichnet das Banner - in Prüfungen austauschbar. */
+        private readonly render: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutBanner
+    ) {}
+
+    /** Das Banner als Bild. null, wenn es sich nicht zeichnen lässt - die Nachricht kommt dann mit Überschrift statt Bild. */
+    private async Image(input: ITryoutBannerInput): Promise<Buffer | null> {
+        try {
+            return await this.render(input);
+        } catch (error) {
+            logger.warn(`🎯 Tryout-Banner nicht gezeichnet: ${String(error)}`);
+
+            return null;
+        }
+    }
 
     /* ----------------------------------------------------------
        Tryout-Kanal je Team
@@ -169,36 +193,63 @@ export default class TryoutService {
      * fehlt sie (nie gepostet, in Discord gelöscht), kommt eine neue; die ID steht in
      * teams.channels.tryoutMessageId. Ein Fehler hier ist kein Grund, ein Tryout abzubrechen.
      */
-    async SyncInfo(guild: Guild, channel: TextChannel, team: ITeam): Promise<void> {
+    async SyncInfo(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
         try {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
-            const payload = TryoutChannelMessage({ teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length }, settings);
+            const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
+            const image = await this.Image(ChannelBanner(look, settings));
+            const payload = TryoutChannelMessage(look, settings, image);
             const old = team.channels.tryoutMessageId ? await channel.messages.fetch(team.channels.tryoutMessageId).catch(() => null) : null;
 
             if (old) {
-                await old.edit(this.Edit(payload) as never);
+                // Beim Bearbeiten nie erneut pingen; das alte Bild fliegt raus, das neue kommt dazu.
+                await old.edit({ ...(this.Edit(payload) as object), allowedMentions: { parse: [] }, attachments: [] } as never);
 
-                return;
+                return true;
             }
 
             const posted = await channel.send(payload as never);
             const fresh = await this.client.teamService.Team(guild.id, team.id);
 
             await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
+
+            return true;
         } catch (error) {
             logger.warn(`🎯 Info-Nachricht im Tryout-Kanal von ${team.name} auf ${guild.id} nicht gesendet: ${String(error)}`);
+
+            return false;
         }
     }
 
-    /** Alle Info-Nachrichten des Servers neu schreiben (Texte geändert). Teams ohne Kanal bleiben, das macht EnsureGuild. */
-    async RefreshInfos(guild: Guild): Promise<void> {
-        if (!this.client.databaseService.Ready) return;
+    /**
+     * Die Kanal-Nachrichten neu schreiben (Texte geändert) - alle Teams des Servers oder eines.
+     * Fehlt einem Team der Kanal, wird er angelegt. Gibt zurück, wie viele Nachrichten aktuell sind.
+     */
+    async RefreshInfos(guild: Guild, teamId?: number): Promise<number> {
+        if (!this.client.databaseService.Ready) return 0;
+
+        let updated = 0;
 
         for (const team of await this.client.teamService.Teams(guild.id)) {
-            const channel = this.ChannelOf(guild, team);
+            if (teamId !== undefined && team.id !== teamId) continue;
 
-            if (channel) await this.SyncInfo(guild, channel, team);
+            const known = this.ChannelOf(guild, team);
+            const channel = known ?? (await this.EnsureChannel(guild, team));
+
+            if (!channel) continue;
+
+            // Ein neuer Kanal bekommt seine Nachricht schon beim Anlegen.
+            if (!known) {
+                updated++;
+
+                continue;
+            }
+
+            // Frisch lesen: EnsureChannel kann die Nachricht schon gepostet haben.
+            if (await this.SyncInfo(guild, channel, await this.client.teamService.Team(guild.id, team.id))) updated++;
         }
+
+        return updated;
     }
 
     /** Zieht für alle Teams des Servers den Kanal nach. Zählt, wie viele neu entstanden sind. */
@@ -329,10 +380,10 @@ export default class TryoutService {
                 });
             }
 
-            const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }) }, settings, (await this.client.teamTryouts.OfTeam(team.id)).length);
+            const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }), staffName: staff.displayName }, settings, (await this.client.teamTryouts.OfTeam(team.id)).length);
 
             try {
-                await thread.send(TryoutWelcomeMessage(look, settings) as never);
+                await thread.send(TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings))) as never);
             } catch (error) {
                 // Der Thread steht, das Tryout läuft - nur die Begrüßung fehlt.
                 logger.warn(`🎯 Begrüßung im Thread ${thread.id} nicht gesendet: ${String(error)}`);
@@ -347,9 +398,7 @@ export default class TryoutService {
         }
     }
 
-    private Look(guild: Guild, team: Pick<ITeam, "name" | "players" | "roleId">, tryout: ITryout, who: { name: string; avatar: string | null }, settings: Pick<ITryoutSettings, "ping">, activeCount: number): ITryoutLook {
-        const roleId = team.roleId && guild.roles.cache.has(team.roleId) ? team.roleId : null;
-
+    private Look(guild: Guild, team: Pick<ITeam, "name" | "players" | "roleId">, tryout: ITryout, who: { name: string; avatar: string | null; staffName?: string }, settings: Pick<ITryoutSettings, "pings">, activeCount: number): ITryoutLook {
         return {
             tryoutId: tryout.id,
             userId: tryout.userId,
@@ -357,10 +406,11 @@ export default class TryoutService {
             userAvatar: who.avatar,
             teamName: team.name,
             staffId: tryout.staffId,
+            staffName: who.staffName ?? guild.members.cache.get(tryout.staffId)?.displayName ?? tryout.staffId,
             server: guild.name,
             since: tryout.createdAt,
             threadId: tryout.threadId,
-            pings: TryoutPings({ players: team.players, roleId }, settings.ping, tryout.userId),
+            mentions: TryoutPings(team, settings.pings, tryout.userId, (id) => guild.roles.cache.has(id)),
             activeCount,
         };
     }
@@ -526,7 +576,7 @@ export default class TryoutService {
     async Panel(guild: Guild, member: GuildMember) {
         if (!this.IsAdmin(guild, member)) throw new TeamError("Die Texte ändern darf nur, wer „Server verwalten“ hat.");
 
-        return TryoutPanelMessage((await this.client.teamService.Settings(guild.id)).tryout, "welcome");
+        return TryoutPanelMessage((await this.client.teamService.Settings(guild.id)).tryout, "channel");
     }
 
     /* ----------------------------------------------------------
@@ -594,18 +644,20 @@ export default class TryoutService {
         if (!this.IsAdmin(guild, member)) return void (await interaction.reply(TryoutNote("Die Texte ändern darf nur, wer „Server verwalten“ hat.", "warn") as never));
 
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
-        const kind: TryoutMessageKind = ref.kind ?? "welcome";
+        const kind: TryoutMessageKind = ref.kind ?? "channel";
+        const panel = (next: ITryoutSettings, shown: TryoutMessageKind = kind) => this.Edit(TryoutPanelMessage(next, shown));
 
         if (ref.action === "sel" && interaction.isStringSelectMenu()) {
-            const picked = TRYOUT_KINDS.find((entry) => entry === interaction.values[0]) ?? "welcome";
+            const picked: TryoutMessageKind = interaction.values[0] === "thread" ? "thread" : "channel";
 
-            return void (await interaction.update(this.Edit(TryoutPanelMessage(settings, picked)) as never));
+            return void (await interaction.update(panel(settings, picked) as never));
         }
 
-        if (ref.action === "edit" && interaction.isButton()) return void (await interaction.showModal(TryoutModal(kind, settings.messages[kind])));
+        if (ref.action === "edit" && interaction.isButton()) return void (await interaction.showModal(TryoutModal(kind, settings)));
 
         if (ref.action === "preview" && interaction.isButton()) {
-            const roleId = (await this.client.teamService.Teams(guild.id)).find((team) => team.roleId)?.roleId ?? null;
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
             const look: ITryoutLook = {
                 tryoutId: 0,
                 userId: member.id,
@@ -613,38 +665,122 @@ export default class TryoutService {
                 userAvatar: member.displayAvatarURL({ extension: "png", size: 128 }),
                 teamName: "Team Phoenix",
                 staffId: member.id,
+                staffName: member.displayName,
                 server: guild.name,
                 since: Date.now(),
                 threadId: interaction.channelId ?? "0",
-                pings: { roleId, userIds: [], more: 0 },
+                mentions: { users: [member.id], roles: [], members: [], more: 0 },
                 activeCount: 2,
             };
+            const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
+            const image = banner ? await this.Image(banner) : null;
 
-            return void (await interaction.reply(TryoutPreviewMessage(settings, kind, look) as never));
+            return void (await interaction.editReply(this.Edit(TryoutPreviewMessage(settings, kind, look, image)) as never));
         }
 
         if (ref.action === "reset" && interaction.isButton()) {
             const next = await this.SaveMessage(guild, member, kind, DefaultTryoutMessages()[kind]);
 
-            if (kind === "channel") await this.RefreshInfos(guild);
-
-            return void (await interaction.update(this.Edit(TryoutPanelMessage(next, kind)) as never));
+            return void (await interaction.update(panel(next) as never));
         }
 
         if (ref.action === "modal" && interaction.isModalSubmit()) {
             const text = (id: string) => interaction.fields.getTextInputValue(id);
-            const next = await this.SaveMessage(guild, member, kind, { title: text("title"), text: text("text"), footer: text("footer") });
+            const next = await this.SaveMessage(guild, member, kind, this.Fields(kind, text));
+            const ask = kind === "channel";
 
-            // Die Info im Kanal steht schon da: gleich neu schreiben.
-            if (kind === "channel") await this.RefreshInfos(guild);
-            const panel = this.Edit(TryoutPanelMessage(next, kind));
+            // Kanal-Nachricht: erst fragen, ob der Kanal gleich neu geschrieben werden soll.
+            if (interaction.isFromMessage()) {
+                await interaction.update(panel(next) as never);
+            } else {
+                await interaction.reply(TryoutPanelMessage(next, kind) as never);
+            }
 
-            return void (await (interaction.isFromMessage() ? interaction.update(panel as never) : interaction.reply(TryoutPanelMessage(next, kind) as never)));
+            if (ask) await interaction.followUp(TryoutSavedMessage() as never);
+
+            return;
+        }
+
+        if (ref.action === "refresh" && interaction.isButton()) {
+            await interaction.deferUpdate();
+
+            const updated = await this.RefreshInfos(guild);
+
+            return void (await interaction.editReply(this.Edit(TryoutNote(updated ? `Im Kanal aktualisiert (${updated} ${updated === 1 ? "Team" : "Teams"}).` : "Es gibt keinen Tryout-Kanal zum Aktualisieren.", updated ? "ok" : "warn")) as never));
+        }
+
+        if (ref.action === "later" && interaction.isButton()) {
+            return void (await interaction.update(this.Edit(TryoutNote("Gespeichert. Der Kanal ändert sich, sobald ein Tryout startet oder endet.", "ok")) as never));
+        }
+
+        await this.Pinged(interaction, ref.action, guild, member, settings);
+    }
+
+    /** Die Felder des Fensters als Texte der jeweiligen Nachricht. */
+    private Fields(kind: TryoutMessageKind, text: (id: string) => string): Partial<ITryoutSettings["messages"][TryoutMessageKind]> {
+        if (kind === "channel") return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), text: text("text"), steps: text("steps"), footer: text("footer") };
+        if (kind === "thread") return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), text: text("text"), footer: text("footer") };
+
+        return { title: text("title"), text: text("text"), footer: text("footer") };
+    }
+
+    /** Der Name der Rolle für die Anzeige, falls sie noch steht. */
+    private RoleName(guild: Guild, id: string | null): string | null {
+        return id ? (guild.roles.cache.get(id)?.name ?? null) : null;
+    }
+
+    /** Das Pings-Panel: Person an/aus, Team, zusätzliche Rolle, Zurück. */
+    private async Pinged(interaction: TryoutInteraction, action: string, guild: Guild, member: GuildMember, settings: ITryoutSettings): Promise<void> {
+        if (!["pings", "pperson", "pteam", "prole", "pback"].includes(action)) return;
+
+        if (action === "pback") return void (await (interaction as ButtonInteraction).update(this.Edit(TryoutPanelMessage(settings, "thread")) as never));
+
+        let pings: ITryoutPings = settings.pings;
+
+        if (action === "pperson" && interaction.isButton()) pings = { ...pings, person: !pings.person };
+        else if (action === "pteam" && interaction.isStringSelectMenu()) pings = { ...pings, team: TRYOUT_TEAM_PINGS.find((entry) => entry === interaction.values[0]) ?? pings.team };
+        else if (action === "prole" && interaction.isRoleSelectMenu()) pings = { ...pings, extraRole: interaction.values[0] ?? null };
+
+        if (pings !== settings.pings) {
+            const saved = await this.client.teamService.SaveSettings(guild, { tryout: { pings } }, member);
+
+            pings = saved.tryout.pings;
+        }
+
+        await (interaction as ButtonInteraction).update(this.Edit(TryoutPingsMessage(pings, this.RoleName(guild, pings.extraRole))) as never);
+    }
+
+    /**
+     * Test-Thread-Nachricht (Dashboard): schickt der Person die Thread-Nachricht per DM, so wie
+     * sie im Thread aussähe - mit Beispielwerten und ohne echte Erwähnungen.
+     */
+    async SendTest(guild: Guild, member: GuildMember): Promise<void> {
+        const settings = (await this.client.teamService.Settings(guild.id)).tryout;
+        const look: ITryoutLook = {
+            tryoutId: 0,
+            userId: member.id,
+            userName: member.displayName,
+            userAvatar: member.displayAvatarURL({ extension: "png", size: 128 }),
+            teamName: "Team Phoenix",
+            staffId: member.id,
+            staffName: member.displayName,
+            server: guild.name,
+            since: Date.now(),
+            threadId: "0",
+            mentions: { users: [member.id], roles: [], members: [], more: 0 },
+            activeCount: 2,
+        };
+        const payload = TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings)), { ping: false });
+
+        try {
+            await member.send({ ...payload, flags: payload.flags & ~MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as never);
+        } catch {
+            throw new TeamError("Ich konnte dir keine Direktnachricht schicken. Erlaube Direktnachrichten von Servermitgliedern.");
         }
     }
 
     /** Speichert einen Text über denselben Weg wie das Dashboard (Grenzen, Säubern). */
-    private async SaveMessage(guild: Guild, member: GuildMember, kind: TryoutMessageKind, text: ITryoutSettings["messages"][TryoutMessageKind]): Promise<ITryoutSettings> {
+    private async SaveMessage(guild: Guild, member: GuildMember, kind: TryoutMessageKind, text: unknown): Promise<ITryoutSettings> {
         const saved = await this.client.teamService.SaveSettings(guild, { tryout: { messages: { [kind]: text } } }, member);
 
         return saved.tryout;

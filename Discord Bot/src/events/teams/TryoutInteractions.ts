@@ -15,7 +15,7 @@ export default class TryoutInteractions extends Event {
     }
 
     async Execute(interaction: Interaction): Promise<void> {
-        if (!interaction.isButton() && !interaction.isStringSelectMenu() && !interaction.isModalSubmit()) return;
+        if (!interaction.isButton() && !interaction.isStringSelectMenu() && !interaction.isRoleSelectMenu() && !interaction.isModalSubmit()) return;
         if (!interaction.customId.startsWith(`${TRYOUT_PREFIX}:`)) return;
 
         try {

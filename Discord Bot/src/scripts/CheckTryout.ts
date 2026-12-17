@@ -13,8 +13,9 @@ import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
+import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { ReadTryoutId, TryoutCreatedMessage, TryoutId, TryoutValues, TryoutWelcomeMessage } from "../builder/TryoutView";
+import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutCreatedMessage, TryoutId, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
@@ -26,6 +27,7 @@ const CATEGORY = "90071992547409963";
 const TEXT = "90071992547409964";
 const VOICE = "90071992547409965";
 const ROLE = "90071992547409970";
+const EXTRA = "90071992547409971";
 const LEA = "1002"; // Captain
 const TOM = "1003"; // Stamm
 const NICO = "1004"; // Manager
@@ -73,7 +75,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], rightsFail: false, notMembers: new Set<string>(), lacks: false };
+    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, dmFail: false, notMembers: new Set<string>(), lacks: false };
     let counter = 0;
 
     const overwrites = () => {
@@ -144,8 +146,10 @@ function World(rights = true) {
                 payload,
                 edits: 0,
                 text: json(payload.components.map((part: any) => part.toJSON())),
+                lastEdit: null as any,
                 edit: async (next: any) => {
                     message.edits++;
+                    message.lastEdit = next;
                     message.text = json(next.components.map((part: any) => part.toJSON()));
                 },
             };
@@ -171,6 +175,7 @@ function World(rights = true) {
     add(TEXT, ChannelType.GuildText, CATEGORY, "team-phoenix");
     add(VOICE, ChannelType.GuildVoice, CATEGORY, "Team Phoenix");
     roles.set(ROLE, { id: ROLE, name: "Team Phoenix" });
+    roles.set(EXTRA, { id: EXTRA, name: "Trainer" });
 
     const guild: any = {
         id: GUILD,
@@ -195,7 +200,11 @@ function World(rights = true) {
     };
 
     const person = (id: string, name: string, over: object = {}): GuildMember => {
-        const member: any = { id, displayName: name, user: { bot: false }, permissions: { has: () => false }, displayAvatarURL: () => `https://cdn/${id}.png`, ...over };
+        const member: any = { id, displayName: name, user: { bot: false }, permissions: { has: () => false }, displayAvatarURL: () => `https://cdn/${id}.png`, send: async (payload: any) => {
+                if (log.dmFail) throw new Error("Cannot send messages to this user");
+
+                log.dms.push({ id, payload, text: json(payload.components.map((part: any) => part.toJSON())) });
+            }, ...over };
 
         members.set(id, member);
 
@@ -216,7 +225,7 @@ function World(rights = true) {
 type Built = ReturnType<typeof World>;
 
 /** Der Dienst mit nachgebautem Bot und Speicher statt Datenbank. */
-function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>; teams?: ITeam[] } = {}) {
+function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>; teams?: ITeam[]; render?: (input: ITryoutBannerInput) => Promise<Buffer> } = {}) {
     const world = World(options.rights ?? true);
     const state = {
         tryout: { ...DefaultTryout(), ...options.settings },
@@ -225,6 +234,7 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         modules: ["teams"],
         saves: 0,
         dbReady: true,
+        rendered: [] as ITryoutBannerInput[],
     };
     const client = {
         databaseService: {
@@ -280,7 +290,13 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         },
     } as unknown as BotClient;
 
-    return { world, state, client, service: new TryoutService(client) };
+    const render = options.render ?? (async (input: ITryoutBannerInput) => {
+        state.rendered.push(input);
+
+        return Buffer.from("png");
+    });
+
+    return { world, state, client, service: new TryoutService(client, render) };
 }
 
 const who = (world: Built, id: string) => world.members.get(id)!;
@@ -306,13 +322,16 @@ function checkPlaceholders(): void {
     check("Ein Wert wird nicht noch einmal ausgewertet", FillTryout("{user}", { user: "{team}", team: "x" }) === "{team}");
     check("Gleicher Platzhalter mehrfach", FillTryout("{team}/{team}", values) === "**Phoenix**/**Phoenix**");
 
-    const look = { tryoutId: 1, userId: MAX, userName: "Max", userAvatar: null, teamName: "Te*am [x](http://e.de)", staffId: LEA, server: "RL Nexus", since: 1_000_000, threadId: "55", pings: { roleId: ROLE, userIds: [NICO], more: 3 }, activeCount: 4 };
+    const look = { tryoutId: 1, userId: MAX, userName: "Max", userAvatar: null, teamName: "Te*am [x](http://e.de)", staffId: LEA, staffName: "Lea", server: "RL Nexus", since: 1_000_000, threadId: "55", mentions: { users: [NICO], roles: [ROLE], members: [`<@&${ROLE}>`, `<@${NICO}>`], more: 3 }, activeCount: 4 };
     const filled = TryoutValues(look);
 
     check("{user} und {staff} sind Erwähnungen, {thread} ein Kanal-Link", filled.user === `<@${MAX}>` && filled.staff === `<@${LEA}>` && filled.thread === "<#55>");
     check("Teamname wird maskiert (kein Markdown-Link)", !filled.team.includes("[x](") && filled.team.includes("\\["), filled.team);
     check("{members}: Rolle, Führung und „+N weitere“", filled.members === `<@&${ROLE}> <@${NICO}> +3 weitere`, filled.members);
     check("{active_count} und Platzhalter der Kanal-Info", filled.active_count === "4" && FillTryout("{active_count}/{user}", filled) === `4/<@${MAX}>`);
+    const plain = TryoutValues(look, true);
+
+    check("Für das Bild: Namen statt Erwähnungen, Teamname ohne Maskierung, Datum dd.mm.yyyy, {members} und {thread} leer", plain.user === "Max" && plain.staff === "Lea" && plain.team === "Te*am [x](http://e.de)" && /^\d{2}\.\d{2}\.\d{4}$/.test(plain.since) && plain.members === "" && plain.thread === "" && plain.active_count === "4", json(plain));
     check("Threadname „Tryout-Name“, höchstens 100 Zeichen", TryoutThreadName("Max") === "Tryout-Max" && TryoutThreadName("x".repeat(200)).length === 100 && TryoutThreadName("  ") === "Tryout-Unbekannt");
 }
 
@@ -321,33 +340,40 @@ function checkSettings(): void {
 
     const base = DefaultTryout();
 
-    check("Vorgabe: an, Team-Rolle, Führung darf, 7 Tage, archivieren + sperren", base.enabled && base.ping === "role" && base.access === "leaders" && base.archiveMinutes === 10080 && base.onEnd === "archive_lock");
+    check("Vorgabe: an, Team-Rolle, Führung darf, 7 Tage, archivieren + sperren", base.enabled && base.pings.person && base.pings.team === "role" && base.pings.extraRole === null && base.access === "leaders" && base.archiveMinutes === 10080 && base.onEnd === "archive_lock");
     check("Alte Daten ohne tryout bekommen die Vorgabe", json(NormalizeTeamSettings({ channelId: null }).tryout) === json(base));
     check("Ohne Zeile ebenso", json(NormalizeTeamSettings(null).tryout) === json(base));
 
     const stored = {
         enabled: false,
-        ping: "leaders",
+        pings: { person: false, team: "captainCore", extraRole: ROLE },
         access: "squad",
         archiveMinutes: 1440,
         onEnd: "delete",
-        messages: { welcome: { title: "Hi", text: "{user} da", footer: "" }, closing: { title: "", text: "Tschüss {user}", footer: "{server}" } },
+        messages: { thread: { imageTitle: "Hi", text: "{user} da", footer: "" }, closing: { title: "", text: "Tschüss {user}", footer: "{server}" } },
     };
     const loaded = NormalizeTeamSettings({ tryout: stored }).tryout;
 
     check(
         "Gespeichertes bleibt (leerer Titel wird der Standard, leere Fußzeile bleibt leer)",
-        loaded.enabled === false && loaded.ping === "leaders" && loaded.access === "squad" && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.welcome.footer === "" && loaded.messages.closing.title === DefaultTryoutMessages().closing.title,
+        loaded.enabled === false && !loaded.pings.person && loaded.pings.team === "captainCore" && loaded.pings.extraRole === ROLE && loaded.access === "squad" && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.thread.footer === "" && loaded.messages.thread.imageTitle === "Hi" && loaded.messages.closing.title === DefaultTryoutMessages().closing.title,
         json(loaded)
     );
-    check("Unsinn wird zur Vorgabe", json(NormalizeTeamSettings({ tryout: { enabled: "ja", ping: "x", access: 3, archiveMinutes: 5, onEnd: "weg", messages: 7 } }).tryout) === json(base));
+    check("Unsinn wird zur Vorgabe", json(NormalizeTeamSettings({ tryout: { enabled: "ja", ping: "x", pings: { person: "ja", team: "x", extraRole: 7 }, access: 3, archiveMinutes: 5, onEnd: "weg", messages: 7 } }).tryout) === json(base));
     check("Text höchstens 400, Fußzeile höchstens 120, Zeilenumbruch in der Fußzeile weg", (() => {
-        const long = TryoutMessagesOf({ welcome: { text: "a".repeat(900), footer: `${"b".repeat(300)}\nx` } }, undefined).welcome;
+        const long = TryoutMessagesOf({ thread: { text: "a".repeat(900), footer: `${"b".repeat(300)}\nx` } }, undefined).thread;
 
         return long.text.length === TRYOUT_TEXT_MAX && long.footer.length === TRYOUT_FOOTER_MAX && !long.footer.includes("\n");
     })());
-    check("Leerer Text wird der Standard", TryoutMessagesOf({ welcome: { text: "   " } }, undefined).welcome.text === DefaultTryoutMessages().welcome.text);
-    check("Fehlende Felder bleiben beim alten Wert", TryoutOf({ messages: { closing: { text: "neu" } } }, TryoutOf(stored)).messages.welcome.text === "{user} da");
+    check("Leerer Text wird der Standard", TryoutMessagesOf({ thread: { text: "   " } }, undefined).thread.text === DefaultTryoutMessages().thread.text);
+    check("Fehlende Felder bleiben beim alten Wert", TryoutOf({ messages: { closing: { text: "neu" } } }, TryoutOf(stored)).messages.thread.text === "{user} da");
+    check("Ältere Daten: „welcome“ wird zur Thread-Nachricht, „ping“ zu pings.team", TryoutMessagesOf({ welcome: { text: "alt {user}" } }, undefined).thread.text === "alt {user}" && TryoutOf({ ping: "leaders" }).pings.team === "captain" && TryoutOf({ ping: "role" }).pings.team === "role" && TryoutOf({ ping: "none" }).pings.team === "none");
+    check("Farbe nur als #rrggbb, Zähler und Avatar nur als Wahrheitswert", TryoutMessagesOf({ channel: { accent: "rot", showCount: "ja" } }, undefined).channel.accent === DefaultTryoutMessages().channel.accent && TryoutMessagesOf({ channel: { accent: "#00ff00", showCount: false } }, undefined).channel.accent === "#00ff00" && TryoutMessagesOf({ channel: { showCount: false } }, undefined).channel.showCount === false);
+    check("Bildtitel höchstens 40, Bild-Untertitel höchstens 80", (() => {
+        const text = TryoutMessagesOf({ channel: { imageTitle: "a".repeat(90), imageSubtitle: "b".repeat(200) } }, undefined).channel;
+
+        return text.imageTitle.length === 40 && text.imageSubtitle.length === 80;
+    })());
 
     const guild = World().guild;
     const service = new TeamService({} as BotClient);
@@ -355,6 +381,7 @@ function checkSettings(): void {
     const again = NormalizeTeamSettings(JSON.parse(JSON.stringify(saved))).tryout;
 
     check("Speichern und Laden über das Dashboard behält tryout", json(again) === json(loaded), json(again));
+    check("Eine Ping-Rolle, die es auf dem Server nicht gibt, wird verworfen", service.CleanSettings(guild, { tryout: { pings: { extraRole: "999999999999999999" } } }, DefaultTeamSettings()).tryout.pings.extraRole === null && service.CleanSettings(guild, { tryout: { pings: { extraRole: EXTRA } } }, DefaultTeamSettings()).tryout.pings.extraRole === EXTRA);
     check("Ohne tryout bleibt alles beim alten", service.CleanSettings(guild, {}, { ...DefaultTeamSettings(), tryout: { ...base, enabled: false } }).tryout.enabled === false);
 
     const bad = (input: unknown) => {
@@ -369,8 +396,10 @@ function checkSettings(): void {
 
     check("API: ohne tryout nichts zu prüfen", bad(undefined) === "");
     check("API: gültige Einstellungen gehen durch", bad(stored) === "");
-    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { ping: "alle" }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { welcome: 1 } }].every((input) => bad(input) !== ""));
-    check("API: zu langer Text und zu lange Fußzeile", bad({ messages: { welcome: { text: "a".repeat(401) } } }).includes("400") && bad({ messages: { closing: { footer: "a".repeat(121) } } }).includes("120"));
+    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { pings: [] }, { pings: { team: "alle" } }, { pings: { person: "ja" } }, { pings: { extraRole: "abc" } }, { pings: { extraRole: 5 } }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { thread: 1 } }, { messages: { channel: { accent: "rot" } } }, { messages: { channel: { showCount: "ja" } } }, { messages: { thread: { showAvatar: 1 } } }].every((input) => bad(input) !== ""));
+    check("API: zu langer Text und zu lange Fußzeile", bad({ messages: { thread: { text: "a".repeat(401) } } }).includes("400") && bad({ messages: { closing: { footer: "a".repeat(121) } } }).includes("120"));
+    check("API: Bildtitel, Bild-Untertitel und Ablauf haben ihre Grenzen", bad({ messages: { channel: { imageTitle: "a".repeat(41) } } }).includes("40") && bad({ messages: { channel: { imageSubtitle: "a".repeat(81) } } }).includes("80") && bad({ messages: { channel: { steps: "a".repeat(401) } } }).includes("400"));
+    check("API: Pings mit null als Rolle, Farbe und Schalter gehen durch", bad({ pings: { person: false, team: "captain", extraRole: null }, messages: { channel: { accent: "#00ff00", showCount: false }, thread: { showAvatar: false } } }) === "");
 
     const channels = (service as unknown as { CleanChannels(g: Guild, i: unknown, p: unknown): { tryoutChannelId?: string | null } }).CleanChannels(guild, { kind: "category", tryoutChannelId: "999" }, { ...EmptyChannels(), tryoutChannelId: "123" });
 
@@ -390,15 +419,27 @@ function checkRights(): void {
     check("„Nur Admins“: die Führung nicht, wer Server verwaltet immer", !MayTryout(team, LEA, "admins", false) && MayTryout(team, MAX, "admins", true) && MayTryout(team, MAX, "leaders", true));
     check("Ein Captain eines anderen Teams darf hier nicht", !MayTryout(Team(2, "Nova", { players: [{ discordId: JANA, role: "captain" }] as ITeam["players"] }), LEA, "leaders", false));
 
-    check("Ping „role“: nur die Rolle", json(TryoutPings(team, "role", MAX)) === json({ roleId: ROLE, userIds: [], more: 0 }));
-    check("Ping „leaders“: Captain und Manager einzeln, ohne den Tryout-User", json(TryoutPings(team, "leaders", MAX)) === json({ roleId: null, userIds: [LEA, NICO], more: 0 }));
-    check("Ping „none“: niemand", json(TryoutPings(team, "none", MAX)) === json({ roleId: null, userIds: [], more: 0 }));
-    check("Der Tryout-User wird nie als Führung gepingt", TryoutPings(team, "leaders", LEA).userIds.join() === NICO);
+    const ping = (team: ITeam, pings: Partial<ITryoutSettings["pings"]>, userId = MAX, exists: (id: string) => boolean = () => true) => TryoutPings(team, { person: false, team: "none", extraRole: null, ...pings }, userId, exists);
+
+    check("Ping „Person“: der Tryout-User", json(ping(team, { person: true })) === json({ users: [MAX], roles: [], members: [], more: 0 }));
+    check("Ping „role“: die Team-Rolle, Person davor", json(ping(team, { person: true, team: "role" })) === json({ users: [MAX], roles: [ROLE], members: [`<@&${ROLE}>`], more: 0 }));
+    check("Ping „none“ ohne Person: niemand", json(ping(team, {})) === json({ users: [], roles: [], members: [], more: 0 }));
+    check("Ping „captain“: nur Captain und Co-Captain, nicht Manager und Stamm", ping(team, { team: "captain" }).users.join() === LEA);
+
+    const core = Team(4, "Kern", { players: [{ discordId: LEA, role: "captain" }, { discordId: JANA, role: "cocaptain" }, { discordId: TOM, role: "player" }, { discordId: NICO, role: "manager" }, { discordId: BOTUSER, role: "substitute" }] as ITeam["players"] });
+
+    check("Ping „captainCore“: Captain, Co-Captain und Stamm (nicht Manager, nicht Ersatz)", ping(core, { team: "captainCore" }).users.join() === [LEA, JANA, TOM].join(), ping(core, { team: "captainCore" }).users.join());
+    check("Ping „captain“ mit Co-Captain", ping(core, { team: "captain" }).users.join() === [LEA, JANA].join());
+    check("Der Tryout-User wird nie doppelt gepingt", ping(team, { person: true, team: "captain" }, LEA).users.join() === LEA);
+    check("Zusätzliche Rolle kommt nach der Team-Rolle, nie doppelt", ping(team, { team: "role", extraRole: EXTRA }).roles.join() === [ROLE, EXTRA].join() && ping(team, { team: "role", extraRole: ROLE }).roles.join() === ROLE);
+    check("Eine Rolle, die es nicht mehr gibt, wird nicht gepingt", ping(team, { team: "role", extraRole: EXTRA }, MAX, (id) => id === EXTRA).roles.join() === EXTRA && ping(team, { team: "role" }, MAX, () => false).roles.length === 0);
 
     const many = Team(3, "Groß", { players: Array.from({ length: 40 }, (_, index) => ({ discordId: `2${String(index).padStart(3, "0")}`, role: "captain" })) as ITeam["players"] });
-    const big = TryoutPings(many, "leaders", MAX);
+    const big = ping(many, { team: "captain" });
+    const bigPlus = ping(many, { team: "captain", extraRole: EXTRA });
 
-    check(`Höchstens ${TRYOUT_MAX_PINGS} Pings, der Rest als „weitere“`, big.userIds.length === TRYOUT_MAX_PINGS && big.more === 15);
+    check(`Höchstens ${TRYOUT_MAX_PINGS} Pings, der Rest als „weitere“`, big.users.length === TRYOUT_MAX_PINGS && big.more === 15, json(big));
+    check("Die Grenze zählt Personen und Rollen zusammen, die zusätzliche Rolle fällt als „weitere“ heraus", bigPlus.users.length + bigPlus.roles.length === TRYOUT_MAX_PINGS && bigPlus.roles.length === 0 && bigPlus.more === 16, json(bigPlus));
 
     const overwrites = TryoutChannelOverwrites(GUILD, ROLE, BOT);
     const entry = (id: string) => overwrites.find((item) => item.id === id)!;
@@ -466,7 +507,10 @@ async function checkChannel(): Promise<void> {
     }
 
     {
-        const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")], settings: { messages: { ...DefaultTryoutMessages(), channel: { title: "Hallo {team}", text: "{active_count} laufen bei {team} auf {server}", footer: "" } } } });
+        const { world, state, service } = Setup({
+            teams: [Team(1, "Team Phoenix")],
+            settings: { messages: { ...DefaultTryoutMessages(), channel: { ...DefaultTryoutMessages().channel, imageTitle: "Hallo {team}", imageSubtitle: "{server}", text: "{active_count} laufen bei {team} auf {server}", steps: "Schritt eins", footer: "" } } },
+        });
 
         await service.EnsureGuild(world.guild);
 
@@ -474,15 +518,20 @@ async function checkChannel(): Promise<void> {
         const info = channel.sent[0];
 
         check("Info-Nachricht: genau eine im neuen Kanal, ID bei den Kanälen des Teams gespeichert", channel.sent.length === 1 && state.teams[0]!.channels.tryoutMessageId === info.id);
-        check("… mit den Texten aus den Einstellungen und Platzhaltern ({team}, {server}, {active_count})", info.text.includes("Hallo **Team Phoenix**") && info.text.includes("0 laufen bei **Team Phoenix** auf RL Nexus"), info.text);
+        check("… Banner-Bild mit Titel, Untertitel und Zahl aus den Einstellungen (ohne Markdown)", state.rendered[0]?.title === "Hallo Team Phoenix" && state.rendered[0]?.subtitle === "RL Nexus" && state.rendered[0]?.count === 0 && state.rendered[0]?.accent === "#ff1e2d", json(state.rendered[0]));
+        check("… das Bild hängt als Datei an und steht im Container", info.payload.files?.length === 1 && info.text.includes("attachment://tryouts-kanal.png"));
+        check("… Text mit Platzhaltern ({team}, {server}, {active_count}) und der Ablauf darunter", info.text.includes("0 laufen bei **Team Phoenix** auf RL Nexus") && info.text.includes("**Ablauf**") && info.text.includes("Schritt eins"), info.text);
         check("… ohne Knöpfe und ohne Ping", !info.text.includes("custom_id") && info.payload.allowedMentions.users.length === 0 && info.payload.allowedMentions.roles.length === 0);
 
         await service.EnsureGuild(world.guild);
         check("Ein weiterer Lauf postet nichts doppelt", channel.sent.length === 1);
 
-        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { title: "Neu {team}", text: "{active_count}", footer: "F" } } };
-        await service.RefreshInfos(world.guild);
-        check("Textänderung: dieselbe Nachricht wird bearbeitet, keine neue", channel.sent.length === 1 && info.edits === 1 && info.text.includes("Neu **Team Phoenix**"), info.text);
+        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { ...state.tryout.messages.channel, imageTitle: "Neu {team}", text: "{active_count}", steps: "", footer: "F", showCount: false } } };
+        check("Settings speichern ändert die Kanal-Nachricht nicht von selbst", info.edits === 0);
+        check("Aktualisieren meldet die Zahl der aktuellen Kanäle", (await service.RefreshInfos(world.guild)) === 1);
+        check("Textänderung: dieselbe Nachricht wird bearbeitet, keine neue", channel.sent.length === 1 && info.edits === 1 && info.text.includes("-# F") && !info.text.includes("**Ablauf**"), info.text);
+        check("Beim Bearbeiten: Bild ersetzt (attachments leer, neue Datei), nie erneut pingen", info.lastEdit.files?.length === 1 && Array.isArray(info.lastEdit.attachments) && info.lastEdit.attachments.length === 0 && info.lastEdit.allowedMentions.parse.length === 0 && !info.lastEdit.allowedMentions.users?.length && !info.lastEdit.allowedMentions.roles?.length);
+        check("… der Zähler fehlt im Bild, wenn er aus ist; Titel neu", state.rendered.at(-1)?.title === "Neu Team Phoenix" && state.rendered.at(-1)?.count === null, json(state.rendered.at(-1)));
 
         info.gone = true;
         await service.RefreshInfos(world.guild);
@@ -493,6 +542,30 @@ async function checkChannel(): Promise<void> {
         check("Ein neues Tryout zählt in der Info hoch ({active_count})", channel.sent[1].edits === 1 && channel.sent[1].text.includes("\"content\":\"1\""), channel.sent[1].text);
         await service.End(world.guild, tryout.tryout.id);
         check("Beenden zählt wieder herunter", channel.sent[1].edits === 2 && channel.sent[1].text.includes("\"content\":\"0\""), channel.sent[1].text);
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        check("Aktualisieren für alle Teams legt einen fehlenden Kanal an und meldet 2", (await service.RefreshInfos(world.guild)) === 2 && world.log.created.length === 2);
+        check("… in jedem Kanal steht genau eine Nachricht", state.teams.every((team) => world.channels.get(team.channels.tryoutChannelId!).sent.length === 1));
+        check("Nur ein Team: 1, das andere bleibt unberührt", (await service.RefreshInfos(world.guild, 2)) === 1 && world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0].edits === 0 && world.channels.get(state.teams[1]!.channels.tryoutChannelId!).sent[0].edits === 1);
+        check("Unbekanntes Team: 0", (await service.RefreshInfos(world.guild, 99)) === 0);
+    }
+
+    {
+        const { world, state, service } = Setup({
+            teams: [Team(1, "Team Phoenix")],
+            render: async () => {
+                throw new Error("kein Canvas");
+            },
+        });
+
+        await service.EnsureGuild(world.guild);
+
+        const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
+
+        check("Lässt sich das Banner nicht zeichnen: die Nachricht kommt trotzdem, mit Überschrift statt Bild", !!info && !info.payload.files && !info.text.includes("attachment://") && info.text.includes("TRYOUTS"), info?.text);
     }
 
     {
@@ -556,9 +629,12 @@ async function checkStart(): Promise<void> {
     check("Der Bot holt den User und alle Team-Mitglieder (players[].discordId) einzeln in den Thread - nicht den ohne Discord-Konto", [...thread.added].sort().join() === [LEA, MAX, NICO, TOM].sort().join(), thread.added.join());
     check("Nicht aufgenommen werden Fremde", !thread.added.includes(JANA) && !thread.added.includes(ADMIN));
     const welcome = thread.messages[0] as IFakeMessage;
+    const lead = welcome.payload.components[0].toJSON();
+    const banner = state.rendered.find((entry) => entry.kicker === "Probetraining");
 
-    check("Bot-Nachricht im Thread: Container mit Ping auf User und Team-Rolle", welcome.payload.allowedMentions.users.includes(MAX) && welcome.payload.allowedMentions.roles.includes(ROLE) && welcome.text.includes(`<@${MAX}>`) && welcome.text.includes(`<@&${ROLE}>`) && welcome.payload.allowedMentions.parse.length === 0);
-    check("… mit Avatar, Titel mit Team und dem Knopf „Tryout beenden“", welcome.text.includes("Tryout bei **Team Phoenix**") && welcome.text.includes("Tryout beenden") && welcome.text.includes(`tryout:end:${done.tryout.id}`) && welcome.text.includes("https://cdn/1001.png"));
+    check("Thread-Nachricht: über dem Container ein Text mit den Pings auf User und Team-Rolle (Standard: Person + Team-Rolle)", lead.type === 10 && lead.content === `<@${MAX}> <@&${ROLE}>` && welcome.payload.allowedMentions.users.join() === MAX && welcome.payload.allowedMentions.roles.join() === ROLE && welcome.payload.allowedMentions.parse.length === 0, json(lead));
+    check("… Banner mit Avatar der Person, Titel und Untertitel (Namen, keine Erwähnungen), Zähler aus", banner?.title === "TRYOUT" && banner?.subtitle === "Max bei Team Phoenix" && banner?.avatar?.url === "https://cdn/1001.png" && banner?.count === null, json(banner));
+    check("… Begrüßung, der Knopf „Tryout beenden“ und das Bild als Datei", welcome.text.includes("willkommen zum Tryout bei **Team Phoenix**") && welcome.text.includes("Tryout beenden") && welcome.text.includes(`tryout:end:${done.tryout.id}`) && welcome.text.includes("attachment://tryout-thread.png") && welcome.payload.files?.length === 1);
     check("… Fußzeile mit Eintragendem und Datum", welcome.text.includes(`Eingetragen von <@${LEA}>`) && /<t:\d+:d>/.test(welcome.text));
 
     const ephemeral = TryoutCreatedMessage(done.look, "https://discord.com/channels/1/2");
@@ -578,7 +654,7 @@ async function checkStart(): Promise<void> {
 
     check("Dasselbe Tryout bei einem anderen Team ist erlaubt (Admin darf überall)", second.tryout.teamId === 2 && state.rows.filter((row) => row.userId === MAX).length === 2);
     check("Ohne Rolle: der User bekommt trotzdem nur auf dem Tryout-Kanal Rechte", world.channels.get(state.teams[1]!.channels.tryoutChannelId!).permissionOverwrites.map.has(MAX));
-    check("Ohne Rolle wird niemand per Rolle gepingt", (second.thread as any).messages[0].payload.allowedMentions.roles.length === 0);
+    check("Ohne Rolle wird niemand per Rolle gepingt", (second.thread as any).messages[0].payload.allowedMentions.roles.length === 0 && (second.thread as any).messages[0].payload.allowedMentions.users.join() === MAX);
 
     check("Stamm darf nicht (Einstellung „Führung“)", (await fail(() => service.Start(world.guild, { teamId: 1, target: who(world, NICO), staff: who(world, TOM) }))).includes("keine Tryouts"));
     check("Fremde dürfen nicht", (await fail(() => service.Start(world.guild, { teamId: 1, target: who(world, JANA), staff: who(world, MAX) }))).includes("keine Tryouts"));
@@ -615,9 +691,31 @@ async function checkStart(): Promise<void> {
 
     check("Vorschläge: nur Teams, die der Mensch verwalten darf", (await service.TeamsFor(world.guild, staff)).length === 2 && (await service.TeamsFor(world.guild, who(world, TOM))).length === 0 && (await service.TeamsFor(world.guild, who(world, ADMIN))).length === 2 && (await service.TeamsFor(world.guild, who(world, MAX))).length === 0);
 
-    const custom = TryoutWelcomeMessage(done.look, { messages: TryoutMessagesOf({ welcome: { title: "Yo {team}", text: "Hi {user}", footer: "" } }, undefined) });
+    const custom = TryoutThreadMessage(done.look, { messages: TryoutMessagesOf({ thread: { imageTitle: "Yo {team}", text: "Hi {user} bei {team}", footer: "" } }, undefined) }, null);
+    const customText = json(custom.components.map((part: any) => part.toJSON()));
 
-    check("Die Begrüßung nutzt die eigenen Texte", json(custom.components.map((part: any) => part.toJSON())).includes("Yo **Team Phoenix**"));
+    check("Die Begrüßung nutzt die eigenen Texte (ohne Bild: Überschrift mit dem Bildtitel)", customText.includes("Hi <@1001> bei **Team Phoenix**") && customText.includes("Yo Team Phoenix") && !custom.files && !customText.includes("attachment://"));
+
+    const quiet = TryoutThreadMessage(done.look, state.tryout, null, { ping: false });
+
+    check("Ohne Ping (Vorschau, Test): die Erwähnungen stehen da, lösen aber nichts aus", quiet.allowedMentions.users.length === 0 && quiet.allowedMentions.roles.length === 0 && json(quiet.components.map((part: any) => part.toJSON())).includes(`<@${MAX}>`));
+
+    {
+        const own = Setup({ settings: { pings: { person: false, team: "captain", extraRole: EXTRA } } });
+        const started = await own.service.Start(own.world.guild, { teamId: 1, target: who(own.world, MAX), staff: who(own.world, ADMIN) });
+        const message = (started.thread as any).messages[0] as IFakeMessage;
+
+        check("Eigene Pings: Captain und zusätzliche Rolle, die Person nicht", message.payload.allowedMentions.users.join() === LEA && message.payload.allowedMentions.roles.join() === EXTRA && message.payload.components[0].toJSON().content === `<@${LEA}> <@&${EXTRA}>`, json(message.payload.allowedMentions));
+        check("… die Person ist trotzdem im Thread (wird einzeln hinzugefügt)", (started.thread as any).added.includes(MAX));
+    }
+
+    {
+        const none = Setup({ settings: { pings: { person: false, team: "none", extraRole: null } } });
+        const started = await none.service.Start(none.world.guild, { teamId: 1, target: who(none.world, MAX), staff: who(none.world, ADMIN) });
+        const message = (started.thread as any).messages[0] as IFakeMessage;
+
+        check("Ohne jeden Ping: kein Text über dem Container, keine Erwähnungen", message.payload.components.length === 1 && message.payload.allowedMentions.users.length === 0 && message.payload.allowedMentions.roles.length === 0);
+    }
 }
 
 async function checkEnd(): Promise<void> {
@@ -718,8 +816,10 @@ async function checkButtons(): Promise<void> {
     const { world, state, service } = Setup();
     const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
     const replies: any[] = [];
+    const followUps: any[] = [];
     const click = async (userId: string, customId: string, extra: object = {}) => {
         replies.length = 0;
+        followUps.length = 0;
 
         const interaction: any = {
             customId,
@@ -734,7 +834,10 @@ async function checkButtons(): Promise<void> {
             reply: async (payload: unknown) => void replies.push(payload),
             update: async (payload: unknown) => void replies.push(payload),
             showModal: async (modal: any) => void replies.push({ modal: modal.toJSON() }),
+            deferUpdate: async () => undefined,
+            followUp: async (payload: unknown) => void followUps.push(payload),
             isStringSelectMenu: () => false,
+            isRoleSelectMenu: () => false,
             isButton: () => true,
             isModalSubmit: () => false,
             ...extra,
@@ -754,31 +857,105 @@ async function checkButtons(): Promise<void> {
     check("Fremde Custom-ID wird ignoriert", (await click(LEA, "tmove:end:1")) === "[]");
 
     const panel = await service.Panel(world.guild, who(world, ADMIN));
+    const panelText = json(panel.components.map((entry: any) => entry.toJSON()));
 
-    check("/tryout message: Panel mit Auswahl, Vorschau, Standard, Bearbeiten", ["Text wählen", "Bearbeiten", "Vorschau", "Standard", "Begrüßung im Thread", "Abschluss beim Beenden"].every((part) => json(panel.components.map((entry: any) => entry.toJSON())).includes(part)));
+    check("/tryout message: Panel mit Auswahl Kanal-/Thread-Nachricht, Zusammenfassung, Texte bearbeiten, Vorschau, Standard", ["Nachricht wählen", "Kanal-Nachricht", "Thread-Nachricht", "Texte bearbeiten", "Vorschau", "Standard", "Bildtitel", "Ablauf"].every((part) => panelText.includes(part)), panelText.slice(0, 200));
+    check("… bei der Kanal-Nachricht „Im Kanal aktualisieren“, bei der Thread-Nachricht „Pings“", panelText.includes("Im Kanal aktualisieren") && !panelText.includes('"label":"Pings"') && json(TryoutPanelMessage(state.tryout, "thread").components.map((entry: any) => entry.toJSON())).includes('"label":"Pings"'));
     check("… nur für „Server verwalten“", (await fail(() => service.Panel(world.guild, who(world, LEA)))).includes("Server verwalten"));
 
-    const modal = await click(ADMIN, TryoutId("edit", 0, "welcome"));
+    const modal = await click(ADMIN, TryoutId("edit", 0, "channel"));
 
-    check("Bearbeiten öffnet das Fenster mit Titel, Text, Fußzeile und den Grenzen (400, 120)", modal.includes("Titel") && modal.includes("Fußzeile") && modal.includes('"max_length":400') && modal.includes('"max_length":120'), modal.slice(0, 300));
-    check("Vorschau pingt niemanden", (await click(ADMIN, TryoutId("preview", 0, "welcome"))).includes("allowedMentions") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0);
-    check("Fremde dürfen das Panel nicht bedienen", (await click(LEA, TryoutId("preview", 0, "welcome"))).includes("Server verwalten"));
+    check("Kanal-Nachricht bearbeiten: Fenster mit 5 Feldern (Bildtitel, Untertitel, Text, Ablauf, Fußzeile) und den Grenzen", (modal.match(/"custom_id":"(imageTitle|imageSubtitle|text|steps|footer)"/g) ?? []).length === 5 && modal.includes('"max_length":40') && modal.includes('"max_length":80') && modal.includes('"max_length":400') && modal.includes('"max_length":120'), modal.slice(0, 300));
 
-    const fields: Record<string, string> = { title: "Neu für {team}", text: "x".repeat(900), footer: "Fuß" };
-    const submitted = await click(ADMIN, TryoutId("modal", 0, "welcome"), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
+    const threadModal = await click(ADMIN, TryoutId("edit", 0, "thread"));
 
-    check("Fenster speichern: Text gekappt auf 400, Panel zeigt den neuen Titel", state.tryout.messages.welcome.title === "Neu für {team}" && state.tryout.messages.welcome.text.length === 400 && submitted.includes("Neu für"));
-    check("Der Abschlusstext bleibt dabei unberührt", state.tryout.messages.closing.text === DefaultTryoutMessages().closing.text);
+    check("Thread-Nachricht bearbeiten: 4 Felder, nur Texte (kein Farb- oder Avatar-Feld)", (threadModal.match(/"custom_id":"(imageTitle|imageSubtitle|text|footer)"/g) ?? []).length === 4 && !threadModal.includes("accent") && !threadModal.includes("steps"));
+    check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("TRYOUT") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
+    check("Fremde dürfen das Panel nicht bedienen", (await click(LEA, TryoutId("preview", 0, "thread"))).includes("Server verwalten"));
+
     const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
     const editsBefore = info.edits;
+    const channelFields: Record<string, string> = { imageTitle: "Neu für {team}", imageSubtitle: "", text: "x".repeat(900), steps: "Eins\nZwei", footer: "Fuß" };
+    const submit = (kind: string, fields: Record<string, string>) => click(ADMIN, TryoutId("modal", 0, kind as never), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
+    const submitted = await submit("channel", channelFields);
 
-    fields.title = "Info neu {team}";
-    fields.text = "Text {active_count}";
-    await click(ADMIN, TryoutId("modal", 0, "channel"), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
-    check("Info-Text im Panel ändern: gespeichert und die Nachricht im Kanal sofort bearbeitet", state.tryout.messages.channel.title === "Info neu {team}" && info.edits === editsBefore + 1 && info.text.includes("Info neu **Team Phoenix**"), info.text);
-    check("Das Panel bietet auch „Info im Kanal“ an und die Vorschau kennt sie", json(panel.components.map((entry: any) => entry.toJSON())).includes("Info im Kanal") && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("Info neu"));
-    await click(ADMIN, TryoutId("reset", 0, "welcome"));
-    check("Standard setzt nur diesen Text zurück", json(state.tryout.messages.welcome) === json(DefaultTryoutMessages().welcome));
+    check("Fenster speichern: Text gekappt auf 400, Panel zeigt den neuen Bildtitel", state.tryout.messages.channel.imageTitle === "Neu für {team}" && state.tryout.messages.channel.text.length === 400 && state.tryout.messages.channel.steps === "Eins\nZwei" && submitted.includes("Neu für"), submitted.slice(0, 200));
+    check("Danach die Rückfrage „Gespeichert. Im Kanal aktualisieren?“ mit Ja und Später", followUps.length === 1 && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Im Kanal aktualisieren?") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Später") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("tryout:refresh:0:channel"));
+    check("… und die Kanal-Nachricht ist noch unverändert (erst mit „Ja“)", info.edits === editsBefore);
+
+    check("„Später“: nichts passiert im Kanal", (await click(ADMIN, TryoutId("later", 0, "channel"))).includes("Später") === false && info.edits === editsBefore);
+    check("„Ja“: die Kanal-Nachricht wird bearbeitet und zeigt den neuen Text", (await click(ADMIN, TryoutId("refresh", 0, "channel"))).includes("aktualisiert") && info.edits === editsBefore + 1 && info.text.includes("Eins") && info.lastEdit.allowedMentions.parse.length === 0, info.text);
+    check("Fremde dürfen nicht aktualisieren lassen", (await click(LEA, TryoutId("refresh", 0, "channel"))).includes("Server verwalten") && info.edits === editsBefore + 1);
+
+    const threadFields: Record<string, string> = { imageTitle: "Probe", imageSubtitle: "{user}", text: "Hey {user}", footer: "" };
+
+    await submit("thread", threadFields);
+    check("Thread-Nachricht speichern: kein Rückfragen-Fenster, Kanal und Abschluss unberührt", followUps.length === 0 && state.tryout.messages.thread.imageTitle === "Probe" && state.tryout.messages.thread.footer === "" && state.tryout.messages.closing.text === DefaultTryoutMessages().closing.text && state.tryout.messages.channel.imageTitle === "Neu für {team}");
+
+    await click(ADMIN, TryoutId("reset", 0, "thread"));
+    check("Standard setzt nur diese Nachricht zurück", json(state.tryout.messages.thread) === json(DefaultTryoutMessages().thread) && state.tryout.messages.channel.imageTitle === "Neu für {team}");
+
+    // Pings-Panel
+    const pings = await click(ADMIN, TryoutId("pings", 0, "thread"));
+
+    check("„Pings“ öffnet das Panel mit Person, Team-Auswahl und Rollenauswahl", pings.includes("Person: an") && pings.includes("Team pingen") && pings.includes("Zusätzliche Rolle") && pings.includes("Zurück") && pings.includes("Bearbeiten pingt nie erneut"), pings.slice(0, 200));
+    await click(ADMIN, TryoutId("pperson", 0));
+    check("Person aus/an schalten wird gespeichert", state.tryout.pings.person === false);
+    await click(ADMIN, TryoutId("pteam", 0), { isButton: () => false, isStringSelectMenu: () => true, values: ["captainCore"] });
+    check("Team-Auswahl wird gespeichert", state.tryout.pings.team === "captainCore");
+    await click(ADMIN, TryoutId("pteam", 0), { isButton: () => false, isStringSelectMenu: () => true, values: ["unsinn"] });
+    check("Eine unbekannte Team-Auswahl ändert nichts", state.tryout.pings.team === "captainCore");
+    await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [EXTRA] });
+    check("Zusätzliche Rolle wird gespeichert", state.tryout.pings.extraRole === EXTRA);
+    check("… und mit leerer Auswahl wieder entfernt", (await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [] })).includes("Zusätzliche Rolle") && state.tryout.pings.extraRole === null);
+    check("„Zurück“ führt ins Panel der Thread-Nachricht", (await click(ADMIN, TryoutId("pback", 0))).includes("Texte bearbeiten"));
+    check("Fremde dürfen die Pings nicht ändern", (await click(LEA, TryoutId("pperson", 0))).includes("Server verwalten") && state.tryout.pings.person === false);
+    check("Anzeige der Pings in Worten", json(TryoutPingsMessage({ person: true, team: "captain", extraRole: null }).components.map((entry: any) => entry.toJSON())).includes("Person, Nur Captain") && json(TryoutSavedMessage().components.map((entry: any) => entry.toJSON())).includes("Gespeichert"));
+}
+
+async function checkApi(): Promise<void> {
+    console.log("\n  — Dashboard-Aktionen und Bild —");
+
+    {
+        const { world, service } = Setup();
+        const admin = who(world, ADMIN) as any;
+
+        await service.SendTest(world.guild, admin);
+
+        const dm = world.log.dms[0];
+
+        check("Test-Thread-Nachricht: kommt per DM an den Nutzer", world.log.dms.length === 1 && dm.id === ADMIN && dm.text.includes("willkommen zum Tryout"), dm?.text);
+        check("… ohne echte Pings, nicht ephemer, mit Bild", dm.payload.allowedMentions.parse.length === 0 && !dm.payload.allowedMentions.users && !dm.payload.allowedMentions.roles && (dm.payload.flags & 64) === 0 && dm.payload.files?.length === 1);
+        check("… legt nichts an: kein Tryout, kein Thread", world.log.threads.length === 0 && world.log.created.length === 0);
+
+        world.log.dmFail = true;
+        check("DMs gesperrt: verständliche Meldung", (await fail(() => service.SendTest(world.guild, admin))).includes("Direktnachricht"));
+    }
+
+    const canvasCheck = async (name: string, input: ITryoutBannerInput) => {
+        let buffer: Buffer | null = null;
+        let error = "";
+
+        try {
+            buffer = await RenderTryoutBanner(input);
+        } catch (caught) {
+            error = String(caught);
+        }
+
+        check(name, !!buffer && buffer.length > 1000 && buffer.subarray(1, 4).toString() === "PNG", error || String(buffer?.length));
+    };
+    const world = World();
+    const look = { teamName: "Team Phoenix", server: "RL Nexus", activeCount: 3 };
+    const tlook = { tryoutId: 1, userId: MAX, userName: "Max", userAvatar: null, teamName: "Team Phoenix", staffId: LEA, staffName: "Lea", server: "RL Nexus", since: Date.now(), threadId: "5", mentions: { users: [], roles: [], members: [], more: 0 }, activeCount: 3 };
+    const messages = DefaultTryoutMessages();
+
+    void world;
+    await canvasCheck("Banner der Kanal-Nachricht (mit Zahl) lässt sich zeichnen", ChannelBanner(look, { messages }));
+    await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }));
+    await canvasCheck("Sehr lange Texte, Sonderzeichen und Emoji brechen das Zeichnen nicht", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00ff00", count: 12345, avatar: { name: "", url: null } });
+    await canvasCheck("Leere Texte ebenso", { kicker: "", title: "", subtitle: "", accent: "#ff1e2d", count: 0, avatar: null });
+    check("Banner-Eingaben: Kanal mit Zahl und ohne Avatar, Thread mit Avatar und ohne Zahl", ChannelBanner(look, { messages }).count === 3 && ChannelBanner(look, { messages }).avatar === null && ThreadBanner(tlook, { messages }).count === null && ThreadBanner(tlook, { messages }).avatar?.name === "Max" && ChannelBanner(look, { messages: { ...messages, channel: { ...messages.channel, showCount: false } } }).count === null && ThreadBanner(tlook, { messages: { ...messages, thread: { ...messages.thread, showAvatar: false } } }).avatar === null);
+    check("Kanal-Nachricht ohne Bild und mit Bild unterscheiden sich nur im Bildbaustein", !json(TryoutChannelMessage(look, { messages }, null).components.map((part: any) => part.toJSON())).includes("attachment://") && json(TryoutChannelMessage(look, { messages }, Buffer.from("x")).components.map((part: any) => part.toJSON())).includes("attachment://tryouts-kanal.png"));
 }
 
 async function main(): Promise<void> {
@@ -789,6 +966,7 @@ async function main(): Promise<void> {
     await checkStart();
     await checkEnd();
     await checkButtons();
+    await checkApi();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

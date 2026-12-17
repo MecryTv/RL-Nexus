@@ -5,7 +5,7 @@
  */
 import { GuildMember, OverwriteType, PermissionFlagsBits } from "discord.js";
 import { ITeam, TeamRole } from "../../interfaces/services/teams/ITeams";
-import type { ITryoutSettings, TryoutAccess, TryoutPing } from "../../interfaces/services/teams/ITryout";
+import type { ITryoutPings, ITryoutSettings, TryoutAccess } from "../../interfaces/services/teams/ITryout";
 import { TRYOUT_MAX_PINGS } from "../../constants/Tryout";
 
 const P = PermissionFlagsBits;
@@ -106,21 +106,71 @@ export function MayTryout(team: Pick<ITeam, "players">, userId: string, access: 
     return access === "squad" ? mine.length > 0 : mine.some((player) => TRYOUT_LEADERS.includes(player.role));
 }
 
-export interface ITryoutPings {
-    roleId: string | null;
-    userIds: string[];
-    /** So viele weitere hätten gepingt werden sollen, stehen aber über der Grenze. */
+/** Wen eine Thread-Nachricht erwähnt: das Ergebnis der Ping-Einstellungen, schon auf höchstens 25 gekürzt. */
+export interface ITryoutMentions {
+    /** Personen, die gepingt werden (allowedMentions.users): die Person im Tryout und Teammitglieder. */
+    users: string[];
+    /** Rollen, die gepingt werden (allowedMentions.roles): Team-Rolle und zusätzliche Rolle. */
+    roles: string[];
+    /** Die Erwähnungen des Teams als Text, für {members}: Rolle oder Personen, ohne die Person im Tryout. */
+    members: string[];
+    /** So viele Erwähnungen fielen über der Grenze weg. */
     more: number;
 }
 
-/** Wer außer dem Tryout-User gepingt wird (Einstellung ping). Nie der User selbst, nie doppelt. */
-export function TryoutPings(team: Pick<ITeam, "players" | "roleId">, ping: TryoutPing, exceptUserId: string): ITryoutPings {
-    if (ping === "role") return { roleId: team.roleId, userIds: [], more: 0 };
-    if (ping === "none") return { roleId: null, userIds: [], more: 0 };
+/** Wer vom Team bei „Captain + Stamm“ und „Nur Captain“ einzeln erwähnt wird. */
+const TEAM_PING_ROLES: Record<"captainCore" | "captain", readonly TeamRole[]> = {
+    captainCore: ["captain", "cocaptain", "player"],
+    captain: ["captain", "cocaptain"],
+};
 
-    const ids = [...new Set(team.players.filter((player) => player.discordId && player.discordId !== exceptUserId && TRYOUT_LEADERS.includes(player.role)).map((player) => player.discordId!))];
+/**
+ * Wer bei einem Tryout gepingt wird (Einstellung pings): die Person, das Team (Rolle oder einzelne
+ * Personen aus dem Kader) und eine zusätzliche Rolle. Höchstens TRYOUT_MAX_PINGS Erwähnungen, in
+ * dieser Reihenfolge; nie die Person doppelt, nie dieselbe Rolle doppelt. roleExists: ob eine Rolle
+ * auf dem Server noch steht - was fehlt, wird nicht gepingt.
+ */
+export function TryoutPings(
+    team: Pick<ITeam, "players" | "roleId">,
+    pings: ITryoutPings,
+    userId: string,
+    roleExists: (roleId: string) => boolean = () => true
+): ITryoutMentions {
+    const users: string[] = [];
+    const roles: string[] = [];
+    const members: string[] = [];
+    let more = 0;
+    const room = () => users.length + roles.length < TRYOUT_MAX_PINGS;
 
-    return { roleId: null, userIds: ids.slice(0, TRYOUT_MAX_PINGS), more: Math.max(0, ids.length - TRYOUT_MAX_PINGS) };
+    if (pings.person) users.push(userId);
+
+    const teamRole = pings.team === "role" && team.roleId && roleExists(team.roleId) ? team.roleId : null;
+
+    if (teamRole && room()) {
+        roles.push(teamRole);
+        members.push(`<@&${teamRole}>`);
+    }
+
+    if (pings.team === "captainCore" || pings.team === "captain") {
+        const ids = [...new Set(team.players.filter((player) => player.discordId && player.discordId !== userId && TEAM_PING_ROLES[pings.team as "captain"].includes(player.role)).map((player) => player.discordId!))];
+
+        for (const id of ids) {
+            if (!room()) {
+                more++;
+                continue;
+            }
+
+            users.push(id);
+            members.push(`<@${id}>`);
+        }
+    }
+
+    if (pings.extraRole && roleExists(pings.extraRole) && !roles.includes(pings.extraRole)) {
+        if (room()) roles.push(pings.extraRole);
+        else more++;
+    }
+
+    return { users, roles, members, more };
 }
 
 /** Das Ziel für die Rechte beim Beenden: ob der Thread gelöscht, nur archiviert oder auch gesperrt wird. */
