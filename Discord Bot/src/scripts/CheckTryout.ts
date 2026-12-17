@@ -1058,6 +1058,22 @@ async function checkApi(): Promise<void> {
 
         return input.title === "Max" && input.subtitle.startsWith("Tryout seit ") && input.side?.value === "Team Phoenix" && input.kicker === "Probetraining · Team Phoenix" && input.accent === "#00afff";
     })());
+    {
+        const own = DefaultTryoutMessages();
+
+        own.thread = { ...own.thread, imageTitle: "Gast {user}", imageSubtitle: "Seit {since} bei {team} auf {server}" };
+
+        const input = ThreadBanner({ ...tlook, since: 1_000_000 }, { messages: own });
+        const blank = DefaultTryoutMessages();
+
+        blank.thread = { ...blank.thread, imageTitle: "   ", imageSubtitle: "" };
+
+        const empty = ThreadBanner(tlook, { messages: blank });
+
+        check("Thread-Banner: eigener Bildtitel und Bild-Untertitel landen im Banner-Eingang, Platzhalter ersetzt", input.title === "Gast Max" && input.subtitle === "Seit 01.01.1970 bei Team Phoenix auf RL Nexus", json([input.title, input.subtitle]));
+        check("Thread-Banner: leerer Bildtitel und Bild-Untertitel heißen Standard", empty.title === "Max" && empty.subtitle === ThreadBanner(tlook, { messages }).subtitle && empty.subtitle.startsWith("Tryout seit "), json([empty.title, empty.subtitle]));
+    }
+
     await canvasCheck("Thread-Banner ohne Avatar, mit sehr langen Texten", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00afff", count: null, avatar: null }, RenderTryoutThreadBanner);
     await canvasCheck("Sehr lange Texte, Sonderzeichen und Emoji brechen das Zeichnen nicht", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00ff00", count: 12345, avatar: { name: "", url: null } });
     await canvasCheck("Leere Texte ebenso", { kicker: "", title: "", subtitle: "", accent: "#ff1e2d", count: 0, avatar: null });

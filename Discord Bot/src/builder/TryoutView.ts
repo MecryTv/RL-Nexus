@@ -3,6 +3,7 @@ import ComponentV2Builder from "./ComponentV2Builder";
 import { Name } from "./TeamMoveView";
 import type { ITryoutBannerInput } from "./TryoutCard";
 import {
+    DefaultTryoutMessages,
     FillTryout,
     TRYOUT_FOOTER_MAX,
     TRYOUT_IMAGE_SUBTITLE_MAX,
@@ -167,12 +168,14 @@ export function ChannelBanner(look: IChannelLook, settings: Pick<ITryoutSettings
 /** Was in das Banner der Thread-Nachricht gezeichnet wird. */
 export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">): ITryoutBannerInput {
     const message = settings.messages.thread;
+    const fallback = DefaultTryoutMessages().thread;
     const values = TryoutValues(look, true);
 
     return {
         kicker: `Probetraining · ${look.teamName}`,
-        title: FillTryout(message.imageTitle, values),
-        subtitle: FillTryout(message.imageSubtitle, values),
+        // Eigene Texte gelten (mit Platzhaltern); ein leerer Text im Bild heißt Standard.
+        title: FillTryout(message.imageTitle, values).trim() || FillTryout(fallback.imageTitle, values),
+        subtitle: FillTryout(message.imageSubtitle, values).trim() || FillTryout(fallback.imageSubtitle, values),
         accent: message.accent,
         count: null,
         avatar: message.showAvatar ? { name: look.userName, url: look.userAvatar } : null,
