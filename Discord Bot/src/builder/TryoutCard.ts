@@ -24,6 +24,8 @@ export interface ITryoutBannerInput {
     count: number | null;
     /** Links der runde Avatar; null: keiner. url null oder nicht ladbar: der erste Buchstabe. */
     avatar: { name: string; url: string | null } | null;
+    /** Nur das Thread-Banner (Variante „Banner links“): Name, Team, Startdatum „dd.mm.yyyy“ und Tag des Tryouts (1 = erster). Fehlt es, zeichnet es Titel und Untertitel. */
+    thread?: { name: string; team: string; since: string; day: number };
 }
 
 /** Schrift so lange verkleinern, bis der Text in maxWidth passt; zuletzt mit „…“. */

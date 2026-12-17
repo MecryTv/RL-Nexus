@@ -1003,6 +1003,17 @@ async function checkApi(): Promise<void> {
     void world;
     await canvasCheck("Banner der Kanal-Nachricht (mit Zahl) lässt sich zeichnen", ChannelBanner(look, { messages }));
     await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
+    {
+        const banner = ThreadBanner({ ...tlook, since: Date.now() - 2 * 86_400_000 }, { messages });
+        const withThread = await RenderTryoutThreadBanner(banner);
+        const plain = await RenderTryoutThreadBanner({ ...banner, thread: undefined });
+
+        check("Thread-Banner „Banner links“: Name, Datum, Team und Tag kommen in der Eingabe an", banner.thread?.name === "Max" && banner.thread?.team === "Team Phoenix" && /^\d{2}\.\d{2}\.\d{4}$/.test(banner.thread?.since ?? "") && banner.thread?.day === 3, json(banner.thread));
+        check("… die neue Anordnung unterscheidet sich vom einfachen Banner ohne Team-Block", !withThread.equals(plain));
+        await canvasCheck("… mit Avatar, Team-Block und langem Namen und Team lässt es sich zeichnen", { ...banner, thread: { name: "N".repeat(80), team: "T".repeat(80), since: "01.01.2026", day: 12345 } }, RenderTryoutThreadBanner);
+        await canvasCheck("… ohne Avatar (showAvatar aus) lässt es sich zeichnen", { ...banner, avatar: null }, RenderTryoutThreadBanner);
+    }
+
     await canvasCheck("Thread-Banner ohne Avatar, mit sehr langen Texten", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00afff", count: null, avatar: null }, RenderTryoutThreadBanner);
     await canvasCheck("Sehr lange Texte, Sonderzeichen und Emoji brechen das Zeichnen nicht", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00ff00", count: 12345, avatar: { name: "", url: null } });
     await canvasCheck("Leere Texte ebenso", { kicker: "", title: "", subtitle: "", accent: "#ff1e2d", count: 0, avatar: null });

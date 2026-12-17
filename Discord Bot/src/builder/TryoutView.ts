@@ -176,6 +176,7 @@ export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, 
         accent: message.accent,
         count: null,
         avatar: message.showAvatar ? { name: look.userName, url: look.userAvatar } : null,
+        thread: { name: look.userName, team: look.teamName, since: DateText(look.since), day: Math.max(1, Math.floor((Date.now() - look.since) / 86_400_000) + 1) },
     };
 }
 
