@@ -9,9 +9,9 @@ import { Load } from "./WelcomeCard";
  * Avatar der Person. Gezeichnet wie die Karte von Team Move, doppelt so fein.
  */
 
-const W = 1000;
-const H = 312;
-const SCALE = 2;
+export const W = 1000;
+export const H = 312;
+export const SCALE = 2;
 
 export interface ITryoutBannerInput {
     /** Die kleine Zeile oben, etwa „Team · Probetraining“. */
@@ -27,7 +27,7 @@ export interface ITryoutBannerInput {
 }
 
 /** Schrift so lange verkleinern, bis der Text in maxWidth passt; zuletzt mit „…“. */
-function Fit(ctx: SKRSContext2D, text: string, maxWidth: number, font: (size: number) => string, size: number, min = 14): string {
+export function Fit(ctx: SKRSContext2D, text: string, maxWidth: number, font: (size: number) => string, size: number, min = 14): string {
     let current = size;
 
     ctx.font = font(current);
@@ -44,13 +44,13 @@ function Fit(ctx: SKRSContext2D, text: string, maxWidth: number, font: (size: nu
     return shown;
 }
 
-function Rgb(hex: string): [number, number, number] {
+export function Rgb(hex: string): [number, number, number] {
     const value = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#ff1e2d";
 
     return [parseInt(value.slice(1, 3), 16), parseInt(value.slice(3, 5), 16), parseInt(value.slice(5, 7), 16)];
 }
 
-function Frame(ctx: SKRSContext2D, accent: string): void {
+export function Frame(ctx: SKRSContext2D, accent: string): void {
     const [r, g, b] = Rgb(accent);
     const base = ctx.createLinearGradient(0, 0, W, H);
 
@@ -82,7 +82,7 @@ function Frame(ctx: SKRSContext2D, accent: string): void {
     ctx.strokeRect(1, 1, W - 2, H - 2);
 }
 
-async function Avatar(ctx: SKRSContext2D, cx: number, cy: number, r: number, name: string, url: string | null): Promise<void> {
+export async function Avatar(ctx: SKRSContext2D, cx: number, cy: number, r: number, name: string, url: string | null): Promise<void> {
     const image = await Load(url);
 
     ctx.fillStyle = "#1b1e27";
@@ -112,7 +112,10 @@ async function Avatar(ctx: SKRSContext2D, cx: number, cy: number, r: number, nam
     ctx.stroke();
 }
 
-/** Das Banner als PNG. Wirft bei einem Fehler - der Aufrufer sendet dann die Nachricht ohne Bild. */
+/**
+ * Das Banner der Kanal-Nachricht als PNG (Zahl der aktiven Tryouts rechts). Das Banner der
+ * Thread-Nachricht zeichnet TryoutThreadBanner.ts - ein anderes Aussehen ersetzt nur diese Datei.
+ * Wirft bei einem Fehler - der Aufrufer sendet dann die Nachricht ohne Bild. */
 export async function RenderTryoutBanner(input: ITryoutBannerInput): Promise<Buffer> {
     await RegisterFonts();
 

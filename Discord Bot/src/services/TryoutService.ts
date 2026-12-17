@@ -20,6 +20,7 @@ import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
 import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
+import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import {
     ChannelBanner,
     ITryoutLook,
@@ -70,14 +71,16 @@ export default class TryoutService {
 
     constructor(
         private readonly client: BotClient,
-        /** Zeichnet das Banner - in Prüfungen austauschbar. */
-        private readonly render: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutBanner
+        /** Zeichnet das Banner der Kanal-Nachricht - in Prüfungen austauschbar. */
+        private readonly render: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutBanner,
+        /** Zeichnet das Banner der Thread-Nachricht (builder/TryoutThreadBanner.ts) - austauschbar. */
+        private readonly renderThread: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutThreadBanner
     ) {}
 
     /** Das Banner als Bild. null, wenn es sich nicht zeichnen lässt - die Nachricht kommt dann mit Überschrift statt Bild. */
-    private async Image(input: ITryoutBannerInput): Promise<Buffer | null> {
+    private async Image(input: ITryoutBannerInput, kind: "channel" | "thread" = "channel"): Promise<Buffer | null> {
         try {
-            return await this.render(input);
+            return await (kind === "thread" ? this.renderThread : this.render)(input);
         } catch (error) {
             logger.warn(`🎯 Tryout-Banner nicht gezeichnet: ${String(error)}`);
 
@@ -391,7 +394,7 @@ export default class TryoutService {
             const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }), staffName: staff.displayName }, settings, (await this.client.teamTryouts.OfTeam(team.id)).length);
 
             try {
-                await thread.send(TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings))) as never);
+                await thread.send(TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings), "thread")) as never);
             } catch (error) {
                 // Der Thread steht, das Tryout läuft - nur die Begrüßung fehlt.
                 logger.warn(`🎯 Begrüßung im Thread ${thread.id} nicht gesendet: ${String(error)}`);
@@ -681,7 +684,7 @@ export default class TryoutService {
                 activeCount: 2,
             };
             const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
-            const image = banner ? await this.Image(banner) : null;
+            const image = banner ? await this.Image(banner, kind === "thread" ? "thread" : "channel") : null;
 
             return void (await interaction.editReply(this.Edit(TryoutPreviewMessage(settings, kind, look, image)) as never));
         }
@@ -778,7 +781,7 @@ export default class TryoutService {
             mentions: { users: [member.id], roles: [], members: [], more: 0 },
             activeCount: 2,
         };
-        const payload = TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings)), { ping: false });
+        const payload = TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings), "thread"), { ping: false });
 
         try {
             await member.send({ ...payload, flags: payload.flags & ~MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as never);

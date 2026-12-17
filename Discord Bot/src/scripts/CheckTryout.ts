@@ -14,6 +14,7 @@ import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
+import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
 import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutCreatedMessage, TryoutId, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
@@ -296,7 +297,7 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         return Buffer.from("png");
     });
 
-    return { world, state, client, service: new TryoutService(client, render) };
+    return { world, state, client, service: new TryoutService(client, render, render) };
 }
 
 const who = (world: Built, id: string) => world.members.get(id)!;
@@ -953,12 +954,12 @@ async function checkApi(): Promise<void> {
         check("DMs gesperrt: verständliche Meldung", (await fail(() => service.SendTest(world.guild, admin))).includes("Direktnachricht"));
     }
 
-    const canvasCheck = async (name: string, input: ITryoutBannerInput) => {
+    const canvasCheck = async (name: string, input: ITryoutBannerInput, draw: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutBanner) => {
         let buffer: Buffer | null = null;
         let error = "";
 
         try {
-            buffer = await RenderTryoutBanner(input);
+            buffer = await draw(input);
         } catch (caught) {
             error = String(caught);
         }
@@ -972,10 +973,29 @@ async function checkApi(): Promise<void> {
 
     void world;
     await canvasCheck("Banner der Kanal-Nachricht (mit Zahl) lässt sich zeichnen", ChannelBanner(look, { messages }));
-    await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }));
+    await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
+    await canvasCheck("Thread-Banner ohne Avatar, mit sehr langen Texten", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00afff", count: null, avatar: null }, RenderTryoutThreadBanner);
     await canvasCheck("Sehr lange Texte, Sonderzeichen und Emoji brechen das Zeichnen nicht", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00ff00", count: 12345, avatar: { name: "", url: null } });
     await canvasCheck("Leere Texte ebenso", { kicker: "", title: "", subtitle: "", accent: "#ff1e2d", count: 0, avatar: null });
     check("Banner-Eingaben: Kanal mit Zahl und ohne Avatar, Thread mit Avatar und ohne Zahl", ChannelBanner(look, { messages }).count === 3 && ChannelBanner(look, { messages }).avatar === null && ThreadBanner(tlook, { messages }).count === null && ThreadBanner(tlook, { messages }).avatar?.name === "Max" && ChannelBanner(look, { messages: { ...messages, channel: { ...messages.channel, showCount: false } } }).count === null && ThreadBanner(tlook, { messages: { ...messages, thread: { ...messages.thread, showAvatar: false } } }).avatar === null);
+
+    {
+        // Das Thread-Banner ist austauschbar: Der Dienst nimmt dafür eine eigene Funktion, die Kanal-Nachricht bleibt davon unberührt.
+        const drawn = { channel: 0, thread: 0 };
+        const swapped = Setup({
+            teams: [Team(1, "Team Phoenix")],
+            render: async () => {
+                drawn.channel++;
+
+                return Buffer.from("kanal");
+            },
+        });
+        const own = new TryoutService(swapped.client, async () => (drawn.channel++, Buffer.from("kanal")), async () => (drawn.thread++, Buffer.from("thread")));
+
+        await own.Start(swapped.world.guild, { teamId: 1, target: who(swapped.world, MAX), staff: who(swapped.world, LEA) });
+        check("Thread-Banner: eine eigene Zeichenfunktion wird für den Thread benutzt, die andere für den Kanal", drawn.thread === 1 && drawn.channel >= 1, json(drawn));
+    }
+
     check("Kanal-Nachricht ohne Bild und mit Bild unterscheiden sich nur im Bildbaustein", !json(TryoutChannelMessage(look, { messages }, null).components.map((part: any) => part.toJSON())).includes("attachment://") && json(TryoutChannelMessage(look, { messages }, Buffer.from("x")).components.map((part: any) => part.toJSON())).includes("attachment://tryouts-kanal.png"));
 }
 
