@@ -109,11 +109,15 @@ export function renderTeamTryout(guildId: string): void {
                 face.loading = "lazy";
             }
 
-            const open = el("a", "btn", icon("#i-link"), "Zum Thread");
+            // Nur ein Link nach discord.com wird zum Link; alles andere bekommt keinen.
+            const safe = typeof entry.threadUrl === "string" && entry.threadUrl.startsWith("https://discord.com/");
+            const open = safe ? el("a", "btn", icon("#i-link"), "Zum Thread") : null;
 
-            open.href = entry.threadUrl;
-            open.target = "_blank";
-            open.rel = "noopener noreferrer";
+            if (open) {
+                open.href = entry.threadUrl;
+                open.target = "_blank";
+                open.rel = "noopener noreferrer";
+            }
 
             const end = confirmButton("btn btn--quiet is-danger", "#i-trash", "Beenden", "Wirklich beenden?", async () => {
                 const answer = await call<{ problems?: string[] }>("", { action: "tryout.end", id: entry.id });
@@ -129,7 +133,7 @@ export function renderTeamTryout(guildId: string): void {
                 "tmtry__tile",
                 el("div", "tmtry__who", face, el("div", "", el("b", "", entry.userName), el("small", "", entry.teamName))),
                 el("dl", "tmtry__facts", el("dt", "", "Seit"), el("dd", "", `${when(entry.createdAt)} (${since(entry.createdAt)})`), el("dt", "", "Eingetragen von"), el("dd", "", entry.staffName)),
-                el("div", "tmtry__actions", open, end)
+                el("div", "tmtry__actions", ...(open ? [open] : []), end)
             );
         });
 
