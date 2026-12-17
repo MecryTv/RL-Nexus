@@ -6027,3 +6027,9 @@ body.sg-locked{overflow:hidden}
 .tmtry__count{display:grid;place-items:center;min-width:40px;height:40px;border:2px solid var(--accent);border-radius:8px;font:700 18px var(--f-display)}
 .tmtry__avatar{display:grid;place-items:center;width:44px;height:44px;border:3px solid var(--accent);border-radius:50%;background:#1b1e27;font:700 18px var(--f-display)}
 .tmtry__rule{width:100%;border:0;border-top:1px solid #3f4147}
+.tmtry__banner--thread{justify-content:flex-start;gap:14px}
+.tmtry__banner--thread .tmtry__bannertext{flex:1}
+.tmtry__avatar--big{flex:none;width:64px;height:64px;font-size:26px;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent)}
+.tmtry__kicker{color:var(--accent);font-weight:700;letter-spacing:.04em}
+.tmtry__side{display:grid;gap:2px;justify-items:center;text-align:center;color:#a8b0bc}
+.tmtry__side b{color:#fff;font-size:15px}
