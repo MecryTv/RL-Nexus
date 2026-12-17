@@ -470,8 +470,8 @@ export function renderTeamTryout(guildId: string): void {
                 (preview.querySelector(".tmmove__box") as HTMLElement).style.borderLeftColor = entry.accent;
                 (preview.querySelector(".tmtry__banner") as HTMLElement).style.setProperty("--accent", entry.accent);
             };
-            const title = field("Bildtitel (im Banner der Name)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
-            const subtitle = field("Bild-Untertitel (im Banner die Zeile unter dem Namen)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
+            const title = field("Name im Banner (Bildtitel)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
+            const subtitle = field("Zeile unter dem Namen (Bild-Untertitel)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
             const text = field("Begrüßung", entry.text, TRYOUT_TEXT_MAX, true, (value) => ((entry.text = value), draw()));
             const footer = field("Fußzeile (leer: keine)", entry.footer, TRYOUT_FOOTER_MAX, false, (value) => ((entry.footer = value), draw()));
             const inputs = [title.input, subtitle.input, text.input, footer.input];
