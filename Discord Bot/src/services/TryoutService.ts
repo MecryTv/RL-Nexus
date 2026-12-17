@@ -238,7 +238,11 @@ export default class TryoutService {
 
             const posted = await channel.send(payload as never);
 
-            await this.client.teams.Save(team.id, { channels: { ...current.channels, tryoutMessageId: posted.id } });
+            // Direkt vor dem Speichern noch einmal frisch lesen: Bildzeichnen und Senden dauern, in der
+            // Zwischenzeit kann sich an channels etwas geändert haben (MakeChannel, Dashboard).
+            const fresh = await this.client.teamService.Team(guild.id, team.id);
+
+            await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
 
             return true;
         } catch (error) {
