@@ -148,6 +148,12 @@ export const MODULES: IModule[] = [
                 description: "Wer den Warte-Voice betritt, wählt ein Team und wird verschoben: Ablauf, Zustellung und Nachrichten.",
                 icon: "#i-move",
             },
+            {
+                id: "team-tryout",
+                name: "Tryouts",
+                description: "Probetraining im eigenen Kanal mit privatem Thread je Tryout: aktive Tryouts, Einstellungen und Nachrichten.",
+                icon: "#i-users",
+            },
         ],
     },
     {
