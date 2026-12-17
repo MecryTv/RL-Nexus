@@ -51,6 +51,8 @@ type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleS
 
 /** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
+/** So lange gilt die Sperre für die Test-Nachricht je Nutzer. */
+const TEST_WAIT_MS = 10_000;
 
 const GONE = "Dieses Tryout läuft nicht mehr.";
 
@@ -64,6 +66,8 @@ const GONE = "Dieses Tryout läuft nicht mehr.";
 export default class TryoutService {
     /** "Server:Team:Person" - ein Anlegen je Person und Team gleichzeitig. */
     private readonly busy = new Set<string>();
+    /** Wann jemand zuletzt die Test-Nachricht angefordert hat (Nutzer-ID → Zeit), gegen Dauerfeuer per DM. */
+    private readonly testedAt = new Map<string, number>();
     /** Team → Kanal wird gerade angelegt: zwei Aufrufe teilen sich einen. */
     private readonly making = new Map<number, Promise<TextChannel | null>>();
     /** Team → frühestens wieder versuchen. */
@@ -172,7 +176,12 @@ export default class TryoutService {
                 type: ChannelType.GuildText,
                 parent,
                 topic: `Tryouts von ${fresh.name}: ein privater Thread je Tryout.`.slice(0, 1024),
-                permissionOverwrites: TryoutChannelOverwrites(guild.id, roleId, me.id),
+                permissionOverwrites: TryoutChannelOverwrites(
+                    guild.id,
+                    roleId,
+                    me.id,
+                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : []))
+                ),
                 reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
             })) as TextChannel;
             const created = structuredClone(fresh.created);
@@ -306,7 +315,45 @@ export default class TryoutService {
     async EnsureAll(): Promise<void> {
         for (const guild of this.client.guilds.cache.values()) {
             await this.EnsureGuild(guild).catch((error) => logger.warn(`🎯 Tryout-Kanäle auf ${guild.id} nicht nachgezogen: ${String(error)}`));
+            await this.SweepGuild(guild).catch((error) => logger.warn(`🎯 Tryout-Kanäle auf ${guild.id} nicht aufgeräumt: ${String(error)}`));
         }
+    }
+
+    /**
+     * Räumt die Tryout-Kanäle auf: Member-Overwrites ohne laufendes Tryout fliegen raus (liegengeblieben,
+     * wenn das Beenden scheiterte). Bleiben: der Bot, Kader-Mitglieder (Team ohne Rolle), wer gerade
+     * angelegt wird, und alle Rollen-Overwrites. Gibt zurück, wie viele entfernt wurden.
+     */
+    async SweepGuild(guild: Guild): Promise<number> {
+        const me = guild.members.me;
+
+        if (!me || !this.client.databaseService.Ready) return 0;
+        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+
+        const [teams, running] = await Promise.all([this.client.teamService.Teams(guild.id), this.client.teamTryouts.OfGuild(guild.id)]);
+        let removed = 0;
+
+        for (const team of teams) {
+            const channel = this.ChannelOf(guild, team);
+
+            if (!channel) continue;
+
+            const keep = new Set<string>([me.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))]);
+
+            for (const tryout of running) if (tryout.channelId === channel.id) keep.add(tryout.userId);
+            // Wird gerade angelegt: der Eintrag steht schon, die Zeile noch nicht.
+            for (const key of this.busy) if (key.startsWith(`${guild.id}:`)) keep.add(key.slice(key.lastIndexOf(":") + 1));
+
+            for (const entry of [...channel.permissionOverwrites.cache.values()]) {
+                if (entry.type !== OverwriteType.Member || keep.has(entry.id)) continue;
+
+                if (await channel.permissionOverwrites.delete(entry.id, "Kein laufendes Tryout mehr").then(() => true, () => false)) removed++;
+            }
+        }
+
+        if (removed) logger.user(`🎯 Auf ${guild.id} ${removed} liegengebliebene Tryout-Rechte entfernt`);
+
+        return removed;
     }
 
     /* ----------------------------------------------------------
@@ -486,6 +533,9 @@ export default class TryoutService {
             } else {
                 try {
                     if (thread.archived) await thread.setArchived(false);
+
+                    // Der User soll auch aus dem privaten Thread raus (nicht nur aus dem Kanal); im archivierten Thread ginge das nicht.
+                    await thread.members.remove(tryout.userId, "Tryout beendet").catch(() => problems.push("Die Person konnte nicht aus dem Thread entfernt werden."));
 
                     const member = guild.members.cache.get(tryout.userId);
                     const look = this.Look(
@@ -770,7 +820,11 @@ export default class TryoutService {
 
         if (action === "pperson" && interaction.isButton()) pings = { ...pings, person: !pings.person };
         else if (action === "pteam" && interaction.isStringSelectMenu()) pings = { ...pings, team: TRYOUT_TEAM_PINGS.find((entry) => entry === interaction.values[0]) ?? pings.team };
-        else if (action === "prole" && interaction.isRoleSelectMenu()) pings = { ...pings, extraRole: interaction.values[0] ?? null };
+        else if (action === "prole" && interaction.isRoleSelectMenu()) {
+            if (interaction.values[0] === guild.id) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
+
+            pings = { ...pings, extraRole: interaction.values[0] ?? null };
+        }
 
         if (pings !== settings.pings) {
             const saved = await this.client.teamService.SaveSettings(guild, { tryout: { pings } }, member);
@@ -786,6 +840,14 @@ export default class TryoutService {
      * sie im Thread aussähe - mit Beispielwerten und ohne echte Erwähnungen.
      */
     async SendTest(guild: Guild, member: GuildMember): Promise<void> {
+        const now = Date.now();
+
+        if ((this.testedAt.get(member.id) ?? 0) > now) throw new TeamError("Bitte kurz warten.");
+
+        this.testedAt.set(member.id, now + TEST_WAIT_MS);
+
+        for (const [id, until] of this.testedAt) if (until <= now) this.testedAt.delete(id);
+
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
         const look: ITryoutLook = {
             tryoutId: 0,

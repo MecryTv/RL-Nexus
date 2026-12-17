@@ -81,13 +81,20 @@ function World(rights = true) {
 
     const overwrites = () => {
         const map = new Map<string, Record<string, boolean>>();
+        const types = new Map<string, OverwriteType>();
 
         return {
             map,
-            edit: async (id: string, flags: Record<string, boolean>) => {
+            types,
+            /** Wie discord.js: die Einträge des Kanals mit id und Art. */
+            get cache() {
+                return new Collection([...map.keys()].map((id) => [id, { id, type: types.get(id) ?? OverwriteType.Member }] as const));
+            },
+            edit: async (id: string, flags: Record<string, boolean>, options?: { type?: OverwriteType }) => {
                 if (log.rightsFail) throw new Error("Missing Permissions");
 
                 map.set(id, { ...map.get(id), ...flags });
+                if (options?.type !== undefined) types.set(id, options.type);
             },
             delete: async (id: string) => void map.delete(id),
         };
@@ -110,7 +117,13 @@ function World(rights = true) {
             deleted: false,
             messages,
             added: [] as string[],
+            removed: [] as string[],
             members: {
+                remove: async (id: string) => {
+                    if (thread.archived) throw new Error("Thread is archived");
+
+                    thread.removed.push(id);
+                },
                 add: async (id: string) => {
                     if (log.notMembers.has(id)) throw new Error("Unknown Member");
 
@@ -383,11 +396,21 @@ function checkSettings(): void {
 
     check("Speichern und Laden über das Dashboard behält tryout", json(again) === json(loaded), json(again));
     check("Eine Ping-Rolle, die es auf dem Server nicht gibt, wird verworfen", service.CleanSettings(guild, { tryout: { pings: { extraRole: "999999999999999999" } } }, DefaultTeamSettings()).tryout.pings.extraRole === null && service.CleanSettings(guild, { tryout: { pings: { extraRole: EXTRA } } }, DefaultTeamSettings()).tryout.pings.extraRole === EXTRA);
+    check("@everyone (Server-ID) als Ping-Rolle wird beim Speichern abgelehnt", (() => {
+        try {
+            service.CleanSettings(guild, { tryout: { pings: { extraRole: GUILD } } }, DefaultTeamSettings());
+
+            return "";
+        } catch (error) {
+            return (error as Error).message;
+        }
+    })().includes("@everyone"));
+    check("PingsOf/TryoutOf mit Server-ID: keine Rolle", TryoutOf({ pings: { extraRole: GUILD } }, DefaultTryout(), GUILD).pings.extraRole === null && TryoutOf({ pings: { extraRole: EXTRA } }, DefaultTryout(), GUILD).pings.extraRole === EXTRA);
     check("Ohne tryout bleibt alles beim alten", service.CleanSettings(guild, {}, { ...DefaultTeamSettings(), tryout: { ...base, enabled: false } }).tryout.enabled === false);
 
     const bad = (input: unknown) => {
         try {
-            CheckTryout(input);
+            CheckTryout(input, GUILD);
 
             return "";
         } catch (error) {
@@ -397,7 +420,7 @@ function checkSettings(): void {
 
     check("API: ohne tryout nichts zu prüfen", bad(undefined) === "");
     check("API: gültige Einstellungen gehen durch", bad(stored) === "");
-    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { pings: [] }, { pings: { team: "alle" } }, { pings: { person: "ja" } }, { pings: { extraRole: "abc" } }, { pings: { extraRole: 5 } }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { thread: 1 } }, { messages: { channel: { accent: "rot" } } }, { messages: { channel: { showCount: "ja" } } }, { messages: { thread: { showAvatar: 1 } } }].every((input) => bad(input) !== ""));
+    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { pings: [] }, { pings: { team: "alle" } }, { pings: { person: "ja" } }, { pings: { extraRole: "abc" } }, { pings: { extraRole: 5 } }, { pings: { extraRole: GUILD } }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { thread: 1 } }, { messages: { channel: { accent: "rot" } } }, { messages: { channel: { showCount: "ja" } } }, { messages: { thread: { showAvatar: 1 } } }].every((input) => bad(input) !== ""));
     check("API: zu langer Text und zu lange Fußzeile", bad({ messages: { thread: { text: "a".repeat(401) } } }).includes("400") && bad({ messages: { closing: { footer: "a".repeat(121) } } }).includes("120"));
     check("API: Bildtitel, Bild-Untertitel und Ablauf haben ihre Grenzen", bad({ messages: { channel: { imageTitle: "a".repeat(41) } } }).includes("40") && bad({ messages: { channel: { imageSubtitle: "a".repeat(81) } } }).includes("80") && bad({ messages: { channel: { steps: "a".repeat(401) } } }).includes("400"));
     check("API: Pings mit null als Rolle, Farbe und Schalter gehen durch", bad({ pings: { person: false, team: "captain", extraRole: null }, messages: { channel: { accent: "#00ff00", showCount: false }, thread: { showAvatar: false } } }) === "");
@@ -433,6 +456,7 @@ function checkRights(): void {
     check("Ping „captain“ mit Co-Captain", ping(core, { team: "captain" }).users.join() === [LEA, JANA].join());
     check("Der Tryout-User wird nie doppelt gepingt", ping(team, { person: true, team: "captain" }, LEA).users.join() === LEA);
     check("Zusätzliche Rolle kommt nach der Team-Rolle, nie doppelt", ping(team, { team: "role", extraRole: EXTRA }).roles.join() === [ROLE, EXTRA].join() && ping(team, { team: "role", extraRole: ROLE }).roles.join() === ROLE);
+    check("Die Server-ID (@everyone) als zusätzliche Rolle erzeugt nie einen Ping", ping(team, { team: "role", extraRole: GUILD }).roles.join() === ROLE && ping(Team(3, "Leer", { roleId: null }), { extraRole: GUILD }).roles.length === 0);
     check("Eine Rolle, die es nicht mehr gibt, wird nicht gepingt", ping(team, { team: "role", extraRole: EXTRA }, MAX, (id) => id === EXTRA).roles.join() === EXTRA && ping(team, { team: "role" }, MAX, () => false).roles.length === 0);
 
     const many = Team(3, "Groß", { players: Array.from({ length: 40 }, (_, index) => ({ discordId: `2${String(index).padStart(3, "0")}`, role: "captain" })) as ITeam["players"] });
@@ -454,7 +478,14 @@ function checkRights(): void {
 
     const open = TryoutChannelOverwrites(GUILD, null, BOT);
 
-    check("Kanal ohne Rolle: Sicht erbt von der Kategorie, schreiben darf trotzdem nur der Bot", open.length === 2 && !open.find((item) => item.id === GUILD)!.deny.includes(PermissionFlagsBits.ViewChannel) && NO_WRITING.every((right) => open.find((item) => item.id === GUILD)!.deny.includes(right)));
+    check("Kanal ohne Rolle und ohne Kader: @everyone sieht trotzdem nichts, schreiben darf nur der Bot", open.length === 2 && open.find((item) => item.id === GUILD)!.deny.includes(PermissionFlagsBits.ViewChannel) && NO_WRITING.every((right) => open.find((item) => item.id === GUILD)!.deny.includes(right)));
+
+    const squad = TryoutChannelOverwrites(GUILD, null, BOT, [LEA, TOM, LEA, BOT]);
+    const lea = squad.find((item) => item.id === LEA);
+
+    check("Kanal ohne Rolle: jedes Kader-Mitglied einmal als Member-Eintrag wie die Team-Rolle, der Bot nicht doppelt", squad.length === 4 && squad.filter((item) => item.id === LEA).length === 1 && squad.filter((item) => item.id === BOT).length === 1 && lea!.type === OverwriteType.Member && json(lea!.allow) === json(entry(ROLE).allow) && json(lea!.deny) === json(entry(ROLE).deny));
+    check("Kanal ohne Rolle: Kader-Einträge stehen vor @everyone (der Bot zuerst)", squad.findIndex((item) => item.id === BOT) === 0 && squad.findIndex((item) => item.id === TOM) < squad.findIndex((item) => item.id === GUILD));
+    check("Kanal mit Rolle: keine Einzel-Einträge für den Kader", TryoutChannelOverwrites(GUILD, ROLE, BOT, [LEA, TOM]).length === 3);
 
     const user = TryoutUserOverwrite(MAX);
 
@@ -484,7 +515,9 @@ async function checkChannel(): Promise<void> {
         check("Die Kanal-ID steht in channels und created (löschbar mit dem Team)", phoenix!.channels.tryoutChannelId === first.id && phoenix!.created.tryoutChannelId === first.id);
         check("Mit Rolle ist der Kanal privat fürs Team, geschrieben wird nur vom Bot", first.permissionOverwrites.some((item: any) => item.id === GUILD && item.deny.includes(PermissionFlagsBits.ViewChannel) && item.deny.includes(PermissionFlagsBits.SendMessages)) && first.permissionOverwrites.some((item: any) => item.id === ROLE && item.deny.includes(PermissionFlagsBits.SendMessages)) && first.permissionOverwrites.some((item: any) => item.id === BOT && item.allow.includes(PermissionFlagsBits.ManageThreads)));
         check("Team ohne Kategorie und Kanäle: ganz oben, mit Teamnamen im Kanalnamen", world.log.created[1].name === "tryouts-team-nova" && world.log.created[1].parent === null, world.log.created[1].name);
-        check("Ohne Rolle: kein Eintrag für eine Rolle, schreiben darf trotzdem nur der Bot", world.log.created[1].permissionOverwrites.length === 2 && world.log.created[1].permissionOverwrites.every((item: any) => item.id === BOT || item.deny.includes(PermissionFlagsBits.SendMessages)) && nova!.channels.tryoutChannelId === world.log.created[1].id);
+        const open = world.log.created[1].permissionOverwrites;
+
+        check("Ohne Rolle: @everyone sieht nichts, der Kader bekommt Einzel-Rechte, schreiben darf trotzdem nur der Bot", open.some((item: any) => item.id === GUILD && item.deny.includes(PermissionFlagsBits.ViewChannel)) && [LEA, TOM, NICO].every((id) => open.some((item: any) => item.id === id && item.type === OverwriteType.Member && item.allow.includes(PermissionFlagsBits.ViewChannel))) && open.length === 5 && open.every((item: any) => item.id === BOT || item.deny.includes(PermissionFlagsBits.SendMessages)) && nova!.channels.tryoutChannelId === world.log.created[1].id);
         check("Zweiter Lauf legt nichts mehr an", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 2);
         check("Die Kanäle des Teams bleiben unberührt", phoenix!.channels.textIds.join() === TEXT && phoenix!.channels.voiceIds.join() === VOICE && phoenix!.channels.categoryId === CATEGORY);
 
@@ -806,6 +839,60 @@ async function checkStart(): Promise<void> {
     }
 }
 
+async function checkSweep(): Promise<void> {
+    console.log("\n  — Aufräumen im Tryout-Kanal —");
+
+    const { world, state, service } = Setup();
+
+    await service.EnsureGuild(world.guild);
+
+    const [phoenix, nova] = state.teams;
+    const channel = world.channels.get(phoenix!.channels.tryoutChannelId!);
+    const open = world.channels.get(nova!.channels.tryoutChannelId!);
+    const member = { type: OverwriteType.Member };
+    const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+    await channel.permissionOverwrites.edit(BOT, { ViewChannel: true }, member);
+    await channel.permissionOverwrites.edit(ROLE, { ViewChannel: true }, { type: OverwriteType.Role });
+    await channel.permissionOverwrites.edit(JANA, { ViewChannel: true }, member);
+    await channel.permissionOverwrites.edit(ADMIN, { ViewChannel: true }, member);
+    await channel.permissionOverwrites.edit(TOM, { ViewChannel: true }, member);
+    // Team ohne Rolle: die Kader-Einträge sind gewollt, ein Fremder nicht.
+    await open.permissionOverwrites.edit(BOT, { ViewChannel: true }, member);
+    await open.permissionOverwrites.edit(LEA, { ViewChannel: true }, member);
+    await open.permissionOverwrites.edit(NICO, { ViewChannel: true }, member);
+    await open.permissionOverwrites.edit(JANA, { ViewChannel: true }, member);
+    await open.permissionOverwrites.edit(GUILD, { ViewChannel: false }, { type: OverwriteType.Role });
+
+    const has = (target: any, id: string) => target.permissionOverwrites.map.has(id);
+
+    check("Aufräumen: entfernt verwaiste User-Rechte und zählt sie (Jana und Admin im Phoenix-Kanal, Jana im Nova-Kanal)", (await service.SweepGuild(world.guild)) === 3);
+    check("… die verwaisten User-Einträge sind weg", !has(channel, JANA) && !has(channel, ADMIN) && !has(open, JANA));
+    check("… der Eintrag des laufenden Tryouts und der des Kaders (Tom) bleiben", has(channel, MAX) && has(channel, TOM) && state.rows[0]!.endedAt === null);
+    check("… Bot und Rollen-Einträge bleiben", has(channel, BOT) && has(channel, ROLE) && has(open, BOT) && has(open, GUILD));
+    check("… Kader-Einträge im Kanal ohne Rolle bleiben", has(open, LEA) && has(open, NICO));
+    check("… ein zweiter Lauf findet nichts mehr", (await service.SweepGuild(world.guild)) === 0);
+
+    await service.End(world.guild, tryout.id);
+    check("Nach dem Ende ist der Eintrag dieses Users weg, der Rest bleibt", !has(channel, MAX) && has(channel, BOT) && has(channel, ROLE));
+
+    await channel.permissionOverwrites.edit(MAX, { ViewChannel: true }, member);
+    check("Bleibt nach dem Beenden ein Eintrag liegen, räumt der nächste Lauf ihn weg", (await service.SweepGuild(world.guild)) === 1 && !has(channel, MAX));
+
+    // Ein Tryout, das gerade angelegt wird (Eintrag steht, Zeile noch nicht), darf nicht verloren gehen.
+    await channel.permissionOverwrites.edit(JANA, { ViewChannel: true }, member);
+    (service as any).busy.add(`${GUILD}:1:${JANA}`);
+    check("Ein Tryout im Anlegen wird nicht aufgeräumt", (await service.SweepGuild(world.guild)) === 0 && has(channel, JANA));
+    (service as any).busy.clear();
+
+    state.modules = [];
+    check("Teams-Modul aus: nichts wird angefasst", (await service.SweepGuild(world.guild)) === 0 && has(channel, JANA));
+    state.modules = ["teams"];
+
+    await service.EnsureAll();
+    check("EnsureAll räumt mit auf", !has(channel, JANA));
+}
+
 async function checkEnd(): Promise<void> {
     console.log("\n  — Beenden —");
 
@@ -821,6 +908,7 @@ async function checkEnd(): Promise<void> {
 
         check(`[${onEnd}] Rechte im Tryout-Kanal sind wieder weg`, !channel.permissionOverwrites.map.has(MAX));
         check(`[${onEnd}] Gespeichert als beendet`, state.rows[0]!.endedAt !== null && problems.length === 0, problems.join());
+        if (onEnd !== "delete") check(`[${onEnd}] Der User wird auch aus dem Thread genommen`, thread.removed.join() === MAX);
 
         if (onEnd === "delete") check("[delete] Thread wird gelöscht, kein Abschluss davor", thread.deleted && thread.messages.length === 1);
         else {
@@ -995,6 +1083,8 @@ async function checkButtons(): Promise<void> {
     check("Eine unbekannte Team-Auswahl ändert nichts", state.tryout.pings.team === "captainCore");
     await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [EXTRA] });
     check("Zusätzliche Rolle wird gespeichert", state.tryout.pings.extraRole === EXTRA);
+    await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [EXTRA] });
+    check("@everyone als zusätzliche Rolle wird im Panel abgelehnt, die alte Rolle bleibt", (await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [GUILD] })).includes("@everyone") && state.tryout.pings.extraRole === EXTRA);
     check("… und mit leerer Auswahl wieder entfernt", (await click(ADMIN, TryoutId("prole", 0), { isButton: () => false, isRoleSelectMenu: () => true, values: [] })).includes("Zusätzliche Rolle") && state.tryout.pings.extraRole === null);
     check("„Zurück“ führt ins Panel der Thread-Nachricht", (await click(ADMIN, TryoutId("pback", 0))).includes("Texte bearbeiten"));
     check("Fremde dürfen die Pings nicht ändern", (await click(LEA, TryoutId("pperson", 0))).includes("Server verwalten") && state.tryout.pings.person === false);
@@ -1016,8 +1106,22 @@ async function checkApi(): Promise<void> {
         check("… ohne echte Pings, nicht ephemer, mit Bild", dm.payload.allowedMentions.parse.length === 0 && !dm.payload.allowedMentions.users && !dm.payload.allowedMentions.roles && (dm.payload.flags & 64) === 0 && dm.payload.files?.length === 1);
         check("… legt nichts an: kein Tryout, kein Thread", world.log.threads.length === 0 && world.log.created.length === 0);
 
-        world.log.dmFail = true;
-        check("DMs gesperrt: verständliche Meldung", (await fail(() => service.SendTest(world.guild, admin))).includes("Direktnachricht"));
+        check("Zweiter Test sofort danach: „Bitte kurz warten“, keine zweite DM", (await fail(() => service.SendTest(world.guild, admin))).includes("Bitte kurz warten") && world.log.dms.length === 1);
+        check("Die Sperre gilt je Nutzer: ein anderer darf sofort", (await fail(() => service.SendTest(world.guild, who(world, LEA)))) === "" && world.log.dms.length === 2);
+
+        const realNow = Date.now;
+
+        Date.now = () => realNow() + 11_000;
+
+        try {
+            check("Nach 10 Sekunden geht es wieder", (await fail(() => service.SendTest(world.guild, admin))) === "" && world.log.dms.length === 3);
+
+            Date.now = () => realNow() + 30_000;
+            world.log.dmFail = true;
+            check("DMs gesperrt: verständliche Meldung", (await fail(() => service.SendTest(world.guild, admin))).includes("Direktnachricht"));
+        } finally {
+            Date.now = realNow;
+        }
     }
 
     {
@@ -1106,6 +1210,7 @@ async function main(): Promise<void> {
     await checkChannel();
     await checkStart();
     await checkEnd();
+    await checkSweep();
     await checkButtons();
     await checkApi();
 

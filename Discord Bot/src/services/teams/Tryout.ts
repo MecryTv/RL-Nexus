@@ -37,15 +37,19 @@ export const TRYOUT_USER_DENY: readonly bigint[] = TRYOUT_NO_WRITING;
 
 /**
  * Die Rechte des Tryout-Kanals. Mit Team-Rolle sehen ihn nur Rolle und Bot - der Tryout-User
- * kommt einzeln dazu (TryoutUserOverwrite). Ohne Rolle erbt der Kanal die Sicht von der
- * Kategorie. Schreiben darf in beiden Fällen nur der Bot. Bot zuerst, @everyone zuletzt: sonst
+ * kommt einzeln dazu (TryoutUserOverwrite). Ohne Rolle sieht @everyone ihn auch nicht, dafür
+ * bekommen die Kader-Mitglieder (squad: Discord-IDs) dieselben Rechte einzeln wie sonst die Rolle.
+ * Schreiben darf in beiden Fällen nur der Bot. Bot zuerst, @everyone zuletzt: sonst
  * verlöre der Bot (ohne Administrator) die Sicht, bevor er seine Einträge setzt.
  */
-export function TryoutChannelOverwrites(everyoneId: string, roleId: string | null, botId: string): ITryoutOverwrite[] {
+export function TryoutChannelOverwrites(everyoneId: string, roleId: string | null, botId: string, squad: readonly string[] = []): ITryoutOverwrite[] {
+    const members = roleId ? [] : [...new Set(squad)].filter((id) => id !== botId && id !== everyoneId);
+
     return [
         { id: botId, type: OverwriteType.Member, allow: [...TRYOUT_BOT_RIGHTS], deny: [] },
         ...(roleId ? [{ id: roleId, type: OverwriteType.Role, allow: [...TRYOUT_TEAM_ALLOW], deny: [...TRYOUT_NO_WRITING] }] : []),
-        { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [...(roleId ? [P.ViewChannel] : []), ...TRYOUT_NO_WRITING] },
+        ...members.map((id) => ({ id, type: OverwriteType.Member, allow: [...TRYOUT_TEAM_ALLOW], deny: [...TRYOUT_NO_WRITING] })),
+        { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [P.ViewChannel, ...TRYOUT_NO_WRITING] },
     ];
 }
 
@@ -131,7 +135,7 @@ const TEAM_PING_ROLES: Record<"captainCore" | "captain", readonly TeamRole[]> = 
  * auf dem Server noch steht - was fehlt, wird nicht gepingt.
  */
 export function TryoutPings(
-    team: Pick<ITeam, "players" | "roleId">,
+    team: Pick<ITeam, "players" | "roleId"> & Partial<Pick<ITeam, "guildId">>,
     pings: ITryoutPings,
     userId: string,
     roleExists: (roleId: string) => boolean = () => true
@@ -165,7 +169,8 @@ export function TryoutPings(
         }
     }
 
-    if (pings.extraRole && roleExists(pings.extraRole) && !roles.includes(pings.extraRole)) {
+    // Nie @everyone (die Server-ID): das wäre ein Ping an alle.
+    if (pings.extraRole && pings.extraRole !== team.guildId && roleExists(pings.extraRole) && !roles.includes(pings.extraRole)) {
         if (room()) roles.push(pings.extraRole);
         else more++;
     }

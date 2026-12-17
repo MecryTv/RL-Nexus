@@ -188,7 +188,7 @@ export function TryoutMessagesOf(input: unknown, previous: Partial<Record<Tryout
 }
 
 /** Die Pings: was fehlt oder nicht passt, bleibt beim alten Wert. Ob die Rolle auf dem Server existiert, prüft der Aufrufer. */
-export function PingsOf(input: unknown, previous: ITryoutPings = DefaultPings()): ITryoutPings {
+export function PingsOf(input: unknown, previous: ITryoutPings = DefaultPings(), guildId?: string): ITryoutPings {
     if (input === null || typeof input !== "object" || Array.isArray(input)) return previous;
 
     const raw = input as Record<string, unknown>;
@@ -197,12 +197,13 @@ export function PingsOf(input: unknown, previous: ITryoutPings = DefaultPings())
     return {
         person: typeof raw.person === "boolean" ? raw.person : previous.person,
         team: TRYOUT_TEAM_PINGS.find((team) => team === raw.team) ?? previous.team,
-        extraRole: role === undefined ? previous.extraRole : typeof role === "string" && /^\d{1,20}$/.test(role) ? role : null,
+        // Die Server-ID ist die Rolle @everyone: als Ping-Rolle nie zulässig.
+        extraRole: role === undefined ? previous.extraRole : typeof role === "string" && /^\d{1,20}$/.test(role) && role !== guildId ? role : null,
     };
 }
 
 /** Was fehlt oder nicht passt, bleibt beim alten Wert. */
-export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryout()): ITryoutSettings {
+export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryout(), guildId?: string): ITryoutSettings {
     if (input === null || typeof input !== "object" || Array.isArray(input)) return previous;
 
     const raw = input as Record<string, unknown>;
@@ -210,7 +211,7 @@ export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryo
     return {
         enabled: typeof raw.enabled === "boolean" ? raw.enabled : previous.enabled,
         // Ältere Daten kannten nur „ping“: role, leaders (Führung einzeln) oder none.
-        pings: PingsOf(raw.pings ?? (typeof raw.ping === "string" ? { team: { role: "role", leaders: "captain", none: "none" }[raw.ping] } : undefined), previous.pings),
+        pings: PingsOf(raw.pings ?? (typeof raw.ping === "string" ? { team: { role: "role", leaders: "captain", none: "none" }[raw.ping] } : undefined), previous.pings, guildId),
         access: TRYOUT_ACCESS.find((access) => access === raw.access) ?? previous.access,
         archiveMinutes: typeof raw.archiveMinutes === "number" && TRYOUT_ARCHIVE_MINUTES.includes(raw.archiveMinutes) ? raw.archiveMinutes : previous.archiveMinutes,
         onEnd: TRYOUT_ENDINGS.find((ending) => ending === raw.onEnd) ?? previous.onEnd,

@@ -199,7 +199,7 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
  * Prüft `settings.tryout`, bevor es gespeichert wird (J-0044). Ohne `tryout` gibt es nichts
  * zu prüfen; was fehlt, bleibt beim alten Wert, was da ist, muss passen.
  */
-export function CheckTryout(input: unknown): void {
+export function CheckTryout(input: unknown, guildId?: string): void {
     if (input === undefined) return;
     if (typeof input !== "object" || input === null || Array.isArray(input)) throw new TeamError("Die Einstellungen für Tryouts sind unvollständig.");
 
@@ -218,6 +218,7 @@ export function CheckTryout(input: unknown): void {
         if (person !== undefined && typeof person !== "boolean") throw new TeamError("Die Person wird entweder gepingt oder nicht.");
         if (team !== undefined && !TRYOUT_TEAM_PINGS.includes(team as never)) throw new TeamError("Wähle, wen vom Team ein Tryout pingt: niemanden, die Team-Rolle, Führung mit Stamm oder nur die Führung.");
         if (extraRole !== undefined && extraRole !== null && (typeof extraRole !== "string" || !/^\d{15,25}$/.test(extraRole))) throw new TeamError("Die zusätzliche Rolle muss eine Rolle dieses Servers sein.");
+        if (guildId !== undefined && extraRole === guildId) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
     }
 
     if (messages === undefined) return;
@@ -394,7 +395,7 @@ export default class DashboardApiTeams extends Route {
 
                 const tryout = (body.settings as { tryout?: unknown } | null | undefined)?.tryout;
 
-                CheckTryout(tryout);
+                CheckTryout(tryout, guild.id);
 
                 const saved = await service.SaveSettings(guild, body.settings, member);
 

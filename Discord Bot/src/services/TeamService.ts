@@ -761,7 +761,12 @@ export default class TeamService {
 
     /** Tryouts: die zusätzliche Ping-Rolle muss auf diesem Server stehen, sonst gilt keine. */
     private CleanTryout(guild: Guild, input: unknown, previous: ITeamSettings["tryout"]): ITeamSettings["tryout"] {
-        const tryout = TryoutOf(input, previous);
+        const asked = input !== null && typeof input === "object" ? (input as { pings?: { extraRole?: unknown } }).pings?.extraRole : undefined;
+
+        // @everyone (die Server-ID) ist als Ping-Rolle gesperrt: das würde alle anpingen.
+        if (asked === guild.id) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
+
+        const tryout = TryoutOf(input, previous, guild.id);
         const role = tryout.pings.extraRole;
 
         return role && !guild.roles.cache.has(role) ? { ...tryout, pings: { ...tryout.pings, extraRole: null } } : tryout;
