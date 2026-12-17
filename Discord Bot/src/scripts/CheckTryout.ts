@@ -499,6 +499,27 @@ async function checkChannel(): Promise<void> {
     }
 
     {
+        // Zwei Teams teilen sich eine Kategorie (Kanäle einzeln gewählt, keine eigene categoryId): getrennte Kanäle, je mit der Rolle des eigenen Teams.
+        const { world, state, service } = Setup({
+            teams: [
+                Team(1, "Team Phoenix", { channels: { ...EmptyChannels(), textIds: [TEXT], voiceIds: [] } }),
+                Team(2, "Team Nova", { roleId: EXTRA, channels: { ...EmptyChannels(), textIds: [], voiceIds: [VOICE] } }),
+            ],
+        });
+
+        await service.EnsureGuild(world.guild);
+
+        const [a, b] = state.teams.map((team) => team.channels.tryoutChannelId);
+        const [first, second] = world.log.created;
+        const roles = (created: any) => created.permissionOverwrites.filter((item: any) => item.type === OverwriteType.Role && item.allow.includes(PermissionFlagsBits.ViewChannel)).map((item: any) => item.id);
+
+        check("Geteilte Kategorie: zwei getrennte Kanäle, beide in dieser Kategorie", !!a && !!b && a !== b && world.log.created.length === 2 && first.parent === CATEGORY && second.parent === CATEGORY, json(world.log.created.map((entry: any) => [entry.name, entry.parent])));
+        check("… jeder heißt „tryouts-<team>“, nicht schlicht „tryouts“", first.name === "tryouts-team-phoenix" && second.name === "tryouts-team-nova", `${first.name} / ${second.name}`);
+        check("… und jeder hat die Rolle seines eigenen Teams, nicht die des anderen", roles(first).join() === ROLE && roles(second).join() === EXTRA, json([roles(first), roles(second)]));
+        check("… und jedes Team behält seine Kanal-ID und Nachricht (keiner übernimmt den des anderen)", state.teams[0]!.created.tryoutChannelId === a && state.teams[1]!.created.tryoutChannelId === b && world.channels.get(a!).sent.length === 1 && world.channels.get(b!).sent.length === 1);
+    }
+
+    {
         const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
         const existing = world.addChannel("555", CATEGORY, "tryouts");
 

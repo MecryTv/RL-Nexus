@@ -112,6 +112,13 @@ export default class TryoutService {
         return null;
     }
 
+    /** Liegt dieses Team ganz oder teilweise in dieser Kategorie (eigene Kategorie oder einer seiner Kanäle)? */
+    private UsesCategory(guild: Guild, team: Pick<ITeam, "channels">, categoryId: string): boolean {
+        const { categoryId: own, textIds, voiceIds } = team.channels;
+
+        return own === categoryId || [...textIds, ...voiceIds].some((id) => guild.channels.cache.get(id)?.parentId === categoryId);
+    }
+
     /**
      * Legt den Text-Kanal „tryouts“ an, wenn dem Team einer fehlt (neues Team, älteres Team, in
      * Discord gelöscht), und postet die Info-Nachricht hinein. Einen vorhandenen Kanal gleichen
@@ -153,8 +160,9 @@ export default class TryoutService {
 
             const parent = this.ParentOf(guild, fresh);
             const roleId = fresh.roleId && guild.roles.cache.has(fresh.roleId) ? fresh.roleId : null;
-            // Ohne Kategorie ganz oben: der Teamname im Kanalnamen, sonst hießen alle „tryouts“.
-            const name = parent ? TRYOUT_CHANNEL_NAME : `${TRYOUT_CHANNEL_NAME}-${TextName(fresh.name)}`.slice(0, 100);
+            // „tryouts“ schlicht nur in der eigenen, nicht geteilten Kategorie. Sonst (ganz oben, Kategorie über die Kanäle gefunden oder mit einem anderen Team geteilt) der Teamname im Kanalnamen, sonst hießen alle „tryouts“.
+            const alone = !!parent && fresh.channels.categoryId === parent && !(await this.client.teamService.Teams(guild.id)).some((other) => other.id !== fresh.id && this.UsesCategory(guild, other, parent));
+            const name = alone ? TRYOUT_CHANNEL_NAME : `${TRYOUT_CHANNEL_NAME}-${TextName(fresh.name)}`.slice(0, 100);
             const channel = (await guild.channels.create({
                 name,
                 type: ChannelType.GuildText,
