@@ -68,6 +68,7 @@ export default class TryoutService {
     private readonly making = new Map<number, Promise<TextChannel | null>>();
     /** Team → frühestens wieder versuchen. */
     private readonly failed = new Map<number, number>();
+    private readonly syncing = new Map<number, Promise<boolean>>();
 
     constructor(
         private readonly client: BotClient,
@@ -204,13 +205,29 @@ export default class TryoutService {
      * fehlt sie (nie gepostet, in Discord gelöscht), kommt eine neue; die ID steht in
      * teams.channels.tryoutMessageId. Ein Fehler hier ist kein Grund, ein Tryout abzubrechen.
      */
-    async SyncInfo(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
+    SyncInfo(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
+        // Je Team eine Kette: gleichzeitige Aufrufe laufen nacheinander, sonst posten beide eine Nachricht.
+        const previous = this.syncing.get(team.id) ?? Promise.resolve(true);
+        const job = previous.then(() => this.SyncInfoNow(guild, channel, team));
+        const tail = job.finally(() => {
+            if (this.syncing.get(team.id) === tail) this.syncing.delete(team.id);
+        });
+
+        this.syncing.set(team.id, tail);
+
+        return job;
+    }
+
+    private async SyncInfoNow(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
         try {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
             const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
             const image = await this.Image(ChannelBanner(look, settings));
             const payload = TryoutChannelMessage(look, settings, image);
-            const old = team.channels.tryoutMessageId ? await channel.messages.fetch(team.channels.tryoutMessageId).catch(() => null) : null;
+            // Die Nachricht-ID frisch aus der DB: ein Aufruf davor kann sie schon gespeichert haben.
+            const current = await this.client.teamService.Team(guild.id, team.id).catch(() => team);
+            const messageId = current.channels.tryoutMessageId;
+            const old = messageId ? await channel.messages.fetch(messageId).catch(() => null) : null;
 
             if (old) {
                 // Beim Bearbeiten nie erneut pingen; das alte Bild fliegt raus, das neue kommt dazu.
@@ -220,9 +237,8 @@ export default class TryoutService {
             }
 
             const posted = await channel.send(payload as never);
-            const fresh = await this.client.teamService.Team(guild.id, team.id);
 
-            await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
+            await this.client.teams.Save(team.id, { channels: { ...current.channels, tryoutMessageId: posted.id } });
 
             return true;
         } catch (error) {

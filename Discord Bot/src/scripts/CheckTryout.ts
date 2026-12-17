@@ -522,6 +522,35 @@ async function checkChannel(): Promise<void> {
 
     {
         const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
+
+        await service.EnsureGuild(world.guild);
+
+        const channel = world.channels.get(state.teams[0]!.channels.tryoutChannelId!);
+        const send = channel.send;
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+
+        channel.sent.length = 0;
+        state.teams[0]!.channels.tryoutMessageId = null;
+        channel.send = async (payload: any) => {
+            await gate;
+
+            return send(payload);
+        };
+
+        const team = state.teams[0]!;
+        const one = service.SyncInfo(world.guild, channel, team);
+        const two = service.SyncInfo(world.guild, channel, team);
+
+        for (let tick = 0; tick < 50; tick++) await Promise.resolve();
+
+        release();
+        await Promise.all([one, two]);
+        check("Zwei gleichzeitige SyncInfo ohne Nachricht-ID senden genau eine Nachricht, die zweite bearbeitet sie", channel.sent.length === 1 && channel.sent[0].edits === 1 && state.teams[0]!.channels.tryoutMessageId === channel.sent[0].id, `gesendet ${channel.sent.length}`);
+    }
+
+    {
+        const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
         const existing = world.addChannel("555", CATEGORY, "tryouts");
 
         await service.EnsureGuild(world.guild);
