@@ -265,8 +265,8 @@ export function renderTeamTryout(guildId: string): void {
                 "div",
                 "tmtry__bannertext",
                 el("small", "tmtry__kicker", "PROBETRAINING · TEAM PHOENIX"),
-                el("b", "", FillTryout(entry.imageTitle, v).toUpperCase()),
-                el("small", "", FillTryout(entry.imageSubtitle, v))
+                el("b", "", FillTryout(entry.imageTitle.trim() || DefaultTryoutMessages().thread.imageTitle, v).toUpperCase()),
+                el("small", "", FillTryout(entry.imageSubtitle.trim() || DefaultTryoutMessages().thread.imageSubtitle, v))
             ),
             el("div", "tmtry__side", el("small", "", "TEAM"), el("b", "", "Team Phoenix"), el("small", "", "TAG 3"))
         );
@@ -462,8 +462,9 @@ export function renderTeamTryout(guildId: string): void {
                             "tmmove__box",
                             threadBanner(entry, { ...v, user: "Max", staff: "Lea" }),
                             el("div", "tmmove__body", rich(fill(entry.text))),
-                            el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden")),
-                            ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : [])
+                            el("hr", "tmtry__rule"),
+                            ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : []),
+                            el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden"))
                         )
                     )
                 );
