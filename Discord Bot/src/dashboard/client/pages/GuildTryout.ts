@@ -252,11 +252,11 @@ export function renderTeamTryout(guildId: string): void {
 
     /**
      * Das Thread-Banner „Banner links“, so wie TryoutThreadBanner.ts es zeichnet: Avatar mit Ring links,
-     * daneben die feste Kopfzeile „PROBETRAINING · TEAM“, der Name und „Tryout seit <Datum>“; rechts
-     * Team und Tag. Bildtitel und Bild-Untertitel kommen darin nicht vor. Wechselt das Banner,
-     * ist nur diese Funktion anzupassen.
+     * daneben die feste Kopfzeile „PROBETRAINING · TEAM“, der Bildtitel als Name (Großbuchstaben) und
+     * der Bild-Untertitel darunter; rechts Team und Tag. Wechselt das Banner, ist nur diese Funktion
+     * anzupassen.
      */
-    const threadBanner = (entry: ITryoutThreadText): HTMLElement =>
+    const threadBanner = (entry: ITryoutThreadText, v: Record<string, string>): HTMLElement =>
         el(
             "div",
             "tmtry__banner tmtry__banner--thread",
@@ -265,8 +265,8 @@ export function renderTeamTryout(guildId: string): void {
                 "div",
                 "tmtry__bannertext",
                 el("small", "tmtry__kicker", "PROBETRAINING · TEAM PHOENIX"),
-                el("b", "", "MAX"),
-                el("small", "", `Tryout seit ${new Date().toLocaleDateString("de-DE")}`)
+                el("b", "", FillTryout(entry.imageTitle, v).toUpperCase()),
+                el("small", "", FillTryout(entry.imageSubtitle, v))
             ),
             el("div", "tmtry__side", el("small", "", "TEAM"), el("b", "", "Team Phoenix"), el("small", "", "TAG 3"))
         );
@@ -460,7 +460,7 @@ export function renderTeamTryout(guildId: string): void {
                         el(
                             "div",
                             "tmmove__box",
-                            threadBanner(entry),
+                            threadBanner(entry, { ...v, user: "Max", staff: "Lea" }),
                             el("div", "tmmove__body", rich(fill(entry.text))),
                             el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden")),
                             ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : [])
@@ -470,8 +470,8 @@ export function renderTeamTryout(guildId: string): void {
                 (preview.querySelector(".tmmove__box") as HTMLElement).style.borderLeftColor = entry.accent;
                 (preview.querySelector(".tmtry__banner") as HTMLElement).style.setProperty("--accent", entry.accent);
             };
-            const title = field("Bildtitel (derzeit ohne Wirkung im Banner)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
-            const subtitle = field("Bild-Untertitel (derzeit ohne Wirkung im Banner)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
+            const title = field("Bildtitel (im Banner der Name)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
+            const subtitle = field("Bild-Untertitel (im Banner die Zeile unter dem Namen)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
             const text = field("Begrüßung", entry.text, TRYOUT_TEXT_MAX, true, (value) => ((entry.text = value), draw()));
             const footer = field("Fußzeile (leer: keine)", entry.footer, TRYOUT_FOOTER_MAX, false, (value) => ((entry.footer = value), draw()));
             const inputs = [title.input, subtitle.input, text.input, footer.input];
@@ -554,7 +554,7 @@ export function renderTeamTryout(guildId: string): void {
                     el(
                         "div",
                         "tmmove__col",
-                        el("p", "hintline", "Die erste Nachricht in jedem privaten Thread: Banner, Begrüßung und der Knopf „Tryout beenden“. Das Banner zeigt feste Angaben (Probetraining · Team, Name, „Tryout seit …“, Team und Tag); Bildtitel und Bild-Untertitel wirken dort derzeit nicht."),
+                        el("p", "hintline", "Die erste Nachricht in jedem privaten Thread: Banner, Begrüßung und der Knopf „Tryout beenden“. Im Banner steht oben fest „Probetraining · Team“; der Bildtitel ist der Name (Großbuchstaben), der Bild-Untertitel die Zeile darunter, rechts stehen Team und Tag."),
                         title.node,
                         subtitle.node,
                         text.node,
