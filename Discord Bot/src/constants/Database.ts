@@ -75,6 +75,8 @@ export const TABLES = {
     epicNameCases: "epic_name_cases",
     // W-0095: Abmeldungen im Modul RL Team-Übersicht.
     teamAbsences: "team_absences",
+    // J-0044: Tryouts im Modul RL Team-Übersicht.
+    teamTryouts: "team_tryouts",
     avDebris: "av_debris",
     // W-0104: abgemeldete Sitzungen des Bot-Dashboards.
     revokedSessions: "dashboard_revoked_sessions",

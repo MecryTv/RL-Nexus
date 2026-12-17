@@ -98,6 +98,7 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
 import { TeamMoveOf } from "../constants/TeamMove";
+import { TryoutOf } from "../constants/Tryout";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
@@ -516,6 +517,7 @@ export function NormalizeTeamSettings(stored: unknown | null): ITeamSettings {
         // Beim Lesen nur an der harten Obergrenze kappen; was der Server darf, prüft das Speichern (Review W-0133).
         absences: AbsenceSettingsOf(raw.absences, defaults.absences, ABSENCE_CAP),
         move: TeamMoveOf(raw.move, defaults.move),
+        tryout: TryoutOf(raw.tryout, defaults.tryout),
     };
 }
 
@@ -753,7 +755,21 @@ export default class TeamService {
             moreIds: previous.moreIds,
             absences: AbsenceSettingsOf(raw.absences, previous.absences, ModuleValue("teams", "maxAbsenceDays", guild.id)),
             move: this.CleanMove(guild, raw.move, previous.move),
+            tryout: this.CleanTryout(guild, raw.tryout, previous.tryout),
         };
+    }
+
+    /** Tryouts: die zusätzliche Ping-Rolle muss auf diesem Server stehen, sonst gilt keine. */
+    private CleanTryout(guild: Guild, input: unknown, previous: ITeamSettings["tryout"]): ITeamSettings["tryout"] {
+        const asked = input !== null && typeof input === "object" ? (input as { pings?: { extraRole?: unknown } }).pings?.extraRole : undefined;
+
+        // @everyone (die Server-ID) ist als Ping-Rolle gesperrt: das würde alle anpingen.
+        if (asked === guild.id) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
+
+        const tryout = TryoutOf(input, previous, guild.id);
+        const role = tryout.pings.extraRole;
+
+        return role && !guild.roles.cache.has(role) ? { ...tryout, pings: { ...tryout.pings, extraRole: null } } : tryout;
     }
 
     /**
@@ -1179,6 +1195,8 @@ export default class TeamService {
         await this.Withdraw(guild, team).catch(() => undefined);
         // W-0095: Das Panel „Verfügbarkeit“ gehört zum Team.
         await this.client.absenceService.DropPanel(guild, id).catch(() => undefined);
+        // J-0044: Laufende Tryouts verlieren ihre Rechte im Tryout-Kanal, auch wenn er bleibt.
+        await this.client.tryoutService.DropTeam(guild, id).catch(() => undefined);
         await this.client.teams.Remove(id);
 
         this.Reassign(guild, settings, teams, teams.filter((entry) => entry.id !== id));
@@ -1307,6 +1325,14 @@ export default class TeamService {
             await this.client.teams.Save(id, { roleId, channels, created });
         }
 
+        // J-0044: Der Tryout-Kanal kommt mit den Kanälen des Teams (Kategorie und Rolle stehen jetzt).
+        if (rooms && settings.tryout.enabled) {
+            const channel = await this.client.tryoutService.EnsureChannel(guild, await this.Team(guild.id, id)).catch(() => null);
+            const had = before.channels.tryoutChannelId && guild.channels.cache.has(before.channels.tryoutChannelId);
+
+            if (channel && !had) made.push(`#${channel.name}`);
+        }
+
         const team = await this.Team(guild.id, id);
 
         // Eine neue Team-Rolle geht gleich an den Kader.
@@ -1380,7 +1406,7 @@ export default class TeamService {
         const reason = "RL Team-Übersicht: Team gelöscht";
 
         if (cleanup.channels) {
-            for (const channelId of [...created.textIds, ...created.voiceIds]) {
+            for (const channelId of [...created.textIds, ...created.voiceIds, ...(created.tryoutChannelId ? [created.tryoutChannelId] : [])]) {
                 await guild.channels.cache.get(channelId)?.delete(reason).catch(() => undefined);
             }
 
@@ -1543,6 +1569,9 @@ export default class TeamService {
                 input.categoryId === undefined ? previous.categoryId : category?.type === ChannelType.GuildCategory ? category.id : null,
             textIds: list(input.textIds, previous.textIds, false),
             voiceIds: list(input.voiceIds, previous.voiceIds, true),
+            // J-0044: Tryout-Kanal und seine Info-Nachricht führt der Bot selbst, der Browser kennt sie nicht.
+            tryoutChannelId: previous.tryoutChannelId ?? null,
+            tryoutMessageId: previous.tryoutMessageId ?? null,
         };
     }
 

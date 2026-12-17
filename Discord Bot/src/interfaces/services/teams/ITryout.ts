@@ -1,0 +1,92 @@
+/**
+ * Tryouts (J-0044): Probetraining im Text-Kanal „tryouts“ des Teams, je Tryout ein privater Thread. Eigene
+ * Datei ohne Importe, weil auch das Dashboard sie liest. Siehe docs/Teams.md.
+ */
+
+/** Der Abschluss im Thread: Titel, Text mit Platzhaltern und Fußzeile (leer: keine). */
+export interface ITryoutText {
+    title: string;
+    text: string;
+    footer: string;
+}
+
+/** Die Kanal-Nachricht: Banner-Bild (Titel, Untertitel, Zahl der aktiven) plus Container (Text, Ablauf, Fußzeile). */
+export interface ITryoutChannelText {
+    imageTitle: string;
+    imageSubtitle: string;
+    text: string;
+    /** Der Block „Ablauf“ unter dem Trenner. */
+    steps: string;
+    footer: string;
+    /** Akzentfarbe von Bild und Container, "#rrggbb". */
+    accent: string;
+    /** Die Zahl der aktiven Tryouts im Bild. */
+    showCount: boolean;
+}
+
+/** Die Thread-Nachricht: Banner-Bild (Titel, Untertitel, Avatar) plus Container (Begrüßung, Fußzeile, „Tryout beenden“). */
+export interface ITryoutThreadText {
+    imageTitle: string;
+    imageSubtitle: string;
+    text: string;
+    footer: string;
+    accent: string;
+    /** Der Avatar der Person im Bild. */
+    showAvatar: boolean;
+}
+
+/** channel: Kanal-Nachricht. thread: Begrüßung im Thread. closing: der Abschluss, wenn das Tryout endet (nur im Dashboard). */
+export type TryoutMessageKind = "channel" | "thread" | "closing";
+
+/** Wen das Team-Ping erwähnt: niemand, die Team-Rolle, Captain, Co-Captain und Stamm einzeln, oder nur Captain und Co-Captain einzeln. */
+export type TryoutTeamPing = "none" | "role" | "captainCore" | "captain";
+
+/** Wer beim Anlegen des Threads erwähnt wird. Die Erwähnungen stehen über dem Container; höchstens 25 je Thread. */
+export interface ITryoutPings {
+    /** Die Person im Tryout. */
+    person: boolean;
+    team: TryoutTeamPing;
+    /** Eine zusätzliche Rolle (etwa „Scouts“), null: keine. */
+    extraRole: string | null;
+}
+
+/** Wer /tryout nutzen darf (zusätzlich immer: wer „Server verwalten“ hat). "leaders": Captain, Co-Captain, Manager des Teams. "squad": jeder im Kader des Teams. "admins": nur Server-Verwalter. */
+export type TryoutAccess = "leaders" | "squad" | "admins";
+
+/** Was beim Beenden mit dem Thread geschieht. */
+export type TryoutEnding = "archive_lock" | "archive" | "delete";
+
+export interface ITryoutSettings {
+    enabled: boolean;
+    pings: ITryoutPings;
+    access: TryoutAccess;
+    /** Discord schließt den Thread nach so vielen Minuten Ruhe: 1440, 4320 oder 10080. */
+    archiveMinutes: number;
+    onEnd: TryoutEnding;
+    messages: { channel: ITryoutChannelText; thread: ITryoutThreadText; closing: ITryoutText };
+}
+
+/** Ein Tryout, wie Bot und Dashboard es kennen. */
+export interface ITryout {
+    id: number;
+    guildId: string;
+    teamId: number;
+    userId: string;
+    channelId: string;
+    threadId: string;
+    /** Wer es eingetragen hat. */
+    staffId: string;
+    createdAt: number;
+    /** null: läuft noch. */
+    endedAt: number | null;
+}
+
+/** Eine Zeile der Liste im Dashboard: das Tryout samt Namen. */
+export interface ITryoutEntry extends ITryout {
+    teamName: string;
+    userName: string;
+    userAvatar: string | null;
+    staffName: string;
+    /** Link zum Thread in Discord. */
+    threadUrl: string;
+}

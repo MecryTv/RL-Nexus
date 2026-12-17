@@ -1,0 +1,158 @@
+import { SKRSContext2D, createCanvas } from "@napi-rs/canvas";
+import { RegisterFonts } from "./RankCard";
+import { Load } from "./WelcomeCard";
+
+/**
+ * Tryouts (J-0044, Entwurf „Banner-Karte“): das Banner über der Kanal- und der Thread-Nachricht.
+ * Dunkler Grund mit Schraffur und Farbglühen oben rechts, links Zeile, Titel und Untertitel;
+ * in der Kanal-Nachricht rechts die Zahl der aktiven Tryouts, in der Thread-Nachricht links der
+ * Avatar der Person. Gezeichnet wie die Karte von Team Move, doppelt so fein.
+ */
+
+export const W = 1000;
+export const H = 312;
+export const SCALE = 2;
+
+export interface ITryoutBannerInput {
+    /** Die kleine Zeile oben, etwa „Team · Probetraining“. */
+    kicker: string;
+    title: string;
+    subtitle: string;
+    /** "#rrggbb". */
+    accent: string;
+    /** Rechts die Zahl mit „aktiv“; null: keine. */
+    count: number | null;
+    /** Links der runde Avatar; null: keiner. url null oder nicht ladbar: der erste Buchstabe. */
+    avatar: { name: string; url: string | null } | null;
+    /** Rechts ein kleiner Block (Thread-Banner: „Team / Phoenix / Tag 3“); fehlt oder null: keiner. Das Kanal-Banner ignoriert ihn. */
+    side?: { label: string; value: string; note: string | null } | null;
+}
+
+/** Schrift so lange verkleinern, bis der Text in maxWidth passt; zuletzt mit „…“. */
+export function Fit(ctx: SKRSContext2D, text: string, maxWidth: number, font: (size: number) => string, size: number, min = 14): string {
+    let current = size;
+
+    ctx.font = font(current);
+
+    while (ctx.measureText(text).width > maxWidth && current > min) {
+        current -= 2;
+        ctx.font = font(current);
+    }
+
+    let shown = text;
+
+    while (shown.length > 1 && ctx.measureText(shown).width > maxWidth) shown = `${shown.slice(0, -2).trimEnd()}…`;
+
+    return shown;
+}
+
+export function Rgb(hex: string): [number, number, number] {
+    const value = /^#[0-9a-f]{6}$/i.test(hex) ? hex : "#ff1e2d";
+
+    return [parseInt(value.slice(1, 3), 16), parseInt(value.slice(3, 5), 16), parseInt(value.slice(5, 7), 16)];
+}
+
+export function Frame(ctx: SKRSContext2D, accent: string): void {
+    const [r, g, b] = Rgb(accent);
+    const base = ctx.createLinearGradient(0, 0, W, H);
+
+    base.addColorStop(0, "#0b0f16");
+    base.addColorStop(0.6, "#141a26");
+    base.addColorStop(1, "#1c1016");
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, W, H);
+
+    const glow = ctx.createRadialGradient(W * 0.85, 0, 0, W * 0.85, 0, 460);
+
+    glow.addColorStop(0, `rgba(${r},${g},${b},0.55)`);
+    glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = "rgba(255,255,255,0.025)";
+    ctx.lineWidth = 2;
+
+    for (let x = -H; x < W; x += 24) {
+        ctx.beginPath();
+        ctx.moveTo(x, H);
+        ctx.lineTo(x + H * 0.47, 0);
+        ctx.stroke();
+    }
+
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, W - 2, H - 2);
+}
+
+export async function Avatar(ctx: SKRSContext2D, cx: number, cy: number, r: number, name: string, url: string | null): Promise<void> {
+    const image = await Load(url);
+
+    ctx.fillStyle = "#1b1e27";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (image) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(image, cx - r, cy - r, r * 2, r * 2);
+        ctx.restore();
+    } else {
+        ctx.fillStyle = "#fff";
+        ctx.font = `800 ${r}px Oxanium, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText([...name][0]?.toUpperCase() ?? "?", cx, cy + r * 0.35);
+        ctx.textAlign = "left";
+    }
+
+    ctx.strokeStyle = "#8a8f9c";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+}
+
+/**
+ * Das Banner der Kanal-Nachricht als PNG (Zahl der aktiven Tryouts rechts). Das Banner der
+ * Thread-Nachricht zeichnet TryoutThreadBanner.ts - ein anderes Aussehen ersetzt nur diese Datei.
+ * Wirft bei einem Fehler - der Aufrufer sendet dann die Nachricht ohne Bild. */
+export async function RenderTryoutBanner(input: ITryoutBannerInput): Promise<Buffer> {
+    await RegisterFonts();
+
+    const canvas = createCanvas(W * SCALE, H * SCALE);
+    const ctx = canvas.getContext("2d");
+
+    ctx.scale(SCALE, SCALE);
+    Frame(ctx, input.accent);
+
+    const left = input.avatar ? 190 : 48;
+    const right = input.count !== null ? 240 : 48;
+    const room = W - left - right;
+
+    if (input.avatar) await Avatar(ctx, 98, H / 2, 62, input.avatar.name, input.avatar.url);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ff5a66";
+    ctx.fillStyle = `rgb(${Rgb(input.accent).join(",")})`;
+    ctx.fillText(Fit(ctx, input.kicker.toUpperCase(), room, (size) => `700 ${size}px Rajdhani, sans-serif`, 22), left, 96);
+
+    ctx.fillStyle = "#fff";
+    ctx.fillText(Fit(ctx, input.title, room, (size) => `800 ${size}px Oxanium, sans-serif`, 64, 28), left, 168);
+
+    ctx.fillStyle = "#c9cfd9";
+    ctx.fillText(Fit(ctx, input.subtitle, room, (size) => `600 ${size}px Rajdhani, sans-serif`, 30), left, 220);
+
+    if (input.count !== null) {
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#fff";
+        ctx.fillText(Fit(ctx, String(Math.max(0, Math.floor(input.count))), 170, (size) => `800 ${size}px Oxanium, sans-serif`, 76, 30), W - 130, 168);
+        ctx.fillStyle = "#a8b0bc";
+        ctx.font = "600 22px Rajdhani, sans-serif";
+        ctx.fillText("AKTIV", W - 130, 206);
+        ctx.textAlign = "left";
+    }
+
+    return canvas.toBuffer("image/png");
+}

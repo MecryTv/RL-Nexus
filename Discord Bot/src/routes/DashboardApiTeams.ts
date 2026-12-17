@@ -35,6 +35,21 @@ import { Formats, HubMessages, RoleValues } from "../builder/TeamView";
 import { OrderTeams } from "../constants/TeamOrder";
 import { AllowedTimeouts, MOVE_DELIVERIES, MOVE_FOOTER_MAX, MOVE_KINDS, MOVE_MODES, MOVE_TEXT_MAX, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
+import {
+    TRYOUT_ACCESS,
+    TRYOUT_ARCHIVE_MINUTES,
+    TRYOUT_ENDINGS,
+    TRYOUT_FOOTER_MAX,
+    TRYOUT_IMAGE_SUBTITLE_MAX,
+    TRYOUT_IMAGE_TITLE_MAX,
+    TRYOUT_KINDS,
+    TRYOUT_MAX_PINGS,
+    TRYOUT_PLACEHOLDERS,
+    TRYOUT_TEAM_PINGS,
+    TRYOUT_TEXT_MAX,
+    TRYOUT_TITLE_MAX,
+} from "../constants/Tryout";
+import { MissingTryoutRights } from "../services/teams/Tryout";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
 import { RenderTeamCard } from "../builder/TeamCard";
@@ -181,6 +196,67 @@ export function CheckMove(guild: Guild, input: unknown, saved: Pick<ITeamMoveSet
 }
 
 /**
+ * Prüft `settings.tryout`, bevor es gespeichert wird (J-0044). Ohne `tryout` gibt es nichts
+ * zu prüfen; was fehlt, bleibt beim alten Wert, was da ist, muss passen.
+ */
+export function CheckTryout(input: unknown, guildId?: string): void {
+    if (input === undefined) return;
+    if (typeof input !== "object" || input === null || Array.isArray(input)) throw new TeamError("Die Einstellungen für Tryouts sind unvollständig.");
+
+    const { enabled, pings, access, archiveMinutes, onEnd, messages } = input as Record<string, unknown>;
+
+    if (enabled !== undefined && typeof enabled !== "boolean") throw new TeamError("Tryouts sind entweder an oder aus.");
+    if (access !== undefined && !TRYOUT_ACCESS.includes(access as never)) throw new TeamError("Wähle, wer Tryouts anlegen darf.");
+    if (archiveMinutes !== undefined && !TRYOUT_ARCHIVE_MINUTES.includes(archiveMinutes as number)) throw new TeamError("Ein Thread archiviert sich nach 1, 3 oder 7 Tagen.");
+    if (onEnd !== undefined && !TRYOUT_ENDINGS.includes(onEnd as never)) throw new TeamError("Wähle, was beim Beenden mit dem Thread passiert.");
+
+    if (pings !== undefined) {
+        if (pings === null || typeof pings !== "object" || Array.isArray(pings)) throw new TeamError("Die Pings der Tryouts sind unvollständig.");
+
+        const { person, team, extraRole } = pings as Record<string, unknown>;
+
+        if (person !== undefined && typeof person !== "boolean") throw new TeamError("Die Person wird entweder gepingt oder nicht.");
+        if (team !== undefined && !TRYOUT_TEAM_PINGS.includes(team as never)) throw new TeamError("Wähle, wen vom Team ein Tryout pingt: niemanden, die Team-Rolle, Führung mit Stamm oder nur die Führung.");
+        if (extraRole !== undefined && extraRole !== null && (typeof extraRole !== "string" || !/^\d{15,25}$/.test(extraRole))) throw new TeamError("Die zusätzliche Rolle muss eine Rolle dieses Servers sein.");
+        if (guildId !== undefined && extraRole === guildId) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
+    }
+
+    if (messages === undefined) return;
+    if (messages === null || typeof messages !== "object" || Array.isArray(messages)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
+
+    const limits: Record<string, number> = {
+        title: TRYOUT_TITLE_MAX,
+        imageTitle: TRYOUT_IMAGE_TITLE_MAX,
+        imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX,
+        text: TRYOUT_TEXT_MAX,
+        steps: TRYOUT_TEXT_MAX,
+        footer: TRYOUT_FOOTER_MAX,
+    };
+    const names: Record<string, string> = { title: "Der Titel", imageTitle: "Der Bildtitel", imageSubtitle: "Der Bild-Untertitel", text: "Der Text", steps: "Der Ablauf", footer: "Die Fußzeile" };
+
+    for (const kind of TRYOUT_KINDS) {
+        const entry = (messages as Record<string, unknown>)[kind];
+
+        if (entry === undefined) continue;
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
+
+        const fields = entry as Record<string, unknown>;
+
+        for (const [key, max] of Object.entries(limits)) {
+            const value = fields[key];
+
+            if (value !== undefined && (typeof value !== "string" || value.length > max)) throw new TeamError(`${names[key]} einer Nachricht darf höchstens ${max} Zeichen lang sein.`);
+        }
+
+        if (fields.accent !== undefined && (typeof fields.accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(fields.accent))) throw new TeamError("Die Farbe einer Nachricht muss wie #ff1e2d aussehen.");
+
+        for (const key of ["showCount", "showAvatar"]) {
+            if (fields[key] !== undefined && typeof fields[key] !== "boolean") throw new TeamError("Zähler und Avatar sind entweder an oder aus.");
+        }
+    }
+}
+
+/**
  * RL Team-Übersicht im Dashboard: Gruppen und Teams pflegen, die Rechnung
  * einstellen und die Übersicht in den Kanal schicken. Siehe docs/Teams.md.
  */
@@ -267,6 +343,8 @@ export default class DashboardApiTeams extends Route {
             ),
             rankStyles: RANK_STYLES,
             moveVoices: MoveVoices(guild, views.map((view) => view.team)),
+            // J-0044: was die Karte „Tryouts“ braucht - Grenzen, Platzhalter, was dem Bot fehlt. Die laufenden Tryouts: Aktion "tryouts.list".
+            tryout: { limits: { title: TRYOUT_TITLE_MAX, imageTitle: TRYOUT_IMAGE_TITLE_MAX, imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX, text: TRYOUT_TEXT_MAX, steps: TRYOUT_TEXT_MAX, footer: TRYOUT_FOOTER_MAX, pings: TRYOUT_MAX_PINGS }, placeholders: TRYOUT_PLACEHOLDERS, missing: MissingTryoutRights(me) },
             // Was dem Vergeben der Rollen im Weg steht, und was der Bot ueberhaupt anlegen darf.
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
@@ -315,8 +393,48 @@ export default class DashboardApiTeams extends Route {
                     CheckMove(guild, move, saved.move, ModuleValue("teams", "maxMoveTimeoutSeconds", guild.id));
                 }
 
-                return { ok: true, settings: await service.SaveSettings(guild, body.settings, member) };
+                const tryout = (body.settings as { tryout?: unknown } | null | undefined)?.tryout;
+
+                CheckTryout(tryout, guild.id);
+
+                const saved = await service.SaveSettings(guild, body.settings, member);
+
+                // J-0044: Frisch eingeschaltet - Teams ohne Tryout-Kanal bekommen einen, ohne auf den nächsten Lauf zu warten.
+                if (tryout !== undefined && saved.tryout.enabled) void this.client.tryoutService.EnsureGuild(guild, true).catch(() => undefined);
+
+                // Die Kanal-Nachricht ändert sich nicht von selbst: erst bei Start/Ende eines Tryouts oder mit der Aktion "tryout.channel.update".
+                return { ok: true, settings: saved };
             }
+
+            // J-0044: die laufenden Tryouts des Servers, das älteste zuerst.
+            case "tryouts.list":
+                return { ok: true, tryouts: await this.client.tryoutService.Active(guild) };
+
+            // J-0044: ein Tryout beenden (id = Tryout-ID aus der Liste). problems: was in Discord nicht klappte, das Tryout ist trotzdem zu.
+            case "tryout.end": {
+                const result = await this.client.tryoutService.End(guild, id);
+
+                logger.user(`🎯 Tryout ${id} auf ${guild.id} beendet (von ${actor.id})`);
+
+                return { ok: true, tryout: result.tryout, problems: result.problems };
+            }
+
+            // J-0044: die Kanal-Nachricht neu schreiben - id (Team-ID) gesetzt: nur dieses Team, sonst alle. updated: wie viele Kanäle aktuell sind.
+            case "tryout.channel.update": {
+                if (body.id !== undefined && body.id !== null && !(await service.Teams(guild.id)).some((team) => team.id === id)) throw new TeamError("Dieses Team gibt es nicht.");
+
+                const updated = await this.client.tryoutService.RefreshInfos(guild, body.id === undefined || body.id === null ? undefined : id);
+
+                logger.user(`🎯 Tryout-Kanal-Nachricht auf ${guild.id} aktualisiert (${updated}, von ${actor.id})`);
+
+                return { ok: true, updated };
+            }
+
+            // J-0044: die Thread-Nachricht als Test per DM an den Nutzer, der das Dashboard bedient - mit Beispielwerten, ohne echte Pings.
+            case "tryout.thread.test":
+                await this.client.tryoutService.SendTest(guild, member);
+
+                return { ok: true };
 
             case "hub.preview": {
                 // Der Hub mit dem ungespeicherten Entwurf - Einstellungen und Kategorien -, gerechnet und gepackt wie beim Senden.
