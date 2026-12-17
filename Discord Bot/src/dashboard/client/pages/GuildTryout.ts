@@ -251,10 +251,12 @@ export function renderTeamTryout(guildId: string): void {
         );
 
     /**
-     * Das Thread-Banner „Banner links“ (Entwurf thread-nachricht-a): Avatar mit Ring links, daneben
-     * Kopfzeile (Bildtitel · Team), Name und Untertitel; rechts Team und Tag. Nur eine Nachbildung.
+     * Das Thread-Banner „Banner links“, so wie TryoutThreadBanner.ts es zeichnet: Avatar mit Ring links,
+     * daneben die feste Kopfzeile „PROBETRAINING · TEAM“, der Name und „Tryout seit <Datum>“; rechts
+     * Team und Tag. Bildtitel und Bild-Untertitel kommen darin nicht vor. Wechselt das Banner,
+     * ist nur diese Funktion anzupassen.
      */
-    const threadBanner = (entry: ITryoutThreadText, v: Record<string, string>): HTMLElement =>
+    const threadBanner = (entry: ITryoutThreadText): HTMLElement =>
         el(
             "div",
             "tmtry__banner tmtry__banner--thread",
@@ -262,9 +264,9 @@ export function renderTeamTryout(guildId: string): void {
             el(
                 "div",
                 "tmtry__bannertext",
-                el("small", "tmtry__kicker", `${FillTryout(entry.imageTitle, v)} · Team Phoenix`.toUpperCase()),
+                el("small", "tmtry__kicker", "PROBETRAINING · TEAM PHOENIX"),
                 el("b", "", "MAX"),
-                el("small", "", FillTryout(entry.imageSubtitle, v))
+                el("small", "", `Tryout seit ${new Date().toLocaleDateString("de-DE")}`)
             ),
             el("div", "tmtry__side", el("small", "", "TEAM"), el("b", "", "Team Phoenix"), el("small", "", "TAG 3"))
         );
@@ -447,7 +449,6 @@ export function renderTeamTryout(guildId: string): void {
             const draw = (): void => {
                 const v = values("thread");
                 const fill = (text: string): string => FillTryout(text, v);
-                const plain = { ...v, user: "Max", staff: "Lea" };
                 const pings = [draft.pings.person ? mark("@Max") : "", draft.pings.team === "role" ? mark("@Team Phoenix") : draft.pings.team === "none" ? "" : `${mark("@Lea")}${draft.pings.team === "captainCore" ? ` ${mark("@Tom")}` : ""}`, draft.pings.extraRole ? mark(`@${data!.guild.roles.find((role) => role.id === draft.pings.extraRole)?.name ?? "Rolle"}`) : ""].filter(Boolean).join(" ");
                 preview.replaceChildren(
                     el("h4", "srhead", "So steht es im Thread"),
@@ -459,7 +460,7 @@ export function renderTeamTryout(guildId: string): void {
                         el(
                             "div",
                             "tmmove__box",
-                            threadBanner(entry, plain),
+                            threadBanner(entry),
                             el("div", "tmmove__body", rich(fill(entry.text))),
                             el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden")),
                             ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : [])
@@ -469,8 +470,8 @@ export function renderTeamTryout(guildId: string): void {
                 (preview.querySelector(".tmmove__box") as HTMLElement).style.borderLeftColor = entry.accent;
                 (preview.querySelector(".tmtry__banner") as HTMLElement).style.setProperty("--accent", entry.accent);
             };
-            const title = field("Kopfzeile im Banner (Bildtitel)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
-            const subtitle = field("Untertitel unter dem Namen (Bild-Untertitel)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
+            const title = field("Bildtitel (derzeit ohne Wirkung im Banner)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
+            const subtitle = field("Bild-Untertitel (derzeit ohne Wirkung im Banner)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
             const text = field("Begrüßung", entry.text, TRYOUT_TEXT_MAX, true, (value) => ((entry.text = value), draw()));
             const footer = field("Fußzeile (leer: keine)", entry.footer, TRYOUT_FOOTER_MAX, false, (value) => ((entry.footer = value), draw()));
             const inputs = [title.input, subtitle.input, text.input, footer.input];
@@ -553,7 +554,7 @@ export function renderTeamTryout(guildId: string): void {
                     el(
                         "div",
                         "tmmove__col",
-                        el("p", "hintline", "Die erste Nachricht in jedem privaten Thread: Banner, Begrüßung und der Knopf „Tryout beenden“. Im Banner ist der Bildtitel die Kopfzeile, der Bild-Untertitel steht unter dem Namen."),
+                        el("p", "hintline", "Die erste Nachricht in jedem privaten Thread: Banner, Begrüßung und der Knopf „Tryout beenden“. Das Banner zeigt feste Angaben (Probetraining · Team, Name, „Tryout seit …“, Team und Tag); Bildtitel und Bild-Untertitel wirken dort derzeit nicht."),
                         title.node,
                         subtitle.node,
                         text.node,
