@@ -1242,11 +1242,117 @@ async function checkApi(): Promise<void> {
     check("Kanal-Nachricht ohne Bild und mit Bild unterscheiden sich nur im Bildbaustein", !json(TryoutChannelMessage(look, { messages }, null).components.map((part: any) => part.toJSON())).includes("attachment://") && json(TryoutChannelMessage(look, { messages }, Buffer.from("x")).components.map((part: any) => part.toJSON())).includes("attachment://tryouts-kanal.png"));
 }
 
+async function checkChannelDelete(): Promise<void> {
+    console.log("\n  — Tryout-Kanal gelöscht: sofort neu (J-0047) —");
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const old = state.teams[0]!.channels.tryoutChannelId!;
+        const created = world.log.created.length;
+
+        world.channels.delete(old);
+        check("Tryout-Kanal gelöscht: sofort ein neuer, neue ID gespeichert", (await service.OnChannelDeleted(world.guild, old)) === 1 && world.log.created.length === created + 1 && state.teams[0]!.channels.tryoutChannelId === world.log.created[created].id && state.teams[0]!.channels.tryoutChannelId !== old);
+        check("… mit Info-Nachricht (ID gespeichert), Kanal in der Team-Kategorie", !!state.teams[0]!.channels.tryoutMessageId && world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent.length === 1 && world.log.created[created].parent === CATEGORY);
+        check("Das andere Team bleibt unberührt", world.log.created.length === created + 1);
+        check("Löschen eines anderen Kanals tut nichts", (await service.OnChannelDeleted(world.guild, TEXT)) === 0 && (await service.OnChannelDeleted(world.guild, "424242")) === 0 && world.log.created.length === created + 1);
+        check("Das Ereignis für den schon ersetzten alten Kanal tut nichts (kein Doppelkanal)", (await service.OnChannelDeleted(world.guild, old)) === 0 && world.log.created.length === created + 1);
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+        const before = world.log.created.length;
+
+        world.channels.delete(id);
+        state.modules = [];
+        check("Modul aus: keine Neuanlage", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
+        state.modules = ["teams"];
+        state.tryout.enabled = false;
+        check("Tryouts aus: keine Neuanlage", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
+        state.tryout.enabled = true;
+        state.dbReady = false;
+        check("Datenbank weg: keine Neuanlage, kein Absturz", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.channels.delete(tryout.threadId);
+        world.channels.delete(id);
+        await service.OnChannelDeleted(world.guild, id);
+
+        const fresh = state.teams[0]!.channels.tryoutChannelId!;
+
+        check("Laufendes Tryout im gelöschten Kanal wird beendet (der Thread ist mit weg)", state.rows[0]!.endedAt !== null && state.rows.every((row) => row.endedAt !== null));
+        check("… und der neue Kanal ist da, ohne Rest-Rechte des Users, Zähler stimmt", fresh !== id && !world.channels.get(fresh).permissionOverwrites.map.has(MAX));
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+        const before = world.log.created.length;
+
+        world.channels.delete(id);
+
+        const [a, b] = await Promise.all([service.OnChannelDeleted(world.guild, id), service.EnsureGuild(world.guild)]);
+
+        check("Gleichzeitig mit dem 10-Minuten-Lauf: nur ein neuer Kanal", world.log.created.length === before + 1, `${a}/${b}/${world.log.created.length - before}`);
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+        const me = (world.guild as any).members.me;
+        const before = world.log.created.length;
+        const had = me.permissions.has;
+
+        world.channels.delete(id);
+        me.permissions.has = () => false;
+        check("Ohne Rechte: keine Neuanlage, kein Absturz", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
+        me.permissions.has = had;
+        check("Danach (Sperre RETRY_MS): kein neuer Versuch, auch nicht beim nächsten Löschereignis", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
+        check("Der 10-Minuten-Lauf respektiert dieselbe Sperre", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === before);
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.channels.delete(CATEGORY);
+        world.channels.delete(id);
+        await service.OnChannelDeleted(world.guild, id);
+
+        const made = world.log.created[world.log.created.length - 1];
+
+        check("Kategorie mit gelöscht: Fallback von ParentOf (Kategorie der Team-Kanäle)", state.teams[0]!.channels.tryoutChannelId === made.id && made.parent === (world.channels.get(TEXT)?.parentId ?? null), json({ parent: made.parent }));
+    }
+}
+
 async function main(): Promise<void> {
     checkPlaceholders();
     checkSettings();
     checkRights();
     await checkChannel();
+    await checkChannelDelete();
     await checkStart();
     await checkEnd();
     await checkSweep();

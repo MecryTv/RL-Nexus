@@ -292,6 +292,40 @@ export default class TryoutService {
         return updated;
     }
 
+    /**
+     * Ein Kanal wurde in Discord gelöscht: War es der Tryout-Kanal eines Teams, sind seine privaten
+     * Threads mit weg - die laufenden Tryouts darin werden beendet (End kommt mit fehlendem Kanal und
+     * Thread klar; Sweep räumt nur Rechte in noch vorhandenen Kanälen auf, deckt das also nicht ab).
+     * Danach legt der Bot den Kanal sofort neu an, wenn Modul und Tryouts an sind; die Sperre nach
+     * einem Fehlschlag (RETRY_MS) gilt auch hier, und EnsureChannel teilt sich den Lauf mit dem 10-Minuten-Lauf.
+     * Gibt die Zahl der neu angelegten Kanäle zurück (0 oder 1).
+     */
+    async OnChannelDeleted(guild: Guild, channelId: string): Promise<number> {
+        if (!this.client.databaseService.Ready) return 0;
+
+        const teams = (await this.client.teamService.Teams(guild.id)).filter((team) => team.channels.tryoutChannelId === channelId);
+
+        if (!teams.length) return 0;
+
+        for (const tryout of await this.client.teamTryouts.OfGuild(guild.id)) {
+            if (tryout.channelId === channelId) await this.End(guild, tryout.id).catch(() => undefined);
+        }
+
+        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) return 0;
+
+        let made = 0;
+
+        for (const team of teams) {
+            if ((this.failed.get(team.id) ?? 0) > Date.now()) continue;
+            if (await this.EnsureChannel(guild, team)) made++;
+        }
+
+        if (made) logger.user(`🎯 Auf ${guild.id} Tryout-Kanal nach dem Löschen neu angelegt`);
+
+        return made;
+    }
+
     /** Zieht für alle Teams des Servers den Kanal nach. Zählt, wie viele neu entstanden sind. */
     async EnsureGuild(guild: Guild, force = false): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
