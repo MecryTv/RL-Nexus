@@ -61,8 +61,8 @@ export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
             showCount: true,
         },
         thread: {
-            imageTitle: "TRYOUT",
-            imageSubtitle: "{user} bei {team}",
+            imageTitle: "{user}",
+            imageSubtitle: "Tryout seit {since}",
             text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.",
             footer: "Eingetragen von {staff} · {since}",
             accent: "#00afff",

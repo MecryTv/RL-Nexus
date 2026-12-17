@@ -170,13 +170,14 @@ export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, 
     const values = TryoutValues(look, true);
 
     return {
-        kicker: "Probetraining",
+        kicker: `Probetraining · ${look.teamName}`,
         title: FillTryout(message.imageTitle, values),
         subtitle: FillTryout(message.imageSubtitle, values),
         accent: message.accent,
         count: null,
         avatar: message.showAvatar ? { name: look.userName, url: look.userAvatar } : null,
-        thread: { name: look.userName, team: look.teamName, since: DateText(look.since), day: Math.max(1, Math.floor((Date.now() - look.since) / 86_400_000) + 1) },
+        // Variante A „Banner links“: rechts das Team und der Tag des Tryouts („Tag 1“ am Starttag).
+        side: { label: "Team", value: look.teamName, note: `Tag ${Math.max(1, Math.floor((Date.now() - look.since) / 86_400_000) + 1)}` },
     };
 }
 
@@ -227,9 +228,12 @@ export function TryoutThreadMessage(look: ITryoutLook, settings: Pick<ITryoutSet
 
     const footer = FillTryout(message.footer, values);
 
-    card.buttons({ customId: TryoutId("end", look.tryoutId), label: "Tryout beenden", tone: "danger" });
+    // Reihenfolge laut Entwurf: Begrüßung, Trenner, Fußzeile, Knopf.
+    card.separator();
 
     if (footer) card.subtext(footer);
+
+    card.buttons({ customId: TryoutId("end", look.tryoutId), label: "Tryout beenden", tone: "danger" });
 
     const ping = options.ping !== false;
 
@@ -391,9 +395,21 @@ export function TryoutModal(kind: TryoutMessageKind, settings: Pick<ITryoutSetti
 
         return hint ? entry.setDescription(hint.slice(0, 100)) : entry;
     };
-    const hint = (keys: string[]) => `Platzhalter: ${keys.map((key) => `{${key}}`).join(" ")}`;
+    // Die Beschreibung eines Felds darf höchstens 100 Zeichen haben (Discord): Was nicht mehr passt, fällt weg, nie mitten im Platzhalter.
+    const hint = (list: string[]) => {
+        let text = "Platzhalter:";
+
+        for (const key of list) {
+            if (`${text} {${key}}`.length > 100) break;
+
+            text += ` {${key}}`;
+        }
+
+        return text;
+    };
     const modal = new ModalBuilder().setCustomId(TryoutId("modal", 0, kind)).setTitle(`${TRYOUT_KIND_LABELS[kind]} bearbeiten`.slice(0, 45));
     const keys = (which: TryoutMessageKind) => TRYOUT_PLACEHOLDERS.filter((entry) => entry.kinds.includes(which)).map((entry) => entry.key);
+    const THREAD_KEYS = keys("thread");
 
     if (kind === "channel") {
         const message = settings.messages.channel;
@@ -412,9 +428,9 @@ export function TryoutModal(kind: TryoutMessageKind, settings: Pick<ITryoutSetti
 
         return modal.addLabelComponents(
             field("Bildtitel", "imageTitle", TextInputStyle.Short, TRYOUT_IMAGE_TITLE_MAX, message.imageTitle, true),
-            field("Bild-Untertitel", "imageSubtitle", TextInputStyle.Short, TRYOUT_IMAGE_SUBTITLE_MAX, message.imageSubtitle, false, hint(keys("thread"))),
-            field("Begrüßung", "text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true, hint(keys("thread"))),
-            field("Fußzeile", "footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false, hint(keys("thread")))
+            field("Bild-Untertitel", "imageSubtitle", TextInputStyle.Short, TRYOUT_IMAGE_SUBTITLE_MAX, message.imageSubtitle, false, hint(THREAD_KEYS)),
+            field("Begrüßung", "text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true, hint(THREAD_KEYS)),
+            field("Fußzeile", "footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false, hint(THREAD_KEYS))
         );
     }
 

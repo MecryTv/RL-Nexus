@@ -12,11 +12,11 @@ import { ChannelType, Collection, Guild, GuildMember, OverwriteType, PermissionF
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
-import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
+import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutCreatedMessage, TryoutId, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
+import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
@@ -712,11 +712,17 @@ async function checkStart(): Promise<void> {
     check("Nicht aufgenommen werden Fremde", !thread.added.includes(JANA) && !thread.added.includes(ADMIN));
     const welcome = thread.messages[0] as IFakeMessage;
     const lead = welcome.payload.components[0].toJSON();
-    const banner = state.rendered.find((entry) => entry.kicker === "Probetraining");
+    const banner = state.rendered.find((entry) => entry.kicker.startsWith("Probetraining"));
 
     check("Thread-Nachricht: über dem Container ein Text mit den Pings auf User und Team-Rolle (Standard: Person + Team-Rolle)", lead.type === 10 && lead.content === `<@${MAX}> <@&${ROLE}>` && welcome.payload.allowedMentions.users.join() === MAX && welcome.payload.allowedMentions.roles.join() === ROLE && welcome.payload.allowedMentions.parse.length === 0, json(lead));
-    check("… Banner mit Avatar der Person, Titel und Untertitel (Namen, keine Erwähnungen), Zähler aus", banner?.title === "TRYOUT" && banner?.subtitle === "Max bei Team Phoenix" && banner?.avatar?.url === "https://cdn/1001.png" && banner?.count === null, json(banner));
+    check("… Banner mit Avatar der Person, Titel und Untertitel (Namen, keine Erwähnungen), Zähler aus", banner?.title === "Max" && /^Tryout seit \d{2}\.\d{2}\.\d{4}$/.test(banner?.subtitle ?? "") && banner?.kicker === "Probetraining · Team Phoenix" && banner?.avatar?.url === "https://cdn/1001.png" && banner?.count === null, json(banner));
     check("… Begrüßung, der Knopf „Tryout beenden“ und das Bild als Datei", welcome.text.includes("willkommen zum Tryout bei **Team Phoenix**") && welcome.text.includes("Tryout beenden") && welcome.text.includes(`tryout:end:${done.tryout.id}`) && welcome.text.includes("attachment://tryout-thread.png") && welcome.payload.files?.length === 1);
+    check("… Variante A: rechts im Banner Team und Tag („Tag 1“ am Starttag)", banner?.side?.label === "Team" && banner?.side?.value === "Team Phoenix" && banner?.side?.note === "Tag 1", json(banner?.side));
+    check("… Reihenfolge im Container: Bild, Begrüßung, Trenner, Fußzeile, Knopf", (() => {
+        const at = (part: string) => welcome.text.indexOf(part);
+
+        return at("attachment://") < at("willkommen") && at("willkommen") < at('"divider":true') && at('"divider":true') < at("Eingetragen von") && at("Eingetragen von") < at("Tryout beenden");
+    })(), welcome.text);
     check("… Fußzeile mit Eintragendem und Datum", welcome.text.includes(`Eingetragen von <@${LEA}>`) && /<t:\d+:d>/.test(welcome.text));
 
     const ephemeral = TryoutCreatedMessage(done.look, "https://discord.com/channels/1/2");
@@ -952,7 +958,7 @@ async function checkButtons(): Promise<void> {
     const threadModal = await click(ADMIN, TryoutId("edit", 0, "thread"));
 
     check("Thread-Nachricht bearbeiten: 4 Felder, nur Texte (kein Farb- oder Avatar-Feld)", (threadModal.match(/"custom_id":"(imageTitle|imageSubtitle|text|footer)"/g) ?? []).length === 4 && !threadModal.includes("accent") && !threadModal.includes("steps"));
-    check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("TRYOUT") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
+    check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("willkommen zum Tryout") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
     check("Fremde dürfen das Panel nicht bedienen", (await click(LEA, TryoutId("preview", 0, "thread"))).includes("Server verwalten"));
 
     const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
@@ -1014,6 +1020,17 @@ async function checkApi(): Promise<void> {
         check("DMs gesperrt: verständliche Meldung", (await fail(() => service.SendTest(world.guild, admin))).includes("Direktnachricht"));
     }
 
+    {
+        const settings = { messages: DefaultTryoutMessages() };
+        const found = (node: unknown): string[] => (Array.isArray(node) ? node.flatMap(found) : node && typeof node === "object" ? Object.entries(node).flatMap(([key, value]) => (key === "description" && typeof value === "string" ? [value] : found(value))) : []);
+        const descriptions = (kind: "channel" | "thread" | "closing") => found(TryoutModal(kind, settings).toJSON());
+        const all = (["channel", "thread", "closing"] as const).flatMap(descriptions);
+        const threadHint = descriptions("thread")[0] ?? "";
+
+        check("Fenster der Nachrichten: jede Beschreibung hat höchstens 100 Zeichen (Discord-Grenze)", all.length > 0 && all.every((text) => text.length <= 100), all.map((text) => text.length).join());
+        check("Thread-Fenster: die Platzhalter kommen aus TRYOUT_PLACEHOLDERS (alle für „thread“, keiner mitten im Wort abgeschnitten)", TRYOUT_PLACEHOLDERS.filter((entry) => entry.kinds.includes("thread")).every((entry) => threadHint.includes(`{${entry.key}}`)) && threadHint.endsWith("}"), threadHint);
+    }
+
     const canvasCheck = async (name: string, input: ITryoutBannerInput, draw: (input: ITryoutBannerInput) => Promise<Buffer> = RenderTryoutBanner) => {
         let buffer: Buffer | null = null;
         let error = "";
@@ -1034,17 +1051,13 @@ async function checkApi(): Promise<void> {
     void world;
     await canvasCheck("Banner der Kanal-Nachricht (mit Zahl) lässt sich zeichnen", ChannelBanner(look, { messages }));
     await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
-    {
-        const banner = ThreadBanner({ ...tlook, since: Date.now() - 2 * 86_400_000 }, { messages });
-        const withThread = await RenderTryoutThreadBanner(banner);
-        const plain = await RenderTryoutThreadBanner({ ...banner, thread: undefined });
+    await canvasCheck("Thread-Banner Variante A: Avatar links, rechts Team und Tag", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
+    await canvasCheck("Thread-Banner: sehr langer Name, langes Team, Tag 400", { ...ThreadBanner(tlook, { messages }), title: "Ä".repeat(90), side: { label: "Team", value: "T".repeat(80), note: "Tag 400" } }, RenderTryoutThreadBanner);
+    check("Thread-Banner-Eingabe: Name als Titel, „Tryout seit …“ als Untertitel, Team rechts", (() => {
+        const input = ThreadBanner(tlook, { messages });
 
-        check("Thread-Banner „Banner links“: Name, Datum, Team und Tag kommen in der Eingabe an", banner.thread?.name === "Max" && banner.thread?.team === "Team Phoenix" && /^\d{2}\.\d{2}\.\d{4}$/.test(banner.thread?.since ?? "") && banner.thread?.day === 3, json(banner.thread));
-        check("… die neue Anordnung unterscheidet sich vom einfachen Banner ohne Team-Block", !withThread.equals(plain));
-        await canvasCheck("… mit Avatar, Team-Block und langem Namen und Team lässt es sich zeichnen", { ...banner, thread: { name: "N".repeat(80), team: "T".repeat(80), since: "01.01.2026", day: 12345 } }, RenderTryoutThreadBanner);
-        await canvasCheck("… ohne Avatar (showAvatar aus) lässt es sich zeichnen", { ...banner, avatar: null }, RenderTryoutThreadBanner);
-    }
-
+        return input.title === "Max" && input.subtitle.startsWith("Tryout seit ") && input.side?.value === "Team Phoenix" && input.kicker === "Probetraining · Team Phoenix" && input.accent === "#00afff";
+    })());
     await canvasCheck("Thread-Banner ohne Avatar, mit sehr langen Texten", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00afff", count: null, avatar: null }, RenderTryoutThreadBanner);
     await canvasCheck("Sehr lange Texte, Sonderzeichen und Emoji brechen das Zeichnen nicht", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00ff00", count: 12345, avatar: { name: "", url: null } });
     await canvasCheck("Leere Texte ebenso", { kicker: "", title: "", subtitle: "", accent: "#ff1e2d", count: 0, avatar: null });
