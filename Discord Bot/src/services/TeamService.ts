@@ -99,6 +99,7 @@ import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
 import { TeamMoveOf } from "../constants/TeamMove";
 import { TryoutOf } from "../constants/Tryout";
+import { CleanDoc } from "../builder/MessageDoc";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
@@ -766,7 +767,12 @@ export default class TeamService {
         // @everyone (die Server-ID) ist als Ping-Rolle gesperrt: das würde alle anpingen.
         if (asked === guild.id) throw new TeamError("@everyone kann keine Ping-Rolle sein. Wähle eine eigene Rolle.");
 
-        const tryout = TryoutOf(input, previous, guild.id);
+        const parsed = TryoutOf(input, previous, guild.id);
+        // Bilder in den Bausteinen: nur aus der Galerie dieses Servers, https oder Platzhalter (CleanDoc).
+        const messages = Object.fromEntries(
+            (["channel", "thread", "closing"] as const).map((kind) => [kind, { ...parsed.messages[kind], doc: CleanDoc(parsed.messages[kind].doc, guild.id) ?? previous.messages[kind].doc }])
+        ) as ITeamSettings["tryout"]["messages"];
+        const tryout = { ...parsed, messages };
         const role = tryout.pings.extraRole;
 
         return role && !guild.roles.cache.has(role) ? { ...tryout, pings: { ...tryout.pings, extraRole: null } } : tryout;

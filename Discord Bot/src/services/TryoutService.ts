@@ -34,6 +34,7 @@ import {
     TryoutClosingMessage,
     TryoutCreatedMessage,
     TryoutListMessage,
+    TryoutFields,
     TryoutModal,
     TryoutNote,
     TryoutPanelMessage,
@@ -232,7 +233,7 @@ export default class TryoutService {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
             const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
             const image = await this.Image(ChannelBanner(look, settings));
-            const payload = TryoutChannelMessage(look, settings, image);
+            const payload = await TryoutChannelMessage(this.client, look, settings, image);
             // Die Nachricht-ID frisch aus der DB: ein Aufruf davor kann sie schon gespeichert haben.
             const current = await this.client.teamService.Team(guild.id, team.id).catch(() => team);
             const messageId = current.channels.tryoutMessageId;
@@ -496,7 +497,7 @@ export default class TryoutService {
             const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }), staffName: staff.displayName }, settings, (await this.client.teamTryouts.OfTeam(team.id)).length);
 
             try {
-                await thread.send(TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings), "thread")) as never);
+                await thread.send((await TryoutThreadMessage(this.client, look, settings, await this.Image(ThreadBanner(look, settings), "thread"))) as never);
             } catch (error) {
                 // Der Thread steht, das Tryout läuft - nur die Begrüßung fehlt.
                 logger.warn(`🎯 Begrüßung im Thread ${thread.id} nicht gesendet: ${String(error)}`);
@@ -582,7 +583,7 @@ export default class TryoutService {
                         (await this.client.teamTryouts.OfTeam(tryout.teamId)).length
                     );
 
-                    await thread.send(TryoutClosingMessage(look, settings) as never);
+                    await thread.send((await TryoutClosingMessage(this.client, look, settings)) as never);
                     if (ending.lock) await thread.setLocked(true);
                     if (ending.archive) await thread.setArchived(true);
                 } catch (error) {
@@ -791,7 +792,7 @@ export default class TryoutService {
             const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
             const image = banner ? await this.Image(banner, kind === "thread" ? "thread" : "channel") : null;
 
-            return void (await interaction.editReply(this.Edit(TryoutPreviewMessage(settings, kind, look, image)) as never));
+            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image)) as never));
         }
 
         if (ref.action === "reset" && interaction.isButton()) {
@@ -802,7 +803,7 @@ export default class TryoutService {
 
         if (ref.action === "modal" && interaction.isModalSubmit()) {
             const text = (id: string) => interaction.fields.getTextInputValue(id);
-            const next = await this.SaveMessage(guild, member, kind, this.Fields(kind, text));
+            const next = await this.SaveMessage(guild, member, kind, TryoutFields(kind, settings, text));
             const ask = kind === "channel";
 
             // Kanal-Nachricht: erst fragen, ob der Kanal gleich neu geschrieben werden soll.
@@ -830,14 +831,6 @@ export default class TryoutService {
         }
 
         await this.Pinged(interaction, ref.action, guild, member, settings);
-    }
-
-    /** Die Felder des Fensters als Texte der jeweiligen Nachricht. */
-    private Fields(kind: TryoutMessageKind, text: (id: string) => string): Partial<ITryoutSettings["messages"][TryoutMessageKind]> {
-        if (kind === "channel") return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), text: text("text"), steps: text("steps"), footer: text("footer") };
-        if (kind === "thread") return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), text: text("text"), footer: text("footer") };
-
-        return { title: text("title"), text: text("text"), footer: text("footer") };
     }
 
     /** Der Name der Rolle für die Anzeige, falls sie noch steht. */
@@ -898,7 +891,7 @@ export default class TryoutService {
             mentions: { users: [member.id], roles: [], members: [], more: 0 },
             activeCount: 2,
         };
-        const payload = TryoutThreadMessage(look, settings, await this.Image(ThreadBanner(look, settings), "thread"), { ping: false });
+        const payload = await TryoutThreadMessage(this.client, look, settings, await this.Image(ThreadBanner(look, settings), "thread"), { ping: false });
 
         try {
             await member.send({ ...payload, flags: payload.flags & ~MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as never);

@@ -833,7 +833,7 @@ function image(source: string, context: IEditorContext, className: string): HTML
 }
 
 /** Zeichnet die Vorschau. extra hängt darunter, etwa das Aktions-Menü. */
-export function renderPreview(host: HTMLElement, doc: IMessageDoc, context: IEditorContext, extra?: Node): void {
+export function renderPreview(host: HTMLElement, doc: IMessageDoc, context: IEditorContext, extra?: Node, lead?: Node): void {
     const card = document.createElement("div");
 
     card.className = "tkprev";
@@ -842,6 +842,9 @@ export function renderPreview(host: HTMLElement, doc: IMessageDoc, context: IEdi
     card.classList.toggle("is-plain", !doc.accent);
 
     if (doc.accent) card.style.setProperty("--accent", doc.accent);
+
+    // J-0047: ein fester Teil ganz oben in der Karte (etwa das Banner der Tryouts) - kein Baustein, nicht wählbar.
+    if (lead) card.append(lead);
 
     // Plan 39: data-block - ein Klick im Studio wählt den Baustein.
     for (const [index, block] of doc.blocks.entries()) {

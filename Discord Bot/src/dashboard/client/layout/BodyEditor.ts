@@ -65,6 +65,8 @@ export interface IBodyOptions {
     touch: () => void;
     /** Was unter der Vorschau noch steht - etwa die Knöpfe. */
     extras?: () => Node | null;
+    /** J-0047: ein fester Teil ganz oben in der Karte (nur Art „v2“), etwa das Banner der Tryouts - kein Baustein, nicht wählbar oder löschbar. */
+    lead?: () => Node | null;
     /** Eine eigene Art mit eigenem Formular und eigener Vorschau. */
     custom?: {
         kind: string;

@@ -1,4 +1,5 @@
-import type { ITryoutChannelText, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutAccess, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
+import type { IMessageBlock, IMessageDoc } from "../interfaces/builder/IMessageDoc.js";
+import type { ITryoutBody, ITryoutChannelText, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutAccess, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
 
 /**
  * Tryouts (J-0044): Vorgabe, Grenzen, Platzhalter und das Säubern der Einstellungen.
@@ -12,10 +13,18 @@ export const TRYOUT_PREFIX = "tryout";
 /** Name des Text-Kanals je Team. */
 export const TRYOUT_CHANNEL_NAME = "tryouts";
 
-/** Wie lang die bearbeitbaren Texte höchstens sein dürfen - wie bei Team Move. */
+/**
+ * Die Grenzen der alten Feld-Oberfläche (bis J-0047). Heute gelten sie nur noch für Texte im alten
+ * Format, die beim Laden zu Bausteinen werden, und für das Fenster von /tryout message.
+ */
 export const TRYOUT_TEXT_MAX = 400;
 export const TRYOUT_FOOTER_MAX = 120;
 export const TRYOUT_TITLE_MAX = 80;
+/** Das Studio: so viele Bausteine, so viel Text insgesamt (wie CleanDoc und der ComponentV2Builder). */
+export const TRYOUT_BLOCKS_MAX = 25;
+export const TRYOUT_DOC_TEXT_MAX = 4000;
+export const TRYOUT_BLOCK_TEXT_MAX = 4000;
+export const TRYOUT_DOC_IMAGES_MAX = 10;
 /** Bildtitel und Bild-Untertitel: das Banner hat nur eine Zeile dafür. */
 export const TRYOUT_IMAGE_TITLE_MAX = 40;
 export const TRYOUT_IMAGE_SUBTITLE_MAX = 80;
@@ -49,31 +58,85 @@ export const TRYOUT_TEAM_PING_LABELS: Record<TryoutTeamPing, string> = { none: "
 export const TRYOUT_ACCESS_LABELS: Record<TryoutAccess, string> = { leaders: "Captain, Co-Captain, Manager", squad: "Jeder im Kader", admins: "Nur Server-Verwalter" };
 export const TRYOUT_ENDING_LABELS: Record<TryoutEnding, string> = { archive_lock: "Archivieren und sperren", archive: "Nur archivieren", delete: "Thread löschen" };
 
+/** Die Farbe je Nachricht, wenn das Dokument keine hat (Banner und Container). */
+export const TRYOUT_ACCENTS: Record<TryoutMessageKind, string> = { channel: "#ff1e2d", thread: "#00afff", closing: "#80848e" };
+const CLOSING_ACCENT = TRYOUT_ACCENTS.closing;
+
+/** Die Texte, wie die alte Feld-Oberfläche sie als Standard hatte - Grundlage für Standard und Übernahme. */
+const LEGACY = {
+    channel: {
+        imageTitle: "TRYOUTS",
+        imageSubtitle: "{team} · {server}",
+        text: "Hier läuft jedes Probetraining von {team}. Für jedes Tryout legt der Bot einen eigenen privaten Thread an.",
+        steps: "1. Captain trägt dich mit /tryout ein.\n2. Du bekommst einen privaten Thread.\n3. Nach dem Probetraining entscheidet das Team.",
+        footer: "{active_count} aktive Tryouts",
+        accent: TRYOUT_ACCENTS.channel,
+        showCount: true,
+    },
+    thread: {
+        imageTitle: "{user}",
+        imageSubtitle: "Tryout seit {since}",
+        text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.",
+        footer: "Eingetragen von {staff} · {since}",
+        accent: TRYOUT_ACCENTS.thread,
+        showAvatar: true,
+    },
+    closing: {
+        title: "🏁 Tryout beendet",
+        text: "Das Tryout von {user} bei {team} ist vorbei. Danke fürs Mitmachen!",
+        footer: "{server} · seit {since}",
+    },
+};
+
+const text = (body: string): IMessageBlock => ({ type: "text", body });
+const rule = (): IMessageBlock => ({ type: "separator", big: false, line: true });
+
+/**
+ * Aus den Feldern der alten Oberfläche wird das Dokument fürs Studio - so, dass der Bot dasselbe
+ * sendet wie vorher: Kanal: Text, [Trenner, „Ablauf“], [Trenner, Fußzeile]. Thread: Text, Trenner,
+ * [Fußzeile] (der Knopf kommt vom Bot). Abschluss: [Titel als Überschrift], Text, [Fußzeile].
+ */
+function LegacyChannelDoc(old: { text: string; steps: string; footer: string; accent: string }): IMessageDoc {
+    return { accent: old.accent, blocks: [text(old.text), ...(old.steps ? [rule(), text(`**Ablauf**\n${old.steps}`)] : []), ...(old.footer ? [rule(), text(`-# ${old.footer}`)] : [])] };
+}
+
+function LegacyThreadDoc(old: { text: string; footer: string; accent: string }): IMessageDoc {
+    return { accent: old.accent, blocks: [text(old.text), rule(), ...(old.footer ? [text(`-# ${old.footer}`)] : [])] };
+}
+
+function LegacyClosingDoc(old: { title: string; text: string; footer: string }): IMessageDoc {
+    return { accent: CLOSING_ACCENT, blocks: [...(old.title ? [text(`### ${old.title}`)] : []), text(old.text), ...(old.footer ? [text(`-# ${old.footer}`)] : [])] };
+}
+
+const body = (doc: IMessageDoc): ITryoutBody => ({ kind: "v2", content: "", embed: null, doc });
+
 export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
+    const { channel, thread, closing } = LEGACY;
+
     return {
-        channel: {
-            imageTitle: "TRYOUTS",
-            imageSubtitle: "{team} · {server}",
-            text: "Hier läuft jedes Probetraining von {team}. Für jedes Tryout legt der Bot einen eigenen privaten Thread an.",
-            steps: "1. Captain trägt dich mit /tryout ein.\n2. Du bekommst einen privaten Thread.\n3. Nach dem Probetraining entscheidet das Team.",
-            footer: "{active_count} aktive Tryouts",
-            accent: "#ff1e2d",
-            showCount: true,
-        },
-        thread: {
-            imageTitle: "{user}",
-            imageSubtitle: "Tryout seit {since}",
-            text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.",
-            footer: "Eingetragen von {staff} · {since}",
-            accent: "#00afff",
-            showAvatar: true,
-        },
-        closing: {
-            title: "🏁 Tryout beendet",
-            text: "Das Tryout von {user} bei {team} ist vorbei. Danke fürs Mitmachen!",
-            footer: "{server} · seit {since}",
-        },
+        // Die Reihenfolge der Felder ist überall gleich (TryoutMessagesOf), damit gespeichert und geladen gleich aussieht.
+        channel: { kind: "v2", content: "", embed: null, imageTitle: channel.imageTitle, imageSubtitle: channel.imageSubtitle, showCount: channel.showCount, doc: LegacyChannelDoc(channel) },
+        thread: { kind: "v2", content: "", embed: null, imageTitle: thread.imageTitle, imageSubtitle: thread.imageSubtitle, showAvatar: thread.showAvatar, doc: LegacyThreadDoc(thread) },
+        closing: body(LegacyClosingDoc(closing)),
     };
+}
+
+/** Der Text des ersten Text-Bausteins - das ändert /tryout message. */
+export function FirstText(doc: IMessageDoc): string {
+    const block = doc.blocks.find((entry): entry is Extract<IMessageBlock, { type: "text" }> => entry.type === "text");
+
+    return block?.body ?? "";
+}
+
+/** Setzt den Text des ersten Text-Bausteins; gibt es keinen, kommt einer an den Anfang. */
+export function WithFirstText(doc: IMessageDoc, value: string): IMessageDoc {
+    const index = doc.blocks.findIndex((entry) => entry.type === "text");
+    const blocks = [...doc.blocks];
+
+    if (index < 0) blocks.unshift(text(value));
+    else blocks[index] = text(value);
+
+    return { ...doc, blocks };
 }
 
 /** Die Platzhalter der Texte; sample: Beispiel für die Vorschau im Dashboard. */
@@ -120,68 +183,136 @@ function Block(value: unknown, max: number): string | null {
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 
+function IsRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Ein Baustein der Form nach; ob eine Bildquelle zum Server gehört, prüft der Bot beim Speichern (CleanDoc). */
+function BlockOf(input: unknown): IMessageBlock | null {
+    if (!IsRecord(input)) return null;
+
+    switch (input.type) {
+        case "text":
+            return typeof input.body === "string" ? { type: "text", body: input.body.slice(0, TRYOUT_BLOCK_TEXT_MAX) } : null;
+        case "image": {
+            const images = Array.isArray(input.images) ? input.images.filter((source): source is string => typeof source === "string" && source !== "").slice(0, TRYOUT_DOC_IMAGES_MAX) : [];
+
+            return images.length ? { type: "image", images } : null;
+        }
+        case "separator":
+            return { type: "separator", big: input.big === true, line: input.line !== false };
+        case "section":
+            return typeof input.body === "string" && typeof input.thumbnail === "string" ? { type: "section", body: input.body.slice(0, TRYOUT_BLOCK_TEXT_MAX), thumbnail: input.thumbnail } : null;
+        default:
+            return null;
+    }
+}
+
+/** Das Dokument: was nicht passt, fällt heraus; kein Dokument: der alte Wert. */
+function DocOf(input: unknown, old: IMessageDoc): IMessageDoc {
+    if (!IsRecord(input) || !Array.isArray(input.blocks)) return old;
+
+    const blocks = input.blocks
+        .slice(0, TRYOUT_BLOCKS_MAX)
+        .map(BlockOf)
+        .filter((block): block is IMessageBlock => block !== null);
+
+    return typeof input.accent === "string" && COLOR.test(input.accent) ? { accent: input.accent.toLowerCase(), blocks } : { blocks };
+}
+
+/** Wie viele Zeichen Text ein Dokument insgesamt hat (Text- und Abschnitts-Bausteine). */
+export function DocTextLength(doc: IMessageDoc): number {
+    return doc.blocks.reduce((sum, block) => sum + (block.type === "text" || block.type === "section" ? block.body.length : 0), 0);
+}
+
 /**
- * Die Texte: was fehlt oder kein Text ist, bleibt beim alten Wert. Ein leerer
- * Bildtitel, Text oder Titel wird der Standard, eine leere Fußzeile, ein leerer
- * Bild-Untertitel oder ein leerer Ablauf bleibt leer.
+ * Die Nachrichten (Format seit J-0047: Banner-Felder plus Studio-Dokument je Nachricht). Was fehlt oder
+ * nicht passt, bleibt beim alten Wert. Texte im alten Format (Felder text, steps, footer, title, accent,
+ * dazu „welcome“ noch davor) werden beim Laden zu Bausteinen - ohne Neuspeichern sieht alles aus wie
+ * vorher. Zu viel Text im Dokument (über 4000 Zeichen) bleibt beim alten Wert.
  */
 export function TryoutMessagesOf(input: unknown, previous: Partial<Record<TryoutMessageKind, unknown>> | undefined): ITryoutSettings["messages"] {
     const fallback = DefaultTryoutMessages();
-    const raw = input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
-    const entry = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
+    const raw = IsRecord(input) ? input : {};
+    const before = IsRecord(previous) ? previous : {};
     const accent = (value: unknown, old: string): string => (typeof value === "string" && COLOR.test(value) ? value.toLowerCase() : old);
+    const isNew = (entry: Record<string, unknown>): boolean => IsRecord(entry.doc) && Array.isArray(entry.doc.blocks);
+    // Banner-Texte: eine Zeile, gekappt; fehlt der Wert, gilt der alte.
+    const title = (value: unknown, max: number, old: string): string => Line(value, max) ?? old;
+    const docFor = (entry: Record<string, unknown>, old: IMessageDoc): IMessageDoc => {
+        const next = DocOf(entry.doc, old);
+
+        return DocTextLength(next) > TRYOUT_DOC_TEXT_MAX ? old : next;
+    };
 
     // Ältere Daten kannten die Thread-Nachricht als „welcome“ (Titel, Text, Fußzeile): Text und Fußzeile gelten weiter.
-    // Sie stehen in den gespeicherten Daten (input) - oder, wo die Aufrufer sie schon als „vorher“ führen, in previous.
-    const legacyInput = entry(raw.welcome);
-    const legacy = legacyInput ?? entry((previous as Record<string, unknown> | undefined)?.welcome);
-    const fromLegacy = legacy ? { text: typeof legacy.text === "string" && legacy.text ? legacy.text : fallback.thread.text, footer: typeof legacy.footer === "string" ? legacy.footer : fallback.thread.footer } : {};
-    // Aus den gespeicherten Daten gelesen, gilt der alte Text vor dem Standard; gespeicherte neue Thread-Texte gehen vor.
-    const oldThread = { ...fallback.thread, ...(legacyInput ? fromLegacy : {}), ...entry(previous?.thread), ...(legacyInput ? {} : fromLegacy) } as ITryoutThreadText;
-    const oldChannel = { ...fallback.channel, ...entry(previous?.channel) } as ITryoutChannelText;
-    const oldClosing = { ...fallback.closing, ...entry(previous?.closing) } as ITryoutText;
+    const welcome = IsRecord(raw.welcome) ? raw.welcome : null;
+    const legacyText = (entry: Record<string, unknown>, key: "text" | "footer" | "steps", fromWelcome: Record<string, unknown> | null, standard: string): string => {
+        const value = typeof entry[key] === "string" ? entry[key] : typeof fromWelcome?.[key] === "string" ? fromWelcome[key] : undefined;
+
+        if (value === undefined) return standard;
+
+        const cleaned = key === "footer" ? Line(value, TRYOUT_FOOTER_MAX)! : Block(value, TRYOUT_TEXT_MAX)!;
+
+        // Ein leerer Text wird der Standard, eine leere Fußzeile und ein leerer Ablauf bleiben leer.
+        return key === "text" ? cleaned || standard : cleaned;
+    };
 
     const channel = ((): ITryoutChannelText => {
-        const e = entry(raw.channel);
+        const old = IsRecord(before.channel) && isNew(before.channel) ? ({ ...fallback.channel, ...before.channel } as ITryoutChannelText) : fallback.channel;
+        const e = IsRecord(raw.channel) ? raw.channel : null;
 
-        if (!e) return oldChannel;
+        if (!e) return old;
 
-        return {
-            imageTitle: Line(e.imageTitle, TRYOUT_IMAGE_TITLE_MAX) ?? oldChannel.imageTitle,
-            imageSubtitle: Line(e.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX) ?? oldChannel.imageSubtitle,
-            text: Block(e.text, TRYOUT_TEXT_MAX) || (typeof e.text === "string" ? fallback.channel.text : oldChannel.text),
-            steps: Block(e.steps, TRYOUT_TEXT_MAX) ?? oldChannel.steps,
-            footer: Line(e.footer, TRYOUT_FOOTER_MAX) ?? oldChannel.footer,
-            accent: accent(e.accent, oldChannel.accent),
-            showCount: typeof e.showCount === "boolean" ? e.showCount : oldChannel.showCount,
+        const common = {
+            kind: "v2" as const,
+            content: "",
+            embed: null,
+            imageTitle: title(e.imageTitle, TRYOUT_IMAGE_TITLE_MAX, old.imageTitle),
+            imageSubtitle: title(e.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, old.imageSubtitle),
+            showCount: typeof e.showCount === "boolean" ? e.showCount : old.showCount,
         };
+
+        if (isNew(e)) return { ...common, doc: docFor(e, old.doc) };
+
+        const l = LEGACY.channel;
+
+        return { ...common, doc: LegacyChannelDoc({ text: legacyText(e, "text", null, l.text), steps: legacyText(e, "steps", null, l.steps), footer: legacyText(e, "footer", null, l.footer), accent: accent(e.accent, l.accent) }) };
     })();
+
     const thread = ((): ITryoutThreadText => {
-        const e = entry(raw.thread);
+        const old = IsRecord(before.thread) && isNew(before.thread) ? ({ ...fallback.thread, ...before.thread } as ITryoutThreadText) : fallback.thread;
+        const e = IsRecord(raw.thread) ? raw.thread : welcome ? {} : null;
 
-        if (!e) return oldThread;
+        if (!e) return old;
 
-        return {
-            imageTitle: Line(e.imageTitle, TRYOUT_IMAGE_TITLE_MAX) ?? oldThread.imageTitle,
-            imageSubtitle: Line(e.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX) ?? oldThread.imageSubtitle,
-            text: Block(e.text, TRYOUT_TEXT_MAX) || (typeof e.text === "string" ? fallback.thread.text : oldThread.text),
-            footer: Line(e.footer, TRYOUT_FOOTER_MAX) ?? oldThread.footer,
-            accent: accent(e.accent, oldThread.accent),
-            showAvatar: typeof e.showAvatar === "boolean" ? e.showAvatar : oldThread.showAvatar,
+        const common = {
+            kind: "v2" as const,
+            content: "",
+            embed: null,
+            imageTitle: title(e.imageTitle, TRYOUT_IMAGE_TITLE_MAX, old.imageTitle),
+            imageSubtitle: title(e.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, old.imageSubtitle),
+            showAvatar: typeof e.showAvatar === "boolean" ? e.showAvatar : old.showAvatar,
         };
+
+        if (isNew(e)) return { ...common, doc: docFor(e, old.doc) };
+
+        const l = LEGACY.thread;
+
+        return { ...common, doc: LegacyThreadDoc({ text: legacyText(e, "text", welcome, l.text), footer: legacyText(e, "footer", welcome, l.footer), accent: accent(e.accent, l.accent) }) };
     })();
+
     const closing = ((): ITryoutText => {
-        const e = entry(raw.closing);
+        const old = IsRecord(before.closing) && isNew(before.closing) ? ({ ...fallback.closing, ...before.closing } as ITryoutText) : fallback.closing;
+        const e = IsRecord(raw.closing) ? raw.closing : null;
 
-        if (!e) return oldClosing;
+        if (!e) return old;
+        if (isNew(e)) return body(docFor(e, old.doc));
 
+        const l = LEGACY.closing;
         const head = Line(e.title, TRYOUT_TITLE_MAX);
 
-        return {
-            title: head === null ? oldClosing.title : head || fallback.closing.title,
-            text: Block(e.text, TRYOUT_TEXT_MAX) || (typeof e.text === "string" ? fallback.closing.text : oldClosing.text),
-            footer: Line(e.footer, TRYOUT_FOOTER_MAX) ?? oldClosing.footer,
-        };
+        return body(LegacyClosingDoc({ title: head === null ? l.title : head || l.title, text: legacyText(e, "text", null, l.text), footer: legacyText(e, "footer", null, l.footer) }));
     })();
 
     return { channel, thread, closing };

@@ -168,7 +168,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         }
 
         if (entry.kind === "v2") {
-            renderPreview(body, entry.doc, context(), extra ?? undefined);
+            renderPreview(body, entry.doc, context(), extra ?? undefined, options.lead?.() ?? undefined);
         } else {
             const parts: Node[] = [];
             const values = context().values;

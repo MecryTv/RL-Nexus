@@ -12,14 +12,15 @@ import { ChannelType, Collection, Guild, GuildMember, OverwriteType, PermissionF
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
-import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
+import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
+import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
+import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryout, ITryoutSettings } from "../interfaces/services/teams/ITryout";
 
 const GUILD = "90071992547409951";
@@ -44,6 +45,15 @@ function check(name: string, passed: boolean, detail = ""): void {
 
     console.log(`  ${passed ? "ok  " : "FAIL"} ${name}${passed || !detail ? "" : `  → ${detail}`}`);
 }
+
+/** Das Bild-Verzeichnis, das die Tests dem Bot unterschieben (Galerie-ID → Eintrag). */
+const gallery: Record<string, { url: string; file: string }> = {};
+const GALLERY = {
+    GetImage: async (source: string) => gallery[source] ?? null,
+    Attach: (images: { url: string }[]) => ({ media: images.map((image) => image.url), files: [] }),
+};
+/** Ein Bot, der nur die Galerie kennt - genug, um Nachrichten zu bauen. */
+const VIEW_CLIENT = { galleryService: GALLERY } as unknown as BotClient;
 
 const json = (value: unknown) => JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? String(item) : item));
 
@@ -264,6 +274,7 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         rendered: [] as ITryoutBannerInput[],
     };
     const client = {
+        galleryService: GALLERY,
         databaseService: {
             get Ready() {
                 return state.dbReady;
@@ -377,25 +388,29 @@ function checkSettings(): void {
         access: "squad",
         archiveMinutes: 1440,
         onEnd: "delete",
+        // Im alten Format gespeichert (vor J-0047): wird beim Laden zu Bausteinen.
         messages: { thread: { imageTitle: "Hi", text: "{user} da", footer: "" }, closing: { title: "", text: "Tschüss {user}", footer: "{server}" } },
     };
     const loaded = NormalizeTeamSettings({ tryout: stored }).tryout;
+    const texts = (doc: { blocks: { type: string; body?: string }[] }) => doc.blocks.filter((block) => block.type === "text").map((block) => block.body);
 
     check(
-        "Gespeichertes bleibt (leerer Titel wird der Standard, leere Fußzeile bleibt leer)",
-        loaded.enabled === false && !loaded.pings.person && loaded.pings.team === "captainCore" && loaded.pings.extraRole === ROLE && loaded.access === "squad" && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.thread.footer === "" && loaded.messages.thread.imageTitle === "Hi" && loaded.messages.closing.title === DefaultTryoutMessages().closing.title,
+        "Gespeichertes im alten Format wird übernommen: Thread-Text, leere Fußzeile bleibt weg, Trenner vor dem Knopf; Abschluss mit Standardtitel",
+        loaded.enabled === false && !loaded.pings.person && loaded.pings.team === "captainCore" && loaded.pings.extraRole === ROLE && loaded.access === "squad" && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.thread.imageTitle === "Hi" && json(loaded.messages.thread.doc.blocks) === json([{ type: "text", body: "{user} da" }, { type: "separator", big: false, line: true }]) && json(texts(loaded.messages.closing.doc)) === json(["### 🏁 Tryout beendet", "Tschüss {user}", "-# {server}"]),
         json(loaded)
     );
     check("Unsinn wird zur Vorgabe", json(NormalizeTeamSettings({ tryout: { enabled: "ja", ping: "x", pings: { person: "ja", team: "x", extraRole: 7 }, access: 3, archiveMinutes: 5, onEnd: "weg", messages: 7 } }).tryout) === json(base));
-    check("Text höchstens 400, Fußzeile höchstens 120, Zeilenumbruch in der Fußzeile weg", (() => {
-        const long = TryoutMessagesOf({ thread: { text: "a".repeat(900), footer: `${"b".repeat(300)}\nx` } }, undefined).thread;
+    check("Altformat: Text höchstens 400, Fußzeile höchstens 120, Zeilenumbruch in der Fußzeile weg", (() => {
+        const long = TryoutMessagesOf({ thread: { text: "a".repeat(900), footer: `${"b".repeat(300)}
+x` } }, undefined).thread;
+        const [text, , footer] = long.doc.blocks as { body: string }[];
 
-        return long.text.length === TRYOUT_TEXT_MAX && long.footer.length === TRYOUT_FOOTER_MAX && !long.footer.includes("\n");
+        return text!.body.length === 400 && footer!.body === `-# ${"b".repeat(120)}`;
     })());
-    check("Leerer Text wird der Standard", TryoutMessagesOf({ thread: { text: "   " } }, undefined).thread.text === DefaultTryoutMessages().thread.text);
-    check("Fehlende Felder bleiben beim alten Wert", TryoutOf({ messages: { closing: { text: "neu" } } }, TryoutOf(stored)).messages.thread.text === "{user} da");
-    check("Ältere Daten: „welcome“ wird zur Thread-Nachricht, „ping“ zu pings.team", TryoutMessagesOf({ welcome: { text: "alt {user}" } }, undefined).thread.text === "alt {user}" && TryoutOf({ ping: "leaders" }).pings.team === "captain" && TryoutOf({ ping: "role" }).pings.team === "role" && TryoutOf({ ping: "none" }).pings.team === "none");
-    check("Farbe nur als #rrggbb, Zähler und Avatar nur als Wahrheitswert", TryoutMessagesOf({ channel: { accent: "rot", showCount: "ja" } }, undefined).channel.accent === DefaultTryoutMessages().channel.accent && TryoutMessagesOf({ channel: { accent: "#00ff00", showCount: false } }, undefined).channel.accent === "#00ff00" && TryoutMessagesOf({ channel: { showCount: false } }, undefined).channel.showCount === false);
+    check("Altformat: leerer Text wird der Standard", FirstText(TryoutMessagesOf({ thread: { text: "   " } }, undefined).thread.doc) === FirstText(DefaultTryoutMessages().thread.doc));
+    check("Fehlende Nachrichten bleiben beim alten Wert", TryoutOf({ messages: { closing: { text: "neu" } } }, TryoutOf(stored)).messages.thread.doc.blocks.length === 2 && FirstText(TryoutOf({ messages: { closing: { text: "neu" } } }, TryoutOf(stored)).messages.thread.doc) === "{user} da");
+    check("Ältere Daten: „welcome“ wird zur Thread-Nachricht, „ping“ zu pings.team", FirstText(TryoutMessagesOf({ welcome: { text: "alt {user}" } }, undefined).thread.doc) === "alt {user}" && TryoutOf({ ping: "leaders" }).pings.team === "captain" && TryoutOf({ ping: "role" }).pings.team === "role" && TryoutOf({ ping: "none" }).pings.team === "none");
+    check("Altformat: Farbe nur als #rrggbb, Zähler und Avatar nur als Wahrheitswert", TryoutMessagesOf({ channel: { accent: "rot", showCount: "ja" } }, undefined).channel.doc.accent === DefaultTryoutMessages().channel.doc.accent && TryoutMessagesOf({ channel: { accent: "#00ff00", showCount: false } }, undefined).channel.doc.accent === "#00ff00" && TryoutMessagesOf({ channel: { showCount: false } }, undefined).channel.showCount === false);
     check("Bildtitel höchstens 40, Bild-Untertitel höchstens 80", (() => {
         const text = TryoutMessagesOf({ channel: { imageTitle: "a".repeat(90), imageSubtitle: "b".repeat(200) } }, undefined).channel;
 
@@ -637,7 +652,8 @@ async function checkChannel(): Promise<void> {
     {
         const { world, state, service } = Setup({
             teams: [Team(1, "Team Phoenix")],
-            settings: { messages: { ...DefaultTryoutMessages(), channel: { ...DefaultTryoutMessages().channel, imageTitle: "Hallo {team}", imageSubtitle: "{server}", text: "{active_count} laufen bei {team} auf {server}", steps: "Schritt eins", footer: "" } } },
+            // Im alten Format angegeben: kommt als Bausteine an und sieht aus wie vorher.
+            settings: { messages: TryoutMessagesOf({ channel: { imageTitle: "Hallo {team}", imageSubtitle: "{server}", text: "{active_count} laufen bei {team} auf {server}", steps: "Schritt eins", footer: "" } }, undefined) },
         });
 
         await service.EnsureGuild(world.guild);
@@ -654,7 +670,7 @@ async function checkChannel(): Promise<void> {
         await service.EnsureGuild(world.guild);
         check("Ein weiterer Lauf postet nichts doppelt", channel.sent.length === 1);
 
-        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { ...state.tryout.messages.channel, imageTitle: "Neu {team}", text: "{active_count}", steps: "", footer: "F", showCount: false } } };
+        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { ...state.tryout.messages.channel, imageTitle: "Neu {team}", showCount: false, doc: { accent: "#ff1e2d", blocks: [{ type: "text", body: "{active_count}" }, { type: "separator", line: true }, { type: "text", body: "-# F" }] } } } };
         check("Settings speichern ändert die Kanal-Nachricht nicht von selbst", info.edits === 0);
         check("Aktualisieren meldet die Zahl der aktuellen Kanäle", (await service.RefreshInfos(world.guild)) === 1);
         check("Textänderung: dieselbe Nachricht wird bearbeitet, keine neue", channel.sent.length === 1 && info.edits === 1 && info.text.includes("-# F") && !info.text.includes("**Ablauf**"), info.text);
@@ -825,12 +841,12 @@ async function checkStart(): Promise<void> {
 
     check("Vorschläge: nur Teams, die der Mensch verwalten darf", (await service.TeamsFor(world.guild, staff)).length === 2 && (await service.TeamsFor(world.guild, who(world, TOM))).length === 0 && (await service.TeamsFor(world.guild, who(world, ADMIN))).length === 2 && (await service.TeamsFor(world.guild, who(world, MAX))).length === 0);
 
-    const custom = TryoutThreadMessage(done.look, { messages: TryoutMessagesOf({ thread: { imageTitle: "Yo {team}", text: "Hi {user} bei {team}", footer: "" } }, undefined) }, null);
+    const custom = await TryoutThreadMessage(VIEW_CLIENT, done.look, { messages: TryoutMessagesOf({ thread: { imageTitle: "Yo {team}", text: "Hi {user} bei {team}", footer: "" } }, undefined) }, null);
     const customText = json(custom.components.map((part: any) => part.toJSON()));
 
     check("Die Begrüßung nutzt die eigenen Texte (ohne Bild: Überschrift mit dem Bildtitel)", customText.includes("Hi <@1001> bei **Team Phoenix**") && customText.includes("Yo Team Phoenix") && !custom.files && !customText.includes("attachment://"));
 
-    const quiet = TryoutThreadMessage(done.look, state.tryout, null, { ping: false });
+    const quiet = await TryoutThreadMessage(VIEW_CLIENT, done.look, state.tryout, null, { ping: false });
 
     check("Ohne Ping (Vorschau, Test): die Erwähnungen stehen da, lösen aber nichts aus", quiet.allowedMentions.users.length === 0 && quiet.allowedMentions.roles.length === 0 && json(quiet.components.map((part: any) => part.toJSON())).includes(`<@${MAX}>`));
 
@@ -1074,38 +1090,38 @@ async function checkButtons(): Promise<void> {
     const panel = await service.Panel(world.guild, who(world, ADMIN));
     const panelText = json(panel.components.map((entry: any) => entry.toJSON()));
 
-    check("/tryout message: Panel mit Auswahl Kanal-/Thread-Nachricht, Zusammenfassung, Texte bearbeiten, Vorschau, Standard", ["Nachricht wählen", "Kanal-Nachricht", "Thread-Nachricht", "Texte bearbeiten", "Vorschau", "Standard", "Bildtitel", "Ablauf"].every((part) => panelText.includes(part)), panelText.slice(0, 200));
+    check("/tryout message: Panel mit Auswahl Kanal-/Thread-Nachricht, Zusammenfassung, Texte bearbeiten, Vorschau, Standard", ["Nachricht wählen", "Kanal-Nachricht", "Thread-Nachricht", "Texte bearbeiten", "Vorschau", "Standard", "Bildtitel", "Aufbau"].every((part) => panelText.includes(part)), panelText.slice(0, 200));
     check("… bei der Kanal-Nachricht „Im Kanal aktualisieren“, bei der Thread-Nachricht „Pings“", panelText.includes("Im Kanal aktualisieren") && !panelText.includes('"label":"Pings"') && json(TryoutPanelMessage(state.tryout, "thread").components.map((entry: any) => entry.toJSON())).includes('"label":"Pings"'));
     check("… nur für „Server verwalten“", (await fail(() => service.Panel(world.guild, who(world, LEA)))).includes("Server verwalten"));
 
     const modal = await click(ADMIN, TryoutId("edit", 0, "channel"));
 
-    check("Kanal-Nachricht bearbeiten: Fenster mit 5 Feldern (Bildtitel, Untertitel, Text, Ablauf, Fußzeile) und den Grenzen", (modal.match(/"custom_id":"(imageTitle|imageSubtitle|text|steps|footer)"/g) ?? []).length === 5 && modal.includes('"max_length":40') && modal.includes('"max_length":80') && modal.includes('"max_length":400') && modal.includes('"max_length":120'), modal.slice(0, 300));
+    check("Kanal-Nachricht bearbeiten: Fenster mit 3 Feldern (Bildtitel, Untertitel, erster Text) und den Grenzen; Ablauf und Fußzeile gehören ins Studio", (modal.match(/"custom_id":"(imageTitle|imageSubtitle|text|steps|footer)"/g) ?? []).length === 3 && !modal.includes("steps") && !modal.includes('"custom_id":"footer"') && modal.includes('"max_length":40') && modal.includes('"max_length":80') && modal.includes('"max_length":4000'), modal.slice(0, 300));
 
     const threadModal = await click(ADMIN, TryoutId("edit", 0, "thread"));
 
-    check("Thread-Nachricht bearbeiten: 4 Felder, nur Texte (kein Farb- oder Avatar-Feld)", (threadModal.match(/"custom_id":"(imageTitle|imageSubtitle|text|footer)"/g) ?? []).length === 4 && !threadModal.includes("accent") && !threadModal.includes("steps"));
+    check("Thread-Nachricht bearbeiten: 3 Felder, nur Texte (kein Farb- oder Avatar-Feld)", (threadModal.match(/"custom_id":"(imageTitle|imageSubtitle|text|footer)"/g) ?? []).length === 3 && !threadModal.includes("accent") && !threadModal.includes("steps"));
     check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("willkommen zum Tryout") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
     check("Fremde dürfen das Panel nicht bedienen", (await click(LEA, TryoutId("preview", 0, "thread"))).includes("Server verwalten"));
 
     const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
     const editsBefore = info.edits;
-    const channelFields: Record<string, string> = { imageTitle: "Neu für {team}", imageSubtitle: "", text: "x".repeat(900), steps: "Eins\nZwei", footer: "Fuß" };
+    const channelFields: Record<string, string> = { imageTitle: "Neu für {team}", imageSubtitle: "", text: `Eins\n${"x".repeat(900)}` };
     const submit = (kind: string, fields: Record<string, string>) => click(ADMIN, TryoutId("modal", 0, kind as never), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
     const submitted = await submit("channel", channelFields);
 
-    check("Fenster speichern: Text gekappt auf 400, Panel zeigt den neuen Bildtitel", state.tryout.messages.channel.imageTitle === "Neu für {team}" && state.tryout.messages.channel.text.length === 400 && state.tryout.messages.channel.steps === "Eins\nZwei" && submitted.includes("Neu für"), submitted.slice(0, 200));
+    check("Fenster speichern: der erste Text ist ersetzt, Ablauf und Fußzeile (andere Bausteine) bleiben, Panel zeigt den neuen Bildtitel", state.tryout.messages.channel.imageTitle === "Neu für {team}" && FirstText(state.tryout.messages.channel.doc).length === 905 && state.tryout.messages.channel.doc.blocks.length === DefaultTryoutMessages().channel.doc.blocks.length && json(state.tryout.messages.channel.doc.blocks).includes("**Ablauf**") && submitted.includes("Neu für"), submitted.slice(0, 200));
     check("Danach die Rückfrage „Gespeichert. Im Kanal aktualisieren?“ mit Ja und Später", followUps.length === 1 && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Im Kanal aktualisieren?") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Später") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("tryout:refresh:0:channel"));
     check("… und die Kanal-Nachricht ist noch unverändert (erst mit „Ja“)", info.edits === editsBefore);
 
     check("„Später“: nichts passiert im Kanal", (await click(ADMIN, TryoutId("later", 0, "channel"))).includes("Später") === false && info.edits === editsBefore);
-    check("„Ja“: die Kanal-Nachricht wird bearbeitet und zeigt den neuen Text", (await click(ADMIN, TryoutId("refresh", 0, "channel"))).includes("aktualisiert") && info.edits === editsBefore + 1 && info.text.includes("Eins") && info.lastEdit.allowedMentions.parse.length === 0, info.text);
+    check("„Ja“: die Kanal-Nachricht wird bearbeitet und zeigt den neuen Text", (await click(ADMIN, TryoutId("refresh", 0, "channel"))).includes("aktualisiert") && info.edits === editsBefore + 1 && info.text.includes("Eins") && info.text.includes("**Ablauf**") && info.lastEdit.allowedMentions.parse.length === 0, info.text);
     check("Fremde dürfen nicht aktualisieren lassen", (await click(LEA, TryoutId("refresh", 0, "channel"))).includes("Server verwalten") && info.edits === editsBefore + 1);
 
-    const threadFields: Record<string, string> = { imageTitle: "Probe", imageSubtitle: "{user}", text: "Hey {user}", footer: "" };
+    const threadFields: Record<string, string> = { imageTitle: "Probe", imageSubtitle: "{user}", text: "Hey {user}" };
 
     await submit("thread", threadFields);
-    check("Thread-Nachricht speichern: kein Rückfragen-Fenster, Kanal und Abschluss unberührt", followUps.length === 0 && state.tryout.messages.thread.imageTitle === "Probe" && state.tryout.messages.thread.footer === "" && state.tryout.messages.closing.text === DefaultTryoutMessages().closing.text && state.tryout.messages.channel.imageTitle === "Neu für {team}");
+    check("Thread-Nachricht speichern: kein Rückfragen-Fenster, Kanal und Abschluss unberührt", followUps.length === 0 && state.tryout.messages.thread.imageTitle === "Probe" && FirstText(state.tryout.messages.thread.doc) === "Hey {user}" && state.tryout.messages.thread.doc.blocks.length === DefaultTryoutMessages().thread.doc.blocks.length && json(state.tryout.messages.closing) === json(DefaultTryoutMessages().closing) && state.tryout.messages.channel.imageTitle === "Neu für {team}");
 
     await click(ADMIN, TryoutId("reset", 0, "thread"));
     check("Standard setzt nur diese Nachricht zurück", json(state.tryout.messages.thread) === json(DefaultTryoutMessages().thread) && state.tryout.messages.channel.imageTitle === "Neu für {team}");
@@ -1128,6 +1144,125 @@ async function checkButtons(): Promise<void> {
     check("„Zurück“ führt ins Panel der Thread-Nachricht", (await click(ADMIN, TryoutId("pback", 0))).includes("Texte bearbeiten"));
     check("Fremde dürfen die Pings nicht ändern", (await click(LEA, TryoutId("pperson", 0))).includes("Server verwalten") && state.tryout.pings.person === false);
     check("Anzeige der Pings in Worten", json(TryoutPingsMessage({ person: true, team: "captain", extraRole: null }).components.map((entry: any) => entry.toJSON())).includes("Person, Nur Captain") && json(TryoutSavedMessage().components.map((entry: any) => entry.toJSON())).includes("Gespeichert"));
+}
+
+/** J-0047: das Studio-Format - Übernahme alter Texte, Prüfung, Speichern, Bot-Ausgabe. */
+async function checkStudioFormat(): Promise<void> {
+    console.log("\n  — Studio-Format (Bausteine) —");
+
+    const guild = World().guild;
+    const service = new TeamService({} as BotClient);
+    const defaults = DefaultTryoutMessages();
+    const out = (payload: { components: unknown[] }) => json(payload.components.map((part: any) => part.toJSON()));
+    const bad = (input: unknown) => {
+        try {
+            CheckTryout(input, GUILD);
+
+            return "";
+        } catch (error) {
+            return (error as Error).message;
+        }
+    };
+    const look = { tryoutId: 7, userId: MAX, userName: "Max", userAvatar: null, teamName: "Team Phoenix", staffId: LEA, staffName: "Lea", server: "RL Nexus", since: 1_000_000, threadId: "55", mentions: { users: [MAX], roles: [], members: [], more: 0 }, activeCount: 3 };
+    const settings = { messages: defaults };
+    const docOf = (blocks: unknown[], accent?: string) => ({ ...(accent ? { accent } : {}), blocks }) as unknown as IMessageDoc;
+
+    // Altdaten: die Felder der alten Oberfläche werden genau wie die Standards zu Bausteinen.
+    const oldDefaults = {
+        channel: { imageTitle: "TRYOUTS", imageSubtitle: "{team} · {server}", text: "Hier läuft jedes Probetraining von {team}. Für jedes Tryout legt der Bot einen eigenen privaten Thread an.", steps: `1. Captain trägt dich mit /tryout ein.
+2. Du bekommst einen privaten Thread.
+3. Nach dem Probetraining entscheidet das Team.`, footer: "{active_count} aktive Tryouts", accent: "#ff1e2d", showCount: true },
+        thread: { imageTitle: "{user}", imageSubtitle: "Tryout seit {since}", text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.", footer: "Eingetragen von {staff} · {since}", accent: "#00afff", showAvatar: true },
+        closing: { title: "🏁 Tryout beendet", text: "Das Tryout von {user} bei {team} ist vorbei. Danke fürs Mitmachen!", footer: "{server} · seit {since}" },
+    };
+
+    check("Altdaten mit den alten Standardtexten werden zu denselben Bausteinen wie der neue Standard", json(TryoutMessagesOf(oldDefaults, undefined)) === json(defaults));
+    check("Standard: Kanal = Text, Trenner, Ablauf, Trenner, Fußzeile; Thread = Begrüßung, Trenner, Fußzeile; Abschluss = Titel, Text, Fußzeile (Rand rot, blau, grau)", defaults.channel.doc.blocks.map((block) => block.type).join() === "text,separator,text,separator,text" && defaults.thread.doc.blocks.map((block) => block.type).join() === "text,separator,text" && defaults.closing.doc.blocks.map((block) => block.type).join() === "text,text,text" && defaults.channel.doc.accent === "#ff1e2d" && defaults.thread.doc.accent === "#00afff" && defaults.closing.doc.accent === "#80848e");
+    check("Altdaten mit eigenem Titel, Ablauf, Fußzeile und Farbe: alles landet in den Bausteinen", (() => {
+        const mine = TryoutMessagesOf({ channel: { imageTitle: "Eigen", text: "T", steps: "S", footer: "F", accent: "#112233", showCount: false }, closing: { title: "Ende", text: "Tschüss", footer: "" } }, undefined);
+
+        return json(mine.channel.doc) === json({ accent: "#112233", blocks: [{ type: "text", body: "T" }, { type: "separator", big: false, line: true }, { type: "text", body: `**Ablauf**
+S` }, { type: "separator", big: false, line: true }, { type: "text", body: "-# F" }] }) && mine.channel.imageTitle === "Eigen" && !mine.channel.showCount && json(mine.closing.doc.blocks) === json([{ type: "text", body: "### Ende" }, { type: "text", body: "Tschüss" }]);
+    })());
+    check("Neues Format: Banner-Felder und Dokument werden gelesen, Unpassendes fällt heraus", (() => {
+        const mine = TryoutMessagesOf({ thread: { imageTitle: "N", imageSubtitle: "U", showAvatar: false, doc: { accent: "#abcdef", blocks: [{ type: "text", body: "Hallo" }, { type: "kaputt" }, { type: "image", images: [] }, { type: "separator", big: true }, 5] } } }, undefined).thread;
+
+        return mine.imageTitle === "N" && mine.imageSubtitle === "U" && !mine.showAvatar && json(mine.doc) === json({ accent: "#abcdef", blocks: [{ type: "text", body: "Hallo" }, { type: "separator", big: true, line: true }] });
+    })());
+    check("Neues Format: ohne Farbe bleibt das Dokument ohne Farbe; mehr als 25 Bausteine werden gekappt", (() => {
+        const mine = TryoutMessagesOf({ closing: { doc: { blocks: Array.from({ length: 40 }, () => ({ type: "text", body: "x" })) } } }, undefined).closing;
+
+        return mine.doc.accent === undefined && mine.doc.blocks.length === TRYOUT_BLOCKS_MAX;
+    })());
+    check("Neues Format: über 4000 Zeichen Text bleibt beim alten Dokument", (() => {
+        const mine = TryoutMessagesOf({ closing: { doc: { blocks: [{ type: "text", body: "a".repeat(4000) }, { type: "text", body: "b" }] } } }, undefined).closing;
+
+        return DocTextLength(mine.doc) <= TRYOUT_DOC_TEXT_MAX && json(mine) === json(defaults.closing);
+    })());
+    check("Altes Format im Speicher wird beim Laden übernommen (ohne Neuspeichern), danach als neues gespeichert und wieder geladen", (() => {
+        const raw = { messages: { channel: { text: "Alt", steps: "", footer: "" } } };
+        const loaded = NormalizeTeamSettings({ tryout: raw }).tryout;
+        const saved = service.CleanSettings(guild, { tryout: loaded }, DefaultTeamSettings()).tryout;
+
+        return json(loaded.messages.channel.doc.blocks) === json([{ type: "text", body: "Alt" }]) && json(NormalizeTeamSettings(JSON.parse(JSON.stringify({ tryout: saved }))).tryout) === json(saved) && json(saved.messages.channel.doc) === json(loaded.messages.channel.doc);
+    })());
+    check("Speichern: Bilder fremder Server und Galerie-Unsinn fallen heraus, https und eigene Galerie bleiben", (() => {
+        const saved = service.CleanSettings(guild, { tryout: { messages: { thread: { doc: { blocks: [{ type: "image", images: ["https://example.com/a.png", `${GUILD}/team/a.png`, "123456789012345678/team/b.png", "javascript:alert(1)"] }] } } } } }, DefaultTeamSettings()).tryout;
+
+        return json(saved.messages.thread.doc.blocks) === json([{ type: "image", images: ["https://example.com/a.png", `${GUILD}/team/a.png`] }]);
+    })());
+
+    // Prüfung der Route
+    const block = { type: "text", body: "x" };
+
+    check("API: ein gültiges Dokument geht durch (auch ohne Farbe, auch leer)", bad({ messages: { channel: { imageTitle: "T", doc: { accent: "#00ff00", blocks: [block] } }, closing: { doc: { blocks: [] } } } }) === "");
+    check("API: Dokument ohne Bausteine-Liste, mit Unsinn, falscher Farbe oder unbekanntem Baustein wird abgelehnt", [{ doc: 5 }, { doc: null }, { doc: { blocks: "x" } }, { doc: { blocks: [5] } }, { doc: { blocks: [{ type: "video" }] } }, { doc: { blocks: [{ type: "text", body: 5 }] } }, { doc: { accent: "rot", blocks: [] } }].every((entry) => bad({ messages: { thread: entry } }) !== ""));
+    check("API: höchstens 25 Bausteine und 4000 Zeichen Text insgesamt", bad({ messages: { channel: { doc: { blocks: Array.from({ length: 26 }, () => block) } } } }).includes("25") && bad({ messages: { channel: { doc: { blocks: [{ type: "text", body: "a".repeat(2500) }, { type: "text", body: "b".repeat(2500) }] } } } }).includes("4000") && bad({ messages: { channel: { doc: { blocks: Array.from({ length: 25 }, () => ({ type: "text", body: "a".repeat(160) })) } } } }) === "");
+    check("API: im neuen Format gelten die alten Textgrenzen nicht mehr (ein langer Text steht in den Bausteinen), Bildtitel bleibt begrenzt", bad({ messages: { thread: { doc: { blocks: [{ type: "text", body: "a".repeat(900) }] } } } }) === "" && bad({ messages: { thread: { imageTitle: "a".repeat(41), doc: { blocks: [] } } } }).includes("40"));
+
+    // Bot-Ausgabe
+    const channel = out(await TryoutChannelMessage(VIEW_CLIENT, { teamName: "Team Phoenix", server: "RL Nexus", activeCount: 3 }, settings, Buffer.from("x")));
+    const thread = await TryoutThreadMessage(VIEW_CLIENT, look, settings, Buffer.from("x"));
+    const threadText = out(thread);
+    const closing = out(await TryoutClosingMessage(VIEW_CLIENT, look, settings));
+    const at = (text: string, part: string) => text.indexOf(part);
+
+    check("Kanal-Nachricht (Standard) wie bisher: Banner, Text, Trenner, „Ablauf“, Trenner, Fußzeile", at(channel, "attachment://tryouts-kanal.png") < at(channel, "Hier läuft jedes Probetraining von **Team Phoenix**") && at(channel, "Hier läuft") < at(channel, "**Ablauf**") && at(channel, "**Ablauf**") < at(channel, "-# 3 aktive Tryouts") && channel.includes("Captain trägt dich mit /tryout ein") && !channel.includes("custom_id") && channel.includes("16719405"), channel.slice(0, 300));
+    check("Thread-Nachricht (Standard) wie bisher: Banner, Begrüßung, Trenner, Fußzeile, dann der feste Knopf „Tryout beenden“", at(threadText, "attachment://tryout-thread.png") < at(threadText, `<@${MAX}>, willkommen zum Tryout bei **Team Phoenix**`) && at(threadText, "willkommen") < at(threadText, "Eingetragen von <@1002>") && at(threadText, "Eingetragen von") < at(threadText, "Tryout beenden") && threadText.includes("tryout:end:7") && threadText.includes("45055"), threadText.slice(0, 300));
+    check("Abschluss (Standard) wie bisher: Überschrift, Text, Fußzeile, grauer Rand, kein Knopf, kein Banner", at(closing, "🏁 Tryout beendet") < at(closing, "Das Tryout von <@1001> bei **Team Phoenix** ist vorbei") && at(closing, "ist vorbei") < at(closing, "RL Nexus · seit") && !closing.includes("custom_id") && !closing.includes("attachment://") && closing.includes("8422542"), closing.slice(0, 300));
+
+    // Eigene Bausteine: Reihenfolge, Platzhalter, Farbe, Bilder
+    gallery[`${GUILD}/team/bild.png`] = { url: "https://cdn.example/bild.png", file: "bild.png" };
+
+    const custom = { messages: { ...defaults, thread: { ...defaults.thread, doc: docOf([{ type: "text", body: "Erst {team}" }, { type: "image", images: [`${GUILD}/team/bild.png`] }, { type: "section", body: "Mit Bild {server}", thumbnail: "https://example.com/t.png" }, { type: "separator", line: false }, { type: "text", body: "{user} / {staff} / {since}" }], "#123456") } } };
+    const mine = await TryoutThreadMessage(VIEW_CLIENT, look, custom, null, { ping: false });
+    const mineText = out(mine);
+
+    check("Eigene Bausteine: Reihenfolge, Platzhalter, Galerie-Bild, Abschnitt mit Bild, Farbe des Dokuments", at(mineText, "Erst **Team Phoenix**") < at(mineText, "https://cdn.example/bild.png") && at(mineText, "bild.png") < at(mineText, "Mit Bild RL Nexus") && at(mineText, "Mit Bild") < at(mineText, `<@${MAX}> / <@${LEA}> /`) && mineText.includes("https://example.com/t.png") && mineText.includes("1193046"), mineText.slice(0, 400));
+    check("… der Knopf bleibt fest dabei, auch wenn das Dokument ihn nicht kennt; ohne Banner-Bild steht der Bildtitel als Überschrift", mineText.includes("Tryout beenden") && mineText.includes("### Max"));
+    check("Ohne Farbe im Dokument: Standardfarbe der Nachricht wie zuvor; ein ungültiger Platzhalter bleibt stehen", await (async () => {
+        const plain = { messages: { ...defaults, thread: { ...defaults.thread, doc: docOf([{ type: "text", body: "{gibtsnicht} {user}" }]) } } };
+        const text = out(await TryoutThreadMessage(VIEW_CLIENT, look, plain, null));
+
+        return text.includes("{gibtsnicht}") && text.includes("45055");
+    })());
+    check("Das Dokument mit vielen Bausteinen sprengt nie die 40 Komponenten (Banner und Knopf haben Vorrang)", await (async () => {
+        const many = { messages: { ...defaults, thread: { ...defaults.thread, doc: docOf(Array.from({ length: 25 }, (_, index) => (index < 11 ? { type: "section", body: `Abschnitt ${index}`, thumbnail: "https://example.com/t.png" } : { type: "text", body: `Text ${index}` }))) } } };
+        const payload = await TryoutThreadMessage(VIEW_CLIENT, look, many, Buffer.from("x"));
+        // So zählt Discord: Container, jede Komponente, Knöpfe in der Reihe, Texte und Zubehör im Abschnitt; eine Galerie ist eins.
+        const count = (node: any): number => (node.type === 12 ? 1 : 1 + (node.components ?? []).reduce((sum: number, child: any) => sum + count(child), 0) + (node.accessory ? 1 : 0));
+        const container = (payload.components.at(-1) as any).toJSON();
+
+        return count(container) <= 40 && out(payload).includes("Tryout beenden") && out(payload).includes("attachment://tryout-thread.png");
+    })());
+    check("Leeres Dokument: nur ein unsichtbarer Platzhalter statt eines leeren Containers (Kanal, Thread, Abschluss)", await (async () => {
+        const empty = { messages: { channel: { ...defaults.channel, doc: docOf([]) }, thread: { ...defaults.thread, doc: docOf([]) }, closing: { ...defaults.closing, doc: docOf([]) } } };
+        const texts = [await TryoutChannelMessage(VIEW_CLIENT, { teamName: "T", server: "S", activeCount: 0 }, empty, null), await TryoutThreadMessage(VIEW_CLIENT, look, empty, null), await TryoutClosingMessage(VIEW_CLIENT, look, empty)].map(out);
+
+        return texts.every((text) => text.includes("\u200b"));
+    })());
+    check("Alle Platzhalter ohne Wert werden zu nichts (wie früher): {user} in der Kanal-Nachricht ist leer", out(await TryoutChannelMessage(VIEW_CLIENT, { teamName: "T", server: "S", activeCount: 0 }, { messages: { ...defaults, channel: { ...defaults.channel, doc: docOf([{ type: "text", body: "a{user}b {members}c" }]) } } }, null)).includes('"content":"ab c"'));
+    check("Ein Standard ohne geänderte Texte sendet dasselbe, wenn er aus dem alten Format kommt", out(await TryoutThreadMessage(VIEW_CLIENT, look, { messages: TryoutMessagesOf(oldDefaults, undefined) }, null)) === out(await TryoutThreadMessage(VIEW_CLIENT, look, settings, null)));
 }
 
 async function checkApi(): Promise<void> {
@@ -1239,7 +1374,7 @@ async function checkApi(): Promise<void> {
         check("Thread-Banner: eine eigene Zeichenfunktion wird für den Thread benutzt, die andere für den Kanal", drawn.thread === 1 && drawn.channel >= 1, json(drawn));
     }
 
-    check("Kanal-Nachricht ohne Bild und mit Bild unterscheiden sich nur im Bildbaustein", !json(TryoutChannelMessage(look, { messages }, null).components.map((part: any) => part.toJSON())).includes("attachment://") && json(TryoutChannelMessage(look, { messages }, Buffer.from("x")).components.map((part: any) => part.toJSON())).includes("attachment://tryouts-kanal.png"));
+    check("Kanal-Nachricht ohne Bild und mit Bild unterscheiden sich nur im Bildbaustein", !json((await TryoutChannelMessage(VIEW_CLIENT, look, { messages }, null)).components.map((part: any) => part.toJSON())).includes("attachment://") && json((await TryoutChannelMessage(VIEW_CLIENT, look, { messages }, Buffer.from("x"))).components.map((part: any) => part.toJSON())).includes("attachment://tryouts-kanal.png"));
 }
 
 async function checkChannelDelete(): Promise<void> {
@@ -1358,6 +1493,7 @@ async function main(): Promise<void> {
     await checkSweep();
     await checkButtons();
     await checkApi();
+    await checkStudioFormat();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

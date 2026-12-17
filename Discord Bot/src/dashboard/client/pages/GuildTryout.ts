@@ -1,8 +1,8 @@
 /**
  * Abschnitt: Tryouts (J-0044), Reiter im Modul „RL Team-Übersicht“.
  *
- * Zwei Bereiche: „Übersicht“ (aktive Tryouts als Kacheln, Einstellungen) und
- * „Nachrichten“ (Studio für Kanal- und Thread-Nachricht, Pings im Thread).
+ * Drei Reiter: „Übersicht“ (Einstellungen), „Nachrichten“ (das Nachrichten-Studio für Kanal-, Thread- und
+ * Abschluss-Nachricht, Pings im Thread) und „Aktive Tryouts“ (Liste mit Beenden).
  * Die Daten kommen von derselben Route wie Team Move (`/teams`); gespeichert
  * wird nur `settings.tryout`, damit ein alter Stand hier nichts anderes überschreibt.
  */
@@ -12,25 +12,27 @@ import { icon, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
 import { api, button, card, confirmButton, el, IRole, loading, radioTiles, row, select, toggle } from "../core/Ui.js";
 import { clickSound } from "../core/Sound.js";
+import { bodyEditor, type IBody, type IBodyEditor } from "../layout/BodyEditor.js";
+import type { IEditorContext } from "../layout/MessageEditor.js";
 import {
     DefaultPings,
     DefaultTryoutMessages,
     FillTryout,
+    TRYOUT_ACCENTS,
     TRYOUT_ACCESS,
     TRYOUT_ACCESS_LABELS,
     TRYOUT_ARCHIVE_MINUTES,
     TRYOUT_ENDING_LABELS,
     TRYOUT_ENDINGS,
-    TRYOUT_FOOTER_MAX,
     TRYOUT_IMAGE_SUBTITLE_MAX,
     TRYOUT_IMAGE_TITLE_MAX,
+    TRYOUT_KIND_LABELS,
     TRYOUT_MAX_PINGS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
-    TRYOUT_TEXT_MAX,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -41,7 +43,7 @@ interface IPayload {
         /** Rechte, die dem Bot auf dem Server fehlen. */
         missing: string[];
     };
-    guild: { name: string; roles: IRole[] };
+    guild: { name: string; roles: IRole[]; channels: { id: string; name: string }[]; emojis: { id: string; name: string; animated: boolean; url: string }[] };
 }
 
 /** Der Abschnitt „Tryouts“ - aktive Tryouts, Einstellungen und Nachrichten. */
@@ -52,8 +54,8 @@ export function renderTeamTryout(guildId: string): void {
 
     let data: IPayload | null = null;
     let tryouts: ITryoutEntry[] = [];
-    let tab: "overview" | "messages" = "overview";
-    let kind: "channel" | "thread" = "channel";
+    let tab: "overview" | "messages" | "active" = "overview";
+    let kind: TryoutMessageKind = "channel";
 
     const when = (at: number): string => new Date(at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const since = (at: number): string => {
@@ -76,7 +78,7 @@ export function renderTeamTryout(guildId: string): void {
     };
 
     /** Nur der Entwurf dieses Reiters wird gespeichert. */
-    const saveButton = (draft: ITryoutSettings): { box: HTMLElement; touch: () => void } => {
+    const saveButton = (draft: ITryoutSettings): { box: HTMLElement; touch: () => void; save: HTMLButtonElement } => {
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
 
         save.disabled = true;
@@ -93,7 +95,7 @@ export function renderTeamTryout(guildId: string): void {
             void reload();
         });
 
-        return { box: el("div", "mcsave lvsave", save), touch: () => void (save.disabled = false) };
+        return { box: el("div", "mcsave lvsave", save), touch: () => void (save.disabled = false), save };
     };
 
     /* ------------------------------------------------------------
@@ -275,30 +277,40 @@ export function renderTeamTryout(guildId: string): void {
             el("div", "tmtry__side", el("small", "", "TEAM"), el("b", "", "Team Phoenix"), el("small", "", "TAG 3"))
         );
 
-    function messagesCard(draft: ITryoutSettings): HTMLElement {
-        const { box, touch } = saveButton(draft);
-        const guildName = data!.guild.name || "RL Nexus";
-        const redraws: (() => void)[] = [];
-        const switcher = el("div", "tktabs");
+    /** Eine Vorlage fürs Embed der Studio-Art „Embed“ - die Tryouts kennen nur Karten, die Art ist nicht wählbar. */
+    const noEmbed = () => ({ title: null, description: null, color: null, url: null, image: null, thumbnail: null, author: null, footer: null, timestamp: false, fields: [] });
 
-        const values = (forKind: "channel" | "thread"): Record<string, string> => ({
-            team: "**Team Phoenix**",
-            server: guildName,
-            active_count: "3",
-            user: forKind === "thread" ? mark("@Max") : "Max",
-            staff: forKind === "thread" ? mark("@Lea") : "Lea",
-            members: `${mark("@Lea")} ${mark("@Tom")}`,
-            since: new Date().toLocaleDateString("de-DE"),
-            thread: mark("#Tryout-Max"),
+    function messagesCard(draft: ITryoutSettings): HTMLElement {
+        const { box, touch, save } = saveButton(draft);
+        const guildName = data!.guild.name || "RL Nexus";
+        const switcher = el("div", "tktabs");
+        const stage = el("div", "");
+        const editors: Partial<Record<TryoutMessageKind, HTMLElement>> = {};
+
+        /** Beispielwerte aus der Platzhalter-Liste des Bots; der Servername ist der echte. */
+        const samples = (forKind: TryoutMessageKind): Record<string, string> =>
+            Object.fromEntries(data!.tryout.placeholders.filter((entry) => entry.kinds.includes(forKind)).map((entry) => [entry.key, entry.key === "server" ? guildName : entry.sample]));
+        /** Im Bild stehen Namen statt Erwähnungen. */
+        const plain = (forKind: TryoutMessageKind): Record<string, string> => Object.fromEntries(Object.entries(samples(forKind)).map(([key, value]) => [key, value.replace(/^@/, "")]));
+
+        const context = (forKind: TryoutMessageKind) => (): IEditorContext => ({
+            guildId,
+            values: samples(forKind),
+            roles: new Map(data!.guild.roles.map((role) => [role.id, role.name])),
+            channels: new Map((data!.guild.channels ?? []).map((channel) => [channel.id, channel.name])),
+            emojis: data!.guild.emojis ?? [],
+            placeholders: data!.tryout.placeholders.filter((entry) => entry.kinds.includes(forKind)).map(({ key, label }) => ({ key, label, sample: samples(forKind)[key] ?? "" })),
+            imagePlaceholders: [],
+            onChange: () => undefined,
         });
 
-        /** Ein Textfeld (einzeilig oder mehrzeilig) samt Platzhalter-Chips. */
-        const field = (label: string, value: string, max: number, multiline: boolean, onInput: (value: string) => void): { node: HTMLElement; input: HTMLInputElement | HTMLTextAreaElement } => {
-            const input = multiline ? el("textarea", "text tmmove__text") : el("input", "text");
+        const buttonPreview = el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden"));
 
-            if (input instanceof HTMLTextAreaElement) input.rows = 4;
-            else input.type = "text";
+        /** Ein Textfeld für Bildtitel und Bild-Untertitel des Banners. */
+        const field = (label: string, value: string, max: number, onInput: (value: string) => void): HTMLElement => {
+            const input = el("input", "text");
 
+            input.type = "text";
             input.maxLength = max;
             input.value = value;
             input.setAttribute("aria-label", label);
@@ -307,292 +319,205 @@ export function renderTeamTryout(guildId: string): void {
                 touch();
             });
 
-            return { node: el("label", "tmtry__field", el("span", "", label), input), input };
+            return el("label", "tmtry__field", el("span", "", label), input);
         };
 
-        const chips = (forKind: "channel" | "thread", inputs: (HTMLInputElement | HTMLTextAreaElement)[]): HTMLElement => {
-            let last = inputs[0]!;
+        const build = (which: TryoutMessageKind): HTMLElement => {
+            // Der Abschluss hat keine Banner-Felder; die Felder werden nur für Kanal und Thread gelesen.
+            const entry = draft.messages[which] as ITryoutChannelText & ITryoutThreadText;
+            const accent = (): string => entry.doc.accent ?? TRYOUT_ACCENTS[which];
+            let editor: IBodyEditor | null = null;
+            const again = (): void => editor?.refresh();
 
-            for (const input of inputs) input.addEventListener("focus", () => void (last = input));
+            /** Das feste Banner ganz oben in der Karte - nicht löschbar, Titel und Untertitel stellt das Feld darüber ein. */
+            const lead = (): Node | null => {
+                if (which === "closing") return null;
 
-            return el(
-                "div",
-                "tmmove__chips",
-                ...data!.tryout.placeholders
-                    .filter((placeholder) => placeholder.kinds.includes(forKind))
-                    .map((placeholder) => {
-                        const chip = button("tmmove__chip", `{${placeholder.key}}`);
+                const v = plain(which);
+                const fill = (text: string): string => FillTryout(text, v);
+                const node =
+                    which === "channel"
+                        ? banner(fill(entry.imageTitle), fill(entry.imageSubtitle), entry.showCount ? el("span", "tmtry__count", "3") : null)
+                        : threadBanner(entry, v);
 
-                        chip.title = placeholder.label;
-                        chip.addEventListener("click", () => {
-                            const at = last.selectionStart ?? last.value.length;
-                            const end = last.selectionEnd ?? at;
-                            const tag = `{${placeholder.key}}`;
+                node.style.setProperty("--accent", accent());
 
-                            last.value = `${last.value.slice(0, at)}${tag}${last.value.slice(end)}`.slice(0, last.maxLength);
-                            last.focus();
-                            last.setSelectionRange(at + tag.length, at + tag.length);
-                            last.dispatchEvent(new Event("input"));
-                        });
+                return node;
+            };
 
-                        return chip;
-                    })
-            );
-        };
+            // Die Pings des Threads stehen über dem Container.
+            const above = (): Node | null => {
+                if (which !== "thread") return null;
 
-        const accentRow = (entry: { accent: string }, label: string, redraw: () => void): HTMLElement => {
-            const input = el("input", "");
+                const pings = [
+                    draft.pings.person ? mark("@Max") : "",
+                    draft.pings.team === "role" ? mark("@Team Phoenix") : draft.pings.team === "none" ? "" : `${mark("@Lea")}${draft.pings.team === "captainCore" ? ` ${mark("@Tom")}` : ""}`,
+                    draft.pings.extraRole ? mark(`@${data!.guild.roles.find((role) => role.id === draft.pings.extraRole)?.name ?? "Rolle"}`) : "",
+                ]
+                    .filter(Boolean)
+                    .join(" ");
 
-            input.type = "color";
-            input.value = entry.accent;
-            input.setAttribute("aria-label", label);
-            input.addEventListener("input", () => {
-                entry.accent = input.value;
-                redraw();
-                touch();
+                return pings ? el("div", "", rich(pings)) : null;
+            };
+
+            editor = bodyEditor(entry as unknown as IBody, {
+                kinds: { v2: "Karte" },
+                context: context(which),
+                defaultEmbed: noEmbed,
+                touch: () => {
+                    touch();
+                },
+                pageSave: () => save,
+                title: TRYOUT_KIND_LABELS[which],
+                hint:
+                    which === "channel"
+                        ? "Die feste Nachricht im Kanal „tryouts“ jedes Teams. Das Banner oben ist fest."
+                        : which === "thread"
+                          ? "Die erste Nachricht in jedem privaten Thread. Banner oben und „Tryout beenden“ unten sind fest."
+                          : "Die letzte Nachricht im Thread, wenn das Tryout endet (nur wenn der Thread nicht gelöscht wird).",
+                lead,
+                ...(which === "thread" ? { extras: () => buttonPreview.cloneNode(true), above } : {}),
             });
 
-            return row(label, "Farbe von Bild und Container", input);
-        };
+            const parts: HTMLElement[] = [];
 
-        const channelEditor = (): HTMLElement => {
-            const entry = draft.messages.channel;
-            const preview = el("div", "tmmove__col");
-            const draw = (): void => {
-                const v = values("channel");
-                const fill = (text: string): string => FillTryout(text, v);
-                const count = entry.showCount ? el("span", "tmtry__count", "3") : null;
+            if (which !== "closing") {
+                const banners = entry;
 
-                preview.replaceChildren(
-                    el("h4", "srhead", "So steht es in Discord"),
-                    el(
-                        "div",
-                        "tmmove__dc",
-                        el("div", "tmmove__bot", el("span", "tmmove__avatar", "RL"), el("span", "", "RL Nexus"), el("span", "tmmove__app", "APP")),
-                        el(
-                            "div",
-                            "tmmove__box",
-                            banner(fill(entry.imageTitle), fill(entry.imageSubtitle), count),
-                            el("div", "tmmove__body", rich(fill(entry.text))),
-                            el("hr", "tmtry__rule"),
-                            el("b", "", "Ablauf"),
-                            el("div", "tmmove__body", rich(fill(entry.steps))),
-                            ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : [])
-                        )
+                parts.push(
+                    card(
+                        "Banner-Bild",
+                        which === "channel" ? "Das gezeichnete Bild über dem Text. Der Titel steht groß, der Untertitel darunter." : "Das gezeichnete Bild über der Begrüßung: Name (Großbuchstaben) und Zeile darunter; rechts stehen fest Team und Tag.",
+                        field(which === "channel" ? "Bildtitel" : "Name im Banner (Bildtitel)", banners.imageTitle, TRYOUT_IMAGE_TITLE_MAX, (value) => ((banners.imageTitle = value), again())),
+                        field(which === "channel" ? "Bild-Untertitel" : "Zeile unter dem Namen (Bild-Untertitel)", banners.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, (value) => ((banners.imageSubtitle = value), again())),
+                        which === "channel"
+                            ? row(
+                                  "Zahl der aktiven Tryouts im Bild",
+                                  "Rechts im Banner",
+                                  toggle(banners.showCount, "Zahl im Bild", (on) => {
+                                      banners.showCount = on;
+                                      again();
+                                      touch();
+                                  })
+                              )
+                            : row(
+                                  "Avatar im Bild",
+                                  "Das Profilbild der Person im Banner",
+                                  toggle(banners.showAvatar, "Avatar im Bild", (on) => {
+                                      banners.showAvatar = on;
+                                      again();
+                                      touch();
+                                  })
+                              )
                     )
                 );
-                (preview.querySelector(".tmmove__box") as HTMLElement).style.borderLeftColor = entry.accent;
-                (preview.querySelector(".tmtry__banner") as HTMLElement).style.setProperty("--accent", entry.accent);
-            };
-            const title = field("Bildtitel", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
-            const subtitle = field("Bild-Untertitel", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
-            const text = field("Text", entry.text, TRYOUT_TEXT_MAX, true, (value) => ((entry.text = value), draw()));
-            const steps = field("Ablauf", entry.steps, TRYOUT_TEXT_MAX, true, (value) => ((entry.steps = value), draw()));
-            const footer = field("Fußzeile (leer: keine)", entry.footer, TRYOUT_FOOTER_MAX, false, (value) => ((entry.footer = value), draw()));
-            const inputs = [title.input, subtitle.input, text.input, steps.input, footer.input];
+            }
+
             const reset = button("btn", icon("#i-refresh"), "Auf Standard zurücksetzen");
-            const update = button("btn", icon("#i-refresh"), "Im Kanal aktualisieren");
 
             reset.addEventListener("click", () => {
-                Object.assign(entry, DefaultTryoutMessages().channel);
-                title.input.value = entry.imageTitle;
-                subtitle.input.value = entry.imageSubtitle;
-                text.input.value = entry.text;
-                steps.input.value = entry.steps;
-                footer.input.value = entry.footer;
-                draw();
+                Object.assign(entry, structuredClone(DefaultTryoutMessages()[which]));
+                // Das Studio und die Felder neu bauen: sie halten den alten Stand.
+                delete editors[which];
                 touch();
-            });
-            update.title = "Schreibt die Nachricht in allen Tryout-Kanälen neu - mit dem gespeicherten Stand, nicht mit diesem Entwurf";
-            update.addEventListener("click", async () => {
-                update.disabled = true;
-
-                const answer = await call<{ updated: number }>("", { action: "tryout.channel.update" });
-
-                update.disabled = false;
-
-                if (answer) toast("info", "Kanal aktualisiert", `${answer.updated} Kanal${answer.updated === 1 ? "" : "e"} auf dem neuen Stand. Gilt, was gespeichert ist.`);
+                open(which);
             });
 
-            draw();
-            redraws.push(draw);
+            const tools: HTMLElement[] = [reset];
 
-            return el(
-                "div",
-                "tmmove",
-                el(
-                    "div",
-                    "tmmove__col",
-                    el("p", "hintline", "Die feste Nachricht im Kanal „tryouts“ jedes Teams: Banner, Info und Ablauf."),
-                    title.node,
-                    subtitle.node,
-                    text.node,
-                    steps.node,
-                    footer.node,
-                    accentRow(entry, "Akzentfarbe", draw),
-                    row(
-                        "Zahl der aktiven Tryouts im Bild",
-                        "Rechts im Banner",
-                        toggle(entry.showCount, "Zahl im Bild", (on) => {
-                            entry.showCount = on;
-                            draw();
-                            touch();
-                        })
-                    ),
-                    el("p", "hintline", "Platzhalter anklicken fügt sie ein:"),
-                    chips("channel", inputs),
-                    el("div", "tkbar", reset, update)
-                ),
-                preview
-            );
-        };
+            if (which === "channel") {
+                const update = button("btn", icon("#i-refresh"), "Im Kanal aktualisieren");
 
-        const threadEditor = (): HTMLElement => {
-            const entry: ITryoutThreadText = draft.messages.thread;
-            const preview = el("div", "tmmove__col");
-            const draw = (): void => {
-                const v = values("thread");
-                const fill = (text: string): string => FillTryout(text, v);
-                const pings = [draft.pings.person ? mark("@Max") : "", draft.pings.team === "role" ? mark("@Team Phoenix") : draft.pings.team === "none" ? "" : `${mark("@Lea")}${draft.pings.team === "captainCore" ? ` ${mark("@Tom")}` : ""}`, draft.pings.extraRole ? mark(`@${data!.guild.roles.find((role) => role.id === draft.pings.extraRole)?.name ?? "Rolle"}`) : ""].filter(Boolean).join(" ");
-                preview.replaceChildren(
-                    el("h4", "srhead", "So steht es im Thread"),
-                    el(
-                        "div",
-                        "tmmove__dc",
-                        el("div", "tmmove__bot", el("span", "tmmove__avatar", "RL"), el("span", "", "RL Nexus"), el("span", "tmmove__app", "APP")),
-                        ...(pings ? [el("div", "", rich(pings))] : []),
-                        el(
-                            "div",
-                            "tmmove__box",
-                            threadBanner(entry, { ...v, user: "Max", staff: "Lea" }),
-                            el("div", "tmmove__body", rich(fill(entry.text))),
-                            el("hr", "tmtry__rule"),
-                            ...(entry.footer ? [el("small", "tmmove__foot", rich(fill(entry.footer)))] : []),
-                            el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden"))
-                        )
-                    )
-                );
-                (preview.querySelector(".tmmove__box") as HTMLElement).style.borderLeftColor = entry.accent;
-                (preview.querySelector(".tmtry__banner") as HTMLElement).style.setProperty("--accent", entry.accent);
-            };
-            const title = field("Name im Banner (Bildtitel)", entry.imageTitle, TRYOUT_IMAGE_TITLE_MAX, false, (value) => ((entry.imageTitle = value), draw()));
-            const subtitle = field("Zeile unter dem Namen (Bild-Untertitel)", entry.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, false, (value) => ((entry.imageSubtitle = value), draw()));
-            const text = field("Begrüßung", entry.text, TRYOUT_TEXT_MAX, true, (value) => ((entry.text = value), draw()));
-            const footer = field("Fußzeile (leer: keine)", entry.footer, TRYOUT_FOOTER_MAX, false, (value) => ((entry.footer = value), draw()));
-            const inputs = [title.input, subtitle.input, text.input, footer.input];
-            const reset = button("btn", icon("#i-refresh"), "Auf Standard zurücksetzen");
-            const test = button("btn", icon("#i-bell"), "Test per DM an mich senden");
+                update.title = "Schreibt die Nachricht in allen Tryout-Kanälen neu - mit dem gespeicherten Stand, nicht mit diesem Entwurf";
+                update.addEventListener("click", async () => {
+                    update.disabled = true;
 
-            reset.addEventListener("click", () => {
-                Object.assign(entry, DefaultTryoutMessages().thread);
-                title.input.value = entry.imageTitle;
-                subtitle.input.value = entry.imageSubtitle;
-                text.input.value = entry.text;
-                footer.input.value = entry.footer;
-                draw();
-                touch();
-            });
-            test.title = "Schickt dir die gespeicherte Thread-Nachricht mit Beispielwerten als Direktnachricht, ohne echte Pings. Nicht gespeicherte Änderungen fehlen darin.";
-            test.addEventListener("click", async () => {
-                test.disabled = true;
+                    const answer = await call<{ updated: number }>("", { action: "tryout.channel.update" });
 
-                const answer = await call("", { action: "tryout.thread.test" });
+                    update.disabled = false;
 
-                test.disabled = false;
+                    if (answer) toast("info", "Kanal aktualisiert", `${answer.updated} Kanal${answer.updated === 1 ? "" : "e"} auf dem neuen Stand. Gilt, was gespeichert ist.`);
+                });
+                tools.push(update);
+            }
 
-                if (answer) toast("info", "Test gesendet", "Er kommt als Direktnachricht an dich, mit Beispielwerten und dem gespeicherten Stand.");
-            });
+            if (which === "thread") {
+                const test = button("btn", icon("#i-bell"), "Test per DM an mich senden");
 
-            // Pings im Thread: wen die Nachricht beim Anlegen erwähnt.
-            const roles = data!.guild.roles;
-            const pings = card(
-                "Pings im Thread",
-                `Wer beim Anlegen des Threads erwähnt wird (höchstens ${TRYOUT_MAX_PINGS} Erwähnungen).`,
-                row(
-                    "Person pingen",
-                    "Wer im Tryout ist",
-                    toggle(draft.pings.person, "Person pingen", (on) => {
-                        draft.pings.person = on;
-                        draw();
-                        touch();
-                    })
-                ),
-                row(
-                    "Team pingen",
-                    "Wen vom Team der Thread erwähnt",
-                    select(
-                        TRYOUT_TEAM_PINGS.map((key): [string, string] => [key, TRYOUT_TEAM_PING_LABELS[key]]),
-                        draft.pings.team,
-                        (value) => {
-                            draft.pings.team = value as TryoutTeamPing;
-                            draw();
-                            touch();
-                        },
-                        "Team pingen"
-                    )
-                ),
-                row(
-                    "Zusätzliche Rolle",
-                    "Etwa „Scouts“",
-                    select(
-                        [["", "Keine"], ...roles.map((role): [string, string] => [role.id, `@${role.name}`])],
-                        draft.pings.extraRole ?? "",
-                        (value) => {
-                            draft.pings.extraRole = value || null;
-                            draw();
-                            touch();
-                        },
-                        "Zusätzliche Rolle"
-                    )
-                )
-            );
+                test.title = "Schickt dir die gespeicherte Thread-Nachricht mit Beispielwerten als Direktnachricht, ohne echte Pings. Nicht gespeicherte Änderungen fehlen darin.";
+                test.addEventListener("click", async () => {
+                    test.disabled = true;
 
-            draw();
-            redraws.push(draw);
+                    const answer = await call("", { action: "tryout.thread.test" });
 
-            return el(
-                "div",
-                "",
-                el(
-                    "div",
-                    "tmmove",
-                    el(
-                        "div",
-                        "tmmove__col",
-                        el("p", "hintline", "Die erste Nachricht in jedem privaten Thread: Banner, Begrüßung und der Knopf „Tryout beenden“. Im Banner steht oben fest „Probetraining · Team“; der Bildtitel ist der Name (Großbuchstaben), der Bild-Untertitel die Zeile darunter, rechts stehen Team und Tag."),
-                        title.node,
-                        subtitle.node,
-                        text.node,
-                        footer.node,
-                        accentRow(entry, "Akzentfarbe", draw),
+                    test.disabled = false;
+
+                    if (answer) toast("info", "Test gesendet", "Er kommt als Direktnachricht an dich, mit Beispielwerten und dem gespeicherten Stand.");
+                });
+                tools.push(test);
+            }
+
+            parts.push(editor.node, el("div", "tkbar", ...tools));
+
+            if (which === "thread") {
+                // Pings im Thread: wen die Nachricht beim Anlegen erwähnt.
+                const roles = data!.guild.roles;
+
+                parts.push(
+                    card(
+                        "Pings im Thread",
+                        `Wer beim Anlegen des Threads erwähnt wird (höchstens ${TRYOUT_MAX_PINGS} Erwähnungen).`,
                         row(
-                            "Avatar im Bild",
-                            "Das Profilbild der Person im Banner",
-                            toggle(entry.showAvatar, "Avatar im Bild", (on) => {
-                                entry.showAvatar = on;
-                                draw();
+                            "Person pingen",
+                            "Wer im Tryout ist",
+                            toggle(draft.pings.person, "Person pingen", (on) => {
+                                draft.pings.person = on;
+                                again();
                                 touch();
                             })
                         ),
-                        el("p", "hintline", "Platzhalter anklicken fügt sie ein:"),
-                        chips("thread", inputs),
-                        el("div", "tkbar", reset, test)
-                    ),
-                    preview
-                ),
-                pings
-            );
+                        row(
+                            "Team pingen",
+                            "Wen vom Team der Thread erwähnt",
+                            select(
+                                TRYOUT_TEAM_PINGS.map((key): [string, string] => [key, TRYOUT_TEAM_PING_LABELS[key]]),
+                                draft.pings.team,
+                                (value) => {
+                                    draft.pings.team = value as TryoutTeamPing;
+                                    again();
+                                    touch();
+                                },
+                                "Team pingen"
+                            )
+                        ),
+                        row(
+                            "Zusätzliche Rolle",
+                            "Etwa „Scouts“",
+                            select(
+                                [["", "Keine"], ...roles.map((role): [string, string] => [role.id, `@${role.name}`])],
+                                draft.pings.extraRole ?? "",
+                                (value) => {
+                                    draft.pings.extraRole = value || null;
+                                    again();
+                                    touch();
+                                },
+                                "Zusätzliche Rolle"
+                            )
+                        )
+                    )
+                );
+            }
+
+            return el("div", "", ...parts);
         };
 
-        const editors = { channel: channelEditor(), thread: threadEditor() };
-        const stage = el("div", "");
-        const open = (next: "channel" | "thread"): void => {
+        const open = (next: TryoutMessageKind): void => {
             if (next !== kind) clickSound("primary");
 
             kind = next;
             switcher.replaceChildren(
-                ...(["channel", "thread"] as const).map((id) => {
-                    const knob = button("tktab", el("span", "", id === "channel" ? "Kanal-Nachricht" : "Thread-Nachricht"));
+                ...(["channel", "thread", "closing"] as const).map((id) => {
+                    const knob = button("tktab", el("span", "", TRYOUT_KIND_LABELS[id]));
 
                     knob.setAttribute("role", "tab");
                     knob.setAttribute("aria-selected", String(id === kind));
@@ -601,7 +526,8 @@ export function renderTeamTryout(guildId: string): void {
                     return knob;
                 })
             );
-            stage.replaceChildren(editors[kind]);
+            editors[kind] ??= build(kind);
+            stage.replaceChildren(editors[kind]!);
         };
 
         switcher.setAttribute("role", "tablist");
@@ -610,7 +536,7 @@ export function renderTeamTryout(guildId: string): void {
 
         return card(
             "Nachrichten",
-            "Was der Bot in den Kanal „tryouts“ und in jeden Tryout-Thread schreibt. Vorschau mit Beispielwerten; „Im Kanal aktualisieren“ und „Test“ nutzen den gespeicherten Stand.",
+            "Was der Bot in den Kanal „tryouts“, in jeden Tryout-Thread und beim Beenden schreibt: im Studio gebaut, mit Bausteinen, Vorschau und Platzhaltern. „Im Kanal aktualisieren“ und „Test“ nutzen den gespeicherten Stand.",
             switcher,
             stage,
             box
@@ -628,16 +554,19 @@ export function renderTeamTryout(guildId: string): void {
         // Alte Stände: fehlende Felder bekommen die Vorgabe.
         draft.pings = { ...DefaultPings(), ...draft.pings };
         draft.messages = { ...DefaultTryoutMessages(), ...draft.messages };
-        draft.messages.channel = { ...DefaultTryoutMessages().channel, ...draft.messages.channel } as ITryoutChannelText;
+        draft.messages.channel = { ...DefaultTryoutMessages().channel, ...draft.messages.channel };
         draft.messages.thread = { ...DefaultTryoutMessages().thread, ...draft.messages.thread };
+        draft.messages.closing = { ...DefaultTryoutMessages().closing, ...draft.messages.closing };
 
         const tabs = el("div", "tktabs");
         const pane = el("div", "tkpane");
-        const overview = el("div", "", activeCard(), settingsCard(draft));
+        const overview = el("div", "", settingsCard(draft));
+        const active = el("div", "", activeCard());
         const texts = messagesCard(draft);
-        const list: ["overview" | "messages", string, string][] = [
+        const list: [typeof tab, string, string][] = [
             ["overview", "#i-settings", "Übersicht"],
             ["messages", "#i-message", "Nachrichten"],
+            ["active", "#i-users", "Aktive Tryouts"],
         ];
         const show = (next: typeof tab, focus = false): void => {
             if (next !== tab) clickSound("primary");
@@ -657,7 +586,7 @@ export function renderTeamTryout(guildId: string): void {
                     return knob;
                 })
             );
-            pane.replaceChildren(tab === "overview" ? overview : texts);
+            pane.replaceChildren(tab === "overview" ? overview : tab === "messages" ? texts : active);
 
             if (focus) document.getElementById(`tmtrytab-${tab}`)?.focus();
         };

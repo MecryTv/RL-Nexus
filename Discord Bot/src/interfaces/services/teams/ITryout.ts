@@ -3,34 +3,35 @@
  * Datei ohne Importe, weil auch das Dashboard sie liest. Siehe docs/Teams.md.
  */
 
-/** Der Abschluss im Thread: Titel, Text mit Platzhaltern und Fußzeile (leer: keine). */
-export interface ITryoutText {
-    title: string;
-    text: string;
-    footer: string;
+import type { IMessageDoc } from "../../builder/IMessageDoc.js";
+
+/**
+ * Eine Nachricht, wie das Studio sie baut (Format wie IMatchupBody): Art, Inhalt und Dokument.
+ * Tryout-Nachrichten sind immer Karten ("v2"); das Banner-Bild und der Knopf kommen fest vom Bot dazu.
+ */
+export interface ITryoutBody {
+    kind: "v2";
+    content: string;
+    embed: null;
+    /** Bausteine und Akzentfarbe (accent fehlt: Standardfarbe der Nachricht). */
+    doc: IMessageDoc;
 }
 
-/** Die Kanal-Nachricht: Banner-Bild (Titel, Untertitel, Zahl der aktiven) plus Container (Text, Ablauf, Fußzeile). */
-export interface ITryoutChannelText {
+/** Der Abschluss im Thread: nur das Studio-Dokument (Titel, Text, Fußzeile sind Bausteine darin). */
+export type ITryoutText = ITryoutBody;
+
+/** Die Kanal-Nachricht: Banner-Bild (Titel, Untertitel, Zahl der aktiven) plus Container aus dem Studio. */
+export interface ITryoutChannelText extends ITryoutBody {
     imageTitle: string;
     imageSubtitle: string;
-    text: string;
-    /** Der Block „Ablauf“ unter dem Trenner. */
-    steps: string;
-    footer: string;
-    /** Akzentfarbe von Bild und Container, "#rrggbb". */
-    accent: string;
     /** Die Zahl der aktiven Tryouts im Bild. */
     showCount: boolean;
 }
 
-/** Die Thread-Nachricht: Banner-Bild (Titel, Untertitel, Avatar) plus Container (Begrüßung, Fußzeile, „Tryout beenden“). */
-export interface ITryoutThreadText {
+/** Die Thread-Nachricht: Banner-Bild (Titel, Untertitel, Avatar) plus Container aus dem Studio, darunter fest „Tryout beenden“. */
+export interface ITryoutThreadText extends ITryoutBody {
     imageTitle: string;
     imageSubtitle: string;
-    text: string;
-    footer: string;
-    accent: string;
     /** Der Avatar der Person im Bild. */
     showAvatar: boolean;
 }
