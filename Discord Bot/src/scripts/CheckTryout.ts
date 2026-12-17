@@ -1,6 +1,6 @@
 /**
  * Prüft Tryouts ohne Discord und ohne Datenbank: Platzhalter, Einstellungen und
- * Validierung, Rechte, Nachziehen des Forums, Doppel-Tryout und Beenden mit einem
+ * Validierung, Rechte, Nachziehen des Tryout-Kanals, privater Thread samt Mitgliedern, Info-Nachricht, Doppel-Tryout und Beenden mit einem
  * nachgebauten Server.
  *
  *   npm run check:tryout
@@ -15,7 +15,7 @@ import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, FillTryout, TRYOUT_FOOTER_MAX, TRYOUT_MAX_PINGS, TRYOUT_TEXT_MAX, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
 import { ReadTryoutId, TryoutCreatedMessage, TryoutId, TryoutValues, TryoutWelcomeMessage } from "../builder/TryoutView";
-import { MayTryout, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutForumOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
+import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutSettings } from "../interfaces/services/teams/ITryout";
@@ -73,7 +73,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], rightsFail: false };
+    const log = { created: [] as any[], threads: [] as any[], rightsFail: false, notMembers: new Set<string>(), lacks: false };
     let counter = 0;
 
     const overwrites = () => {
@@ -96,16 +96,24 @@ function World(rights = true) {
 
         return channel;
     };
-    const makeThread = (forum: any, name: string) => {
+    const makeThread = (channel: any, name: string) => {
         const messages: IFakeMessage[] = [];
         const thread: any = {
             id: `9${++counter}00`,
             name,
-            parentId: forum.id,
+            parentId: channel.id,
             archived: false,
             locked: false,
             deleted: false,
             messages,
+            added: [] as string[],
+            members: {
+                add: async (id: string) => {
+                    if (log.notMembers.has(id)) throw new Error("Unknown Member");
+
+                    thread.added.push(id);
+                },
+            },
             url: `https://discord.com/channels/${GUILD}/thread`,
             isThread: () => true,
             send: async (payload: any) => void messages.push({ payload, text: json(payload.components.map((part: any) => part.toJSON())) }),
@@ -113,29 +121,50 @@ function World(rights = true) {
             setArchived: async (value: boolean) => void (thread.archived = value),
             delete: async () => {
                 thread.deleted = true;
-                forum.threads.cache.delete(thread.id);
+                channel.threads.cache.delete(thread.id);
                 channels.delete(thread.id);
             },
         };
 
-        forum.threads.cache.set(thread.id, thread);
+        channel.threads.cache.set(thread.id, thread);
         channels.set(thread.id, thread);
 
         return thread;
     };
-    const addForum = (id: string, parentId: string | null, name: string) => {
-        const forum = add(id, ChannelType.GuildForum, parentId, name);
+    /** Ein Text-Kanal mit privaten Threads, Nachrichten (senden, holen, bearbeiten) und Bot-Rechten. */
+    const addChannel = (id: string, parentId: string | null, name: string) => {
+        const channel = add(id, ChannelType.GuildText, parentId, name);
+        const sent: any[] = [];
 
-        forum.threads = {
+        channel.sent = sent;
+        channel.permissionsFor = () => ({ has: () => !log.lacks });
+        channel.send = async (payload: any) => {
+            const message: any = {
+                id: `m${sent.length + 1}`,
+                payload,
+                edits: 0,
+                text: json(payload.components.map((part: any) => part.toJSON())),
+                edit: async (next: any) => {
+                    message.edits++;
+                    message.text = json(next.components.map((part: any) => part.toJSON()));
+                },
+            };
+
+            sent.push(message);
+
+            return message;
+        };
+        channel.messages = { fetch: async (messageId: string) => sent.find((message) => message.id === messageId && !message.gone) ?? Promise.reject(new Error("Unknown Message")) };
+        channel.threads = {
             cache: new Collection<string, any>(),
             create: async (options: any) => {
                 log.threads.push(options);
 
-                return makeThread(forum, options.name);
+                return makeThread(channel, options.name);
             },
         };
 
-        return forum;
+        return channel;
     };
 
     add(CATEGORY, ChannelType.GuildCategory, null, "team-phoenix", { children: { cache: new Collection() } });
@@ -150,11 +179,11 @@ function World(rights = true) {
         channels: {
             cache: channels,
             create: async (options: any) => {
-                const forum = addForum(`8${++counter}00`, options.parent ?? null, options.name);
+                const channel = addChannel(`8${++counter}00`, options.parent ?? null, options.name);
 
-                log.created.push({ ...options, id: forum.id });
+                log.created.push({ ...options, id: channel.id });
 
-                return forum;
+                return channel;
             },
         },
         roles: { cache: roles },
@@ -181,7 +210,7 @@ function World(rights = true) {
     person(BOTUSER, "Bot", { user: { bot: true } });
     person(ADMIN, "Admin", { permissions: { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild } });
 
-    return { guild: guild as Guild, channels, log, person, addForum, members: members as Collection<string, GuildMember> };
+    return { guild: guild as Guild, channels, log, person, addChannel, members: members as Collection<string, GuildMember> };
 }
 
 type Built = ReturnType<typeof World>;
@@ -277,12 +306,13 @@ function checkPlaceholders(): void {
     check("Ein Wert wird nicht noch einmal ausgewertet", FillTryout("{user}", { user: "{team}", team: "x" }) === "{team}");
     check("Gleicher Platzhalter mehrfach", FillTryout("{team}/{team}", values) === "**Phoenix**/**Phoenix**");
 
-    const look = { tryoutId: 1, userId: MAX, userName: "Max", userAvatar: null, teamName: "Te*am [x](http://e.de)", staffId: LEA, server: "RL Nexus", since: 1_000_000, threadId: "55", pings: { roleId: ROLE, userIds: [NICO], more: 3 } };
+    const look = { tryoutId: 1, userId: MAX, userName: "Max", userAvatar: null, teamName: "Te*am [x](http://e.de)", staffId: LEA, server: "RL Nexus", since: 1_000_000, threadId: "55", pings: { roleId: ROLE, userIds: [NICO], more: 3 }, activeCount: 4 };
     const filled = TryoutValues(look);
 
     check("{user} und {staff} sind Erwähnungen, {thread} ein Kanal-Link", filled.user === `<@${MAX}>` && filled.staff === `<@${LEA}>` && filled.thread === "<#55>");
     check("Teamname wird maskiert (kein Markdown-Link)", !filled.team.includes("[x](") && filled.team.includes("\\["), filled.team);
     check("{members}: Rolle, Führung und „+N weitere“", filled.members === `<@&${ROLE}> <@${NICO}> +3 weitere`, filled.members);
+    check("{active_count} und Platzhalter der Kanal-Info", filled.active_count === "4" && FillTryout("{active_count}/{user}", filled) === `4/<@${MAX}>`);
     check("Threadname „Tryout-Name“, höchstens 100 Zeichen", TryoutThreadName("Max") === "Tryout-Max" && TryoutThreadName("x".repeat(200)).length === 100 && TryoutThreadName("  ") === "Tryout-Unbekannt");
 }
 
@@ -342,10 +372,10 @@ function checkSettings(): void {
     check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { ping: "alle" }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { welcome: 1 } }].every((input) => bad(input) !== ""));
     check("API: zu langer Text und zu lange Fußzeile", bad({ messages: { welcome: { text: "a".repeat(401) } } }).includes("400") && bad({ messages: { closing: { footer: "a".repeat(121) } } }).includes("120"));
 
-    const channels = (service as unknown as { CleanChannels(g: Guild, i: unknown, p: unknown): { tryoutForumId?: string | null } }).CleanChannels(guild, { kind: "category", tryoutForumId: "999" }, { ...EmptyChannels(), tryoutForumId: "123" });
+    const channels = (service as unknown as { CleanChannels(g: Guild, i: unknown, p: unknown): { tryoutChannelId?: string | null } }).CleanChannels(guild, { kind: "category", tryoutChannelId: "999" }, { ...EmptyChannels(), tryoutChannelId: "123" });
 
-    check("Das Team speichern im Dashboard behält das Forum und lässt sich keins unterschieben", channels.tryoutForumId === "123", String(channels.tryoutForumId));
-    check("Ältere Team-Zeilen ohne Forum lesen sich als „noch keins“", EmptyChannels().tryoutForumId === null && EmptyCreated().tryoutForumId === null);
+    check("Das Team speichern im Dashboard behält den Tryout-Kanal samt Info-Nachricht und lässt sich keinen unterschieben", channels.tryoutChannelId === "123", String(channels.tryoutChannelId));
+    check("Ältere Team-Zeilen ohne Kanal lesen sich als „noch keins“", EmptyChannels().tryoutChannelId === null && EmptyCreated().tryoutChannelId === null);
     check("Custom-ID: schreiben und lesen", json(ReadTryoutId(TryoutId("edit", 0, "closing"))) === json({ action: "edit", id: 0, kind: "closing" }) && ReadTryoutId("tryout:evil:1") === null && ReadTryoutId("tmove:end:1") === null);
 }
 
@@ -370,72 +400,107 @@ function checkRights(): void {
 
     check(`Höchstens ${TRYOUT_MAX_PINGS} Pings, der Rest als „weitere“`, big.userIds.length === TRYOUT_MAX_PINGS && big.more === 15);
 
-    const forum = TryoutForumOverwrites(GUILD, ROLE, BOT);
-    const entry = (id: string) => forum.find((item) => item.id === id)!;
+    const overwrites = TryoutChannelOverwrites(GUILD, ROLE, BOT);
+    const entry = (id: string) => overwrites.find((item) => item.id === id)!;
+    const NO_WRITING = [PermissionFlagsBits.SendMessages, PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads];
 
-    check(
-        "Forum mit Rolle: @everyone sieht nichts, Rolle sieht und schreibt, Bot verwaltet Threads",
-        entry(GUILD).deny.includes(PermissionFlagsBits.ViewChannel) && entry(ROLE).allow.includes(PermissionFlagsBits.ViewChannel) && entry(ROLE).allow.includes(PermissionFlagsBits.SendMessagesInThreads) && entry(ROLE).allow.includes(PermissionFlagsBits.SendMessages) && entry(BOT).allow.includes(PermissionFlagsBits.ManageThreads)
-    );
-    check("Bot steht vor @everyone", forum.findIndex((item) => item.id === BOT) < forum.findIndex((item) => item.id === GUILD));
-    check("Forum ohne Rolle: nichts setzen, erbt von der Kategorie", TryoutForumOverwrites(GUILD, null, BOT).length === 0);
+    check("Kanal mit Rolle: @everyone sieht nichts", entry(GUILD).deny.includes(PermissionFlagsBits.ViewChannel));
+    check("Rolle: ansehen, Verlauf lesen, in Threads schreiben", [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessagesInThreads].every((right) => entry(ROLE).allow.includes(right)));
+    check("Im Kanal selbst darf niemand schreiben außer dem Bot: Rolle und @everyone verweigert", NO_WRITING.every((right) => entry(ROLE).deny.includes(right) && entry(GUILD).deny.includes(right)) && !entry(ROLE).allow.includes(PermissionFlagsBits.SendMessages));
+    check("Bot: schreiben, private Threads anlegen, Threads verwalten", [PermissionFlagsBits.SendMessages, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.ManageThreads, PermissionFlagsBits.SendMessagesInThreads].every((right) => entry(BOT).allow.includes(right)) && entry(BOT).deny.length === 0);
+    check("Bot steht vor @everyone", overwrites.findIndex((item) => item.id === BOT) < overwrites.findIndex((item) => item.id === GUILD));
+
+    const open = TryoutChannelOverwrites(GUILD, null, BOT);
+
+    check("Kanal ohne Rolle: Sicht erbt von der Kategorie, schreiben darf trotzdem nur der Bot", open.length === 2 && !open.find((item) => item.id === GUILD)!.deny.includes(PermissionFlagsBits.ViewChannel) && NO_WRITING.every((right) => open.find((item) => item.id === GUILD)!.deny.includes(right)));
 
     const user = TryoutUserOverwrite(MAX);
 
     check(
-        "Tryout-User: ansehen, in Threads schreiben, Links/Embeds, Verlauf lesen",
-        [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory].every((right) => user.allow.includes(right)) && user.allow.length === TRYOUT_USER_ALLOW.length && user.type === OverwriteType.Member
+        "Tryout-User: ansehen, Verlauf lesen, in Threads schreiben, Links/Embeds und Dateien senden",
+        [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessagesInThreads, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles].every((right) => user.allow.includes(right)) && user.allow.length === TRYOUT_USER_ALLOW.length && user.type === OverwriteType.Member
     );
-    check("Tryout-User: keine eigenen Beiträge", user.deny.includes(PermissionFlagsBits.SendMessages) && user.deny.includes(PermissionFlagsBits.CreatePublicThreads) && user.deny.length === TRYOUT_USER_DENY.length);
+    check("Tryout-User: im Kanal selbst nichts schreiben, keine eigenen Threads", user.deny.includes(PermissionFlagsBits.SendMessages) && user.deny.includes(PermissionFlagsBits.CreatePublicThreads) && user.deny.length === TRYOUT_USER_DENY.length);
     check("OverwriteFlags: erlaubt true, verweigert false", OverwriteFlags(user).ViewChannel === true && OverwriteFlags(user).SendMessages === false);
+    check("Fehlende Bot-Rechte im Kanal werden benannt", MissingChannelRights({ permissionsFor: () => ({ has: () => false }) }, null).length === 5 && MissingChannelRights({ permissionsFor: () => ({ has: () => true }) }, null).length === 0);
     check("Fehlende Bot-Rechte werden benannt", MissingTryoutRights({ permissions: { has: () => false } } as never).length === 3 && MissingTryoutRights({ permissions: { has: () => true } } as never).length === 0 && MissingTryoutRights(null).length === 3);
 }
 
-async function checkForum(): Promise<void> {
-    console.log("\n  — Forum anlegen und nachziehen —");
+async function checkChannel(): Promise<void> {
+    console.log("\n  — Tryout-Kanal anlegen und nachziehen —");
 
     {
         const { world, state, service } = Setup();
 
-        check("Vorher: kein Team hat ein Forum", state.teams.every((team) => !team.channels.tryoutForumId));
-        check("Nachziehen legt für jedes Team ohne Forum eines an", (await service.EnsureGuild(world.guild)) === 2 && world.log.created.length === 2);
+        check("Vorher: kein Team hat einen Tryout-Kanal", state.teams.every((team) => !team.channels.tryoutChannelId));
+        check("Nachziehen legt für jedes Team ohne Tryout-Kanal einen an", (await service.EnsureGuild(world.guild)) === 2 && world.log.created.length === 2);
 
         const [phoenix, nova] = state.teams;
         const first = world.log.created[0];
 
-        check("Team mit Kategorie: Forum „tryouts“ in dieser Kategorie", first.name === "tryouts" && first.parent === CATEGORY && first.type === ChannelType.GuildForum, json(first));
-        check("Die Forum-ID steht in channels und created (löschbar mit dem Team)", phoenix!.channels.tryoutForumId === first.id && phoenix!.created.tryoutForumId === first.id);
-        check("Mit Rolle ist das Forum privat fürs Team", first.permissionOverwrites.some((item: any) => item.id === GUILD && item.deny.includes(PermissionFlagsBits.ViewChannel)) && first.permissionOverwrites.some((item: any) => item.id === ROLE));
+        check("Team mit Kategorie: Text-Kanal „tryouts“ in dieser Kategorie", first.name === "tryouts" && first.parent === CATEGORY && first.type === ChannelType.GuildText, json(first));
+        check("Die Kanal-ID steht in channels und created (löschbar mit dem Team)", phoenix!.channels.tryoutChannelId === first.id && phoenix!.created.tryoutChannelId === first.id);
+        check("Mit Rolle ist der Kanal privat fürs Team, geschrieben wird nur vom Bot", first.permissionOverwrites.some((item: any) => item.id === GUILD && item.deny.includes(PermissionFlagsBits.ViewChannel) && item.deny.includes(PermissionFlagsBits.SendMessages)) && first.permissionOverwrites.some((item: any) => item.id === ROLE && item.deny.includes(PermissionFlagsBits.SendMessages)) && first.permissionOverwrites.some((item: any) => item.id === BOT && item.allow.includes(PermissionFlagsBits.ManageThreads)));
         check("Team ohne Kategorie und Kanäle: ganz oben, mit Teamnamen im Kanalnamen", world.log.created[1].name === "tryouts-team-nova" && world.log.created[1].parent === null, world.log.created[1].name);
-        check("Ohne Rolle erbt das Forum (keine eigenen Rechte)", world.log.created[1].permissionOverwrites.length === 0 && nova!.channels.tryoutForumId === world.log.created[1].id);
+        check("Ohne Rolle: kein Eintrag für eine Rolle, schreiben darf trotzdem nur der Bot", world.log.created[1].permissionOverwrites.length === 2 && world.log.created[1].permissionOverwrites.every((item: any) => item.id === BOT || item.deny.includes(PermissionFlagsBits.SendMessages)) && nova!.channels.tryoutChannelId === world.log.created[1].id);
         check("Zweiter Lauf legt nichts mehr an", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 2);
         check("Die Kanäle des Teams bleiben unberührt", phoenix!.channels.textIds.join() === TEXT && phoenix!.channels.voiceIds.join() === VOICE && phoenix!.channels.categoryId === CATEGORY);
 
         world.channels.delete(first.id);
-        check("In Discord gelöschtes Forum wird neu angelegt", (await service.EnsureGuild(world.guild)) === 1 && world.log.created.length === 3 && state.teams[0]!.channels.tryoutForumId === world.log.created[2].id);
+        check("In Discord gelöschter Kanal wird neu angelegt", (await service.EnsureGuild(world.guild)) === 1 && world.log.created.length === 3 && state.teams[0]!.channels.tryoutChannelId === world.log.created[2].id);
     }
 
     {
         const { world, service } = Setup({ teams: [Team(1, "Team Phoenix", { channels: { ...EmptyChannels(), textIds: [TEXT], voiceIds: [] } })] });
 
         await service.EnsureGuild(world.guild);
-        check("Nur Text-Kanal gesetzt: das Forum kommt in dessen Kategorie", world.log.created[0].parent === CATEGORY);
+        check("Nur Text-Kanal gesetzt: der Kanal kommt in dessen Kategorie", world.log.created[0].parent === CATEGORY);
     }
 
     {
         const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")] });
-        const existing = world.addForum("555", CATEGORY, "tryouts");
+        const existing = world.addChannel("555", CATEGORY, "tryouts");
 
         await service.EnsureGuild(world.guild);
-        check("Ein vorhandenes Forum „tryouts“ in der Kategorie wird übernommen, nicht doppelt angelegt und nie mitgelöscht", state.teams[0]!.channels.tryoutForumId === existing.id && state.teams[0]!.created.tryoutForumId === null && world.log.created.length === 0);
+        check("Ein schon vorhandener Kanal „tryouts“ wird nicht übernommen (könnte offen beschreibbar sein), der Bot legt einen eigenen an", state.teams[0]!.channels.tryoutChannelId !== existing.id && world.log.created.length === 1 && state.teams[0]!.created.tryoutChannelId === state.teams[0]!.channels.tryoutChannelId);
+    }
+
+    {
+        const { world, state, service } = Setup({ teams: [Team(1, "Team Phoenix")], settings: { messages: { ...DefaultTryoutMessages(), channel: { title: "Hallo {team}", text: "{active_count} laufen bei {team} auf {server}", footer: "" } } } });
+
+        await service.EnsureGuild(world.guild);
+
+        const channel = world.channels.get(state.teams[0]!.channels.tryoutChannelId!);
+        const info = channel.sent[0];
+
+        check("Info-Nachricht: genau eine im neuen Kanal, ID bei den Kanälen des Teams gespeichert", channel.sent.length === 1 && state.teams[0]!.channels.tryoutMessageId === info.id);
+        check("… mit den Texten aus den Einstellungen und Platzhaltern ({team}, {server}, {active_count})", info.text.includes("Hallo **Team Phoenix**") && info.text.includes("0 laufen bei **Team Phoenix** auf RL Nexus"), info.text);
+        check("… ohne Knöpfe und ohne Ping", !info.text.includes("custom_id") && info.payload.allowedMentions.users.length === 0 && info.payload.allowedMentions.roles.length === 0);
+
+        await service.EnsureGuild(world.guild);
+        check("Ein weiterer Lauf postet nichts doppelt", channel.sent.length === 1);
+
+        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { title: "Neu {team}", text: "{active_count}", footer: "F" } } };
+        await service.RefreshInfos(world.guild);
+        check("Textänderung: dieselbe Nachricht wird bearbeitet, keine neue", channel.sent.length === 1 && info.edits === 1 && info.text.includes("Neu **Team Phoenix**"), info.text);
+
+        info.gone = true;
+        await service.RefreshInfos(world.guild);
+        check("In Discord gelöschte Info-Nachricht: es kommt eine neue, die neue ID wird gespeichert", channel.sent.length === 2 && state.teams[0]!.channels.tryoutMessageId === channel.sent[1].id);
+
+        const tryout = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        check("Ein neues Tryout zählt in der Info hoch ({active_count})", channel.sent[1].edits === 1 && channel.sent[1].text.includes("\"content\":\"1\""), channel.sent[1].text);
+        await service.End(world.guild, tryout.tryout.id);
+        check("Beenden zählt wieder herunter", channel.sent[1].edits === 2 && channel.sent[1].text.includes("\"content\":\"0\""), channel.sent[1].text);
     }
 
     {
         const { world, state, service } = Setup();
         const team = state.teams[0]!;
-        const [a, b] = await Promise.all([service.EnsureForum(world.guild, team), service.EnsureForum(world.guild, team)]);
+        const [a, b] = await Promise.all([service.EnsureChannel(world.guild, team), service.EnsureChannel(world.guild, team)]);
 
-        check("Zwei gleichzeitige Aufrufe legen nur ein Forum an", a === b && world.log.created.length === 1);
+        check("Zwei gleichzeitige Aufrufe legen nur einen Kanal an", a === b && world.log.created.length === 1);
     }
 
     {
@@ -457,7 +522,7 @@ async function checkForum(): Promise<void> {
     {
         const { world, service } = Setup({ rights: false });
 
-        check("Ohne Rechte: kein Forum, kein Absturz", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 0);
+        check("Ohne Rechte: kein Kanal, kein Absturz", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 0);
         check("… und der nächste Lauf versucht es nicht gleich wieder (Pause)", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 0);
     }
 }
@@ -469,23 +534,27 @@ async function checkStart(): Promise<void> {
     const staff = who(world, LEA);
     const target = who(world, MAX);
     const done = await service.Start(world.guild, { teamId: 1, target, staff });
-    const forumId = state.teams[0]!.channels.tryoutForumId!;
-    const forum = world.channels.get(forumId);
+    const channelId = state.teams[0]!.channels.tryoutChannelId!;
+    const channel = world.channels.get(channelId);
 
-    check("Thread „Tryout-Max“ im Forum des Teams", done.thread.name === "Tryout-Max" && done.thread.parentId === forumId);
-    check("Das Forum wurde dafür nachgezogen (spätestens beim ersten /tryout)", !!forumId && world.log.created.length === 1);
+    check("Thread „Tryout-Max“ im Tryout-Kanal des Teams", done.thread.name === "Tryout-Max" && done.thread.parentId === channelId);
+    check("Der Thread ist privat und nicht einladbar (Mitglieder holt nur der Bot)", world.log.threads[0].type === ChannelType.PrivateThread && world.log.threads[0].invitable === false, json(world.log.threads[0]));
+    check("Der Kanal wurde dafür nachgezogen (spätestens beim ersten /tryout)", !!channelId && world.log.created.length === 1);
     check("Thread archiviert sich laut Einstellung (7 Tage)", world.log.threads[0].autoArchiveDuration === 10080);
     check("Gespeichert: Team, User, Thread, Eintragende", state.rows.length === 1 && state.rows[0]!.userId === MAX && state.rows[0]!.threadId === done.thread.id && state.rows[0]!.staffId === LEA && state.rows[0]!.endedAt === null);
 
-    const rights = forum.permissionOverwrites.map.get(MAX);
+    const rights = channel.permissionOverwrites.map.get(MAX);
 
-    check("Der User bekommt Rechte auf dem Forum: sehen, in Threads schreiben, keine eigenen Beiträge", rights?.ViewChannel === true && rights?.SendMessagesInThreads === true && rights?.EmbedLinks === true && rights?.ReadMessageHistory === true && rights?.SendMessages === false, json(rights));
+    check("Der User bekommt Rechte auf dem Tryout-Kanal: sehen, Verlauf, in Threads schreiben, Links/Embeds, Dateien - im Kanal selbst nichts", rights?.ViewChannel === true && rights?.SendMessagesInThreads === true && rights?.EmbedLinks === true && rights?.AttachFiles === true && rights?.ReadMessageHistory === true && rights?.SendMessages === false && rights?.CreatePublicThreads === false && rights?.CreatePrivateThreads === false, json(rights));
     check(
         "Der Team-Text-Chat, der Voice und die Kategorie bekommen keinen Eintrag für den User",
         !world.channels.get(TEXT).permissionOverwrites.map.has(MAX) && !world.channels.get(VOICE).permissionOverwrites.map.has(MAX) && !world.channels.get(CATEGORY).permissionOverwrites.map.has(MAX)
     );
 
     const thread = done.thread as any;
+
+    check("Der Bot holt den User und alle Team-Mitglieder (players[].discordId) einzeln in den Thread - nicht den ohne Discord-Konto", [...thread.added].sort().join() === [LEA, MAX, NICO, TOM].sort().join(), thread.added.join());
+    check("Nicht aufgenommen werden Fremde", !thread.added.includes(JANA) && !thread.added.includes(ADMIN));
     const welcome = thread.messages[0] as IFakeMessage;
 
     check("Bot-Nachricht im Thread: Container mit Ping auf User und Team-Rolle", welcome.payload.allowedMentions.users.includes(MAX) && welcome.payload.allowedMentions.roles.includes(ROLE) && welcome.text.includes(`<@${MAX}>`) && welcome.text.includes(`<@&${ROLE}>`) && welcome.payload.allowedMentions.parse.length === 0);
@@ -508,7 +577,7 @@ async function checkStart(): Promise<void> {
     const second = await service.Start(world.guild, { teamId: 2, target, staff: who(world, ADMIN) });
 
     check("Dasselbe Tryout bei einem anderen Team ist erlaubt (Admin darf überall)", second.tryout.teamId === 2 && state.rows.filter((row) => row.userId === MAX).length === 2);
-    check("Ohne Rolle: das Forum erbt, der User bekommt trotzdem nur dort Rechte", world.channels.get(state.teams[1]!.channels.tryoutForumId!).permissionOverwrites.map.has(MAX));
+    check("Ohne Rolle: der User bekommt trotzdem nur auf dem Tryout-Kanal Rechte", world.channels.get(state.teams[1]!.channels.tryoutChannelId!).permissionOverwrites.map.has(MAX));
     check("Ohne Rolle wird niemand per Rolle gepingt", (second.thread as any).messages[0].payload.allowedMentions.roles.length === 0);
 
     check("Stamm darf nicht (Einstellung „Führung“)", (await fail(() => service.Start(world.guild, { teamId: 1, target: who(world, NICO), staff: who(world, TOM) }))).includes("keine Tryouts"));
@@ -531,6 +600,19 @@ async function checkStart(): Promise<void> {
     check("Rechte lassen sich nicht setzen: Fehlermeldung, nichts gespeichert, kein Thread", rejected.includes("Rechte") && state.rows.length === before && !world.log.threads.some((options) => options.name === "Tryout-Neu"), rejected);
     world.log.rightsFail = false;
 
+    world.log.lacks = true;
+
+    const lacking = await fail(() => service.Start(world.guild, { teamId: 1, target: world.person("1013", "Neu4"), staff }));
+
+    check("Fehlen dem Bot Rechte im Tryout-Kanal: saubere Meldung mit den fehlenden Rechten, nichts angelegt", lacking.includes("Private Threads erstellen") && lacking.includes("Threads verwalten") && !state.rows.some((row) => row.userId === "1013"), lacking);
+    world.log.lacks = false;
+    world.log.notMembers.add(TOM);
+
+    const partial = await service.Start(world.guild, { teamId: 1, target: world.person("1014", "Neu5"), staff });
+
+    check("Ein Teammitglied, das nicht aufgenommen werden kann, hält das Tryout nicht auf", partial.missed === 1 && !(partial.thread as any).added.includes(TOM) && (partial.thread as any).added.includes(LEA) && partial.tryout.userId === "1014");
+    world.log.notMembers.clear();
+
     check("Vorschläge: nur Teams, die der Mensch verwalten darf", (await service.TeamsFor(world.guild, staff)).length === 2 && (await service.TeamsFor(world.guild, who(world, TOM))).length === 0 && (await service.TeamsFor(world.guild, who(world, ADMIN))).length === 2 && (await service.TeamsFor(world.guild, who(world, MAX))).length === 0);
 
     const custom = TryoutWelcomeMessage(done.look, { messages: TryoutMessagesOf({ welcome: { title: "Yo {team}", text: "Hi {user}", footer: "" } }, undefined) });
@@ -545,13 +627,13 @@ async function checkEnd(): Promise<void> {
         const { world, state, service } = Setup({ settings: { onEnd } });
         const { tryout, thread: made } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
         const thread = made as any;
-        const forum = world.channels.get(tryout.forumId);
+        const channel = world.channels.get(tryout.channelId);
 
-        check(`[${onEnd}] Vorher darf der User das Forum sehen`, forum.permissionOverwrites.map.has(MAX));
+        check(`[${onEnd}] Vorher darf der User den Tryout-Kanal sehen`, channel.permissionOverwrites.map.has(MAX));
 
         const { problems } = await service.End(world.guild, tryout.id);
 
-        check(`[${onEnd}] Rechte im Forum sind wieder weg`, !forum.permissionOverwrites.map.has(MAX));
+        check(`[${onEnd}] Rechte im Tryout-Kanal sind wieder weg`, !channel.permissionOverwrites.map.has(MAX));
         check(`[${onEnd}] Gespeichert als beendet`, state.rows[0]!.endedAt !== null && problems.length === 0, problems.join());
 
         if (onEnd === "delete") check("[delete] Thread wird gelöscht, kein Abschluss davor", thread.deleted && thread.messages.length === 1);
@@ -592,7 +674,7 @@ async function checkEnd(): Promise<void> {
 
         const { problems } = await service.End(world.guild, tryout.id);
 
-        check("Discord lehnt das Sperren ab: das Tryout ist trotzdem zu, die Antwort nennt das Problem", problems.length === 1 && !world.channels.get(tryout.forumId).permissionOverwrites.map.has(MAX));
+        check("Discord lehnt das Sperren ab: das Tryout ist trotzdem zu, die Antwort nennt das Problem", problems.length === 1 && !world.channels.get(tryout.channelId).permissionOverwrites.map.has(MAX));
     }
 
     {
@@ -600,9 +682,9 @@ async function checkEnd(): Promise<void> {
         const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
 
         world.channels.delete(tryout.threadId);
-        world.channels.delete(tryout.forumId);
+        world.channels.delete(tryout.channelId);
 
-        check("Thread und Forum in Discord schon gelöscht: Beenden klappt trotzdem", (await service.End(world.guild, tryout.id)).problems.length === 0);
+        check("Thread und Tryout-Kanal in Discord schon gelöscht: Beenden klappt trotzdem", (await service.End(world.guild, tryout.id)).problems.length === 0);
     }
 
     {
@@ -626,7 +708,7 @@ async function checkEnd(): Promise<void> {
         const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
 
         await service.DropTeam(world.guild, 1);
-        check("Team gelöscht: der Tryout-User verliert seine Rechte im Forum", !world.channels.get(tryout.forumId).permissionOverwrites.map.has(MAX));
+        check("Team gelöscht: der Tryout-User verliert seine Rechte im Tryout-Kanal", !world.channels.get(tryout.channelId).permissionOverwrites.map.has(MAX));
     }
 }
 
@@ -687,6 +769,14 @@ async function checkButtons(): Promise<void> {
 
     check("Fenster speichern: Text gekappt auf 400, Panel zeigt den neuen Titel", state.tryout.messages.welcome.title === "Neu für {team}" && state.tryout.messages.welcome.text.length === 400 && submitted.includes("Neu für"));
     check("Der Abschlusstext bleibt dabei unberührt", state.tryout.messages.closing.text === DefaultTryoutMessages().closing.text);
+    const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
+    const editsBefore = info.edits;
+
+    fields.title = "Info neu {team}";
+    fields.text = "Text {active_count}";
+    await click(ADMIN, TryoutId("modal", 0, "channel"), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
+    check("Info-Text im Panel ändern: gespeichert und die Nachricht im Kanal sofort bearbeitet", state.tryout.messages.channel.title === "Info neu {team}" && info.edits === editsBefore + 1 && info.text.includes("Info neu **Team Phoenix**"), info.text);
+    check("Das Panel bietet auch „Info im Kanal“ an und die Vorschau kennt sie", json(panel.components.map((entry: any) => entry.toJSON())).includes("Info im Kanal") && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("Info neu"));
     await click(ADMIN, TryoutId("reset", 0, "welcome"));
     check("Standard setzt nur diesen Text zurück", json(state.tryout.messages.welcome) === json(DefaultTryoutMessages().welcome));
 }
@@ -695,7 +785,7 @@ async function main(): Promise<void> {
     checkPlaceholders();
     checkSettings();
     checkRights();
-    await checkForum();
+    await checkChannel();
     await checkStart();
     await checkEnd();
     await checkButtons();

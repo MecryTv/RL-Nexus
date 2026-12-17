@@ -8,7 +8,7 @@ import { TeamError } from "../../services/TeamService";
 import { Name } from "../../builder/TeamMoveView";
 
 /**
- * /tryout (J-0044): Probetraining im Forum des Teams anlegen, beenden, auflisten
+ * /tryout (J-0044): Probetraining im Tryout-Kanal des Teams anlegen, beenden, auflisten
  * und die Texte ändern. Wer es nutzen darf, steht in den Einstellungen des
  * Teams-Moduls (Vorgabe: Captain, Co-Captain, Manager). Siehe docs/Teams.md.
  */
@@ -30,7 +30,7 @@ export default class Tryout extends Command {
             .addSubcommand((sub) =>
                 sub
                     .setName("add")
-                    .setDescription("Legt ein Tryout an: ein Thread im Forum des Teams")
+                    .setDescription("Legt ein Tryout an: ein privater Thread im Kanal des Teams")
                     .addUserOption((option) => option.setName("user").setDescription("Wer das Tryout macht").setRequired(true))
                     .addStringOption((option) => option.setName("team").setDescription("Bei welchem Team").setRequired(true).setAutocomplete(true))
             )
@@ -62,7 +62,7 @@ export default class Tryout extends Command {
 
                     if (!(target instanceof GuildMember)) throw new TeamError("Diese Person ist nicht auf dem Server.");
 
-                    // Anlegen dauert (Forum, Rechte, Thread): erst antworten, dann arbeiten.
+                    // Anlegen dauert (Kanal, Rechte, Thread, Mitglieder): erst antworten, dann arbeiten.
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
                     const { thread, look } = await service.Start(guild, { teamId, target, staff: member });

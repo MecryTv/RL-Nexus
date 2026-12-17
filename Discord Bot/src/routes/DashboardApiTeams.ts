@@ -367,8 +367,11 @@ export default class DashboardApiTeams extends Route {
 
                 const saved = await service.SaveSettings(guild, body.settings, member);
 
-                // J-0044: Frisch eingeschaltet - Teams ohne Forum bekommen eins, ohne auf den nächsten Lauf zu warten.
+                // J-0044: Frisch eingeschaltet - Teams ohne Tryout-Kanal bekommen einen, ohne auf den nächsten Lauf zu warten.
                 if (tryout !== undefined && saved.tryout.enabled) void this.client.tryoutService.EnsureGuild(guild, true).catch(() => undefined);
+
+                // Geänderte Texte: die Info-Nachricht in den Kanälen nachziehen.
+                if (tryout !== undefined) void this.client.tryoutService.RefreshInfos(guild).catch(() => undefined);
 
                 return { ok: true, settings: saved };
             }

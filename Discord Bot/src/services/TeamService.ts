@@ -1182,7 +1182,7 @@ export default class TeamService {
         await this.Withdraw(guild, team).catch(() => undefined);
         // W-0095: Das Panel „Verfügbarkeit“ gehört zum Team.
         await this.client.absenceService.DropPanel(guild, id).catch(() => undefined);
-        // J-0044: Laufende Tryouts verlieren ihre Rechte im Forum, auch wenn das Forum bleibt.
+        // J-0044: Laufende Tryouts verlieren ihre Rechte im Tryout-Kanal, auch wenn er bleibt.
         await this.client.tryoutService.DropTeam(guild, id).catch(() => undefined);
         await this.client.teams.Remove(id);
 
@@ -1312,12 +1312,12 @@ export default class TeamService {
             await this.client.teams.Save(id, { roleId, channels, created });
         }
 
-        // J-0044: Das Tryout-Forum kommt mit den Kanälen des Teams (Kategorie und Rolle stehen jetzt).
+        // J-0044: Der Tryout-Kanal kommt mit den Kanälen des Teams (Kategorie und Rolle stehen jetzt).
         if (rooms && settings.tryout.enabled) {
-            const forum = await this.client.tryoutService.EnsureForum(guild, await this.Team(guild.id, id)).catch(() => null);
-            const had = before.channels.tryoutForumId && guild.channels.cache.has(before.channels.tryoutForumId);
+            const channel = await this.client.tryoutService.EnsureChannel(guild, await this.Team(guild.id, id)).catch(() => null);
+            const had = before.channels.tryoutChannelId && guild.channels.cache.has(before.channels.tryoutChannelId);
 
-            if (forum && !had) (forum.id === (await this.Team(guild.id, id)).created.tryoutForumId ? made : found).push(`💬 ${forum.name}`);
+            if (channel && !had) made.push(`#${channel.name}`);
         }
 
         const team = await this.Team(guild.id, id);
@@ -1393,7 +1393,7 @@ export default class TeamService {
         const reason = "RL Team-Übersicht: Team gelöscht";
 
         if (cleanup.channels) {
-            for (const channelId of [...created.textIds, ...created.voiceIds, ...(created.tryoutForumId ? [created.tryoutForumId] : [])]) {
+            for (const channelId of [...created.textIds, ...created.voiceIds, ...(created.tryoutChannelId ? [created.tryoutChannelId] : [])]) {
                 await guild.channels.cache.get(channelId)?.delete(reason).catch(() => undefined);
             }
 
@@ -1556,8 +1556,9 @@ export default class TeamService {
                 input.categoryId === undefined ? previous.categoryId : category?.type === ChannelType.GuildCategory ? category.id : null,
             textIds: list(input.textIds, previous.textIds, false),
             voiceIds: list(input.voiceIds, previous.voiceIds, true),
-            // J-0044: Das Tryout-Forum führt der Bot selbst, der Browser kennt es nicht.
-            tryoutForumId: previous.tryoutForumId ?? null,
+            // J-0044: Tryout-Kanal und seine Info-Nachricht führt der Bot selbst, der Browser kennt sie nicht.
+            tryoutChannelId: previous.tryoutChannelId ?? null,
+            tryoutMessageId: previous.tryoutMessageId ?? null,
         };
     }
 

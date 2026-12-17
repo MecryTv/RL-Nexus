@@ -1,6 +1,6 @@
 /**
  * Tryouts (J-0044): die reine Logik - wer /tryout nutzen darf, wer gepingt wird
- * und welche Rechte Team, Bot und der Tryout-User im Forum bekommen. Der
+ * und welche Rechte Team, Bot und der Tryout-User im Tryout-Kanal bekommen. Der
  * Ablauf steht in services/TryoutService.ts.
  */
 import { GuildMember, OverwriteType, PermissionFlagsBits } from "discord.js";
@@ -20,37 +20,54 @@ export interface ITryoutOverwrite {
 /** Wer ein Team führt: darf Tryouts eintragen (Vorgabe) und wird bei „leaders“ gepingt. */
 export const TRYOUT_LEADERS: readonly TeamRole[] = ["captain", "cocaptain", "manager"];
 
-/** Das Team: sieht das Forum, schreibt Beiträge und antwortet in Threads. */
-export const TRYOUT_TEAM_RIGHTS: readonly bigint[] = [P.ViewChannel, P.SendMessages, P.SendMessagesInThreads, P.ReadMessageHistory, P.EmbedLinks, P.AttachFiles];
+/** Niemand außer dem Bot schreibt im Kanal selbst: weder Nachrichten noch eigene Threads. */
+export const TRYOUT_NO_WRITING: readonly bigint[] = [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads];
 
-/** Der Bot im Forum: Beiträge anlegen, Threads schreiben und verwalten (archivieren, sperren, löschen). */
-export const TRYOUT_BOT_RIGHTS: readonly bigint[] = [P.ViewChannel, P.SendMessages, P.SendMessagesInThreads, P.ReadMessageHistory, P.EmbedLinks, P.AttachFiles, P.ManageThreads];
+/** Das Team: Kanal ansehen, Verlauf lesen, in den Threads schreiben. */
+export const TRYOUT_TEAM_ALLOW: readonly bigint[] = [P.ViewChannel, P.ReadMessageHistory, P.SendMessagesInThreads, P.EmbedLinks, P.AttachFiles];
 
-/** Der Tryout-User: ansehen, in Threads schreiben, Links und Embeds senden, den Verlauf lesen. */
-export const TRYOUT_USER_ALLOW: readonly bigint[] = [P.ViewChannel, P.SendMessagesInThreads, P.EmbedLinks, P.ReadMessageHistory];
+/** Der Bot: schreibt die Info-Nachricht, legt private Threads an und verwaltet sie (archivieren, sperren, löschen). */
+export const TRYOUT_BOT_RIGHTS: readonly bigint[] = [P.ViewChannel, P.SendMessages, P.SendMessagesInThreads, P.ReadMessageHistory, P.EmbedLinks, P.AttachFiles, P.ManageThreads, P.CreatePrivateThreads];
 
-/** Keine eigenen Beiträge: im Forum heißt „Nachrichten senden“ einen neuen Beitrag anlegen. */
-export const TRYOUT_USER_DENY: readonly bigint[] = [P.SendMessages, P.CreatePublicThreads, P.CreatePrivateThreads];
+/** Der Tryout-User: Kanal ansehen, Verlauf lesen, in seinem Thread schreiben, Links/Embeds und Dateien senden. */
+export const TRYOUT_USER_ALLOW: readonly bigint[] = [P.ViewChannel, P.ReadMessageHistory, P.SendMessagesInThreads, P.EmbedLinks, P.AttachFiles];
+
+/** Im Kanal selbst nichts schreiben - ausdrücklich, damit auch eine Rolle des Users es nicht aufhebt. */
+export const TRYOUT_USER_DENY: readonly bigint[] = TRYOUT_NO_WRITING;
 
 /**
- * Die Rechte des Forums selbst. Mit Team-Rolle sehen es nur Rolle und Bot - der
- * Tryout-User kommt einzeln dazu (TryoutUserOverwrite). Ohne Rolle gibt es nichts
- * zu setzen, das Forum erbt von der Kategorie. Bot zuerst, @everyone zuletzt: sonst
+ * Die Rechte des Tryout-Kanals. Mit Team-Rolle sehen ihn nur Rolle und Bot - der Tryout-User
+ * kommt einzeln dazu (TryoutUserOverwrite). Ohne Rolle erbt der Kanal die Sicht von der
+ * Kategorie. Schreiben darf in beiden Fällen nur der Bot. Bot zuerst, @everyone zuletzt: sonst
  * verlöre der Bot (ohne Administrator) die Sicht, bevor er seine Einträge setzt.
  */
-export function TryoutForumOverwrites(everyoneId: string, roleId: string | null, botId: string): ITryoutOverwrite[] {
-    if (!roleId) return [];
-
+export function TryoutChannelOverwrites(everyoneId: string, roleId: string | null, botId: string): ITryoutOverwrite[] {
     return [
         { id: botId, type: OverwriteType.Member, allow: [...TRYOUT_BOT_RIGHTS], deny: [] },
-        { id: roleId, type: OverwriteType.Role, allow: [...TRYOUT_TEAM_RIGHTS], deny: [] },
-        { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [P.ViewChannel] },
+        ...(roleId ? [{ id: roleId, type: OverwriteType.Role, allow: [...TRYOUT_TEAM_ALLOW], deny: [...TRYOUT_NO_WRITING] }] : []),
+        { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [...(roleId ? [P.ViewChannel] : []), ...TRYOUT_NO_WRITING] },
     ];
 }
 
-/** Der Eintrag für den Tryout-User - nur auf dem Forum, nie auf dem Team-Chat. */
+/** Der Eintrag für den Tryout-User - nur auf dem Tryout-Kanal, nie auf dem Team-Chat. */
 export function TryoutUserOverwrite(userId: string): ITryoutOverwrite {
     return { id: userId, type: OverwriteType.Member, allow: [...TRYOUT_USER_ALLOW], deny: [...TRYOUT_USER_DENY] };
+}
+
+/** Rechte, die der Bot im Kanal selbst haben muss (Info-Nachricht, private Threads anlegen, verwalten), so benannt wie in Discord. */
+export const TRYOUT_BOT_CHANNEL_RIGHTS: readonly { flag: bigint; name: string }[] = [
+    { flag: P.ViewChannel, name: "Kanal ansehen" },
+    { flag: P.SendMessages, name: "Nachrichten senden" },
+    { flag: P.CreatePrivateThreads, name: "Private Threads erstellen" },
+    { flag: P.SendMessagesInThreads, name: "In Threads schreiben" },
+    { flag: P.ManageThreads, name: "Threads verwalten" },
+];
+
+/** Was dem Bot im Tryout-Kanal fehlt. */
+export function MissingChannelRights(channel: { permissionsFor(user: never): { has(flag: bigint): boolean } | null }, me: unknown): string[] {
+    const rights = channel.permissionsFor(me as never);
+
+    return TRYOUT_BOT_CHANNEL_RIGHTS.filter(({ flag }) => !rights?.has(flag)).map(({ name }) => name);
 }
 
 /** Für permissionOverwrites.edit: true erlaubt, false verweigert, alles andere bleibt. */

@@ -141,8 +141,10 @@ export interface ITeamChannels {
     categoryId: string | null;
     textIds: string[];
     voiceIds: string[];
-    /** J-0044: der Forum-Kanal „tryouts“ des Teams. Fehlt bei älteren Zeilen (null): der Bot legt ihn nach. */
-    tryoutForumId?: string | null;
+    /** J-0044: der Text-Kanal „tryouts“ des Teams. Fehlt bei älteren Zeilen (null): der Bot legt ihn nach. */
+    tryoutChannelId?: string | null;
+    /** J-0044: die Info-Nachricht des Bots in diesem Kanal (eine je Team, wird bearbeitet). */
+    tryoutMessageId?: string | null;
 }
 
 /**
@@ -154,8 +156,8 @@ export interface ITeamCreated {
     categoryId: string | null;
     textIds: string[];
     voiceIds: string[];
-    /** J-0044: das Tryout-Forum, falls der Bot es selbst angelegt hat - nur das löscht das Team mit. */
-    tryoutForumId?: string | null;
+    /** J-0044: der Tryout-Kanal, falls der Bot es selbst angelegt hat - nur das löscht das Team mit. */
+    tryoutChannelId?: string | null;
 }
 
 export interface ITeam {

@@ -1,5 +1,5 @@
 /**
- * Tryouts (J-0044): Probetraining im Forum-Kanal „tryouts“ des Teams. Eigene
+ * Tryouts (J-0044): Probetraining im Text-Kanal „tryouts“ des Teams, je Tryout ein privater Thread. Eigene
  * Datei ohne Importe, weil auch das Dashboard sie liest. Siehe docs/Teams.md.
  */
 
@@ -10,8 +10,8 @@ export interface ITryoutText {
     footer: string;
 }
 
-/** welcome: die Begrüßung im Thread. closing: der Abschluss, wenn das Tryout endet. */
-export type TryoutMessageKind = "welcome" | "closing";
+/** channel: die Info-Nachricht des Bots im Kanal „tryouts“. welcome: die Begrüßung im Thread. closing: der Abschluss, wenn das Tryout endet. */
+export type TryoutMessageKind = "channel" | "welcome" | "closing";
 
 /** Wer wen pingt: "role" die Team-Rolle, "leaders" Captain, Co-Captain und Manager einzeln, "none" niemanden außer dem Tryout-User. */
 export type TryoutPing = "role" | "leaders" | "none";
@@ -38,7 +38,7 @@ export interface ITryout {
     guildId: string;
     teamId: number;
     userId: string;
-    forumId: string;
+    channelId: string;
     threadId: string;
     /** Wer es eingetragen hat. */
     staffId: string;

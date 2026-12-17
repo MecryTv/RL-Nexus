@@ -315,11 +315,11 @@ export function DefaultTeamSettings(): ITeamSettings {
 export const MAX_TEAM_CHANNELS = 10;
 
 export function EmptyChannels(): ITeamChannels {
-    return { kind: "channels", categoryId: null, textIds: [], voiceIds: [], tryoutForumId: null };
+    return { kind: "channels", categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null, tryoutMessageId: null };
 }
 
 export function EmptyCreated(): ITeamCreated {
-    return { roleId: null, categoryId: null, textIds: [], voiceIds: [], tryoutForumId: null };
+    return { roleId: null, categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null };
 }
 
 export function EmptyPeaks(): Record<PlaylistSlot, number | null> {

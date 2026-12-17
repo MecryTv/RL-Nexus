@@ -7,7 +7,7 @@ export interface ITeamTryoutRow {
     guild_id: string;
     team_id: number;
     user_id: string;
-    forum_id: string;
+    channel_id: string;
     thread_id: string;
     staff_id: string;
     created_at: number | string;
@@ -20,7 +20,7 @@ function ToTryout(row: ITeamTryoutRow): ITryout {
         guildId: row.guild_id,
         teamId: Number(row.team_id),
         userId: row.user_id,
-        forumId: row.forum_id,
+        channelId: row.channel_id,
         threadId: row.thread_id,
         staffId: row.staff_id,
         createdAt: Number(row.created_at),
@@ -36,12 +36,12 @@ export default class TeamTryouts extends Model<ITeamTryoutRow> {
     readonly Table: TableName = TABLES.teamTryouts;
     readonly Key = ["id"] as const;
 
-    async Create(input: Pick<ITryout, "guildId" | "teamId" | "userId" | "forumId" | "threadId" | "staffId">): Promise<ITryout> {
+    async Create(input: Pick<ITryout, "guildId" | "teamId" | "userId" | "channelId" | "threadId" | "staffId">): Promise<ITryout> {
         const result = await this.Insert({
             guild_id: input.guildId,
             team_id: input.teamId,
             user_id: input.userId,
-            forum_id: input.forumId,
+            channel_id: input.channelId,
             thread_id: input.threadId,
             staff_id: input.staffId,
             created_at: Date.now(),

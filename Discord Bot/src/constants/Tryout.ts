@@ -9,8 +9,8 @@ import type { ITryoutSettings, ITryoutText, TryoutAccess, TryoutEnding, TryoutMe
 /** Der Anfang der Custom-IDs: tryout:<aktion>:<id>[:<art>]. */
 export const TRYOUT_PREFIX = "tryout";
 
-/** Name des Forum-Kanals je Team. */
-export const TRYOUT_FORUM_NAME = "tryouts";
+/** Name des Text-Kanals je Team. */
+export const TRYOUT_CHANNEL_NAME = "tryouts";
 
 /** Wie lang die bearbeitbaren Texte höchstens sein dürfen - wie bei Team Move. */
 export const TRYOUT_TEXT_MAX = 400;
@@ -21,7 +21,7 @@ export const TRYOUT_THREAD_MAX = 100;
 /** So viele Teammitglieder pingt eine Nachricht höchstens (wie Team Move). */
 export const TRYOUT_MAX_PINGS = 25;
 
-export const TRYOUT_KINDS: readonly TryoutMessageKind[] = ["welcome", "closing"];
+export const TRYOUT_KINDS: readonly TryoutMessageKind[] = ["channel", "welcome", "closing"];
 export const TRYOUT_PINGS: readonly TryoutPing[] = ["role", "leaders", "none"];
 export const TRYOUT_ACCESS: readonly TryoutAccess[] = ["leaders", "squad", "admins"];
 export const TRYOUT_ENDINGS: readonly TryoutEnding[] = ["archive_lock", "archive", "delete"];
@@ -29,6 +29,7 @@ export const TRYOUT_ENDINGS: readonly TryoutEnding[] = ["archive_lock", "archive
 export const TRYOUT_ARCHIVE_MINUTES: readonly number[] = [1440, 4320, 10080];
 
 export const TRYOUT_KIND_LABELS: Record<TryoutMessageKind, string> = {
+    channel: "Info im Kanal",
     welcome: "Begrüßung im Thread",
     closing: "Abschluss beim Beenden",
 };
@@ -38,6 +39,11 @@ export const TRYOUT_ENDING_LABELS: Record<TryoutEnding, string> = { archive_lock
 
 export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
     return {
+        channel: {
+            title: "🎯 Tryouts bei {team}",
+            text: "Hier laufen die Tryouts von {team}. Jedes Tryout hat einen eigenen privaten Thread, den nur der Tryout-User und das Team sehen. Gerade laufen: {active_count}.",
+            footer: "{server}",
+        },
         welcome: {
             title: "🎯 Tryout bei {team}",
             text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.",
@@ -60,6 +66,7 @@ export const TRYOUT_PLACEHOLDERS: readonly { key: string; label: string; sample:
     { key: "server", label: "Name des Servers", sample: "RL Nexus" },
     { key: "since", label: "Seit wann (Datum)", sample: "14.12.2026" },
     { key: "thread", label: "Der Thread (Link)", sample: "#Tryout-Max" },
+    { key: "active_count", label: "Wie viele Tryouts des Teams gerade laufen", sample: "2" },
 ];
 
 /**
@@ -107,7 +114,7 @@ export function TryoutMessagesOf(input: unknown, previous: Partial<ITryoutSettin
         };
     };
 
-    return { welcome: one("welcome"), closing: one("closing") };
+    return { channel: one("channel"), welcome: one("welcome"), closing: one("closing") };
 }
 
 /** Was fehlt oder nicht passt, bleibt beim alten Wert. */

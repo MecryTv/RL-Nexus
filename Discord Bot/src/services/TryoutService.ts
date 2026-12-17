@@ -2,7 +2,6 @@ import {
     AutocompleteInteraction,
     ButtonInteraction,
     ChannelType,
-    ForumChannel,
     Guild,
     GuildMember,
     MessageFlags,
@@ -11,10 +10,11 @@ import {
     PermissionFlagsBits,
     StringSelectMenuInteraction,
     ThreadAutoArchiveDuration,
+    TextChannel,
     ThreadChannel,
 } from "discord.js";
 import BotClient from "../client/BotClient";
-import { DefaultTryoutMessages, TRYOUT_FORUM_NAME, TRYOUT_KINDS, TRYOUT_PREFIX, TryoutThreadName } from "../constants/Tryout";
+import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_KINDS, TRYOUT_PREFIX, TryoutThreadName } from "../constants/Tryout";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutEntry, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
@@ -22,6 +22,7 @@ import {
     ITryoutLook,
     ReadTryoutId,
     TryoutAskMessage,
+    TryoutChannelMessage,
     TryoutClosingMessage,
     TryoutCreatedMessage,
     TryoutListMessage,
@@ -32,19 +33,19 @@ import {
     TryoutWelcomeMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
-import { EndingOf, MayTryout, MissingTryoutRights, OverwriteFlags, TryoutForumOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
+import { EndingOf, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError, TextName } from "./TeamService";
 import logger from "../utils/logger";
 
 type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
-/** Nach einem Fehlschlag legt der Dienst ein Forum frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
+/** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
 
 const GONE = "Dieses Tryout läuft nicht mehr.";
 
 /**
- * Tryouts (J-0044): Forum je Team anlegen und nachziehen, Tryout starten und
+ * Tryouts (J-0044): Tryout-Kanal je Team anlegen und nachziehen, Tryout starten und
  * beenden, Liste fürs Dashboard, Knöpfe und Panel. Siehe docs/Teams.md.
  *
  * ponytail: Das Tryout selbst steht in der Datenbank (team_tryouts). Im Speicher
@@ -53,25 +54,25 @@ const GONE = "Dieses Tryout läuft nicht mehr.";
 export default class TryoutService {
     /** "Server:Team:Person" - ein Anlegen je Person und Team gleichzeitig. */
     private readonly busy = new Set<string>();
-    /** Team → Forum wird gerade angelegt: zwei Aufrufe teilen sich eins. */
-    private readonly making = new Map<number, Promise<ForumChannel | null>>();
+    /** Team → Kanal wird gerade angelegt: zwei Aufrufe teilen sich einen. */
+    private readonly making = new Map<number, Promise<TextChannel | null>>();
     /** Team → frühestens wieder versuchen. */
     private readonly failed = new Map<number, number>();
 
     constructor(private readonly client: BotClient) {}
 
     /* ----------------------------------------------------------
-       Forum je Team
+       Tryout-Kanal je Team
        ---------------------------------------------------------- */
-    /** Das Forum des Teams, wenn es in Discord noch steht. */
-    ForumOf(guild: Guild, team: Pick<ITeam, "channels">): ForumChannel | null {
-        const id = team.channels.tryoutForumId;
+    /** Der Tryout-Kanal des Teams, wenn er in Discord noch steht. */
+    ChannelOf(guild: Guild, team: Pick<ITeam, "channels">): TextChannel | null {
+        const id = team.channels.tryoutChannelId;
         const channel = id ? guild.channels.cache.get(id) : undefined;
 
-        return channel?.type === ChannelType.GuildForum ? (channel as ForumChannel) : null;
+        return channel?.type === ChannelType.GuildText ? (channel as TextChannel) : null;
     }
 
-    /** Wohin das Forum gehört: in die Kategorie des Teams, sonst neben seine Kanäle. null: ohne Kategorie ganz oben. */
+    /** Wohin der Kanal gehört: in die Kategorie des Teams, sonst neben seine Kanäle. null: ohne Kategorie ganz oben. */
     ParentOf(guild: Guild, team: Pick<ITeam, "channels">): string | null {
         const { categoryId, textIds, voiceIds } = team.channels;
         const category = categoryId ? guild.channels.cache.get(categoryId) : undefined;
@@ -88,12 +89,13 @@ export default class TryoutService {
     }
 
     /**
-     * Legt das Forum „tryouts“ an, wenn dem Team eins fehlt (neues Team, älteres Team, in Discord
-     * gelöscht). Ein vorhandenes Forum gleichen Namens in der Kategorie wird übernommen, aber nie
-     * mitgelöscht. null: ging nicht (Rechte, Discord) - dann steht der Grund im Log.
+     * Legt den Text-Kanal „tryouts“ an, wenn dem Team einer fehlt (neues Team, älteres Team, in
+     * Discord gelöscht), und postet die Info-Nachricht hinein. Einen vorhandenen Kanal gleichen
+     * Namens übernimmt der Bot nicht: Er könnte offen beschreibbar sein. null: ging nicht (Rechte,
+     * Discord) - dann steht der Grund im Log.
      */
-    EnsureForum(guild: Guild, team: ITeam): Promise<ForumChannel | null> {
-        const known = this.ForumOf(guild, team);
+    EnsureChannel(guild: Guild, team: ITeam): Promise<TextChannel | null> {
+        const known = this.ChannelOf(guild, team);
 
         if (known) return Promise.resolve(known);
 
@@ -101,14 +103,14 @@ export default class TryoutService {
 
         if (running) return running;
 
-        const job = this.MakeForum(guild, team).finally(() => this.making.delete(team.id));
+        const job = this.MakeChannel(guild, team).finally(() => this.making.delete(team.id));
 
         this.making.set(team.id, job);
 
         return job;
     }
 
-    private async MakeForum(guild: Guild, team: ITeam): Promise<ForumChannel | null> {
+    private async MakeChannel(guild: Guild, team: ITeam): Promise<TextChannel | null> {
         const me = guild.members.me;
         const lacking = MissingTryoutRights(me);
 
@@ -121,36 +123,32 @@ export default class TryoutService {
         try {
             // Frisch lesen: Rolle und Kanäle können sich seit dem Aufruf geändert haben.
             const fresh = await this.client.teamService.Team(guild.id, team.id);
-            const again = this.ForumOf(guild, fresh);
+            const again = this.ChannelOf(guild, fresh);
 
             if (again) return again;
 
             const parent = this.ParentOf(guild, fresh);
             const roleId = fresh.roleId && guild.roles.cache.has(fresh.roleId) ? fresh.roleId : null;
             // Ohne Kategorie ganz oben: der Teamname im Kanalnamen, sonst hießen alle „tryouts“.
-            const name = parent ? TRYOUT_FORUM_NAME : `${TRYOUT_FORUM_NAME}-${TextName(fresh.name)}`.slice(0, 100);
-            const same = parent
-                ? ([...guild.channels.cache.values()].find((channel) => channel.type === ChannelType.GuildForum && channel.parentId === parent && channel.name === name) as ForumChannel | undefined)
-                : undefined;
-            const forum =
-                same ??
-                (await guild.channels.create({
-                    name,
-                    type: ChannelType.GuildForum,
-                    parent,
-                    topic: `Tryouts von ${fresh.name}: ein Beitrag je Tryout.`.slice(0, 1024),
-                    permissionOverwrites: TryoutForumOverwrites(guild.id, roleId, me.id),
-                    reason: `RL Team-Übersicht: Tryout-Forum für ${fresh.name}`,
-                }));
+            const name = parent ? TRYOUT_CHANNEL_NAME : `${TRYOUT_CHANNEL_NAME}-${TextName(fresh.name)}`.slice(0, 100);
+            const channel = (await guild.channels.create({
+                name,
+                type: ChannelType.GuildText,
+                parent,
+                topic: `Tryouts von ${fresh.name}: ein privater Thread je Tryout.`.slice(0, 1024),
+                permissionOverwrites: TryoutChannelOverwrites(guild.id, roleId, me.id),
+                reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
+            })) as TextChannel;
             const created = structuredClone(fresh.created);
 
-            // Nur was der Bot selbst angelegt hat, geht beim Löschen des Teams mit.
-            if (!same) created.tryoutForumId = forum.id;
+            // Was der Bot angelegt hat, geht beim Löschen des Teams mit.
+            created.tryoutChannelId = channel.id;
 
-            await this.client.teams.Save(fresh.id, { channels: { ...fresh.channels, tryoutForumId: forum.id }, created });
+            await this.client.teams.Save(fresh.id, { channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null }, created });
             this.failed.delete(team.id);
+            await this.SyncInfo(guild, channel, { ...fresh, channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null } });
 
-            return forum;
+            return channel;
         } catch (error) {
             this.Failed(guild, team, String(error));
 
@@ -163,10 +161,47 @@ export default class TryoutService {
 
         this.failed.set(team.id, Date.now() + RETRY_MS);
 
-        if (!quiet) logger.warn(`🎯 Tryout-Forum für ${team.name} auf ${guild.id} nicht angelegt: ${why}`);
+        if (!quiet) logger.warn(`🎯 Tryout-Kanal für ${team.name} auf ${guild.id} nicht angelegt: ${why}`);
     }
 
-    /** Zieht für alle Teams des Servers das Forum nach. Zählt, wie viele neu entstanden sind. */
+    /**
+     * Die Info-Nachricht des Bots im Tryout-Kanal: eine je Team. Gibt es sie, wird sie bearbeitet,
+     * fehlt sie (nie gepostet, in Discord gelöscht), kommt eine neue; die ID steht in
+     * teams.channels.tryoutMessageId. Ein Fehler hier ist kein Grund, ein Tryout abzubrechen.
+     */
+    async SyncInfo(guild: Guild, channel: TextChannel, team: ITeam): Promise<void> {
+        try {
+            const settings = (await this.client.teamService.Settings(guild.id)).tryout;
+            const payload = TryoutChannelMessage({ teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length }, settings);
+            const old = team.channels.tryoutMessageId ? await channel.messages.fetch(team.channels.tryoutMessageId).catch(() => null) : null;
+
+            if (old) {
+                await old.edit(this.Edit(payload) as never);
+
+                return;
+            }
+
+            const posted = await channel.send(payload as never);
+            const fresh = await this.client.teamService.Team(guild.id, team.id);
+
+            await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
+        } catch (error) {
+            logger.warn(`🎯 Info-Nachricht im Tryout-Kanal von ${team.name} auf ${guild.id} nicht gesendet: ${String(error)}`);
+        }
+    }
+
+    /** Alle Info-Nachrichten des Servers neu schreiben (Texte geändert). Teams ohne Kanal bleiben, das macht EnsureGuild. */
+    async RefreshInfos(guild: Guild): Promise<void> {
+        if (!this.client.databaseService.Ready) return;
+
+        for (const team of await this.client.teamService.Teams(guild.id)) {
+            const channel = this.ChannelOf(guild, team);
+
+            if (channel) await this.SyncInfo(guild, channel, team);
+        }
+    }
+
+    /** Zieht für alle Teams des Servers den Kanal nach. Zählt, wie viele neu entstanden sind. */
     async EnsureGuild(guild: Guild, force = false): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
         if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
@@ -175,12 +210,12 @@ export default class TryoutService {
         let made = 0;
 
         for (const team of await this.client.teamService.Teams(guild.id)) {
-            if (this.ForumOf(guild, team)) continue;
+            if (this.ChannelOf(guild, team)) continue;
             if (!force && (this.failed.get(team.id) ?? 0) > Date.now()) continue;
-            if (await this.EnsureForum(guild, team)) made++;
+            if (await this.EnsureChannel(guild, team)) made++;
         }
 
-        if (made) logger.user(`🎯 Auf ${guild.id} ${made} Tryout-${made === 1 ? "Forum" : "Foren"} angelegt`);
+        if (made) logger.user(`🎯 Auf ${guild.id} ${made} Tryout-${made === 1 ? "Kanal" : "Kanäle"} angelegt`);
 
         return made;
     }
@@ -188,7 +223,7 @@ export default class TryoutService {
     /** Nach dem Start und alle paar Minuten: alle Server. */
     async EnsureAll(): Promise<void> {
         for (const guild of this.client.guilds.cache.values()) {
-            await this.EnsureGuild(guild).catch((error) => logger.warn(`🎯 Tryout-Foren auf ${guild.id} nicht nachgezogen: ${String(error)}`));
+            await this.EnsureGuild(guild).catch((error) => logger.warn(`🎯 Tryout-Kanäle auf ${guild.id} nicht nachgezogen: ${String(error)}`));
         }
     }
 
@@ -218,8 +253,8 @@ export default class TryoutService {
         return teams.filter((team) => MayTryout(team, member.id, settings.access, admin));
     }
 
-    /** /tryout add: Forum sichern, Rechte setzen, Thread anlegen, speichern, begrüßen. */
-    async Start(guild: Guild, input: { teamId: number; target: GuildMember; staff: GuildMember }): Promise<{ tryout: ITryout; thread: ThreadChannel; look: ITryoutLook }> {
+    /** /tryout add: Kanal sichern, Rechte setzen, privaten Thread anlegen, Mitglieder holen, speichern, begrüßen. */
+    async Start(guild: Guild, input: { teamId: number; target: GuildMember; staff: GuildMember }): Promise<{ tryout: ITryout; thread: ThreadChannel; look: ITryoutLook; missed: number }> {
         const { settings, teams } = await this.Open(guild);
         const { target, staff } = input;
         const team = teams.find((entry) => entry.id === input.teamId);
@@ -240,44 +275,61 @@ export default class TryoutService {
 
             if (running) throw new TeamError(`${target.displayName} ist schon im Tryout bei ${team.name}: <#${running.threadId}>`);
 
-            const forum = await this.EnsureForum(guild, team);
+            const channel = await this.EnsureChannel(guild, team);
 
-            if (!forum) {
+            if (!channel) {
                 const lacking = MissingTryoutRights(guild.members.me);
 
-                throw new TeamError(lacking.length ? `Das Tryout-Forum fehlt, und mir fehlt dafür: ${lacking.join(", ")}.` : "Ich konnte das Tryout-Forum nicht anlegen. Sag bitte einem Admin Bescheid.");
+                throw new TeamError(lacking.length ? `Der Tryout-Kanal fehlt, und mir fehlt dafür: ${lacking.join(", ")}.` : "Ich konnte den Tryout-Kanal nicht anlegen. Sag bitte einem Admin Bescheid.");
             }
+
+            // Der Bot muss im Kanal schreiben, private Threads anlegen und verwalten dürfen - sonst vorher sauber melden.
+            const missing = MissingChannelRights(channel, guild.members.me);
+
+            if (missing.length) throw new TeamError(`Im Tryout-Kanal <#${channel.id}> fehlt mir: ${missing.join(", ")}.`);
 
             const name = target.displayName;
 
             try {
-                await forum.permissionOverwrites.edit(target.id, OverwriteFlags(TryoutUserOverwrite(target.id)), { type: OverwriteType.Member, reason: `Tryout bei ${team.name}` });
+                await channel.permissionOverwrites.edit(target.id, OverwriteFlags(TryoutUserOverwrite(target.id)), { type: OverwriteType.Member, reason: `Tryout bei ${team.name}` });
             } catch (error) {
-                logger.warn(`🎯 Tryout-Rechte für ${target.id} in ${forum.id} nicht gesetzt: ${String(error)}`);
+                logger.warn(`🎯 Tryout-Rechte für ${target.id} in ${channel.id} nicht gesetzt: ${String(error)}`);
 
-                throw new TeamError("Ich konnte die Rechte im Tryout-Forum nicht setzen. Mir fehlt wohl „Rollen verwalten“ oder „Kanäle verwalten“.");
+                throw new TeamError("Ich konnte die Rechte im Tryout-Kanal nicht setzen. Mir fehlt wohl „Rollen verwalten“ oder „Kanäle verwalten“.");
             }
 
             let thread: ThreadChannel | null = null;
             let tryout: ITryout | null = null;
 
             try {
-                thread = await forum.threads.create({
+                thread = await channel.threads.create({
                     name: TryoutThreadName(name),
+                    type: ChannelType.PrivateThread,
+                    invitable: false,
                     autoArchiveDuration: settings.archiveMinutes as ThreadAutoArchiveDuration,
-                    message: { content: `🎯 Tryout von **${Name(name)}** bei **${Name(team.name)}**`, allowedMentions: { parse: [] } },
                     reason: `Tryout bei ${team.name}, eingetragen von ${staff.id}`,
                 });
-                tryout = await this.client.teamTryouts.Create({ guildId: guild.id, teamId: team.id, userId: target.id, forumId: forum.id, threadId: thread.id, staffId: staff.id });
+                tryout = await this.client.teamTryouts.Create({ guildId: guild.id, teamId: team.id, userId: target.id, channelId: channel.id, threadId: thread.id, staffId: staff.id });
             } catch (error) {
                 logger.warn(`🎯 Tryout für ${target.id} bei Team ${team.id} nicht angelegt: ${String(error)}`);
                 await thread?.delete("Tryout nicht gespeichert").catch(() => undefined);
-                await forum.permissionOverwrites.delete(target.id, "Tryout nicht angelegt").catch(() => undefined);
+                await channel.permissionOverwrites.delete(target.id, "Tryout nicht angelegt").catch(() => undefined);
 
                 throw new TeamError("Das Anlegen hat nicht geklappt. Versuch es gleich noch einmal.");
             }
 
-            const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }) }, settings);
+            // Wer in den privaten Thread soll, holt der Bot einzeln hinein - eine Rollen-Erwähnung lädt niemanden ein.
+            const wanted = [...new Set([target.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))])];
+            let missed = 0;
+
+            for (const id of wanted) {
+                await thread.members.add(id, `Tryout bei ${team.name}`).catch(() => {
+                    // Wer nicht (mehr) auf dem Server ist, kann nicht hinein - das Tryout läuft trotzdem.
+                    if (id !== target.id) missed++;
+                });
+            }
+
+            const look = this.Look(guild, team, tryout, { name, avatar: target.displayAvatarURL({ extension: "png", size: 128 }) }, settings, (await this.client.teamTryouts.OfTeam(team.id)).length);
 
             try {
                 await thread.send(TryoutWelcomeMessage(look, settings) as never);
@@ -286,15 +338,16 @@ export default class TryoutService {
                 logger.warn(`🎯 Begrüßung im Thread ${thread.id} nicht gesendet: ${String(error)}`);
             }
 
+            await this.SyncInfo(guild, channel, await this.client.teamService.Team(guild.id, team.id));
             logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id}: ${target.id} bei Team ${team.id} (von ${staff.id})`);
 
-            return { tryout, thread, look };
+            return { tryout, thread, look, missed };
         } finally {
             this.busy.delete(key);
         }
     }
 
-    private Look(guild: Guild, team: Pick<ITeam, "name" | "players" | "roleId">, tryout: ITryout, who: { name: string; avatar: string | null }, settings: Pick<ITryoutSettings, "ping">): ITryoutLook {
+    private Look(guild: Guild, team: Pick<ITeam, "name" | "players" | "roleId">, tryout: ITryout, who: { name: string; avatar: string | null }, settings: Pick<ITryoutSettings, "ping">, activeCount: number): ITryoutLook {
         const roleId = team.roleId && guild.roles.cache.has(team.roleId) ? team.roleId : null;
 
         return {
@@ -308,6 +361,7 @@ export default class TryoutService {
             since: tryout.createdAt,
             threadId: tryout.threadId,
             pings: TryoutPings({ players: team.players, roleId }, settings.ping, tryout.userId),
+            activeCount,
         };
     }
 
@@ -322,7 +376,7 @@ export default class TryoutService {
     }
 
     /**
-     * Beendet ein Tryout: Rechte im Forum weg, Abschluss in den Thread, dann je nach Einstellung
+     * Beendet ein Tryout: Rechte im Kanal weg, Abschluss in den Thread, dann je nach Einstellung
      * archivieren und sperren oder löschen. Wer zuerst kommt, beendet; ein zweiter Klick bekommt
      * „läuft nicht mehr“. problems: was in Discord nicht geklappt hat - das Tryout ist trotzdem zu.
      */
@@ -336,14 +390,14 @@ export default class TryoutService {
         const ending = EndingOf(settings);
         const problems: string[] = [];
         const team = (await this.client.teamService.Teams(guild.id)).find((entry) => entry.id === tryout.teamId);
-        const forum = guild.channels.cache.get(tryout.forumId);
+        const channel = guild.channels.cache.get(tryout.channelId);
 
         // Die Rechte zuerst: Wer fertig ist, soll nicht noch Zeit haben, im Thread weiterzuschreiben.
-        if (forum && "permissionOverwrites" in forum) {
-            await forum.permissionOverwrites.delete(tryout.userId, "Tryout beendet").catch(() => problems.push("Die Rechte im Forum konnten nicht entfernt werden."));
+        if (channel && "permissionOverwrites" in channel) {
+            await channel.permissionOverwrites.delete(tryout.userId, "Tryout beendet").catch(() => problems.push("Die Rechte im Tryout-Kanal konnten nicht entfernt werden."));
         }
 
-        const thread = (guild.channels.cache.get(tryout.threadId) ?? (forum && "threads" in forum ? forum.threads.cache.get(tryout.threadId) : undefined)) as ThreadChannel | undefined;
+        const thread = (guild.channels.cache.get(tryout.threadId) ?? (channel && "threads" in channel ? channel.threads.cache.get(tryout.threadId) : undefined)) as ThreadChannel | undefined;
 
         if (thread && thread.isThread()) {
             if (ending.remove) {
@@ -358,7 +412,8 @@ export default class TryoutService {
                         team ?? { name: "Team", players: [], roleId: null },
                         tryout,
                         { name: member?.displayName ?? tryout.userId, avatar: member?.displayAvatarURL({ extension: "png", size: 128 }) ?? null },
-                        settings
+                        settings,
+                        (await this.client.teamTryouts.OfTeam(tryout.teamId)).length
                     );
 
                     await thread.send(TryoutClosingMessage(look, settings) as never);
@@ -371,17 +426,20 @@ export default class TryoutService {
             }
         }
 
+        // Die Info im Kanal zählt neu (dieses Tryout läuft nicht mehr).
+        if (team && channel?.type === ChannelType.GuildText) await this.SyncInfo(guild, channel as TextChannel, await this.client.teamService.Team(guild.id, team.id).catch(() => team));
+
         logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id} beendet`);
 
         return { tryout: { ...tryout, endedAt: Date.now() }, problems };
     }
 
-    /** Das Team wird gelöscht: laufende Tryouts verlieren ihre Rechte im Forum, soweit es bleibt. Die Zeilen gehen per Cascade. */
+    /** Das Team wird gelöscht: laufende Tryouts verlieren ihre Rechte im Tryout-Kanal, soweit er bleibt. Die Zeilen gehen per Cascade. */
     async DropTeam(guild: Guild, teamId: number): Promise<void> {
         for (const tryout of await this.client.teamTryouts.OfTeam(teamId)) {
-            const forum = guild.channels.cache.get(tryout.forumId);
+            const channel = guild.channels.cache.get(tryout.channelId);
 
-            if (forum && "permissionOverwrites" in forum) await forum.permissionOverwrites.delete(tryout.userId, "Team gelöscht").catch(() => undefined);
+            if (channel && "permissionOverwrites" in channel) await channel.permissionOverwrites.delete(tryout.userId, "Team gelöscht").catch(() => undefined);
         }
     }
 
@@ -559,6 +617,7 @@ export default class TryoutService {
                 since: Date.now(),
                 threadId: interaction.channelId ?? "0",
                 pings: { roleId, userIds: [], more: 0 },
+                activeCount: 2,
             };
 
             return void (await interaction.reply(TryoutPreviewMessage(settings, kind, look) as never));
@@ -567,12 +626,17 @@ export default class TryoutService {
         if (ref.action === "reset" && interaction.isButton()) {
             const next = await this.SaveMessage(guild, member, kind, DefaultTryoutMessages()[kind]);
 
+            if (kind === "channel") await this.RefreshInfos(guild);
+
             return void (await interaction.update(this.Edit(TryoutPanelMessage(next, kind)) as never));
         }
 
         if (ref.action === "modal" && interaction.isModalSubmit()) {
             const text = (id: string) => interaction.fields.getTextInputValue(id);
             const next = await this.SaveMessage(guild, member, kind, { title: text("title"), text: text("text"), footer: text("footer") });
+
+            // Die Info im Kanal steht schon da: gleich neu schreiben.
+            if (kind === "channel") await this.RefreshInfos(guild);
             const panel = this.Edit(TryoutPanelMessage(next, kind));
 
             return void (await (interaction.isFromMessage() ? interaction.update(panel as never) : interaction.reply(TryoutPanelMessage(next, kind) as never)));

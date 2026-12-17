@@ -69,6 +69,8 @@ export interface ITryoutLook {
     since: number;
     threadId: string;
     pings: ITryoutPings;
+    /** Wie viele Tryouts des Teams gerade laufen. */
+    activeCount: number;
 }
 
 export function TryoutValues(look: ITryoutLook): Record<string, string> {
@@ -82,7 +84,32 @@ export function TryoutValues(look: ITryoutLook): Record<string, string> {
         server: Name(look.server),
         since: `<t:${Math.floor(look.since / 1000)}:d>`,
         thread: `<#${look.threadId}>`,
+        active_count: String(look.activeCount),
     };
+}
+
+/** Worauf sich die Info-Nachricht im Tryout-Kanal bezieht: nur das Team, kein einzelnes Tryout. */
+export interface IChannelLook {
+    teamName: string;
+    server: string;
+    activeCount: number;
+}
+
+/** Die Info-Nachricht im Kanal: Titel, Text, Fußzeile, ohne Knöpfe und ohne Ping (eine je Team, wird bearbeitet). */
+export function TryoutChannelMessage(look: IChannelLook, settings: Pick<ITryoutSettings, "messages">): ITryoutPayload {
+    const message = settings.messages.channel;
+    const values = { team: `**${Name(look.teamName)}**`, server: Name(look.server), active_count: String(look.activeCount) };
+    const card = new ComponentV2Builder({ accentColor: RED });
+    const title = FillTryout(message.title, values);
+    const footer = FillTryout(message.footer, values);
+
+    if (title) card.heading(title, 3);
+
+    card.text(FillTryout(message.text, values) || "​");
+
+    if (footer) card.subtext(footer);
+
+    return Payload(card);
 }
 
 /** Pings oben: der Tryout-User und das Team (Rolle oder Führung). */
@@ -176,7 +203,7 @@ export function TryoutListMessage(entries: ITryoutEntry[]): ITryoutPayload {
 export function TryoutAskMessage(entry: Pick<ITryoutEntry, "id" | "userName" | "teamName">): ITryoutPayload {
     const card = new ComponentV2Builder({ accentColor: YELLOW_ACCENT })
         .heading("Tryout beenden?", 3)
-        .text(`**${Name(entry.userName)}** · ${Name(entry.teamName)}: Der Zugang zum Forum wird entfernt und der Thread geschlossen.`)
+        .text(`**${Name(entry.userName)}** · ${Name(entry.teamName)}: Der Zugang zum Kanal wird entfernt und der Thread geschlossen.`)
         .buttons({ customId: TryoutId("end", entry.id), label: "Ja, beenden", tone: "danger" }, { customId: TryoutId("keep", entry.id), label: "Abbrechen", tone: "secondary" });
 
     return Payload(card, [], [], true);
@@ -217,7 +244,7 @@ export function TryoutModal(kind: TryoutMessageKind, message: ITryoutSettings["m
         .addLabelComponents(
             new LabelBuilder().setLabel("Titel").setTextInputComponent(input("title", TextInputStyle.Short, TRYOUT_TITLE_MAX, message.title, false)),
             new LabelBuilder()
-                .setLabel(kind === "welcome" ? "Begrüßung" : "Text")
+                .setLabel(kind === "welcome" ? "Begrüßung" : kind === "channel" ? "Info-Text" : "Text")
                 .setDescription(`Platzhalter: ${TRYOUT_PLACEHOLDERS.map((entry) => `{${entry.key}}`).join(" ")}`.slice(0, 100))
                 .setTextInputComponent(input("text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true)),
             new LabelBuilder().setLabel("Fußzeile").setTextInputComponent(input("footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false))
@@ -226,7 +253,7 @@ export function TryoutModal(kind: TryoutMessageKind, message: ITryoutSettings["m
 
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
 export function TryoutPreviewMessage(settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook): ITryoutPayload {
-    const payload = kind === "welcome" ? TryoutWelcomeMessage(look, settings) : TryoutClosingMessage(look, settings);
+    const payload = kind === "channel" ? TryoutChannelMessage(look, settings) : kind === "welcome" ? TryoutWelcomeMessage(look, settings) : TryoutClosingMessage(look, settings);
 
     return { ...payload, flags: payload.flags | MessageFlags.Ephemeral, allowedMentions: { users: [], roles: [], parse: [] } };
 }
