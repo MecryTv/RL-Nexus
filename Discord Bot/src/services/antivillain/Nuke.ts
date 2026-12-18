@@ -1,6 +1,7 @@
 import { AuditLogEvent, Guild, GuildAuditLogsEntry, GuildBasedChannel, PermissionFlagsBits, PermissionsBitField, Role } from "discord.js";
 import { LRUCache } from "lru-cache";
 import BotClient from "../../client/BotClient";
+import { EXEMPT } from "./Quarantine";
 import { NukeCard } from "../../builder/AntiVillainView";
 import { DEBRIS_KEEP_MS, NUKE_ACTIONS, SAFETY_DEBOUNCE_MS } from "../../constants/AntiVillain";
 import { ModuleValue } from "../../utils/moduleFlags";
@@ -140,7 +141,7 @@ export default class Nuke {
     }
 
     async Exempt(guild: Guild, executorId: string): Promise<boolean> {
-        if (executorId === guild.ownerId || executorId === this.client.user?.id) return true;
+        if (executorId === guild.ownerId || executorId === this.client.user?.id || this.av.IsDeveloper(executorId)) return true;
 
         return (await this.av.Settings(guild.id)).nuke.trustedBots.includes(executorId);
     }
@@ -272,16 +273,16 @@ export default class Nuke {
             if (inviter && inviter.roles.highest.position < top) {
                 const held = await this.av.quarantine.Hold(guild, inviter, [], `Anti-Nuke: Hat einen Bot eingeladen, der ${label} ${count}× in 10 Minuten machte`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
-                caseId = held?.id ?? null;
-                state.rolesRemoved = held?.savedRoles?.length ?? 0;
+                caseId = held && held !== EXEMPT ? held.id : null;
+                state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
             }
         } else if (member && member.roles.highest.position < top) {
             const held = await this.av.quarantine.Hold(guild, member, [], `Anti-Nuke: ${label} ${count}× in 10 Minuten`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
-            caseId = held?.id ?? null;
-            state.rolesRemoved = held?.savedRoles?.length ?? 0;
+            caseId = held && held !== EXEMPT ? held.id : null;
+            state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
             // Gestoppt ist erst, wer keine Rolle mehr hat, die der Bot nicht abnehmen konnte.
-            state.stopped = held !== null && (held.partial ?? []).length === 0;
+            state.stopped = held !== null && held !== EXEMPT && (held.partial ?? []).length === 0;
         }
 
         state.reverted = await this.Revert(guild, list);

@@ -10,6 +10,10 @@ import logger from "../../utils/logger";
 
 export class QuarantineError extends Error {}
 
+/** Hold-Ergebnis für RL Nexus Developer: nichts passiert, kein Fall. */
+export const EXEMPT = "exempt" as const;
+export type HoldResult = IAvCase | typeof EXEMPT;
+
 const REASON = "Anti Villain: Quarantäne";
 const FREED = "Anti Villain: freigegeben";
 
@@ -121,7 +125,10 @@ export default class Quarantine {
      * options.strip: alle Rollen ab, egal was eingestellt ist (Anti-Nuke).
      * options.quiet: keine Nachricht an die Person (Raid-Welle).
      */
-    async Hold(guild: Guild, member: GuildMember, hits: IHit[], why: string, options: IHoldOptions = {}): Promise<IAvCase> {
+    async Hold(guild: Guild, member: GuildMember, hits: IHit[], why: string, options: IHoldOptions = {}): Promise<HoldResult> {
+        // RL Nexus Developer sind ausgenommen: vor jeder Wirkung, ohne Fall, Log, Rollen, Löschen oder DM.
+        if (this.av.IsDeveloper(member.id)) return EXEMPT;
+
         // Ein gekaperter Account fällt in einer Sekunde mehrmals auf. Nacheinander, damit es bei einem Fall bleibt.
         const key = `${guild.id}:${member.id}`;
         const run = (this.holding.get(key) ?? Promise.resolve())

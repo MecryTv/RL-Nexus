@@ -20,7 +20,7 @@ import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { BaitMessage, ChannelNotice, DeletedView, HoldCard } from "../builder/AntiVillainView";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
 import MessageIndex from "./antivillain/MessageIndex";
-import Quarantine, { QuarantineError } from "./antivillain/Quarantine";
+import Quarantine, { EXEMPT, QuarantineError } from "./antivillain/Quarantine";
 import Raid from "./antivillain/Raid";
 import Nuke from "./antivillain/Nuke";
 import { ScoreBook, Verdict } from "./antivillain/Score";
@@ -59,6 +59,7 @@ import {
     BAIT_TOPIC_MAX,
     BaitChannelName,
     LEVELS,
+    DEVELOPER_EXEMPT,
 } from "../constants/AntiVillain";
 import { CleanupMinutes, GuardId, IAntiVillainSettings, IAvCase, IHit, SafetyResult, ShieldLevel } from "../interfaces/services/antivillain/IAntiVillain";
 import { IsLogTarget, WarmLogTarget } from "../utils/logtarget";
@@ -179,6 +180,11 @@ export default class AntiVillainService {
         return this.client.moderationService.IsModerator(member);
     }
 
+    /** RL Nexus Developer (DEV_USER_IDs) sind von der Quarantäne ausgenommen. Nur sie, keine Dashboard-Admins. */
+    IsDeveloper(userId: string): boolean {
+        return (this.client.config.DEV_USER_IDs ?? []).includes(userId);
+    }
+
     DashboardUrl(guildId: string): string {
         return `${this.client.server.BaseURL}${DASHBOARD_PATH}/guild/${guildId}/anti-villain`;
     }
@@ -187,7 +193,7 @@ export default class AntiVillainService {
        Ablauf: Nachricht → Wächter → Punkte → Folge
        ---------------------------------------------------------- */
     async OnMessage(message: Message): Promise<void> {
-        if (!message.inGuild() || message.author.bot || message.webhookId) return;
+        if (!message.inGuild() || message.author.bot || message.webhookId || this.IsDeveloper(message.author.id)) return;
         if (!(await this.On(message.guildId))) return;
 
         const now = Date.now();
@@ -241,6 +247,8 @@ export default class AntiVillainService {
 
     /** Punkte zählen, Urteil fällen, handeln. */
     async Score(guild: Guild, member: GuildMember, hits: { guard: GuardId; detail: string; points?: number }[], now = Date.now()): Promise<void> {
+        if (this.IsDeveloper(member.id)) return;
+
         const settings = await this.Settings(guild.id);
         const key = `${guild.id}:${member.id}`;
         let score = this.scores.Of(key, now);
@@ -257,6 +265,8 @@ export default class AntiVillainService {
     }
 
     async Act(guild: Guild, member: GuildMember, verdict: "report" | "hold", hits: IHit[], now = Date.now()): Promise<void> {
+        if (this.IsDeveloper(member.id)) return;
+
         if (verdict === "hold") {
             await this.quarantine.Hold(guild, member, hits, WhyText(hits));
             return;
@@ -489,6 +499,8 @@ export default class AntiVillainService {
        ---------------------------------------------------------- */
     /** In den Köder getappt: 100 Punkte, ins Protokoll, Zähler an der angepinnten Warnung. */
     private async Caught(guild: Guild, member: GuildMember, how: string): Promise<void> {
+        if (this.IsDeveloper(member.id)) return;
+
         await this.Score(guild, member, [{ guard: "bait", detail: how }]);
         await this.client.avEvents.Add(guild.id, "bait", `${member.user.username} in die Falle getappt`, how).catch(() => undefined);
         await this.UpdateBait(guild);
@@ -696,8 +708,9 @@ export default class AntiVillainService {
 
                 const score = this.scores.Of(`${guild.id}:${id}`, Date.now());
 
-                await this.quarantine.Hold(guild, target, score.hits, `Vom Team festgehalten (${member.displayName}).`);
-                return void (await say("Festgehalten."));
+                const held = await this.quarantine.Hold(guild, target, score.hits, `Vom Team festgehalten (${member.displayName}).`);
+
+                return void (await say(held === EXEMPT ? DEVELOPER_EXEMPT : "Festgehalten."));
             }
 
             await this.OnRaidButton(interaction, action, Number(id));

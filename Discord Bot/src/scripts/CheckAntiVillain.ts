@@ -246,6 +246,7 @@ const BOT = "90071992547409971";
 const MOD = "90071992547409972";
 const USER = "90071992547409973";
 const STRANGER = "90071992547409974";
+const DEV = "90071992547409975";
 const QROLE = "90071992547409980";
 const R1 = "90071992547409981";
 const R2 = "90071992547409982";
@@ -408,7 +409,7 @@ async function checkHold(): Promise<void> {
     av.index.Note(GUILD, USER, C1, "alt", now - 2 * 3_600_000, "ganz alte Nachricht", []);
 
     const held = await av.quarantine.Hold(world.guild, member, [{ guard: "hop", points: 50, detail: "4 Kanäle", at: now }], "Kanal-Sprung");
-    const row = world.cases.get(held.id)!;
+    const row = world.cases.get((held as IAvCase).id)!;
 
     check("Rollen gemerkt", [...row.savedRoles].sort().join() === [R1, R2].sort().join(), JSON.stringify(row.savedRoles));
     check("Rollen abgenommen, Quarantäne-Rolle dran", [...world.removed].sort().join() === [R1, R2].sort().join() && world.added.includes(QROLE), `${world.removed} · ${world.added}`);
@@ -418,7 +419,7 @@ async function checkHold(): Promise<void> {
     check("Gelöschte gespeichert mit Kanal und Text", row.deleted.length === 3 && row.deleted[0].text.includes("steamcommunlty"));
     check("Hinweis nur in Kanälen, in denen gelöscht wurde", world.sent.filter((s) => s.payload.includes("Betrugslink")).map((s) => s.channelId).sort().join() === [C1, C2].sort().join(), world.sent.map((s) => s.channelId).join());
     check("Nachricht im Quarantäne-Kanal", world.sent.some((s) => s.channelId === QCH));
-    check("Team-Karte im Meldekanal, ID gemerkt", world.sent.some((s) => s.channelId === LOG) && world.cases.get(held.id)!.teamMessageId !== null);
+    check("Team-Karte im Meldekanal, ID gemerkt", world.sent.some((s) => s.channelId === LOG) && world.cases.get((held as IAvCase).id)!.teamMessageId !== null);
     check("DM an: Nachricht auch per DM", world.dms.length === 1);
 
     const fresh = World();
@@ -428,7 +429,7 @@ async function checkHold(): Promise<void> {
     avFresh.startedAt = Date.now();
     for (let index = 0; index < 25; index++) avFresh.index.Note(GUILD, USER, C1, `m${index}`, Date.now() - 1000 * index, "x".repeat(900), ["bild.png"]);
     const second = await avFresh.quarantine.Hold(fresh.guild, many, [{ guard: "bait", points: 100, detail: "", at: Date.now() }], "Köder");
-    const secondRow = fresh.cases.get(second.id)!;
+    const secondRow = fresh.cases.get((second as IAvCase).id)!;
 
     check("Gelöschte gespeichert: höchstens 20, Text gekürzt, Dateinamen", secondRow.deleted.length === 20 && secondRow.deleted[0].text.length <= 500 && secondRow.deleted[0].files[0] === "bild.png");
     check("Kurz nach dem Start: Karte sagt, dass das Aufräumen nicht vollständig war", fresh.sent.some((s) => s.channelId === LOG && s.payload.includes("nicht vollständig")));
@@ -1758,6 +1759,99 @@ async function checkQuarantineActor(client: BotClient): Promise<void> {
     check("Entfernen geht immer", (await refused({ quarantine: { roleId: null } })) === "" && stored.quarantine.roleId === null);
 }
 
+/* ----------------------------------------------------------
+   J-0050: RL Nexus Developer sind von der Quarantäne ausgenommen
+   ---------------------------------------------------------- */
+async function checkDeveloper(): Promise<void> {
+    console.log("\n  — Developer —");
+
+    const hit = [{ guard: "hop" as const, points: 100, detail: "", at: Date.now() }];
+    const real = () => {
+        const world = World();
+        world.client.config.DEV_USER_IDs = [DEV];
+        world.client.antiVillainService.startedAt = Date.now() - 2 * 3_600_000;
+
+        return world;
+    };
+
+    // Hold selbst: keine Wirkung, Ergebnis „exempt“.
+    const world = real();
+    const dev = world.member(DEV, [GUILD, R1, R2]);
+    world.client.antiVillainService.index.Note(GUILD, DEV, C1, "dev1", Date.now() - 1000, "steamcommunlty.com/gift", []);
+    const result = await world.client.antiVillainService.quarantine.Hold(world.guild, dev, hit, "Test");
+    check("Developer: Hold meldet „exempt“", result === "exempt", String(result));
+    check("Developer: Hold nimmt keine Rolle ab, vergibt keine", world.removed.length === 0 && world.added.length === 0, `${world.removed} · ${world.added}`);
+    check("Developer: Hold löscht nichts, legt keinen Fall an", world.deleted.length === 0 && world.cases.size === 0);
+    check("Developer: Hold schickt weder Log noch Kanalnachricht noch DM", world.sent.length === 0 && world.dms.length === 0, `${world.sent.length} Nachrichten, ${world.dms.length} DMs`);
+    const strip = await world.client.antiVillainService.quarantine.Hold(world.guild, dev, [], "Nuke", { incidentId: 3, strip: true });
+    check("Developer: auch mit strip (Nuke) nichts", strip === "exempt" && world.removed.length === 0 && world.cases.size === 0);
+
+    // Nicht-Developer wird weiter festgehalten.
+    const other = real();
+    const normal = await other.client.antiVillainService.quarantine.Hold(other.guild, other.member(USER, [GUILD, R1]), hit, "Test");
+    check("Nicht-Developer: wird weiter festgehalten", normal !== "exempt" && other.cases.size === 1 && other.added.includes(QROLE));
+
+    // Score/Act: Hold wird gar nicht erst aufgerufen.
+    const flow = FlowWorld();
+    flow.client.config.DEV_USER_IDs = [DEV];
+    const devFlow = flow.member(DEV, [GUILD]);
+    await flow.client.antiVillainService.Score(flow.guild, devFlow, [{ guard: "hop", detail: "x", points: 100 }]);
+    await flow.client.antiVillainService.Act(flow.guild, devFlow, "hold", []);
+    check("Developer: Score und Act halten nicht fest", flow.holds.length === 0);
+
+    // OnMessage: kein Löschen, keine Strafe, auch im Köder-Kanal.
+    const bait = FlowWorld();
+    bait.client.config.DEV_USER_IDs = [DEV];
+    bait.settings.bait = { ...DefaultAntiVillainSettings().bait, channel: true, channelId: C2, role: true, roleId: R2 };
+    const gone: string[] = [];
+    const devBait = bait.member(DEV, [GUILD]);
+    await bait.client.antiVillainService.OnMessage(FakeMessage(bait, devBait, C2, "hi", [], { delete: async () => void gone.push("weg") }));
+    await bait.client.antiVillainService.OnMessage(FakeMessage(bait, devBait, C1, "Steam: https://steamcommunlty.com/gift/1"));
+    await bait.client.antiVillainService.OnMemberUpdate(bait.member(DEV, [GUILD]), bait.member(DEV, [GUILD, R2]));
+    check("Developer: Köder-Kanal, Betrugslink und Köder-Rolle ohne Folge", bait.holds.length === 0 && gone.length === 0);
+
+    // Raid und Nuke.
+    const raid = real();
+    const devRaid = raid.member(DEV, [GUILD, R1]);
+    await (raid.client.antiVillainService.raid as unknown as { HoldOne: (g: Guild, m: GuildMember, id: number) => Promise<void> }).HoldOne(raid.guild, devRaid, 5);
+    check("Developer: Raid-Hold hält nicht fest", raid.cases.size === 0 && raid.added.length === 0 && raid.removed.length === 0);
+
+    const nuke = NukeWorld();
+    nuke.world.client.config.DEV_USER_IDs = [MOD];
+    for (let index = 1; index <= 4; index++) await nuke.run(AuditLogEvent.ChannelDelete, MOD, `dev${index}`);
+    check("Developer: Anti-Nuke greift nicht ein", nuke.world.holds.length === 0 && nuke.world.sent.filter((entry) => entry.payload.includes("Anti-Nuke")).length === 0, JSON.stringify(nuke.world.holds));
+    const stop = real();
+    stop.client.config.DEV_USER_IDs = [MOD];
+    const stopped = stop.member(MOD, [GUILD, R1]);
+    const incidents = stop.client.avIncidents as unknown as Record<string, unknown>;
+
+    (stopped.roles as unknown as Record<string, unknown>).highest = { position: 3 };
+    incidents.Create = async () => 1;
+    incidents.Save = async () => undefined;
+    await stop.client.antiVillainService.nuke.Stop(stop.guild, MOD, "channelDelete", 4, []);
+    check("Developer: Nuke-Hold nimmt keine Rollen und legt keinen Fall an", stop.cases.size === 0 && stop.removed.length === 0);
+
+    // Manuelles Festhalten.
+    const real2 = real();
+    real2.member(DEV, [GUILD]);
+    const teamMember = real2.member(MOD, [GUILD]);
+    (teamMember as unknown as Record<string, unknown>).permissions = { has: () => true };
+    const replies: string[] = [];
+    const press = {
+        customId: `av:holdu:${DEV}`,
+        guild: real2.guild,
+        guildId: GUILD,
+        member: teamMember,
+        user: teamMember.user,
+        inCachedGuild: () => true,
+        isButton: () => true,
+        isStringSelectMenu: () => false,
+        reply: async (payload: { content?: string }) => void replies.push(payload.content ?? JSON.stringify(payload)),
+    } as unknown as ButtonInteraction;
+    await real2.client.antiVillainService.OnButton(press);
+    check("Developer: manuelles Festhalten gibt die Hinweismeldung", replies.at(-1) === "RL Nexus Developer können nicht in Quarantäne gesetzt werden." && real2.cases.size === 0, replies.join(" | "));
+}
+
 async function main(): Promise<void> {
     console.log("\n🛡️  Anti Villain\n");
 
@@ -1782,6 +1876,7 @@ async function main(): Promise<void> {
     await checkApiStaff();
     await checkPrune();
     await checkDebris();
+    await checkDeveloper();
     await checkReview();
     await checkQuarantineActor(client);
 
