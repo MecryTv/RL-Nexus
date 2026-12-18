@@ -46,6 +46,7 @@ import { publicStatusRoutes, statusRoutes } from "./routes/status.ts";
 import { userRoutes } from "./routes/users.ts";
 import { noteRequest } from "./slow.ts";
 import { publicVitalsRoutes, vitalsRoutes } from "./routes/vitals.ts";
+import { teamChannelRoutes } from "./routes/team-channels.ts";
 
 /** Der Build der Oberfläche (npm run build). Fehlt er, liefert der Server nur die API. */
 const DIST = path.join(import.meta.dirname, "..", "dist");
@@ -141,6 +142,7 @@ export async function buildApp(config: IConfig): Promise<FastifyInstance> {
             await dev.register(dumpRoutes, { config });
             await dev.register(changelogRoutes, { config });
             await dev.register(vitalsRoutes);
+            await dev.register(teamChannelRoutes, { config });
         });
     });
 

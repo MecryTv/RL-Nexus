@@ -127,6 +127,7 @@ export const AREAS: readonly INavArea[] = [
             { to: "/dev/leistung", label: "Leistung", icon: "pulse", developer: true, description: "Echte Ladezeiten von Webseite und Dashboard, langsame Anfragen von Admin und Bot." },
             { to: "/dev/wartung", label: "Wartung", icon: "wrench", developer: true, description: "Wartung planen, ankündigen und beenden." },
             { to: "/dev/protokoll", label: "Protokoll", icon: "history", developer: true, description: "Wer im Admin Dashboard was geändert hat." },
+            { to: "/dev/team-kanaele", label: "Team-Kanäle", icon: "users", developer: true, description: "Kanäle der Teams eines Servers zuordnen, zum Testen und Reparieren." },
             { to: "/dev/changelog", label: "Changelog", icon: "tag", developer: true, description: "Was sich bei RL Nexus geändert hat, je Version, und der Post in Discord." },
         ],
     },

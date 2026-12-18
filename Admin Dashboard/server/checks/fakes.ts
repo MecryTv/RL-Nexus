@@ -76,6 +76,9 @@ export const fake = {
     restored: null as { guildId: string; tables: string[]; before: unknown } | null,
     /** Für wen das Admin Dashboard zuletzt Panels gelesen oder gemeldet hat (sub im Token). */
     panelSubject: null as string | null,
+    /** J-0049: was beim nachgestellten Bot unter /admin/guilds/:id/team-channels ankam, und was er als Nächstes auf ein POST antwortet. */
+    teamChannelCalls: [] as { method: string; guildId: string; sub: string | null; body: unknown }[],
+    teamChannelReply: null as { status: number; body: unknown } | null,
     /** Der Bot läuft, ist aber noch nicht bereit: ready false, keine Server. */
     notReady: false,
     /** Was der Bot als Stand des Discord-Servers liefert (Plan 32). null: Er kann ihn nicht lesen (502). */
@@ -329,6 +332,23 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit): P
         fake.backupFailed.push({ guildId: failed[1], reason: (JSON.parse(String(init?.body ?? "{}")) as { reason: string }).reason });
 
         return json({ ok: true });
+    }
+
+    const teamChannels = new RegExp(`^${config.botApiUrl}/dcapi/admin/guilds/(\\d+)/team-channels$`).exec(url);
+
+    if (teamChannels) {
+        if (fake.botDown) throw new TypeError("fetch failed");
+        if (!String(headers.Authorization ?? "").startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
+
+        const method = init?.method ?? "GET";
+        const sub = (JSON.parse(Buffer.from(String(headers.Authorization).split(".")[1] ?? "", "base64url").toString()) as { sub?: string }).sub ?? null;
+
+        fake.teamChannelCalls.push({ method, guildId: teamChannels[1], sub, body: init?.body ? JSON.parse(String(init.body)) : null });
+
+        if (method === "GET") return json({ max: 10, teams: [{ id: 7, name: "Apex A", members: 3, kind: "channels", categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null }], channels: [] });
+        if (fake.teamChannelReply) return json(fake.teamChannelReply.body, fake.teamChannelReply.status);
+
+        return json({ ok: true, teamId: 7, infoPosted: true, notes: [] });
     }
 
     const panels = new RegExp(`^${config.botApiUrl}/dcapi/admin/guilds/(\\d+)/(panels|restored)$`).exec(url);

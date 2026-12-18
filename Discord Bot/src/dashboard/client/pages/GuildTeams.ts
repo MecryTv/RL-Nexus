@@ -758,7 +758,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     function teamSetup(team: ITeam, draft: ITeam, dirty: () => boolean): { node: HTMLElement; draw: () => void } {
         const pick = { role: true, category: true, text: true, voice: true, closed: true };
         const box = el("div", "tmsetup");
-        const node = row("In Discord anlegen", "Gibt es etwas schon mit dem Namen des Teams, nimmt der Bot das", box);
+        const node = row("In Discord", "Was fehlt, legt der Bot an. Was es gibt, bleibt wie es ist und wird nie ein zweites Mal angelegt.", box);
 
         const draw = (): void => {
             const has = (list: { id: string }[], ids: (string | null)[]): boolean => ids.some((id) => list.some((entry) => entry.id === id));
@@ -770,9 +770,15 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             };
             const rooms = missing.category || missing.text || missing.voice;
 
-            node.hidden = !missing.role && !rooms;
+            // Was schon da ist, wird nicht neu angelegt und nicht umbenannt (Namen steuert hier nur der Nutzer, der Tryout-Kanal seine Vorlage im Reiter „Tryouts“).
+            const present = [!missing.role ? "Rolle" : "", !missing.category ? "Kategorie" : "", !missing.text ? "Textkanal" : "", !missing.voice ? "Sprachkanal" : ""].filter(Boolean);
+            const there = present.length ? el("p", "hintline", `Vorhanden: ${present.join(", ")} – bleibt, wird nicht neu angelegt.`) : null;
 
-            if (node.hidden) return;
+            if (!missing.role && !rooms) {
+                box.replaceChildren(el("p", "hintline", "Alles vorhanden (Rolle, Kategorie, Textkanal, Sprachkanal): Es wird nichts neu angelegt."));
+
+                return;
+            }
 
             const want = {
                 role: missing.role && pick.role && data!.bot.roles,
@@ -799,7 +805,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 return knob;
             };
 
-            const go = button("btn btn--quiet", icon("#i-plus"), "Anlegen");
+            const go = button("btn btn--quiet", icon("#i-plus"), "Fehlendes anlegen");
 
             go.disabled = !(want.role || want.category || want.text || want.voice);
             go.addEventListener("click", async () => {
@@ -839,6 +845,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     ...(missing.text ? [chip("text", "Textkanal", data!.bot.channels)] : []),
                     ...(missing.voice ? [chip("voice", "Sprachkanal", data!.bot.channels)] : [])
                 ),
+                ...(there ? [there] : []),
                 ...(lacking.length ? [el("p", "hintline is-warn", `Dem Bot fehlt ${lacking.join(" und ")}.`)] : []),
                 el(
                     "div",

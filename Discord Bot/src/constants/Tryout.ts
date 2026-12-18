@@ -1,5 +1,5 @@
 import type { IMessageBlock, IMessageDoc } from "../interfaces/builder/IMessageDoc.js";
-import type { ITryoutBody, ITryoutChannelText, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutAccess, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
+import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutAccess, TryoutEnding, TryoutMessageKind, TryoutNameKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
 
 /**
  * Tryouts (J-0044): Vorgabe, Grenzen, Platzhalter und das Säubern der Einstellungen.
@@ -171,7 +171,7 @@ export function DefaultPings(): ITryoutPings {
 }
 
 export function DefaultTryout(): ITryoutSettings {
-    return { enabled: true, pings: DefaultPings(), access: "leaders", archiveMinutes: 10080, onEnd: "archive_lock", messages: DefaultTryoutMessages() };
+    return { enabled: true, pings: DefaultPings(), access: "leaders", archiveMinutes: 10080, onEnd: "archive_lock", names: DefaultTryoutNames(), messages: DefaultTryoutMessages() };
 }
 
 /** Eine Zeile Text: Zeilenumbrüche weg, gekappt. */
@@ -349,15 +349,158 @@ export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryo
         access: TRYOUT_ACCESS.find((access) => access === raw.access) ?? previous.access,
         archiveMinutes: typeof raw.archiveMinutes === "number" && TRYOUT_ARCHIVE_MINUTES.includes(raw.archiveMinutes) ? raw.archiveMinutes : previous.archiveMinutes,
         onEnd: TRYOUT_ENDINGS.find((ending) => ending === raw.onEnd) ?? previous.onEnd,
+        names: TryoutNamesOf(raw.names, previous.names ?? DefaultTryoutNames()),
         messages: TryoutMessagesOf(raw.messages, previous.messages),
     };
 }
 
-/** „Tryout-Max“: Name des Threads, höchstens 100 Zeichen, ohne Zeilenumbruch. */
-export function TryoutThreadName(userName: string): string {
-    const name = userName.replace(/\s+/g, " ").trim() || "Unbekannt";
+/* ----------------------------------------------------------
+   Namensvorlagen für Kanal und Thread (J-0049)
+   ---------------------------------------------------------- */
 
-    return `Tryout-${name}`.slice(0, TRYOUT_THREAD_MAX);
+/** Eine Vorlage ist höchstens so lang (Discord: 100 Zeichen für den fertigen Namen). */
+export const TRYOUT_NAME_TEMPLATE_MAX = 100;
+export const TRYOUT_NAME_KINDS: readonly TryoutNameKind[] = ["channel", "channelSolo", "thread"];
+export const TRYOUT_NAME_LABELS: Record<TryoutNameKind, string> = { channel: "Kanal (mit Teamname)", channelSolo: "Kanal (eigene Kategorie)", thread: "Thread" };
+export const TRYOUT_NAME_HINTS: Record<TryoutNameKind, string> = {
+    channel: "Wenn sich Teams eine Kategorie teilen oder keine haben",
+    channelSolo: "Wenn das Team seine Kategorie für sich hat",
+    thread: "Ein privater Thread je Tryout",
+};
+
+/** Die Platzhalter der Namen; sample: Beispiel für die Vorschau. */
+export const TRYOUT_NAME_PLACEHOLDERS: readonly { key: string; label: string; sample: string; kinds: readonly TryoutNameKind[] }[] = [
+    { key: "team", label: "Name des Teams", sample: "Team Phoenix", kinds: ["channel", "channelSolo", "thread"] },
+    { key: "server", label: "Name des Servers", sample: "RL Nexus", kinds: ["channel", "channelSolo", "thread"] },
+    { key: "user", label: "Anzeigename der Person im Tryout (keine Erwähnung)", sample: "Max", kinds: ["thread"] },
+];
+
+/** Die Vorlagen, die genau die Namen von vor J-0049 ergeben: „tryouts“, „tryouts-<team>“, „Tryout-<Name>“. */
+export function DefaultTryoutNames(): ITryoutNames {
+    return { channel: "tryouts-{team}", channelSolo: TRYOUT_CHANNEL_NAME, thread: "Tryout-{user}" };
+}
+
+/** Die Werte für die Vorschau im Dashboard und im Panel. */
+export function TryoutNameSample(): { team: string; server: string; user: string } {
+    const sample = (key: string) => TRYOUT_NAME_PLACEHOLDERS.find((entry) => entry.key === key)!.sample;
+
+    return { team: sample("team"), server: sample("server"), user: sample("user") };
+}
+
+/**
+ * Kürzt auf höchstens `max` UTF-16-Einheiten (so zählt Discord sicher nicht mehr als 100), immer an einer
+ * Codepoint-Grenze: nie ein halbes Emoji. Ein übrig gebliebener Zeichenkleber (ZWJ, Variantenwähler) oder
+ * ein einzelnes Flaggen-Halbzeichen am Ende fällt auch weg.
+ */
+export function CutName(value: string, max = TRYOUT_THREAD_MAX): string {
+    const points: string[] = [];
+    let length = 0;
+
+    for (const point of value) {
+        if (length + point.length > max) break;
+
+        points.push(point);
+        length += point.length;
+    }
+
+    const regional = (point: string | undefined) => !!point && /^[\u{1F1E6}-\u{1F1FF}]$/u.test(point);
+
+    for (;;) {
+        const last = points[points.length - 1];
+
+        if (last === "\u200d") {
+            points.pop();
+
+            continue;
+        }
+
+        if (regional(last)) {
+            let run = 0;
+
+            while (regional(points[points.length - 1 - run])) run++;
+
+            if (run % 2 === 1) {
+                points.pop();
+
+                continue;
+            }
+        }
+
+        break;
+    }
+
+    return points.join("");
+}
+
+/** Setzt {team}, {server}, {user} ein; andere Platzhalter in {…} werden zu nichts (dafür gibt CheckTryout vorher eine Meldung). */
+function FillName(template: string, values: Record<string, string>): string {
+    return template.replace(/\{([a-z_]+)\}/g, (_whole, key: string) => values[key] ?? "");
+}
+
+/** Unbekannte Platzhalter in einer Vorlage (zum Melden beim Speichern). */
+export function UnknownNamePlaceholders(template: string, kind: TryoutNameKind): string[] {
+    const known = TRYOUT_NAME_PLACEHOLDERS.filter((entry) => entry.kinds.includes(kind)).map((entry) => entry.key);
+
+    return [...new Set([...template.matchAll(/\{([a-z_]+)\}/g)].map((match) => match[1]!))].filter((key) => !known.includes(key));
+}
+
+/** Ein Textkanalname nach Discord-Regeln: klein, Leerzeichen zu „-“, Satzzeichen und Steuerzeichen raus (Emoji, ｜, ・ und Zierschrift bleiben). */
+function ChannelSafe(value: string): string {
+    return CutName(
+        value
+            .toLowerCase()
+            .replace(/\s+/g, "-")
+            .replace(/\p{Cc}/gu, "")
+            .replace(/[!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~]/g, "")
+    );
+}
+
+/** Ein Threadname: eine Zeile, ohne Steuerzeichen, getrimmt. */
+function ThreadSafe(value: string): string {
+    return CutName(value.replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim()).trim();
+}
+
+/**
+ * Baut aus Vorlage und Werten den endgültigen Namen (Bot und Dashboard-Vorschau nutzen diese Funktion).
+ * Kanal: klein, „-“ statt Leerzeichen, ohne unzulässige Zeichen; Thread: eine Zeile. Beide höchstens 100
+ * Zeichen, ohne halbes Emoji, nie leer: ergibt die Vorlage nichts, gilt die Standardvorlage.
+ */
+export function TryoutName(kind: TryoutNameKind, template: string, values: { team?: string; server?: string; user?: string }): string {
+    const clean = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+    const given = { team: clean(values.team), server: clean(values.server), user: kind === "thread" ? clean(values.user) || "Unbekannt" : "" };
+    const build = (text: string) => {
+        const filled = FillName(text, given);
+
+        return kind === "thread" ? ThreadSafe(filled) : ChannelSafe(filled);
+    };
+    const usable = (name: string) => (kind === "thread" ? name !== "" : name.replace(/-/g, "") !== "");
+    const own = build(template);
+
+    if (usable(own)) return own;
+
+    const standard = build(DefaultTryoutNames()[kind]);
+
+    return usable(standard) ? standard : kind === "thread" ? "Tryout-Unbekannt" : TRYOUT_CHANNEL_NAME;
+}
+
+/** Die Vorlagen: was fehlt oder kein Text ist, bleibt beim alten Wert; leer wird die Standardvorlage; zu lang wird gekürzt. */
+export function TryoutNamesOf(input: unknown, previous: ITryoutNames = DefaultTryoutNames()): ITryoutNames {
+    const raw = IsRecord(input) ? input : {};
+    const standard = DefaultTryoutNames();
+    const one = (key: TryoutNameKind): string => {
+        const value = raw[key];
+
+        if (typeof value !== "string") return previous[key];
+
+        return CutName(value.replace(/[\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim(), TRYOUT_NAME_TEMPLATE_MAX).trim() || standard[key];
+    };
+
+    return { channel: one("channel"), channelSolo: one("channelSolo"), thread: one("thread") };
+}
+
+/** „Tryout-Max“: Name des Threads mit der Vorlage (Standard: „Tryout-{user}“), höchstens 100 Zeichen. */
+export function TryoutThreadName(userName: string, template: string = DefaultTryoutNames().thread, extra: { team?: string; server?: string } = {}): string {
+    return TryoutName("thread", template, { ...extra, user: userName });
 }
 
 /* ----------------------------------------------------------

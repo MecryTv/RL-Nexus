@@ -10,9 +10,9 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
 import { ChannelType, Collection, Guild, GuildMember, OverwriteType, PermissionFlagsBits } from "discord.js";
 import BotClient from "../client/BotClient";
-import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
+import TeamService, { NormalizeTeamSettings, TextName } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
-import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
+import { CutName, DefaultTryout, DefaultTryoutNames, DefaultTryoutMessages, TRYOUT_NAME_TEMPLATE_MAX, TryoutName, TryoutNamesOf, TryoutNameSample, UnknownNamePlaceholders, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName, BANNER_GLYPHS, FitParts, Fit } from "../builder/TryoutCard";
 import { createCanvas } from "@napi-rs/canvas";
 import { RegisterFonts } from "../builder/RankCard";
@@ -93,7 +93,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, dmFail: false, notMembers: new Set<string>(), lacks: false };
+    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, createError: null as null | ((options: any) => unknown), active: 0, maxActive: 0, createAt: [] as number[], attempts: 0, deleted: [] as string[], hidden: new Map<string, any>(), renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
     let counter = 0;
 
     const overwrites = () => {
@@ -163,6 +163,13 @@ function World(rights = true) {
             url: `https://discord.com/channels/${GUILD}/thread`,
             isThread: () => true,
             send: async (payload: any) => void messages.push({ payload, text: json(payload.components.map((part: any) => part.toJSON())) }),
+            setName: async (name: string) => {
+                if (log.renameGate) await log.renameGate;
+                if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
+
+                thread.name = name;
+                log.renames.push(`thread:${name}`);
+            },
             setLocked: async (value: boolean) => void (thread.locked = value),
             setArchived: async (value: boolean) => void (thread.archived = value),
             delete: async () => {
@@ -184,6 +191,24 @@ function World(rights = true) {
 
         channel.sent = sent;
         channel.permissionsFor = () => ({ has: () => !log.lacks });
+        channel.delete = async () => {
+            channels.delete(channel.id);
+            log.deleted.push(channel.id);
+        };
+        channel.setTopic = async (topic: string) => {
+            if (log.renameGate) await log.renameGate;
+            if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
+
+            channel.topic = topic;
+            log.renames.push(`topic:${topic}`);
+        };
+        channel.setName = async (name: string) => {
+            if (log.renameGate) await log.renameGate;
+            if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
+
+            channel.name = name;
+            log.renames.push(`channel:${name}`);
+        };
         channel.send = async (payload: any) => {
             const message: any = {
                 id: `m${sent.length + 1}`,
@@ -227,9 +252,27 @@ function World(rights = true) {
         ownerId: "owner",
         channels: {
             cache: channels,
+            fetch: async (id: string) => channels.get(id) ?? log.hidden.get(id) ?? Promise.reject(new Error("Unknown Channel")),
             create: async (options: any) => {
+                log.attempts++;
+                log.active++;
+                log.maxActive = Math.max(log.maxActive, log.active);
+                log.createAt.push(Date.now());
+
+                try {
+                    const failure = log.createError?.(options);
+
+                    if (failure) throw failure;
+
+                    // Ein Augenblick Dauer: gleichzeitige Anlagen würden sich hier überlappen.
+                    await new Promise((resolve) => setTimeout(resolve, 3));
+                } finally {
+                    log.active--;
+                }
+
                 const channel = addChannel(`8${++counter}00`, options.parent ?? null, options.name);
 
+                channel.topic = options.topic;
                 log.created.push({ ...options, id: channel.id });
 
                 return channel;
@@ -277,6 +320,7 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         rows: [] as ITryout[],
         modules: ["teams"],
         saves: 0,
+        saveFail: false,
         dbReady: true,
         rendered: [] as ITryoutBannerInput[],
     };
@@ -307,6 +351,8 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         },
         teams: {
             Save: async (id: number, patch: Partial<ITeam>) => {
+                if (state.saveFail) throw new Error("Datenbank weg");
+
                 state.saves++;
                 state.teams = state.teams.map((team) => (team.id === id ? { ...team, ...structuredClone(patch) } : team));
             },
@@ -378,6 +424,708 @@ function checkPlaceholders(): void {
 
     check("Für das Bild: Namen statt Erwähnungen, Teamname ohne Maskierung, Datum dd.mm.yyyy, {members} und {thread} leer", plain.user === "Max" && plain.staff === "Lea" && plain.team === "Te*am [x](http://e.de)" && /^\d{2}\.\d{2}\.\d{4}$/.test(plain.since) && plain.members === "" && plain.thread === "" && plain.active_count === "4", json(plain));
     check("Threadname „Tryout-Name“, höchstens 100 Zeichen", TryoutThreadName("Max") === "Tryout-Max" && TryoutThreadName("x".repeat(200)).length === 100 && TryoutThreadName("  ") === "Tryout-Unbekannt");
+}
+
+/** Wohlgeformt: kein halbes Emoji (einzelnes Surrogat), kein hängender Zeichenkleber. */
+const whole = (value: string): boolean => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(value) && !value.endsWith("\u200d");
+
+function checkNamesPure(): void {
+    console.log("\n  — Namensvorlagen (J-0049): Funktion —");
+
+    const d = DefaultTryoutNames();
+    const sample = { team: "Team Phoenix", server: "RL Nexus", user: "Max" };
+    const problem = (names: unknown): string => {
+        try {
+            CheckTryout({ names }, GUILD);
+
+            return "";
+        } catch (error) {
+            return (error as Error).message;
+        }
+    };
+
+    check("Standardvorlagen: tryouts, tryouts-{team}, Tryout-{user}", d.channelSolo === "tryouts" && d.channel === "tryouts-{team}" && d.thread === "Tryout-{user}");
+    check("Standard = heutige Namen: Kanal allein „tryouts“, sonst „tryouts-<TextName(team)>“", TryoutName("channelSolo", d.channelSolo, sample) === "tryouts" && ["Team Phoenix", "  Vyrox Main ", "Nova", "A  B"].every((team) => TryoutName("channel", d.channel, { team, server: "x" }) === `tryouts-${TextName(team)}`.slice(0, 100)));
+    check("Standard = heutige Namen: Thread „Tryout-<Name>“, 100 Zeichen, leer → Unbekannt", TryoutName("thread", d.thread, { user: "Max" }) === "Tryout-Max" && TryoutThreadName("Max") === "Tryout-Max" && TryoutThreadName("x".repeat(200)) === `Tryout-${"x".repeat(93)}` && TryoutThreadName("  ") === "Tryout-Unbekannt" && TryoutThreadName("A\nB") === "Tryout-A B");
+    check("Standard steckt in DefaultTryout und in alten Einstellungen ohne names", json(DefaultTryout().names) === json(d) && json(TryoutOf({ enabled: false }).names) === json(d) && json(NormalizeTeamSettings({ channelId: null }).tryout.names) === json(d));
+
+    check("Emoji, ｜ und ・ bleiben; Kanal klein mit „-“", TryoutName("channel", "🔥｜{team}・{server}", sample) === "🔥｜team-phoenix・rl-nexus", TryoutName("channel", "🔥｜{team}・{server}", sample));
+    check("Zierschrift bleibt (Kanal und Thread)", TryoutName("channel", "𝐓𝐫𝐲𝐨𝐮𝐭𝐬-{team}", sample) === "𝐓𝐫𝐲𝐨𝐮𝐭𝐬-team-phoenix" && TryoutName("thread", "𝕋𝕣𝕪𝕠𝕦𝕥 ｜ {user}", sample) === "𝕋𝕣𝕪𝕠𝕦𝕥 ｜ Max");
+    check("Thread behält Großschreibung und Leerzeichen, nur eine Zeile", TryoutName("thread", "🎯 Tryout ｜ {user}\n{team}", sample) === "🎯 Tryout ｜ Max Team Phoenix", TryoutName("thread", "🎯 Tryout ｜ {user}\n{team}", sample));
+    check("Kanal: unzulässige Zeichen raus, Unterstrich und Bindestrich bleiben, Zeilenumbruch wird „-“", TryoutName("channel", "tryouts!-{team}? a_b {server}", sample) === "tryouts-team-phoenix-a_b-rl-nexus" && TryoutName("channel", "a\nb", sample) === "a-b", TryoutName("channel", "tryouts!-{team}? a_b {server}", sample));
+    check("Platzhalter ohne Wert und Unbekanntes werden zu nichts: {user} im Kanal, {foo}", TryoutName("channel", "x{user}{foo}-{team}", sample) === "x-team-phoenix" && TryoutName("thread", "{foo}{user}", sample) === "Max");
+    check("Der Wert wird nie noch einmal ausgewertet (Team „{user}“)", TryoutName("thread", "{team}/{user}", { team: "{user}", user: "Max" }) === "{user}/Max");
+
+    // Kürzen: höchstens 100 Zeichen, nie ein halbes Emoji.
+    const long = TryoutName("channel", "😀".repeat(90), sample);
+    const joined = TryoutName("thread", `${"a".repeat(97)}👨\u200d👩\u200d👧`, sample);
+    const flags = TryoutName("thread", `${"a".repeat(97)}🇩🇪`, sample);
+
+    check("Kürzen: 90 Emoji → höchstens 100 Zeichen, kein halbes Emoji", long.length <= 100 && whole(long) && [...long].every((point) => point === "😀") && [...long].length === 50, `${long.length}`);
+    check("Kürzen: Emoji-Folge mit Zeichenkleber (ZWJ) → nichts Hängendes am Ende", joined.length <= 100 && whole(joined) && joined.startsWith("a".repeat(97)), joined);
+    check("Kürzen: eine Flagge wird nicht zerrissen", flags === "a".repeat(97), flags);
+    check("CutName: unter der Grenze unverändert, 200 Zeichen → 100", CutName("abc") === "abc" && CutName("x".repeat(200)).length === 100 && CutName("😀".repeat(60)).length === 100);
+    check("Kanal und Thread: nie länger als 100", TryoutName("channel", "a".repeat(100), { team: "b".repeat(80) }).length <= 100 && TryoutName("thread", "{team}{team}", { team: "b".repeat(80) }).length === 100);
+
+    check("Nie leer, Kanal: Vorlage ohne Inhalt → Standardvorlage", TryoutName("channel", "!!!", sample) === "tryouts-team-phoenix" && TryoutName("channelSolo", "", sample) === "tryouts" && TryoutName("channel", "{user}", sample) === "tryouts-team-phoenix" && TryoutName("channel", "---", sample) === "tryouts-team-phoenix");
+    check("Nie leer, Thread: leer oder nur Leerzeichen → Standardvorlage; ohne Person „Unbekannt“", TryoutName("thread", "   ", sample) === "Tryout-Max" && TryoutName("thread", "{foo}", sample) === "Tryout-Max" && TryoutName("thread", "{user}", { user: " " }) === "Unbekannt");
+    check("Nie leer, auch wenn Team und Vorlage nichts hergeben (letzter Rückfall)", TryoutName("channelSolo", "{team}", { team: "!!!" }) === "tryouts" && TryoutName("channel", "{team}", { team: "!!!" }) !== "");
+
+    check("Unbekannte Platzhalter werden gefunden ({user} nur im Thread bekannt)", UnknownNamePlaceholders("{team} {foo}", "channel").join() === "foo" && UnknownNamePlaceholders("{user}", "channel").join() === "user" && UnknownNamePlaceholders("{user}{team}{server}", "thread").length === 0);
+    check("Vorschau-Beispiel: Team Phoenix, RL Nexus, Max", json(TryoutNameSample()) === json(sample));
+
+    // Säubern wie TryoutOf: fehlend/ungültig bleibt der alte Wert, leer wird Standard.
+    const before = { channel: "a-{team}", channelSolo: "solo", thread: "T {user}" };
+    const long80 = TryoutNamesOf({ thread: "😀".repeat(80) }, before).thread;
+
+    check("TryoutNamesOf: nichts oder Unsinn → alter Wert", json(TryoutNamesOf(undefined, before)) === json(before) && json(TryoutNamesOf("x", before)) === json(before) && json(TryoutNamesOf({ channel: 5, thread: null, channelSolo: [] }, before)) === json(before));
+    check("TryoutNamesOf: ein Feld ändert nur dieses", json(TryoutNamesOf({ thread: "🎯 {user}" }, before)) === json({ ...before, thread: "🎯 {user}" }));
+    check("TryoutNamesOf: leer oder nur Leerzeichen → Standardvorlage", json(TryoutNamesOf({ channel: "", thread: "  \n " }, before)) === json({ ...before, channel: "tryouts-{team}", thread: "Tryout-{user}" }));
+    check("TryoutNamesOf: zu lang → auf 100 gekürzt, ohne halbes Emoji; Zeilenumbruch wird Leerzeichen", long80.length <= TRYOUT_NAME_TEMPLATE_MAX && whole(long80) && TryoutNamesOf({ thread: "a\nb" }, before).thread === "a b");
+    check("TryoutOf: names kommt durch, der Rest bleibt", json(TryoutOf({ names: { channel: "x-{team}" } }, { ...DefaultTryout(), enabled: false }).names) === json({ ...d, channel: "x-{team}" }) && !TryoutOf({ names: { channel: "x-{team}" } }, { ...DefaultTryout(), enabled: false }).enabled);
+
+    check("API: gültige Vorlagen und Teil-Vorlagen gehen durch", !problem({ channel: "🎯｜{team}", channelSolo: "tryouts", thread: "Tryout-{user}" }) && !problem({}) && !problem({ thread: "" }));
+    check("API: falscher Typ (Zahl, Liste, null, Objekt) wird abgelehnt", !!problem(5) && !!problem([]) && !!problem(null) && !!problem({ channel: 5 }) && !!problem({ thread: { a: 1 } }));
+    check("API: über 100 Zeichen wird abgelehnt, genau 100 geht - gezählt wie bei der Kürzung und im Eingabefeld (UTF-16, ein Emoji = 2), keine stille Kürzung", !!problem({ thread: "x".repeat(101) }) && !problem({ thread: "x".repeat(100) }) && !!problem({ thread: "😀".repeat(51) }) && !problem({ thread: "😀".repeat(50) }) && TryoutNamesOf({ thread: "😀".repeat(50) }).thread === "😀".repeat(50));
+    check("API: unbekannter Platzhalter wird abgelehnt ({user} im Kanal auch)", !!problem({ channel: "{foo}" }) && !!problem({ channelSolo: "{user}" }) && !problem({ thread: "{user} {team} {server}" }));
+}
+
+async function checkNames(): Promise<void> {
+    console.log("\n  — Namensvorlagen (J-0049): Bot und Umbenennen —");
+
+    const d = DefaultTryoutNames();
+    const custom = { channel: "🎯｜{team}", channelSolo: "🎯｜tryouts", thread: "🏁 {user} · {team}" };
+    const all = (world: Built) => [...world.channels.values()] as any[];
+
+    {
+        // Standard: Namen wie heute, auch im Bot.
+        const { world, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        check("Bot, Standard: Kanal allein „tryouts“, ohne Kategorie „tryouts-team-nova“", world.log.created[0].name === "tryouts" && world.log.created[1].name === "tryouts-team-nova", world.log.created.map((entry) => entry.name).join());
+
+        const { thread } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        check("Bot, Standard: Thread „Tryout-Max“", thread.name === "Tryout-Max");
+    }
+
+    {
+        const { world, service } = Setup({ settings: { names: custom } });
+
+        await service.EnsureGuild(world.guild);
+        check("Bot mit eigenen Vorlagen: Kanalnamen mit Emoji und ｜", world.log.created[0].name === "🎯｜tryouts" && world.log.created[1].name === "🎯｜team-nova", world.log.created.map((entry) => entry.name).join());
+
+        const { thread } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        check("Bot mit eigenen Vorlagen: Thread „🏁 Max · Team Phoenix“ (Anzeigename, keine Erwähnung)", thread.name === "🏁 Max · Team Phoenix" && !thread.name.includes("<@"), thread.name);
+        check("Der Name im Bot ist der aus der gemeinsamen Funktion (= Vorschau im Dashboard und Panel)", thread.name === TryoutName("thread", custom.thread, { user: "Max", team: "Team Phoenix", server: "RL Nexus" }));
+    }
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        const [phoenix, nova] = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!));
+        const thread = all(world).find((entry) => entry.isThread?.());
+        const same = await service.RenameAll(world.guild, d, { ...d });
+
+        check("Umbenennen: Vorlagen unverändert → nichts wird angefasst", same.renamed === 0 && same.problems.length === 0 && world.log.renames.length === 0);
+
+        const spelled = await service.RenameAll(world.guild, d, { ...d, channel: "TRYOUTS-{team}" });
+
+        check("Umbenennen: Vorlage anders geschrieben, Name aber gleich → keine Umbenennung", spelled.renamed === 0 && world.log.renames.length === 0);
+
+        const done = await service.RenameAll(world.guild, d, custom);
+
+        check("Umbenennen: Kanäle aller Teams und der offene Thread bekommen den neuen Namen", done.renamed === 3 && done.problems.length === 0 && phoenix.name === "🎯｜tryouts" && nova.name === "🎯｜team-nova" && thread.name === "🏁 Max · Team Phoenix", `${phoenix.name} | ${nova.name} | ${thread.name}`);
+        check("… der Kanal wird über die gespeicherte ID erkannt (der alte Name war egal)", state.teams[0]!.channels.tryoutChannelId === phoenix.id);
+
+        const again = await service.RenameAll(world.guild, d, custom);
+
+        check("Umbenennen: zweiter Lauf mit denselben Namen ändert nichts mehr", again.renamed === 0 && world.log.renames.length === 3);
+
+        const onlyThread = await service.RenameAll(world.guild, custom, { ...custom, thread: "{user}" });
+
+        check("Nur die Thread-Vorlage geändert: nur der Thread wird umbenannt, Kanäle bleiben", onlyThread.renamed === 1 && thread.name === "Max" && phoenix.name === "🎯｜tryouts" && world.log.renames.length === 4);
+
+        const onlyChannel = await service.RenameAll(world.guild, { ...custom, thread: "{user}" }, { ...custom, thread: "{user}", channelSolo: "tryouts" });
+
+        check("Nur die Kanal-Vorlage geändert: nur der betroffene Kanal (allein in seiner Kategorie) wird umbenannt", onlyChannel.renamed === 1 && phoenix.name === "tryouts" && nova.name === "🎯｜team-nova" && thread.name === "Max");
+
+        // Fehler: Rechte fehlen - kein Abbruch, ein Hinweis je Eintrag.
+        world.log.renameFail = true;
+
+        const current = { ...custom, thread: "{user}", channelSolo: "tryouts" };
+        const failed = await service.RenameAll(world.guild, current, { channel: "neu-{team}", channelSolo: "neu", thread: "neu {user}" });
+
+        check("Fehlende Rechte: kein Abbruch, je Kanal und Thread ein Hinweis, nichts umbenannt", failed.renamed === 0 && failed.problems.length === 3 && failed.problems.every((note) => note.includes("Rechte")) && phoenix.name === "tryouts", failed.problems.join(" | "));
+        world.log.renameFail = false;
+
+        // Rate-Limit: Discord hält die Anfrage zurück (Tor, keine geratene Wartezeit). Die Antwort wartet nicht ewig, die Umbenennung läuft im Hintergrund weiter.
+        let open!: () => void;
+
+        world.log.renameGate = new Promise<void>((resolve) => (open = resolve));
+        service.RenameWait = 30;
+
+        const slow = await service.RenameAll(world.guild, current, { channel: "spaet-{team}", channelSolo: "spaet", thread: "spaet {user}" });
+
+        check("Rate-Limit: die Antwort kommt mit Hinweis „später“, kein Fehler, noch nichts umbenannt", slow.problems.length === 3 && slow.problems.every((note) => note.includes("später")) && slow.renamed === 0 && phoenix.name === "tryouts", slow.problems.join(" | "));
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        check("… und der Name ändert sich dann doch (die Anfrage lief weiter)", phoenix.name === "spaet" && thread.name === "spaet Max", `${phoenix.name} | ${thread.name}`);
+        world.log.renameGate = null;
+    }
+
+    {
+        // Von Hand umbenannt oder einem anderen Zweck zugeordnet (z. B. #bewerbungen): bleibt, mit Hinweis.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const [phoenix, nova] = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!));
+
+        phoenix.name = "bewerbungen";
+
+        const result = await service.RenameAll(world.guild, d, custom);
+
+        check("Von Hand benannter Kanal bleibt unverändert und erzeugt einen Hinweis", phoenix.name === "bewerbungen" && !world.log.renames.includes("channel:🎯｜tryouts") && result.problems.some((note) => note.includes("Team Phoenix") && note.includes("bewerbungen") && note.includes("nicht umbenannt")), json(result));
+        check("Der Kanal mit dem alten Vorlagennamen wird umbenannt", nova.name === "🎯｜team-nova" && result.renamed === 1, nova.name);
+
+        const again = await service.RenameAll(world.guild, d, custom);
+
+        check("Der Hinweis bleibt, solange der Kanal anders heißt; nichts wird nachträglich überschrieben", phoenix.name === "bewerbungen" && again.renamed === 0 && again.problems.length === 1);
+
+        phoenix.name = "tryouts";
+
+        check("Heißt er wieder wie die alte Vorlage, wird er umbenannt", (await service.RenameAll(world.guild, d, custom)).renamed === 1 && phoenix.name === "🎯｜tryouts");
+    }
+
+    {
+        // Person nicht mehr auf dem Server: Thread bleibt; ein beendetes Tryout wird nicht angefasst.
+        const { world, state, service } = Setup();
+        const first = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        const second = await service.Start(world.guild, { teamId: 1, target: who(world, JANA), staff: who(world, LEA) });
+
+        world.members.delete(MAX);
+        await service.End(world.guild, state.rows[1]!.id);
+
+        const result = await service.RenameAll(world.guild, d, custom);
+
+        check("Person weg → Thread bleibt; beendetes Tryout → Thread bleibt; der Kanal wird umbenannt", first.thread.name === "Tryout-Max" && second.thread.name === "Tryout-Jana" && result.renamed === 1 && result.problems.length === 0, `${first.thread.name} | ${second.thread.name} | ${result.renamed}`);
+    }
+
+    {
+        // Panel /tryout message › Namen.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        const replies: any[] = [];
+        const act = async (customId: string, extra: object = {}, userId = ADMIN) => {
+            replies.length = 0;
+
+            const interaction: any = {
+                customId,
+                guild: world.guild,
+                member: world.members.get(userId),
+                deferred: false,
+                replied: false,
+                values: [],
+                deferReply: async () => void (interaction.deferred = true),
+                deferUpdate: async () => void (interaction.deferred = true),
+                editReply: async (payload: unknown) => void replies.push(payload),
+                reply: async (payload: unknown) => void replies.push(payload),
+                update: async (payload: unknown) => void replies.push(payload),
+                showModal: async (modal: any) => void replies.push({ modal: modal.toJSON() }),
+                isStringSelectMenu: () => false,
+                isRoleSelectMenu: () => false,
+                isButton: () => true,
+                isModalSubmit: () => false,
+                isFromMessage: () => false,
+                ...extra,
+            };
+
+            await service.Handle(interaction);
+
+            return json(replies);
+        };
+        const submit = (values: Record<string, string>) => ({ isButton: () => false, isModalSubmit: () => true, fields: { getTextInputValue: (id: string) => values[id] ?? "" } });
+        const modal0 = (text: string): boolean => text.includes("tryout:nmodal:0:thread");
+        const panelOf = (kind: "channel" | "thread") => json(TryoutPanelMessage(state.tryout, kind).components.map((entry: any) => entry.toJSON()));
+
+        check("/tryout message hat den Knopf „Namen“ (Kanal- und Thread-Seite)", panelOf("channel").includes('"label":"Namen"') && panelOf("thread").includes('"label":"Namen"'));
+
+        const names = await act(TryoutId("names", 0, "channel"));
+
+        check("„Namen“ zeigt die drei Vorlagen mit Vorschau (Team Phoenix, RL Nexus, Max)", names.includes("#tryouts-team-phoenix") && names.includes("#tryouts") && names.includes("Tryout-Max") && names.includes("tryouts-{team}") && names.includes("{user}"), names.slice(0, 400));
+
+        const threadNames = await act(TryoutId("names", 0, "thread"));
+
+        check("„Namen“ von der Thread-Seite: „Zurück“ führt zur Thread-Seite, von der Kanal-Seite zur Kanal-Seite", threadNames.includes('"custom_id":"tryout:nback:0:thread"') && names.includes('"custom_id":"tryout:nback:0:channel"') && (await act(TryoutId("nback", 0, "thread"))).includes("Tryout-Texte · Thread-Nachricht") && (await act(TryoutId("nback", 0, "channel"))).includes("Tryout-Texte · Kanal-Nachricht"), threadNames.slice(0, 100));
+        check("… auch das Fenster und „Standard“ merken sich die Seite", modal0(await act(TryoutId("nedit", 0, "thread"))) && threadNames.includes("tryout:nreset:0:thread") && threadNames.includes("tryout:nedit:0:thread"));
+
+        const modal = await act(TryoutId("nedit", 0));
+
+        check("„Namen bearbeiten“: Fenster mit 3 Feldern, 100 Zeichen, mit den heutigen Vorlagen belegt", (modal.match(/"custom_id":"(channel|channelSolo|thread)"/g) ?? []).length === 3 && modal.includes('"max_length":100') && modal.includes("tryouts-{team}") && modal.includes("Tryout-{user}"), modal.slice(0, 300));
+
+        const saved = await act(TryoutId("nmodal", 0), submit(custom));
+
+        check("Speichern aus dem Fenster: gespeichert, bestehende Kanäle und Thread umbenannt, Vorschau und Meldung", json(state.tryout.names) === json(custom) && saved.includes("🎯｜team-phoenix") && saved.includes("3 Namen in Discord geändert") && all(world).some((entry) => entry.name === "🎯｜tryouts") && all(world).some((entry) => entry.isThread?.() && entry.name === "🏁 Max · Team Phoenix"), saved.slice(0, 500));
+
+        world.log.renameFail = true;
+
+        const failing = await act(TryoutId("nmodal", 0), submit({ ...custom, channelSolo: "neu-solo" }));
+
+        check("Speichern ohne Rechte: gespeichert, Hinweis statt Abbruch", state.tryout.names.channelSolo === "neu-solo" && failing.includes("⚠") && failing.includes("Rechte"), failing.slice(0, 400));
+        world.log.renameFail = false;
+
+        const unknown = await act(TryoutId("nmodal", 0), submit({ ...custom, thread: "{foo}" }));
+
+        check("Unbekannter Platzhalter im Fenster: nichts gespeichert, klare Meldung", state.tryout.names.thread === custom.thread && unknown.includes("{foo}") && unknown.includes("nichts gespeichert"), unknown.slice(0, 300));
+
+        await act(TryoutId("nmodal", 0), submit({ channel: "", channelSolo: "", thread: "" }));
+        check("Leere Felder → Standardvorlagen", json(state.tryout.names) === json(d), json(state.tryout.names));
+
+        await act(TryoutId("nmodal", 0), submit(custom));
+
+        const reset = await act(TryoutId("nreset", 0));
+
+        check("„Standard“ setzt alle drei zurück und benennt zurück", json(state.tryout.names) === json(d) && reset.includes("Tryout-Max") && all(world).some((entry) => entry.name === "tryouts"));
+
+        const stranger = await act(TryoutId("nmodal", 0), submit(custom), LEA);
+
+        check("Nur mit „Server verwalten“", stranger.includes("Server verwalten") && json(state.tryout.names) === json(d));
+    }
+
+    {
+        const dashboard = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTryout.ts"), "utf8");
+        const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
+        const docs = readFileSync(join(__dirname, "..", "..", "docs", "Teams.md"), "utf8");
+
+        check("Dashboard-Vorschau nutzt dieselbe Funktion wie der Bot (TryoutName aus constants/Tryout)", /import \{[^}]*\bTryoutName\b[^}]*\} from "\.\.\/\.\.\/\.\.\/constants\/Tryout\.js"/s.test(dashboard) && dashboard.includes("TryoutName(key, field.value, sample)"));
+        check("Hilfe und Doku kennen die Namensvorlagen", help.includes("Namen bearbeiten") && docs.includes("`names`") && docs.includes("TryoutName"));
+    }
+}
+
+async function checkUpdate(): Promise<void> {
+    console.log("\n  — Kanäle aktualisieren (J-0049, Nachtrag) —");
+
+    const custom = { channel: "🎯｜{team}", channelSolo: "🎯｜tryouts", thread: "🏁 {user}" };
+    const all = (world: Built) => [...world.channels.values()] as any[];
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const before = await service.ChannelStates(world.guild);
+
+        check("Zustand je Team: Kanal vorhanden, Ist = Soll, Thema stimmt", before.length === 2 && before.every((entry) => entry.exists && entry.channelId && entry.actual === entry.wanted && entry.topicOk) && before[0]!.wanted === "tryouts" && before[1]!.wanted === "tryouts-team-nova", json(before));
+
+        const none = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren ohne Abweichung: legt nichts an, benennt nichts um, schreibt die Info-Nachrichten neu", none.created === 0 && none.updated === 2 && none.renamed === 0 && none.problems.length === 0 && world.log.created.length === 2 && world.log.renames.length === 0, json(none));
+
+        const [phoenix, nova] = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!));
+
+        state.tryout = { ...state.tryout, names: custom };
+        phoenix.topic = "alt";
+
+        const stale = await service.ChannelStates(world.guild);
+
+        check("Zustand nach geänderter Vorlage: Ist bleibt, Soll ist neu, Thema weicht ab", stale[0]!.actual === "tryouts" && stale[0]!.wanted === "🎯｜tryouts" && stale[1]!.wanted === "🎯｜team-nova" && !stale[0]!.topicOk && stale[1]!.topicOk, json(stale));
+
+        const done = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren: Namen und Thema bei Abweichung angepasst, kein zweiter Kanal", done.created === 0 && done.renamed === 3 && phoenix.name === "🎯｜tryouts" && nova.name === "🎯｜team-nova" && phoenix.topic === "Tryouts von Team Phoenix: ein privater Thread je Tryout." && world.log.created.length === 2 && state.teams[0]!.channels.tryoutChannelId === phoenix.id, json(done));
+
+        const again = await service.UpdateChannels(world.guild);
+
+        check("Zweites Aktualisieren: nur bei Abweichung umbenannt, also nichts mehr", again.renamed === 0 && world.log.renames.length === 3 && again.created === 0 && world.log.created.length === 2);
+
+        const only = await service.UpdateChannels(world.guild, 2);
+
+        check("Nur ein Team: das andere wird nicht angefasst", only.updated === 1 && only.renamed === 0);
+
+        // Ein Kanal fehlt in Discord: er wird angelegt, der andere bleibt.
+        world.channels.delete(phoenix.id);
+
+        const lost = await service.UpdateChannels(world.guild);
+
+        check("Kanal in Discord gelöscht: genau einer wird neu angelegt (der andere bleibt, kein Doppel)", lost.created === 1 && lost.updated === 1 && world.log.created.length === 3 && world.log.created[2].name === "🎯｜tryouts" && (await service.ChannelStates(world.guild)).every((entry) => entry.exists), json(lost));
+
+        const states = await service.ChannelStates(world.guild);
+
+        check("Zustand ohne Kanal: exists false, Soll steht trotzdem da", (() => {
+            world.channels.delete(states[1]!.channelId!);
+
+            return true;
+        })() && (await service.ChannelStates(world.guild)).some((entry) => !entry.exists && entry.channelId === null && entry.actual === null && entry.wanted === "🎯｜team-nova"));
+    }
+
+    {
+        // Offene Threads: bei Aktualisieren nach der Thread-Vorlage umbenannt.
+        const { world, state, service } = Setup();
+        const { thread } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        state.tryout = { ...state.tryout, names: custom };
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren benennt den offenen Thread nach der Vorlage um (der fehlende Kanal des anderen Teams wird angelegt, der vorhandene nicht doppelt)", thread.name === "🏁 Max" && result.renamed === 2 && result.created === 1 && world.log.created.length === 2, `${thread.name} | ${json(result)}`);
+    }
+
+    {
+        // Fehler: Rechte und Rate-Limit (429) als Hinweis, der Rest läuft weiter.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: custom };
+        world.log.renameFail = true;
+
+        const rights = await service.UpdateChannels(world.guild);
+
+        check("Fehlende Rechte: Hinweis je Kanal, kein Abbruch, die Info-Nachrichten werden trotzdem aktualisiert", rights.renamed === 0 && rights.problems.length >= 2 && rights.problems.every((note) => note.includes("Rechte")) && rights.updated === 2 && rights.created === 0, json(rights));
+
+        world.log.renameFail = false;
+        world.log.renameError = "429 Too Many Requests";
+        world.log.renameFail = true;
+
+        const limited = await service.UpdateChannels(world.guild);
+
+        check("429 von Discord: abgefangen, Hinweis „begrenzt“, kein Abbruch", limited.renamed === 0 && limited.problems.length >= 2 && limited.problems.every((note) => note.includes("begrenzt")) && limited.updated === 2, json(limited));
+
+        world.log.renameFail = false;
+        world.log.renameError = null;
+
+        let open!: () => void;
+
+        world.log.renameGate = new Promise<void>((resolve) => (open = resolve));
+        service.RenameWait = 30;
+
+        const held = await service.UpdateChannels(world.guild);
+
+        check("Rate-Limit (Anfrage hängt): Antwort kommt mit Hinweis „später“, die Info-Nachrichten sind trotzdem aktuell", held.problems.length >= 2 && held.problems.every((note) => note.includes("später")) && held.updated === 2, json(held));
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        check("… und die Namen ziehen nach, ohne dass ein zweiter Kanal entsteht", all(world).filter((entry) => entry.name === "🎯｜tryouts").length === 1 && world.log.created.length === 2);
+        world.log.renameGate = null;
+    }
+
+    {
+        // „Im Kanal aktualisieren“ (RefreshInfos, Aktion tryout.channel.update): schreibt nur die Nachricht neu - keine Umbenennung, kein neuer Kanal, keine Themen- und Thread-Änderung.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        state.tryout = { ...state.tryout, names: custom };
+
+        const channel = world.channels.get(state.teams[0]!.channels.tryoutChannelId!);
+
+        channel.topic = "von Hand";
+
+        const edits = channel.sent[0].edits;
+        const refreshed = await service.RefreshInfos(world.guild);
+
+        check("„Im Kanal aktualisieren“ schreibt die Nachrichten neu", refreshed === 2 && channel.sent[0].edits === edits + 1);
+        check("… benennt nichts um (Kanal, Thema, Thread) und legt nichts an", world.log.renames.length === 0 && channel.name === "tryouts" && channel.topic === "von Hand" && all(world).find((entry) => entry.isThread?.()).name === "Tryout-Max" && world.log.created.length === 2);
+    }
+
+    {
+        // Knopf „Kanäle aktualisieren“ im Panel.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: custom };
+
+        const replies: any[] = [];
+        const click = async (userId: string) => {
+            replies.length = 0;
+
+            const interaction: any = {
+                customId: TryoutId("chupdate", 0, "channel"),
+                guild: world.guild,
+                member: world.members.get(userId),
+                deferred: false,
+                replied: false,
+                values: [],
+                deferReply: async () => void (interaction.deferred = true),
+                editReply: async (payload: unknown) => void replies.push(payload),
+                reply: async (payload: unknown) => void replies.push(payload),
+                isButton: () => true,
+                isModalSubmit: () => false,
+                isStringSelectMenu: () => false,
+                isRoleSelectMenu: () => false,
+            };
+
+            await service.Handle(interaction);
+
+            return json(replies);
+        };
+
+        check("/tryout message: Knopf „Kanäle aktualisieren“ steht im Panel", json(TryoutPanelMessage(state.tryout, "channel").components.map((entry: any) => entry.toJSON())).includes("Kanäle aktualisieren"));
+        check("Nur mit „Server verwalten“", (await click(LEA)).includes("Server verwalten") && world.log.renames.length === 0);
+
+        const text = await click(ADMIN);
+
+        check("Der Knopf aktualisiert alle Kanäle, legt keinen zweiten an und meldet das Ergebnis", text.includes("2 Namen/Themen geändert") && text.includes("2 Info-Nachrichten") && text.includes("✅ umbenannt · Team Phoenix") && text.includes("✅ umbenannt · Team Nova") && world.log.created.length === 2 && all(world).some((entry) => entry.name === "🎯｜tryouts"), text.slice(0, 300));
+
+        const quiet = await click(ADMIN);
+
+        check("Nochmal: je Team „unverändert“, nichts mehr umbenannt", quiet.includes("✔ unverändert · Team Phoenix") && quiet.includes("0 Namen/Themen geändert") && world.log.created.length === 2);
+    }
+
+    {
+        const route = readFileSync(join(__dirname, "..", "routes", "DashboardApiTeams.ts"), "utf8");
+        const dashboard = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTryout.ts"), "utf8");
+        const teams = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTeams.ts"), "utf8");
+        const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
+
+        const oldAction = route.slice(route.indexOf('case "tryout.channel.update"'), route.indexOf('case "tryout.channels.sync"'));
+        const newAction = route.slice(route.indexOf('case "tryout.channels.sync"'), route.indexOf('case "tryout.thread.test"'));
+
+        check("GET liefert Ist/Soll je Team; die Karte „Kanäle“ nutzt die eigene Aktion „tryout.channels.sync“ (UpdateChannels)", route.includes("channels: await this.client.tryoutService.ChannelStates(guild)") && newAction.includes("UpdateChannels(guild") && dashboard.includes('action: "tryout.channels.sync"'));
+        check("„tryout.channel.update“ bleibt beim Alten: nur RefreshInfos, Antwort { ok, updated }, kein UpdateChannels; „Im Kanal aktualisieren“ ruft sie weiter", oldAction.includes("RefreshInfos(guild") && oldAction.includes("return { ok: true, updated }") && !oldAction.includes("UpdateChannels") && dashboard.includes('action: "tryout.channel.update"'));
+        check("Dashboard: je Team „Anlegen“ oder „Aktualisieren“ mit Ist und Soll", dashboard.includes('state.exists ? "Aktualisieren" : "Anlegen"') && dashboard.includes("→ Soll:"));
+        check("Team-Setup zeigt Vorhandenes als „vorhanden“ und legt nichts doppelt an", teams.includes("wird nicht neu angelegt") && teams.includes("Alles vorhanden"));
+        check("Hilfe kennt „Kanäle aktualisieren“", help.includes("Kanäle aktualisieren"));
+    }
+}
+
+async function checkCatchup(): Promise<void> {
+    console.log("\n  — Fehlende Kanäle nachholen: gedrosselt, fehlertolerant (J-0049, Nachtrag) —");
+
+    const many = (count: number): ITeam[] => Array.from({ length: count }, (_, index) => Team(index + 1, `Team ${index + 1}`, { roleId: null, channels: { ...EmptyChannels(), textIds: [], voiceIds: [] } }));
+    const channelsOf = (world: Built) => ([...world.channels.values()] as any[]).filter((entry) => entry.name?.startsWith("tryouts"));
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    {
+        // Mehrere Teams ohne Kanal: alle werden angelegt, nacheinander, mit Pause.
+        const { world, state, service } = Setup({ teams: many(5) });
+
+        service.CreatePause = 30;
+
+        const made = await service.EnsureGuild(world.guild);
+        const gaps = world.log.createAt.slice(1).map((at: number, index: number) => at - world.log.createAt[index]);
+
+        check("Fünf Teams ohne Kanal: alle fünf werden angelegt, jeder mit eigener ID", made === 5 && world.log.created.length === 5 && state.teams.every((team) => !!team.channels.tryoutChannelId) && new Set(state.teams.map((team) => team.channels.tryoutChannelId)).size === 5, `${made}`);
+        check("… nie zwei gleichzeitig (je Server eine Warteschlange)", world.log.maxActive === 1, `${world.log.maxActive}`);
+        check("… mit Pause zwischen den Anlagen (hier 30 ms)", gaps.length === 4 && gaps.every((gap: number) => gap >= 25), gaps.join());
+        check("Zweiter Lauf: nichts mehr anzulegen, kein zweiter Kanal", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 5 && channelsOf(world).length === 5);
+    }
+
+    {
+        // Gleichzeitige Läufe (10-Minuten-Lauf, Dashboard, Panel) teilen sich die Warteschlange und legen nichts doppelt an.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 5;
+        await Promise.all([service.EnsureGuild(world.guild), service.UpdateChannels(world.guild), service.EnsureGuild(world.guild, true), ...state.teams.map((team) => service.EnsureChannel(world.guild, team))]);
+        check("Drei Läufe gleichzeitig: genau ein Kanal je Team, nie parallel angelegt", world.log.created.length === 4 && channelsOf(world).length === 4 && world.log.maxActive === 1, `${world.log.created.length}/${world.log.maxActive}`);
+    }
+
+    {
+        // Ein Fehler bei einem Team (Kategorie voll) stoppt die anderen nicht; im nächsten Lauf wird es nachgeholt.
+        const { world, state, service } = Setup({ teams: many(5) });
+
+        service.CreatePause = 0;
+        world.log.createError = (options: any) => (options.name === "tryouts-team-3" ? new Error("DiscordAPIError[50035]: Invalid Form Body parent_id[CHANNEL_PARENT_MAX_CHANNELS]: Maximum number of channels in category reached (50)") : null);
+
+        const first = await service.UpdateChannels(world.guild);
+        const byTeam = (id: number) => first.teams.find((entry) => entry.teamId === id)!;
+
+        check("Team 3 scheitert (Kategorie voll): die anderen vier werden trotzdem angelegt", first.created === 4 && world.log.created.length === 4 && !state.teams[2]!.channels.tryoutChannelId && [1, 2, 4, 5].every((id) => !!state.teams[id - 1]!.channels.tryoutChannelId), json(first.teams));
+        check("Das Ergebnis nennt je Team Status und Grund: angelegt, Fehler „Kategorie voll“", byTeam(1).status === "created" && byTeam(3).status === "error" && byTeam(3).detail.includes("Kategorie ist voll") && first.problems.length === 1 && first.problems[0]!.startsWith("Team 3:"), json(first.problems));
+
+        world.log.createError = null;
+
+        check("Der nächste 10-Minuten-Lauf holt es nach (ohne Wartezeit von einer Stunde), die anderen bleiben unberührt", (await service.EnsureGuild(world.guild)) === 1 && !!state.teams[2]!.channels.tryoutChannelId && world.log.created.length === 5 && channelsOf(world).length === 5);
+    }
+
+    {
+        // Fehlende Rechte beim Anlegen: Grund wird genannt, der Rest läuft - im 10-Minuten-Lauf und beim Aktualisieren.
+        const denied = (options: any) => (options.name === "tryouts-team-2" ? new Error("DiscordAPIError[50013]: Missing Permissions") : null);
+        const run = Setup({ teams: many(4) });
+
+        run.service.CreatePause = 0;
+        run.world.log.createError = denied;
+
+        check("10-Minuten-Lauf: Team 2 scheitert an den Rechten, Teams 1, 3 und 4 bekommen ihren Kanal", (await run.service.EnsureGuild(run.world.guild)) === 3 && !run.state.teams[1]!.channels.tryoutChannelId && [0, 2, 3].every((index) => !!run.state.teams[index]!.channels.tryoutChannelId));
+
+        const { world, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        world.log.createError = denied;
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Fehlende Rechte bei einem Team: Fehler „Dem Bot fehlen Rechte“, die anderen drei sind angelegt", result.created === 3 && result.teams[1]!.status === "error" && result.teams[1]!.detail.includes("fehlen Rechte"), json(result.teams));
+    }
+
+    {
+        // 429: einmal warten und es noch einmal versuchen - das Team wird angelegt statt abzubrechen.
+        const { world, state, service } = Setup({ teams: many(3) });
+        let thrown = 0;
+
+        service.CreatePause = 0;
+        world.log.createError = (options: any) => {
+            if (options.name !== "tryouts-team-2" || thrown >= 1) return null;
+
+            thrown++;
+
+            return Object.assign(new Error("You are being rate limited."), { status: 429, retryAfter: 25 });
+        };
+
+        const started = Date.now();
+        const made = await service.EnsureGuild(world.guild);
+
+        check("429 bei einem Team: der Bot wartet das retry_after ab (25 ms) und legt es dann an, alle drei sind da", made === 3 && Date.now() - started >= 25 && world.log.created.length === 3 && state.teams.every((team) => !!team.channels.tryoutChannelId), `${made} ${world.log.attempts}`);
+    }
+
+    {
+        // 429, das nicht weggeht: kein Abbruch, kein Dauerfeuer - der Rest wartet und wird im nächsten Lauf nachgeholt.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        service.RateWaitMax = 5;
+        world.log.createError = () => Object.assign(new Error("You are being rate limited."), { status: 429, retryAfter: 1200 });
+
+        const first = await service.UpdateChannels(world.guild);
+
+        check("Anhaltendes 429: nur ein Versuch mit Wiederholung (2 Anfragen), die übrigen Teams werden nicht mehr bedrängt", world.log.attempts === 2 && first.created === 0 && first.teams.every((entry) => entry.status === "pending"), `${world.log.attempts} ${json(first.teams.map((entry) => entry.status))}`);
+        check("… Stand „wartet“ mit Hinweis auf den nächsten Lauf; kein Absturz, kein Kanal", first.teams.every((entry) => entry.detail.length > 0) && state.teams.every((team) => !team.channels.tryoutChannelId) && first.problems.length === 4);
+
+        const quiet = await service.EnsureGuild(world.guild);
+
+        check("Der Lauf in der Sperrzeit bedrängt Discord nicht", quiet === 0 && world.log.attempts === 2);
+
+        world.log.createError = null;
+        await sleep(1250);
+
+        check("Nach der Wartezeit holt der nächste Lauf alle vier nach", (await service.EnsureGuild(world.guild)) === 4 && world.log.created.length === 4 && channelsOf(world).length === 4);
+    }
+
+    {
+        // Das Ergebnis je Team: angelegt, umbenannt, unverändert, Fehler.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        await service.EnsureChannel(world.guild, state.teams[0]!);
+        await service.EnsureChannel(world.guild, state.teams[1]!);
+        world.channels.get(state.teams[1]!.channels.tryoutChannelId!).name = "alt";
+        world.log.createError = (options: any) => (options.name === "tryouts-team-4" ? new Error("Missing Permissions") : null);
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Je Team ein Ergebnis: unverändert, umbenannt, angelegt, Fehler", json(result.teams.map((entry) => entry.status)) === json(["unchanged", "renamed", "created", "error"]) && result.created === 1 && result.renamed === 1 && result.problems.length === 1, json(result.teams));
+        check("Nur der abweichende Kanal wurde umbenannt (Team 2), kein zweiter Kanal für Team 1 und 2", world.log.renames.length === 1 && world.log.renames[0] === "channel:tryouts-team-2" && channelsOf(world).length === 3, json(world.log.renames));
+    }
+
+    {
+        // Umbenennen am Rate-Limit: Hinweis jetzt, im nächsten Lauf von selbst nachgeholt.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: { ...state.tryout.names, channel: "x-{team}" } };
+        world.log.renameFail = true;
+        world.log.renameError = "429 Too Many Requests";
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Umbenennen mit 429: Status „wartet“ je Team, kein Abbruch", result.teams.every((entry) => entry.status === "pending") && result.renamed === 0, json(result.teams));
+
+        world.log.renameFail = false;
+        world.log.renameError = null;
+        await service.EnsureGuild(world.guild);
+
+        const named = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!).name).sort().join();
+
+        check("Der nächste 10-Minuten-Lauf holt die Umbenennung nach, ohne neuen Klick", named === "x-team-1,x-team-2", named);
+    }
+
+    {
+        // Tote ID: der Kanal lebt in Discord, steht aber nicht im Cache - es darf kein zweiter entstehen.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.log.hidden.set(id, world.channels.get(id));
+        world.channels.delete(id);
+
+        check("Kanal nicht im Cache, aber in Discord: kein zweiter Kanal (die ID wird nachgefragt)", (await service.EnsureChannel(world.guild, state.teams[0]!)) !== null && world.log.created.length === 2);
+    }
+
+    {
+        // Punkt 5 (Review): UpdateChannels zählt einen bei Discord gefundenen, nur nicht gecachten Kanal nicht als „angelegt“.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.log.hidden.set(id, world.channels.get(id));
+        world.channels.delete(id);
+
+        const result = await service.UpdateChannels(world.guild);
+        const row = result.teams.find((entry) => entry.teamId === state.teams[0]!.id);
+
+        check("UpdateChannels: nicht gecachter, aber vorhandener Kanal zählt nicht als angelegt (unchanged, created 0, kein zweiter Kanal)", result.created === 0 && row?.status === "unchanged" && world.log.created.length === 2, json(result));
+
+        const second = Setup({ teams: many(2) });
+
+        second.service.CreatePause = 0;
+        second.world.channels.clear();
+
+        const fresh = await second.service.UpdateChannels(second.world.guild);
+
+        check("… ein wirklich fehlender Kanal zählt weiter als angelegt", fresh.created === 2 && fresh.teams.every((entry) => entry.status === "created"), json(fresh));
+    }
+
+    {
+        // Angelegt, aber die ID ließ sich nicht speichern: der Kanal wird entfernt, es bleibt kein Waise.
+        const { world, state, service } = Setup({ teams: many(1) });
+
+        service.CreatePause = 0;
+        state.saveFail = true;
+
+        check("Speichern scheitert: kein Kanal gemeldet", (await service.EnsureGuild(world.guild)) === 0);
+        check("… der angelegte Kanal wird wieder entfernt (sonst gäbe es beim nächsten Lauf einen zweiten)", world.log.deleted.length === 1 && channelsOf(world).length === 0, `${world.log.deleted.length}`);
+
+        state.saveFail = false;
+
+        check("Danach klappt es: genau ein Kanal", (await service.EnsureGuild(world.guild)) === 1 && channelsOf(world).length === 1);
+    }
+
+    {
+        // Ein Team, dessen Lesen scheitert, stoppt die Schleife nicht.
+        const { world, state, service } = Setup({ teams: many(3) });
+        const original = (service as any).client.teamService.Team;
+
+        service.CreatePause = 0;
+        (service as any).client.teamService.Team = async (guild: string, id: number) => {
+            if (id === 2) throw new Error("kaputt");
+
+            return original(guild, id);
+        };
+
+        check("Team 2 kann nicht gelesen werden: Teams 1 und 3 bekommen ihren Kanal", (await service.EnsureGuild(world.guild)) === 2 && !state.teams[1]!.channels.tryoutChannelId && !!state.teams[0]!.channels.tryoutChannelId && !!state.teams[2]!.channels.tryoutChannelId);
+    }
+
+    {
+        const source = readFileSync(join(__dirname, "..", "services", "TryoutService.ts"), "utf8");
+        const ensure = source.slice(source.indexOf("async EnsureGuild("), source.indexOf("async EnsureAll("));
+        const dashboard = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTryout.ts"), "utf8");
+
+        check("Der Lauf alle 10 Minuten holt Teams ohne Kanal bei jedem Durchgang nach (keine Stunden-Sperre mehr im Lauf)", !ensure.includes("this.failed.get") && source.includes("Queued("));
+        check("Dashboard zeigt je Team das Ergebnis (angelegt, umbenannt, unverändert, Fehler)", ["created", "renamed", "unchanged", "error", "pending"].every((status) => dashboard.includes(status)));
+    }
 }
 
 function checkSettings(): void {
@@ -1477,7 +2225,7 @@ async function checkChannelDelete(): Promise<void> {
         check("Ohne Rechte: keine Neuanlage, kein Absturz", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
         me.permissions.has = had;
         check("Danach (Sperre RETRY_MS): kein neuer Versuch, auch nicht beim nächsten Löschereignis", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
-        check("Der 10-Minuten-Lauf respektiert dieselbe Sperre", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === before);
+        check("Der 10-Minuten-Lauf zieht dagegen sofort nach (die Sperre drosselt nur das Log und das Löschereignis, nicht das Nachholen)", (await service.EnsureGuild(world.guild)) === 1 && world.log.created.length === before + 1);
     }
 
     {
@@ -1946,9 +2694,13 @@ async function checkList(): Promise<void> {
 
 async function main(): Promise<void> {
     checkPlaceholders();
+    checkNamesPure();
     checkSettings();
     checkRights();
     await checkChannel();
+    await checkNames();
+    await checkUpdate();
+    await checkCatchup();
     await checkChannelDelete();
     await checkStart();
     await checkEnd();

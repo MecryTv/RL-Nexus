@@ -38,6 +38,7 @@ import { checkBackupsDb } from "./checks/backups-db.check.ts";
 import { checkBallcamDb } from "./checks/ballcam-db.check.ts";
 import { checkBetaDb } from "./checks/beta-db.check.ts";
 import { checkModulesDb } from "./checks/modules-db.check.ts";
+import { checkTeamChannelsDb } from "./checks/team-channels-db.check.ts";
 import { checkServersDb } from "./checks/servers-db.check.ts";
 import { checkSecurityDb } from "./checks/security-db.check.ts";
 import { checkChangelogDb } from "./checks/changelog-db.check.ts";
@@ -4233,6 +4234,7 @@ try {
     await checkBetaDb(config, http());
     await checkBallcamDb(config, http());
     await checkModulesDb(config, http());
+    await checkTeamChannelsDb(config, http());
     await checkServersDb(config);
     await checkSecurityDb(config);
     await checkMessagesDb(config, http());

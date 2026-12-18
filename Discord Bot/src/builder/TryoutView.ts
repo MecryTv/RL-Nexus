@@ -10,6 +10,13 @@ import {
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
+    TRYOUT_NAME_HINTS,
+    TRYOUT_NAME_KINDS,
+    TRYOUT_NAME_LABELS,
+    TRYOUT_NAME_PLACEHOLDERS,
+    TRYOUT_NAME_TEMPLATE_MAX,
+    TryoutName,
+    TryoutNameSample,
     TRYOUT_BLOCK_TEXT_MAX,
     TRYOUT_DOC_TEXT_MAX,
     WithFirstText,
@@ -32,7 +39,7 @@ import {
     TryoutStatus,
 } from "../constants/Tryout";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
-import type { ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
+import type { ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
 import type { ITryoutMentions } from "../services/teams/Tryout";
 
 /**
@@ -58,9 +65,15 @@ export type TryoutAction =
     | "pperson"
     | "pteam"
     | "prole"
-    | "pback";
+    | "pback"
+    | "names"
+    | "nedit"
+    | "nmodal"
+    | "nreset"
+    | "nback"
+    | "chupdate";
 
-const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback"];
+const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "nback", "chupdate"];
 
 export function TryoutId(action: TryoutAction, id: number, kind?: TryoutMessageKind): string {
     return [TRYOUT_PREFIX, action, id, kind].filter((part) => part !== undefined).join(":");
@@ -487,9 +500,53 @@ export function TryoutPanelMessage(settings: Pick<ITryoutSettings, "messages" | 
         { customId: TryoutId("preview", 0, shown), label: "Vorschau", tone: "secondary" },
         { customId: TryoutId("reset", 0, shown), label: "Standard", tone: "secondary" },
         shown === "channel" ? { customId: TryoutId("refresh", 0, shown), label: "Im Kanal aktualisieren", tone: "secondary" } : { customId: TryoutId("pings", 0, shown), label: "Pings", tone: "secondary" }
-    ).subtext("Nur für dich sichtbar · Aufbau, Farbe, Fußzeile und weitere Bausteine änderst du im Dashboard im Studio. Hier änderst du den Bildtitel, den Bild-Untertitel und den ersten Text.");
+    )
+        .buttons({ customId: TryoutId("names", 0, shown), label: "Namen", tone: "secondary" }, { customId: TryoutId("chupdate", 0, shown), label: "Kanäle aktualisieren", tone: "secondary" })
+        .subtext("Nur für dich sichtbar · Aufbau, Farbe, Fußzeile und weitere Bausteine änderst du im Dashboard im Studio. Hier änderst du den Bildtitel, den Bild-Untertitel und den ersten Text.");
 
     return Payload(card, { ephemeral: true });
+}
+
+/** Die Vorschau der drei Namen mit Beispielwerten (Team Phoenix, RL Nexus, Max): genau das, was der Bot später setzt. */
+export function TryoutNamesPreview(names: ITryoutNames): string[] {
+    const sample = TryoutNameSample();
+
+    return TRYOUT_NAME_KINDS.map((kind) => `**${TRYOUT_NAME_LABELS[kind]}:** \`${names[kind]}\` → ${kind === "thread" ? "" : "#"}${Name(TryoutName(kind, names[kind], sample))}`);
+}
+
+/** Das Panel „Namen“: die Vorlagen mit Vorschau, Bearbeiten, Standard, Zurück. */
+export function TryoutNamesMessage(names: ITryoutNames, note?: string, kind: TryoutMessageKind = "channel"): ITryoutPayload {
+    const keys = (kind: (typeof TRYOUT_NAME_KINDS)[number]) => TRYOUT_NAME_PLACEHOLDERS.filter((entry) => entry.kinds.includes(kind)).map((entry) => `{${entry.key}}`);
+    const card = new ComponentV2Builder({ accentColor: RED })
+        .heading("🏷️ Namen von Tryout-Kanal und Thread", 3)
+        .text(TryoutNamesPreview(names).join("\n"))
+        .text(`Platzhalter: ${keys("thread").join(" ")} ({user} nur im Thread, immer der Anzeigename ohne Erwähnung). Emoji, ｜ und ・ gehen; Kanalnamen werden klein und mit „-“ geschrieben.`);
+
+    if (note) card.text(note);
+
+    card.buttons({ customId: TryoutId("nedit", 0, kind), label: "Namen bearbeiten", tone: "primary" }, { customId: TryoutId("nreset", 0, kind), label: "Standard", tone: "secondary" }, { customId: TryoutId("nback", 0, kind), label: "Zurück", tone: "secondary" }).subtext(
+        "Beim Speichern benennt der Bot bestehende Tryout-Kanäle und offene Threads um, wenn sich der Name ändert."
+    );
+
+    return Payload(card, { ephemeral: true });
+}
+
+/** Das Fenster für die drei Vorlagen. */
+export function TryoutNamesModal(names: ITryoutNames, kind: TryoutMessageKind = "channel"): ModalBuilder {
+    const modal = new ModalBuilder().setCustomId(TryoutId("nmodal", 0, kind)).setTitle("Namen der Tryouts");
+
+    for (const kind of TRYOUT_NAME_KINDS) {
+        const input = new TextInputBuilder().setCustomId(kind).setStyle(TextInputStyle.Short).setMaxLength(TRYOUT_NAME_TEMPLATE_MAX).setRequired(false).setValue(names[kind].slice(0, TRYOUT_NAME_TEMPLATE_MAX));
+
+        modal.addLabelComponents(
+            new LabelBuilder()
+                .setLabel(TRYOUT_NAME_LABELS[kind])
+                .setDescription(`${TRYOUT_NAME_HINTS[kind]} · ${TRYOUT_NAME_PLACEHOLDERS.filter((entry) => entry.kinds.includes(kind)).map((entry) => `{${entry.key}}`).join(" ")}`.slice(0, 100))
+                .setTextInputComponent(input)
+        );
+    }
+
+    return modal;
 }
 
 /** Nach dem Speichern der Kanal-Nachricht: soll der Bot den Kanal gleich aktualisieren? */

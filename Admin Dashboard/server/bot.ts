@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IBotCommand, IBotOverview, IBotStatus, ISlowSide } from "../shared/api.ts";
 import type { IBotRestoreReport, IServerPartJson } from "../shared/backups.ts";
+import type { ITeamChannelsInput, ITeamChannelsSaved, ITeamChannelsView } from "../shared/teamChannels.ts";
 import type { IBotMembers, IBotServer, IBotServerDetail, IBotServerFacts, IBotShowcase } from "../shared/servers.ts";
 import type { IConfig } from "./config.ts";
 
@@ -312,4 +313,31 @@ export function botModulesState(config: IConfig, userId: string): Promise<{ read
 /** Eine Discord-Nachricht als Beleg, über den Bot gelesen. null: nicht gefunden oder nicht erreicht. */
 export async function botMessage(config: IConfig, channelId: string, messageId: string, userId: string): Promise<Record<string, unknown> | null> {
     return botJson<Record<string, unknown>>(config, userId, `/admin/security/message?channel=${channelId}&message=${messageId}`, 10_000);
+}
+
+/* J-0049: Kanalzuordnung der Teams. Fehler des Bots (400, 404, 409) gehen mit ihrem Text weiter. */
+
+export type BotAnswer<T> = { readonly ok: true; readonly body: T } | { readonly ok: false; readonly status: number; readonly error: string };
+
+async function botAnswer<T>(config: IConfig, userId: string, path: string, method: "GET" | "POST", body?: unknown): Promise<BotAnswer<T>> {
+    try {
+        const response = await callBot(config, userId, path, method, { body, timeout: 15_000 });
+        const json = (await response.json().catch(() => ({}))) as { error?: unknown };
+
+        if (response.ok) return { ok: true, body: json as T };
+
+        const known = response.status === 400 || response.status === 404 || response.status === 409;
+
+        return { ok: false, status: known ? response.status : 502, error: known && typeof json.error === "string" ? json.error : "Der Bot hat das nicht angenommen." };
+    } catch {
+        return { ok: false, status: 502, error: "Der Bot antwortet gerade nicht." };
+    }
+}
+
+export function botTeamChannels(config: IConfig, guildId: string, userId: string): Promise<BotAnswer<ITeamChannelsView>> {
+    return botAnswer(config, userId, `/admin/guilds/${guildId}/team-channels`, "GET");
+}
+
+export function botSetTeamChannels(config: IConfig, guildId: string, userId: string, input: ITeamChannelsInput): Promise<BotAnswer<ITeamChannelsSaved>> {
+    return botAnswer(config, userId, `/admin/guilds/${guildId}/team-channels`, "POST", input);
 }

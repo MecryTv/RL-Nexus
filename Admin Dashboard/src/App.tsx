@@ -105,6 +105,7 @@ const router = createBrowserRouter(
                 <Route path="dev/leistung/langsam" lazy={devPage(() => import("./performance/PerformancePage"), "PerformancePage")} />
                 <Route path="dev/wartung" lazy={devPage(() => import("./pages/MaintenancePage"), "MaintenancePage")} />
                 <Route path="dev/protokoll" lazy={devPage(() => import("./pages/AuditPage"), "AuditPage")} />
+                <Route path="dev/team-kanaele" lazy={devPage(() => import("./teamchannels/TeamChannelsPage"), "TeamChannelsPage")} />
                 <Route path="dev/changelog" lazy={devPage(() => import("./changelog/ChangelogPage"), "ChangelogPage")} />
                 <Route path="*" lazy={page(() => import("./pages/NotFoundPage"), "NotFoundPage")} />
             </Route>
