@@ -79,7 +79,7 @@ export function HoldCard(input: IHoldCardInput): MessageCreateOptions {
 
     card.separator().text(`**Verdacht** ${ScoreBar(c.score)} **${c.score}** / 100`).text(Reasons(c.hits) || "–");
     if (c.deleted[0]) card.text(Quote(c.deleted[0].text));
-    if (input.partial.length) card.text(`⚠️ ${input.partial.map(escapeMarkdown).join(", ")} ${input.partial.length === 1 ? "steht" : "stehen"} über dem Bot und bleibt. Die Person ist **nur teilweise festgehalten**.`);
+    if (input.partial.length) card.text(`⚠️ ${input.partial.map((name) => escapeMarkdown(name)).join(", ")} ${input.partial.length === 1 ? "steht" : "stehen"} über dem Bot und bleibt. Die Person ist **nur teilweise festgehalten**.`);
     if (input.incomplete) card.subtext("Aufräumen nicht vollständig: Der Bot war gerade neu gestartet und kennt nicht alle Nachrichten.");
 
     card.separator();
@@ -124,7 +124,7 @@ export function DecidedCard(input: { case: IAvCase; userName: string; by: string
     const card = new ComponentV2Builder({ accentColor: look.accent })
         .title(look.title, `<@${c.userId}> · \`${input.userName}\`${minutes ? ` · war ${minutes} ${minutes === 1 ? "Minute" : "Minuten"} festgehalten` : ""}`)
         .separator()
-        .text(`**${look.verb}** ${who}${input.restored ? ` · ${input.restored} ${input.restored === 1 ? "Rolle" : "Rollen"} zurück` : ""}${input.missing?.length ? ` · nicht zurück: ${input.missing.map(escapeMarkdown).join(", ")}` : ""}`)
+        .text(`**${look.verb}** ${who}${input.restored ? ` · ${input.restored} ${input.restored === 1 ? "Rolle" : "Rollen"} zurück` : ""}${input.missing?.length ? ` · nicht zurück: ${input.missing.map((name) => escapeMarkdown(name)).join(", ")}` : ""}`)
         .text(`**Verdacht** ${c.score} / 100 · ${c.hits.map(GuardName).join(", ") || "–"}`)
         .buttons({ url: input.dashboardUrl, label: "Fallakte im Dashboard" })
         .subtext(`Anti Villain · ${Stamp(c.closedAt ?? Date.now())}`);
