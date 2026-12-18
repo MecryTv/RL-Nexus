@@ -667,6 +667,8 @@ function FlowWorld(): IWorld & { holds: { userId: string; hits: string[] }[]; im
     world.images = [];
     world.partial = [];
     quarantine.Hold = async (_guild: Guild, member: GuildMember, hits: { guard: string }[]) => {
+        // Wie das echte Hold: Developer kommen nie in Quarantäne.
+        if (world.client.antiVillainService.IsDeveloper(member.id)) return "exempt" as const;
         world.holds.push({ userId: member.id, hits: hits.map((hit) => hit.guard).sort() });
         return { id: world.holds.length, savedRoles: [], partial: [...world.partial] };
     };
@@ -1823,10 +1825,22 @@ async function checkDeveloper(): Promise<void> {
     await (raid.client.antiVillainService.raid as unknown as { HoldOne: (g: Guild, m: GuildMember, id: number) => Promise<void> }).HoldOne(raid.guild, devRaid, 5);
     check("Developer: Raid-Hold hält nicht fest", raid.cases.size === 0 && raid.added.length === 0 && raid.removed.length === 0);
 
+    // Anti-Nuke: Developer werden zurückgerollt und gemeldet, aber nicht festgehalten.
     const nuke = NukeWorld();
     nuke.world.client.config.DEV_USER_IDs = [MOD];
-    for (let index = 1; index <= 4; index++) await nuke.run(AuditLogEvent.ChannelDelete, MOD, `dev${index}`);
-    check("Developer: Anti-Nuke greift nicht ein", nuke.world.holds.length === 0 && nuke.world.sent.filter((entry) => entry.payload.includes("Anti-Nuke")).length === 0, JSON.stringify(nuke.world.holds));
+    const devBefore = [...(nuke.exec.roles.cache as Map<string, unknown>).keys()].join();
+    for (let index = 1; index <= 3; index++) await nuke.run(AuditLogEvent.WebhookCreate, MOD, `devwh${index}`);
+    const devCards = nuke.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Developer: Anti-Nuke rollt zurück (Webhooks gelöscht)", nuke.spy.webhooks.join() === "devwh1,devwh2,devwh3", nuke.spy.webhooks.join());
+    check("Developer: Anti-Nuke meldet im Log", devCards.length === 1, String(devCards.length));
+    check("Developer: Karte behauptet kein Festhalten, zeigt Developer", devCards[0]?.payload.includes("Developer") === true && !devCards[0].payload.includes("Freigeben") && !devCards[0].payload.includes("entfernt, festgehalten") && !devCards[0].payload.includes("gestoppt"), devCards[0]?.payload);
+    check("Developer: Anti-Nuke vergibt keine Quarantäne-Rolle, nimmt keine Rolle", nuke.world.added.length === 0 && nuke.world.removed.length === 0 && nuke.world.cases.size === 0 && [...(nuke.exec.roles.cache as Map<string, unknown>).keys()].join() === devBefore, `${nuke.world.added} · ${nuke.world.removed}`);
+    const devHigh = NukeWorld();
+    devHigh.world.client.config.DEV_USER_IDs = [MOD];
+    (devHigh.exec.roles as unknown as Record<string, unknown>).highest = { position: 20 };
+    for (let index = 1; index <= 4; index++) await devHigh.run(AuditLogEvent.ChannelDelete, MOD, `dh${index}`);
+    const highCards = devHigh.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Developer mit hoher Rolle: Karte sagt Developer, nicht „Konnte nicht stoppen“", highCards.length === 1 && highCards[0].payload.includes("Developer") && !highCards[0].payload.includes("nicht stoppen") && devHigh.world.cases.size === 0);
     const stop = real();
     stop.client.config.DEV_USER_IDs = [MOD];
     const stopped = stop.member(MOD, [GUILD, R1]);

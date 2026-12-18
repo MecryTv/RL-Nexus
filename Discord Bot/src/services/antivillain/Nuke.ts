@@ -141,7 +141,7 @@ export default class Nuke {
     }
 
     async Exempt(guild: Guild, executorId: string): Promise<boolean> {
-        if (executorId === guild.ownerId || executorId === this.client.user?.id || this.av.IsDeveloper(executorId)) return true;
+        if (executorId === guild.ownerId || executorId === this.client.user?.id) return true;
 
         return (await this.av.Settings(guild.id)).nuke.trustedBots.includes(executorId);
     }
@@ -275,12 +275,15 @@ export default class Nuke {
 
                 caseId = held && held !== EXEMPT ? held.id : null;
                 state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
+                state.inviterDeveloper = held === EXEMPT;
             }
-        } else if (member && member.roles.highest.position < top) {
+        } else if (member && (this.av.IsDeveloper(executorId) || member.roles.highest.position < top)) {
             const held = await this.av.quarantine.Hold(guild, member, [], `Anti-Nuke: ${label} ${count}× in 10 Minuten`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
             caseId = held && held !== EXEMPT ? held.id : null;
             state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
+            // Developer rollt Anti-Nuke zurück und meldet, hält ihn aber nicht fest.
+            state.developer = held === EXEMPT;
             // Gestoppt ist erst, wer keine Rolle mehr hat, die der Bot nicht abnehmen konnte.
             state.stopped = held !== null && held !== EXEMPT && (held.partial ?? []).length === 0;
         }
