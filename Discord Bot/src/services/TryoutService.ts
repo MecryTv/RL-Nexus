@@ -338,7 +338,7 @@ export default class TryoutService {
 
                 // Mit „from“ (Vorlage geändert): nur umbenennen, was noch so heißt, wie die alte Vorlage es nennen würde. Ein von Hand umbenannter oder zugeordneter Kanal bleibt, es gibt einen Hinweis.
                 if (channel.name !== want && what.from && channel.name !== this.ChannelNameFor(guild, team, teams, what.from)) {
-                    skipped.push({ teamId: team.id, note: `Kanal ${team.name}: heißt „${channel.name}“ statt wie die Vorlage (nicht umbenannt).` });
+                    skipped.push({ teamId: team.id, note: `Kanal ${team.name}: heißt „${channel.name}“ statt wie die alte Vorlage (nicht umbenannt – über Kanäle › Aktualisieren angleichen).` });
                 } else if (channel.name !== want) jobs.push({ teamId: team.id, label: `Kanal ${team.name}`, run: (async (): Promise<unknown> => channel.setName(want, "RL Team-Übersicht: Namensvorlage für Tryout-Kanäle"))() });
                 if (what.topic && channel.topic !== this.TopicFor(team)) jobs.push({ teamId: team.id, label: `Thema ${team.name}`, run: (async (): Promise<unknown> => channel.setTopic(this.TopicFor(team), "RL Team-Übersicht: Tryout-Kanal aktualisiert"))() });
             }

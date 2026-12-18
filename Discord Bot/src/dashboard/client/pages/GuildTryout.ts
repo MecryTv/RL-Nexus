@@ -265,7 +265,7 @@ export function renderTeamTryout(guildId: string): void {
         const one = async (state: ITryoutChannelState, knob: HTMLButtonElement): Promise<void> => {
             knob.disabled = true;
 
-            const answer = await call<IUpdate>("", { action: "tryout.channel.update", id: state.teamId });
+            const answer = await call<IUpdate>("", { action: "tryout.channels.sync", id: state.teamId });
 
             knob.disabled = false;
 
@@ -296,7 +296,7 @@ export function renderTeamTryout(guildId: string): void {
         all.addEventListener("click", async () => {
             all.disabled = true;
 
-            const answer = await call<IUpdate>("", { action: "tryout.channel.update" });
+            const answer = await call<IUpdate>("", { action: "tryout.channels.sync" });
 
             all.disabled = false;
 

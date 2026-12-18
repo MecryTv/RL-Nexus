@@ -816,6 +816,25 @@ async function checkUpdate(): Promise<void> {
     }
 
     {
+        // „Im Kanal aktualisieren“ (RefreshInfos, Aktion tryout.channel.update): schreibt nur die Nachricht neu - keine Umbenennung, kein neuer Kanal, keine Themen- und Thread-Änderung.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        state.tryout = { ...state.tryout, names: custom };
+
+        const channel = world.channels.get(state.teams[0]!.channels.tryoutChannelId!);
+
+        channel.topic = "von Hand";
+
+        const edits = channel.sent[0].edits;
+        const refreshed = await service.RefreshInfos(world.guild);
+
+        check("„Im Kanal aktualisieren“ schreibt die Nachrichten neu", refreshed === 2 && channel.sent[0].edits === edits + 1);
+        check("… benennt nichts um (Kanal, Thema, Thread) und legt nichts an", world.log.renames.length === 0 && channel.name === "tryouts" && channel.topic === "von Hand" && all(world).find((entry) => entry.isThread?.()).name === "Tryout-Max" && world.log.created.length === 2);
+    }
+
+    {
         // Knopf „Kanäle aktualisieren“ im Panel.
         const { world, state, service } = Setup();
 
@@ -865,7 +884,11 @@ async function checkUpdate(): Promise<void> {
         const teams = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTeams.ts"), "utf8");
         const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
 
-        check("GET liefert Ist/Soll je Team, die Aktion „tryout.channel.update“ aktualisiert statt anzulegen", route.includes("channels: await this.client.tryoutService.ChannelStates(guild)") && route.includes("UpdateChannels(guild"));
+        const oldAction = route.slice(route.indexOf('case "tryout.channel.update"'), route.indexOf('case "tryout.channels.sync"'));
+        const newAction = route.slice(route.indexOf('case "tryout.channels.sync"'), route.indexOf('case "tryout.thread.test"'));
+
+        check("GET liefert Ist/Soll je Team; die Karte „Kanäle“ nutzt die eigene Aktion „tryout.channels.sync“ (UpdateChannels)", route.includes("channels: await this.client.tryoutService.ChannelStates(guild)") && newAction.includes("UpdateChannels(guild") && dashboard.includes('action: "tryout.channels.sync"'));
+        check("„tryout.channel.update“ bleibt beim Alten: nur RefreshInfos, Antwort { ok, updated }, kein UpdateChannels; „Im Kanal aktualisieren“ ruft sie weiter", oldAction.includes("RefreshInfos(guild") && oldAction.includes("return { ok: true, updated }") && !oldAction.includes("UpdateChannels") && dashboard.includes('action: "tryout.channel.update"'));
         check("Dashboard: je Team „Anlegen“ oder „Aktualisieren“ mit Ist und Soll", dashboard.includes('state.exists ? "Aktualisieren" : "Anlegen"') && dashboard.includes("→ Soll:"));
         check("Team-Setup zeigt Vorhandenes als „vorhanden“ und legt nichts doppelt an", teams.includes("wird nicht neu angelegt") && teams.includes("Alles vorhanden"));
         check("Hilfe kennt „Kanäle aktualisieren“", help.includes("Kanäle aktualisieren"));

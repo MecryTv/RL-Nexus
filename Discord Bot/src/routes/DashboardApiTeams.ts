@@ -475,7 +475,17 @@ export default class DashboardApiTeams extends Route {
             case "tryout.channel.update": {
                 if (body.id !== undefined && body.id !== null && !(await service.Teams(guild.id)).some((team) => team.id === id)) throw new TeamError("Dieses Team gibt es nicht.");
 
-                // J-0049: „Aktualisieren“ = Name nach Vorlage (nur bei Abweichung), Thema, Info-Nachricht, Thread-Namen; fehlt der Kanal, wird er angelegt, einen zweiten gibt es nie.
+                const updated = await this.client.tryoutService.RefreshInfos(guild, body.id === undefined || body.id === null ? undefined : id);
+
+                logger.user(`🎯 Tryout-Kanal-Nachricht auf ${guild.id} aktualisiert (${updated}, von ${actor.id})`);
+
+                return { ok: true, updated };
+            }
+
+            // J-0049: Karte „Kanäle“ - Name nach Vorlage (nur bei Abweichung, der Nutzer sieht Ist → Soll), Thema, Info-Nachricht, Thread-Namen; fehlt der Kanal, wird er angelegt, einen zweiten gibt es nie. id (Team-ID): nur dieses Team. Das Ergebnis je Team steht in teams.
+            case "tryout.channels.sync": {
+                if (body.id !== undefined && body.id !== null && !(await service.Teams(guild.id)).some((team) => team.id === id)) throw new TeamError("Dieses Team gibt es nicht.");
+
                 const result = await this.client.tryoutService.UpdateChannels(guild, body.id === undefined || body.id === null ? undefined : id);
 
                 logger.user(`🎯 Tryout-Kanäle auf ${guild.id} aktualisiert (${result.updated} Nachrichten, ${result.created} neu, ${result.renamed} umbenannt, von ${actor.id})`);
