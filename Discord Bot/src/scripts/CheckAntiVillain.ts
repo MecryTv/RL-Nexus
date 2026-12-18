@@ -246,6 +246,7 @@ const BOT = "90071992547409971";
 const MOD = "90071992547409972";
 const USER = "90071992547409973";
 const STRANGER = "90071992547409974";
+const DEV = "90071992547409975";
 const QROLE = "90071992547409980";
 const R1 = "90071992547409981";
 const R2 = "90071992547409982";
@@ -333,9 +334,9 @@ function World(): IWorld {
         channels: { cache: channels, fetch: async (id: string) => channels.get(id) ?? null },
         members: {
             me: { id: BOT, roles: { highest: { position: 10 } } },
-            fetch: async (id: string) => {
-                const found = world.members.get(id);
-                if (!found) throw new Error("Unknown Member");
+            fetch: async (arg: string | { user: string }) => {
+                const found = world.members.get(typeof arg === "string" ? arg : arg.user);
+                if (!found) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
                 return found;
             },
             ban: async (id: string) => void world.directBans.push(id),
@@ -408,7 +409,7 @@ async function checkHold(): Promise<void> {
     av.index.Note(GUILD, USER, C1, "alt", now - 2 * 3_600_000, "ganz alte Nachricht", []);
 
     const held = await av.quarantine.Hold(world.guild, member, [{ guard: "hop", points: 50, detail: "4 Kanäle", at: now }], "Kanal-Sprung");
-    const row = world.cases.get(held.id)!;
+    const row = world.cases.get((held as IAvCase).id)!;
 
     check("Rollen gemerkt", [...row.savedRoles].sort().join() === [R1, R2].sort().join(), JSON.stringify(row.savedRoles));
     check("Rollen abgenommen, Quarantäne-Rolle dran", [...world.removed].sort().join() === [R1, R2].sort().join() && world.added.includes(QROLE), `${world.removed} · ${world.added}`);
@@ -418,7 +419,7 @@ async function checkHold(): Promise<void> {
     check("Gelöschte gespeichert mit Kanal und Text", row.deleted.length === 3 && row.deleted[0].text.includes("steamcommunlty"));
     check("Hinweis nur in Kanälen, in denen gelöscht wurde", world.sent.filter((s) => s.payload.includes("Betrugslink")).map((s) => s.channelId).sort().join() === [C1, C2].sort().join(), world.sent.map((s) => s.channelId).join());
     check("Nachricht im Quarantäne-Kanal", world.sent.some((s) => s.channelId === QCH));
-    check("Team-Karte im Meldekanal, ID gemerkt", world.sent.some((s) => s.channelId === LOG) && world.cases.get(held.id)!.teamMessageId !== null);
+    check("Team-Karte im Meldekanal, ID gemerkt", world.sent.some((s) => s.channelId === LOG) && world.cases.get((held as IAvCase).id)!.teamMessageId !== null);
     check("DM an: Nachricht auch per DM", world.dms.length === 1);
 
     const fresh = World();
@@ -428,7 +429,7 @@ async function checkHold(): Promise<void> {
     avFresh.startedAt = Date.now();
     for (let index = 0; index < 25; index++) avFresh.index.Note(GUILD, USER, C1, `m${index}`, Date.now() - 1000 * index, "x".repeat(900), ["bild.png"]);
     const second = await avFresh.quarantine.Hold(fresh.guild, many, [{ guard: "bait", points: 100, detail: "", at: Date.now() }], "Köder");
-    const secondRow = fresh.cases.get(second.id)!;
+    const secondRow = fresh.cases.get((second as IAvCase).id)!;
 
     check("Gelöschte gespeichert: höchstens 20, Text gekürzt, Dateinamen", secondRow.deleted.length === 20 && secondRow.deleted[0].text.length <= 500 && secondRow.deleted[0].files[0] === "bild.png");
     check("Kurz nach dem Start: Karte sagt, dass das Aufräumen nicht vollständig war", fresh.sent.some((s) => s.channelId === LOG && s.payload.includes("nicht vollständig")));
@@ -562,6 +563,8 @@ async function checkCards(): Promise<void> {
 
     const partial = Json(HoldCard({ case: base, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: ["Admin"], incomplete: true, mode: "hold", quarantineChannelId: QCH }));
     check("Teilweise: Karte nennt die Rolle", partial.includes("nur teilweise festgehalten") && partial.includes("Admin"));
+    const partialMd = Json(HoldCard({ case: base, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: ["Mod_*Chef*"], incomplete: false, mode: "hold", quarantineChannelId: QCH }));
+    check("Teilweise: Rollenname mit * und _ maskiert auf der Karte", partialMd.includes(JSON.stringify(String.raw`Mod\_\*Chef\*`).slice(1, -1)) && !partialMd.includes("Mod_*Chef*"), partialMd.slice(0, 300));
     check("Nach Neustart: Aufräumen nicht vollständig", partial.includes("nicht vollständig"));
 
     const report = Json(HoldCard({ case: { ...base, id: 0 }, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: [], incomplete: false, mode: "report", quarantineChannelId: null }));
@@ -666,6 +669,8 @@ function FlowWorld(): IWorld & { holds: { userId: string; hits: string[] }[]; im
     world.images = [];
     world.partial = [];
     quarantine.Hold = async (_guild: Guild, member: GuildMember, hits: { guard: string }[]) => {
+        // Wie das echte Hold: Developer kommen nie in Quarantäne.
+        if (world.client.antiVillainService.IsDeveloper(member.id)) return "exempt" as const;
         world.holds.push({ userId: member.id, hits: hits.map((hit) => hit.guard).sort() });
         return { id: world.holds.length, savedRoles: [], partial: [...world.partial] };
     };
@@ -1506,6 +1511,26 @@ async function checkReview(): Promise<void> {
         check("Nuke-Bot: gekickt statt „0 Rollen entfernt“", spy.kicked.includes(NUKEBOT) && card.includes("**Gemacht** Bot gekickt") && !card.includes("**Gemacht** 0 Rollen"), card.slice(0, 300));
         check("Nuke-Bot: wer ihn eingeladen hat, wird festgehalten", world.holds.some((entry) => entry.userId === MOD), JSON.stringify(world.holds));
 
+        // Ein Developer lädt den Nuke-Bot ein: Bot raus, Karte da, Einlader aber nicht festgehalten.
+        const dev = NukeWorld();
+        const DEVBOT = "90071992547410201";
+        const devBot = dev.world.member(DEVBOT, [GUILD]);
+
+        dev.world.client.config.DEV_USER_IDs = [MOD];
+        (devBot.user as unknown as Record<string, unknown>).bot = true;
+        (devBot.roles as unknown as Record<string, unknown>).highest = { position: 1 };
+        (devBot as unknown as Record<string, unknown>).kick = async () => void dev.spy.kicked.push(DEVBOT);
+        (dev.exec.roles as unknown as Record<string, unknown>).highest = { position: 20 };
+        const devBefore = [...(dev.exec.roles.cache as Map<string, unknown>).keys()].join();
+
+        await dev.run(AuditLogEvent.BotAdd, MOD, DEVBOT);
+        for (let index = 1; index <= 4; index++) await dev.run(AuditLogEvent.ChannelDelete, DEVBOT, `db${index}`, [{ key: "name", old: `kanal-${index}` }]);
+
+        const devCard = dev.world.sent.find((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"))?.payload ?? "";
+        check("Developer lädt Nuke-Bot ein: Bot gekickt, Karte gemeldet", dev.spy.kicked.includes(DEVBOT) && devCard.includes("**Gemacht** Bot gekickt"), devCard.slice(0, 300));
+        check("Developer als Einlader: Karte nennt Developer, kein Festhalten, keine Knöpfe", devCard.includes(`eingeladen von <@${MOD}>`) && devCard.includes("Developer, nicht in Quarantäne") && !devCard.includes("entfernt, festgehalten") && !devCard.includes("Freigeben"), devCard);
+        check("Developer als Einlader: keine Quarantäne-Rolle, Rollen bleiben, kein Fall", dev.world.holds.length === 0 && dev.world.cases.size === 0 && dev.world.added.length === 0 && dev.world.removed.length === 0 && [...(dev.exec.roles.cache as Map<string, unknown>).keys()].join() === devBefore, `${dev.world.added} · ${dev.world.removed}`);
+
         const partial = NukeWorld();
         partial.world.partial = ["Admin"];
         for (let index = 1; index <= 4; index++) await partial.run(AuditLogEvent.ChannelDelete, MOD, `p${index}`);
@@ -1568,6 +1593,204 @@ async function checkReview(): Promise<void> {
         const twice = await makeCase(flaky, { savedRoles: [R1, R2] });
         await av(flaky).quarantine.Release(flaky.guild, flakyMod, twice.id, false);
         check("Sammel-Aufruf scheitert: Rollen einzeln zurück", flaky.added.sort().join() === [R1, R2].sort().join(), flaky.added.join());
+    }
+
+    /* I3b: Rollen zurück nach mehrfachem Hold, bei einzelnen Fehlern, gelöschten Rollen und über alle Wege. */
+    {
+        // Eine Person, deren Rollen sich wirklich ändern. failAdd/failRemove: Rollen-IDs, bei denen es einzeln scheitert; Sammelaufrufe mit so einer Rolle scheitern ganz.
+        const living = (world: IWorld, ids: string[], failAdd: string[] = [], failRemove: string[] = []) => {
+            const person = world.member(USER, ids);
+            const cache = person.roles.cache as unknown as Map<string, Role>;
+            const roles = (id: string) => world.guild.roles.cache.get(id)!;
+
+            (person.roles as unknown as Record<string, unknown>).remove = async (list: string[] | string) => {
+                const wanted = [list].flat();
+                if (wanted.some((id) => failRemove.includes(id))) throw new Error("Missing Permissions");
+                for (const id of wanted) cache.delete(id);
+            };
+            (person.roles as unknown as Record<string, unknown>).add = async (list: string[] | string) => {
+                const wanted = [list].flat();
+                if (wanted.some((id) => failAdd.includes(id))) throw new Error("Missing Permissions");
+                for (const id of wanted) cache.set(id, roles(id));
+            };
+
+            return { person, has: () => [...cache.keys()].filter((id) => id !== GUILD).sort().join() };
+        };
+
+        // Mehrfacher Hold: erst ein normaler, dann ein Anti-Nuke-Hold, nachdem die Person eine Rolle dazubekam.
+        const multi = World();
+        const multiMod = multi.member(MOD, [GUILD]);
+        const alive = living(multi, [GUILD, R1, R2]);
+
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Test", { strip: true });
+        const first = [...multi.cases.values()][0];
+        check("Hold nimmt die Rollen ab und merkt sie sich", first.savedRoles.sort().join() === [R1, R2].sort().join() && alive.has() === QROLE, `${first.savedRoles} · ${alive.has()}`);
+        await alive.person.roles.add(ROLE);
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Nochmal", { strip: true });
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Und nochmal", { strip: true });
+        const merged = multi.cases.get(first.id)!;
+        check("Mehrfacher Hold: ein Fall, alle Rollen gemerkt, keine Doppelten", multi.cases.size === 1 && merged.savedRoles.slice().sort().join() === [R1, R2, ROLE].sort().join(), String(merged.savedRoles));
+        await av(multi).quarantine.Release(multi.guild, multiMod, first.id, false);
+        check("Release nach mehrfachem Hold: alle Rollen zurück, Quarantäne-Rolle weg", alive.has() === [R1, R2, ROLE].sort().join(), alive.has());
+
+        // Eine einzelne Rolle scheitert beim Abnehmen: die anderen werden trotzdem abgenommen und gemerkt.
+        const stripFail = World();
+        const stripMod = stripFail.member(MOD, [GUILD]);
+        const sf = living(stripFail, [GUILD, R1, R2], [], [R1]);
+
+        await av(stripFail).quarantine.Hold(stripFail.guild, sf.person, [], "Test", { strip: true });
+        const sfCase = [...stripFail.cases.values()][0];
+        check("Abnehmen: eine fehlschlagende Rolle blockiert die andere nicht", sfCase.savedRoles.join() === R2 && sfCase.partial.includes(R1) && !sf.has().includes(R2), `${sfCase.savedRoles} · ${sfCase.partial} · ${sf.has()}`);
+        await av(stripFail).quarantine.Release(stripFail.guild, stripMod, sfCase.id, false);
+        check("Abnehmen scheiterte einzeln: Release gibt zurück, was abging", sf.has() === [R1, R2].sort().join(), sf.has());
+
+        // Eine einzelne Rolle scheitert beim Zurückgeben: die anderen kommen, der Verlauf nennt sie mit Namen.
+        const addFail = World();
+        const addMod = addFail.member(MOD, [GUILD]);
+        const af = living(addFail, [GUILD, QROLE], [R1]);
+        const afCase = await makeCase(addFail, { savedRoles: [R1, R2, ROLE] });
+        const afDone = await av(addFail).quarantine.Release(addFail.guild, addMod, afCase.id, false);
+        check("Zurückgeben: eine fehlschlagende Rolle blockiert die anderen nicht", af.has() === [R2, ROLE].sort().join() && afDone.status === "released", af.has());
+        check("Zurückgeben: Verlauf nennt die fehlende Rolle mit Namen, ohne ID", afDone.timeline.at(-1)!.text.includes("Stammspieler") && !afDone.timeline.at(-1)!.text.includes(R1), afDone.timeline.at(-1)!.text);
+
+        // Gelöschte, verwaltete und zu hohe Rollen: der Rest kommt, der Verlauf sagt, was nicht ging.
+        const odd = World();
+        const oddMod = odd.member(MOD, [GUILD]);
+        const of = living(odd, [GUILD, QROLE]);
+        const oddCase = await makeCase(odd, { savedRoles: [R1, "90071992547419999", BOOST, HIGH, R1] });
+        const oddDone = await av(odd).quarantine.Release(odd.guild, oddMod, oddCase.id, false);
+        const oddText = oddDone.timeline.at(-1)!.text;
+        check("Gelöschte, verwaltete, zu hohe Rolle: Rest kommt, Quarantäne weg", of.has() === R1 && oddDone.status === "released", of.has());
+        check("Rückmeldung nennt gelöschte, verwaltete und zu hohe Rolle", oddText.includes("1 gelöschte Rolle") && oddText.includes("Server Booster") && oddText.includes("Admin") && !oddText.includes("90071992547419999"), oddText);
+
+        // Rollenname mit Markdown-Zeichen: escaped auf Karte und im Verlauf.
+        const md = World();
+        const mdMod = md.member(MOD, [GUILD]);
+        (md.guild.roles.cache.get(HIGH) as unknown as Record<string, unknown>).name = "Mod_*Chef*";
+        living(md, [GUILD, QROLE]);
+        const mdCase = await makeCase(md, { savedRoles: [R1, HIGH] });
+        md.cases.set(mdCase.id, { ...md.cases.get(mdCase.id)!, teamMessageId: "m-card" });
+        const mdDone = await av(md).quarantine.Release(md.guild, mdMod, mdCase.id, false);
+        const mdCard = md.edits.join(" ");
+        const raw = "Mod_*Chef*";
+        const masked = String.raw`Mod\_\*Chef\*`;
+        const lastText = mdDone.timeline.at(-1)!.text;
+        check("Rollenname mit * und _: Verlauf speichert den Rohnamen", lastText.includes(`nicht zurück: ${raw}`) && !lastText.includes("\\"), lastText);
+        // Die Karte liegt als JSON in den Edits, dort steht der Backslash doppelt.
+        check("Rollenname mit * und _: Discord-Karte zeigt ihn maskiert", mdCard.includes(JSON.stringify(masked).slice(1, -1)) && !mdCard.includes(`nicht zurück: ${raw}`), mdCard.slice(0, 400));
+
+        // Nichts geht zurück: die Fehlermeldung (Dashboard) nennt den Rohnamen.
+        const mdErr = World();
+        const mdErrMod = mdErr.member(MOD, [GUILD]);
+        (mdErr.guild.roles.cache.get(HIGH) as unknown as Record<string, unknown>).name = raw;
+        living(mdErr, [GUILD, QROLE]);
+        const mdErrCase = await makeCase(mdErr, { savedRoles: [HIGH] });
+        let errText = "";
+        await av(mdErr).quarantine.Release(mdErr.guild, mdErrMod, mdErrCase.id, false).catch((caught: Error) => void (errText = caught.message));
+        check("Rollenname mit * und _: Fehlermeldung von Release nennt den Rohnamen", errText.includes(`(${raw})`) && !errText.includes("\\"), errText);
+
+        // Person war weg: der Verlauf sagt, dass die Rollen nicht zurückkamen.
+        const gone = World();
+        const goneMod = gone.member(MOD, [GUILD]);
+        const goneCase = await makeCase(gone, { savedRoles: [R1] });
+        const goneDone = await av(gone).quarantine.Release(gone.guild, goneMod, goneCase.id, false);
+        check("Person nicht auf dem Server: Verlauf sagt es", goneDone.timeline.at(-1)!.text.includes("nicht auf dem Server"), goneDone.timeline.at(-1)!.text);
+
+        // Fetch-Fehler: nur „unbekanntes Mitglied“ (10007) schließt den Fall, jeder andere Fehler lässt ihn offen.
+        for (const [label, error] of [["code 0", Object.assign(new Error("Service Unavailable"), { code: 0 })], ["ohne Code", new Error("ECONNRESET")]] as const) {
+            const flaky = World();
+            const flakyMod = flaky.member(MOD, [GUILD]);
+            const flakyPerson = living(flaky, [GUILD, QROLE]);
+            const flakyCase = await makeCase(flaky, { savedRoles: [R1, R2] });
+            const realFetch = (flaky.guild.members as unknown as { fetch: (arg: unknown) => Promise<unknown> }).fetch;
+            let thrown = "";
+
+            (flaky.guild.members as unknown as Record<string, unknown>).fetch = async () => Promise.reject(error);
+            await av(flaky).quarantine.Release(flaky.guild, flakyMod, flakyCase.id, false).catch((caught: Error) => void (thrown = caught.message));
+            const kept = flaky.cases.get(flakyCase.id)!;
+            check(`Fetch scheitert (${label}): Release wirft, Fall bleibt offen, Rollen bleiben gemerkt`, thrown.includes("gleich noch einmal") && kept.status === "open" && kept.savedRoles.join() === [R1, R2].join() && flakyPerson.has() === QROLE, `${thrown} · ${kept.status} · ${kept.savedRoles}`);
+
+            // Die Auto-Freigabe bricht nicht ab und holt es beim nächsten Lauf nach.
+            flaky.settings.quarantine.release = "team-24h";
+            (flaky.client as unknown as { guilds: { cache: Map<string, Guild> } }).guilds = { cache: new Map([[GUILD, flaky.guild]]) };
+            (flaky.client.avCases as unknown as Record<string, unknown>).AllOpen = async () => [...flaky.cases.values()].filter((entry) => entry.status === "open");
+            const early = await av(flaky).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check(`Fetch scheitert (${label}): Auto-Freigabe lässt den Fall offen`, early.released.length === 0 && flaky.cases.get(flakyCase.id)!.status === "open");
+            (flaky.guild.members as unknown as Record<string, unknown>).fetch = realFetch;
+            const later = await av(flaky).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check(`Fetch wieder da (${label}): nächster Lauf gibt frei, alle Rollen zurück`, later.released.includes(flakyCase.id) && flakyPerson.has() === [R1, R2].sort().join(), `${later.released} · ${flakyPerson.has()}`);
+        }
+
+        // Eine Runde der Auto-Freigabe: Scheitert der Abruf bei einer Person, laufen die anderen Fälle weiter.
+        {
+            const OTHER = "90071992547410777";
+            const round = World();
+            const stuck = living(round, [GUILD, QROLE]);
+            const other = round.member(OTHER, [GUILD, QROLE]);
+            const otherCache = other.roles.cache as unknown as Map<string, Role>;
+
+            (other.roles as unknown as Record<string, unknown>).add = async (list: string[] | string) => void [list].flat().forEach((id) => otherCache.set(id, round.guild.roles.cache.get(id)!));
+            (other.roles as unknown as Record<string, unknown>).remove = async (list: string[] | string) => void [list].flat().forEach((id) => otherCache.delete(id));
+            const stuckCase = await makeCase(round, { userId: USER, savedRoles: [R1] });
+            const otherCase = await makeCase(round, { userId: OTHER, savedRoles: [R2] });
+            const members = round.guild.members as unknown as { fetch: (arg: { user: string }) => Promise<unknown> };
+            const realFetch = members.fetch;
+
+            members.fetch = async (arg) => (arg.user === USER ? Promise.reject(new Error("ECONNRESET")) : realFetch(arg));
+            round.settings.quarantine.release = "team-24h";
+            (round.client as unknown as { guilds: { cache: Map<string, Guild> } }).guilds = { cache: new Map([[GUILD, round.guild]]) };
+            (round.client.avCases as unknown as Record<string, unknown>).AllOpen = async () => [...round.cases.values()].filter((entry) => entry.status === "open");
+            const result = await av(round).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check("Auto-Freigabe: Fehler bei einer Person, die anderen Fälle derselben Runde laufen weiter", result.released.join() === String(otherCase.id) && round.cases.get(stuckCase.id)!.status === "open" && round.cases.get(otherCase.id)!.status === "released" && [...otherCache.keys()].includes(R2), `${result.released}`);
+            members.fetch = realFetch;
+            const again = await av(round).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check("Auto-Freigabe: nächster Lauf holt den offenen Fall nach", again.released.join() === String(stuckCase.id) && stuck.has() === R1, `${again.released} · ${stuck.has()}`);
+        }
+
+        // Auto-Freigabe, Dashboard-Weg (Release mit Mitglied) und Knopf: dasselbe Ergebnis.
+        const ways: string[] = [];
+        for (const way of ["dashboard", "knopf", "auto"]) {
+            const w = World();
+            const m = w.member(MOD, [GUILD]);
+            const l = living(w, [GUILD, QROLE], [R2]);
+            const c = await makeCase(w, { savedRoles: [R1, R2, ROLE] });
+
+            if (way === "dashboard") await av(w).quarantine.Release(w.guild, m, c.id, false);
+            else if (way === "knopf") {
+                const press = { customId: `av:release:${c.id}`, guild: w.guild, guildId: GUILD, member: m, user: m.user, inCachedGuild: () => true, isButton: () => true, isStringSelectMenu: () => false, reply: async () => undefined } as unknown as ButtonInteraction;
+                await av(w).OnButton(press);
+            } else {
+                const result = await av(w).quarantine.Tick(Date.now() + 25 * 3_600_000);
+                if (!result.released.includes(c.id)) w.settings.quarantine.release = "team-24h";
+                if (!result.released.includes(c.id)) await av(w).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            }
+
+            const done = w.cases.get(c.id)!;
+            ways.push(`${l.has()}|${done.status}|${done.timeline.at(-1)!.text.replace(/ von \S+| Nach 24.*? selbst freigegeben|Freigegeben/g, "").includes("Vyrox Main")}`);
+        }
+        check("Dashboard, Knopf und Auto-Freigabe: dasselbe Ergebnis (R1 und ROLE zurück, fehlende Rolle genannt)", new Set(ways).size === 1 && ways[0].startsWith([R1, ROLE].sort().join()) && ways[0].endsWith("true"), ways.join(" ; "));
+
+        // Dieselbe Freigabe über die echte Dashboard-Route (POST release / trust): gleiches Ergebnis wie der Knopf.
+        const buttonWorld = World();
+        const buttonMod = buttonWorld.member(MOD, [GUILD]);
+        const buttonPerson = living(buttonWorld, [GUILD, QROLE], [R2]);
+        const buttonCase = await makeCase(buttonWorld, { savedRoles: [R1, R2, ROLE] });
+
+        await av(buttonWorld).OnButton({ customId: `av:release:${buttonCase.id}`, guild: buttonWorld.guild, guildId: GUILD, member: buttonMod, user: buttonMod.user, inCachedGuild: () => true, isButton: () => true, isStringSelectMenu: () => false, reply: async () => undefined } as unknown as ButtonInteraction);
+        const buttonResult = `${buttonPerson.has()}|${buttonWorld.cases.get(buttonCase.id)!.status}`;
+
+        for (const action of ["release", "trust"] as const) {
+            const api = ApiWorld();
+            const person = living(api.world, [GUILD, QROLE], [R2]);
+            const routed = await makeCase(api.world, { savedRoles: [R1, R2, ROLE] });
+            const answer = await api.ask("POST", { action, id: routed.id });
+            const after = api.world.cases.get(routed.id)!;
+            const routeResult = `${person.has()}|${action === "trust" ? "released" : after.status}`;
+
+            check(`Dashboard-Route ${action}: 200, alle Rollen zurück (R1, ROLE), Quarantäne-Rolle weg`, answer.statusCode === 200 && person.has() === [R1, ROLE].sort().join() && !person.has().includes(QROLE), `${answer.statusCode} ${person.has()} ${answer.body.slice(0, 150)}`);
+            check(`Dashboard-Route ${action}: Fall geschlossen, Rollen wie beim Knopf`, after.status === (action === "trust" ? "trusted" : "released") && routeResult === buttonResult, `${routeResult} vs. ${buttonResult}`);
+            check(`Dashboard-Route ${action}: savedRoles ohne Doppelte`, new Set(after.savedRoles).size === after.savedRoles.length, String(after.savedRoles));
+        }
     }
 
     /* I4: Freigegebene aus der Welle trifft „Alle bannen“ nicht. */
@@ -1758,6 +1981,187 @@ async function checkQuarantineActor(client: BotClient): Promise<void> {
     check("Entfernen geht immer", (await refused({ quarantine: { roleId: null } })) === "" && stored.quarantine.roleId === null);
 }
 
+/* ----------------------------------------------------------
+   J-0050: RL Nexus Developer sind von der Quarantäne ausgenommen
+   ---------------------------------------------------------- */
+async function checkDeveloper(): Promise<void> {
+    console.log("\n  — Developer —");
+
+    const hit = [{ guard: "hop" as const, points: 100, detail: "", at: Date.now() }];
+    const real = () => {
+        const world = World();
+        world.client.config.DEV_USER_IDs = [DEV];
+        world.client.antiVillainService.startedAt = Date.now() - 2 * 3_600_000;
+
+        return world;
+    };
+
+    // Hold selbst: keine Wirkung, Ergebnis „exempt“.
+    const world = real();
+    const dev = world.member(DEV, [GUILD, R1, R2]);
+    world.client.antiVillainService.index.Note(GUILD, DEV, C1, "dev1", Date.now() - 1000, "steamcommunlty.com/gift", []);
+    const result = await world.client.antiVillainService.quarantine.Hold(world.guild, dev, hit, "Test");
+    check("Developer: Hold meldet „exempt“", result === "exempt", String(result));
+    check("Developer: Hold nimmt keine Rolle ab, vergibt keine", world.removed.length === 0 && world.added.length === 0, `${world.removed} · ${world.added}`);
+    check("Developer: Hold löscht nichts, legt keinen Fall an", world.deleted.length === 0 && world.cases.size === 0);
+    check("Developer: Hold schickt weder Log noch Kanalnachricht noch DM", world.sent.length === 0 && world.dms.length === 0, `${world.sent.length} Nachrichten, ${world.dms.length} DMs`);
+    const strip = await world.client.antiVillainService.quarantine.Hold(world.guild, dev, [], "Nuke", { incidentId: 3, strip: true });
+    check("Developer: auch mit strip (Nuke) nichts", strip === "exempt" && world.removed.length === 0 && world.cases.size === 0);
+
+    // Nicht-Developer wird weiter festgehalten.
+    const other = real();
+    const normal = await other.client.antiVillainService.quarantine.Hold(other.guild, other.member(USER, [GUILD, R1]), hit, "Test");
+    check("Nicht-Developer: wird weiter festgehalten", normal !== "exempt" && other.cases.size === 1 && other.added.includes(QROLE));
+
+    // Dashboard-Admin (Administrator-Recht, aber nicht in DEV_USER_IDs) ist nicht ausgenommen.
+    const admin = real();
+    const adminMember = admin.member(USER, [GUILD, R1]);
+    (adminMember as unknown as Record<string, unknown>).permissions = { has: () => true };
+    const adminHeld = await admin.client.antiVillainService.quarantine.Hold(admin.guild, adminMember, hit, "Test");
+    check("Dashboard-Admin ohne Developer-ID: wird festgehalten", adminHeld !== "exempt" && admin.cases.size === 1 && !admin.client.antiVillainService.IsDeveloper(USER));
+
+    // Score/Act: Hold wird gar nicht erst aufgerufen.
+    const flow = FlowWorld();
+    flow.client.config.DEV_USER_IDs = [DEV];
+    const devFlow = flow.member(DEV, [GUILD]);
+    await flow.client.antiVillainService.Score(flow.guild, devFlow, [{ guard: "hop", detail: "x", points: 100 }]);
+    await flow.client.antiVillainService.Act(flow.guild, devFlow, "hold", []);
+    check("Developer: Score und Act halten nicht fest", flow.holds.length === 0);
+
+    // OnMessage: kein Löschen, keine Strafe, auch im Köder-Kanal.
+    const bait = FlowWorld();
+    bait.client.config.DEV_USER_IDs = [DEV];
+    bait.settings.bait = { ...DefaultAntiVillainSettings().bait, channel: true, channelId: C2, role: true, roleId: R2 };
+    const gone: string[] = [];
+    const devBait = bait.member(DEV, [GUILD]);
+    await bait.client.antiVillainService.OnMessage(FakeMessage(bait, devBait, C2, "hi", [], { delete: async () => void gone.push("weg") }));
+    await bait.client.antiVillainService.OnMessage(FakeMessage(bait, devBait, C1, "Steam: https://steamcommunlty.com/gift/1"));
+    await bait.client.antiVillainService.OnMemberUpdate(bait.member(DEV, [GUILD]), bait.member(DEV, [GUILD, R2]));
+    check("Developer: Köder-Kanal, Betrugslink und Köder-Rolle ohne Folge", bait.holds.length === 0 && gone.length === 0);
+
+    // Caught direkt: Developer bekommen weder Punkte noch Köder-Eintrag noch Warn-Update.
+    const caught = FlowWorld();
+    caught.client.config.DEV_USER_IDs = [DEV];
+    const caughtApi = caught.client.antiVillainService as unknown as { Caught: (g: Guild, m: GuildMember, how: string) => Promise<void> };
+    const caughtEvents: string[] = [];
+
+    (caught.client.avEvents as unknown as Record<string, unknown>).Add = async (_guild: string, kind: string) => void caughtEvents.push(kind);
+    await caughtApi.Caught(caught.guild, caught.member(DEV, [GUILD]), "schrieb in den Köder-Kanal");
+    check("Developer: Caught gibt keine Punkte, hält nicht fest, kein Köder-Eintrag", caught.holds.length === 0 && caughtEvents.length === 0, `${caught.holds.length} Holds · ${caughtEvents}`);
+    await caughtApi.Caught(caught.guild, caught.member(STRANGER, [GUILD]), "schrieb in den Köder-Kanal");
+    check("Nicht-Developer: Caught hält weiter fest und trägt ein", caught.holds.length === 1 && caughtEvents.includes("bait"), `${caught.holds.length} Holds · ${caughtEvents}`);
+
+    // Raid und Nuke.
+    const raid = real();
+    const devRaid = raid.member(DEV, [GUILD, R1]);
+    await (raid.client.antiVillainService.raid as unknown as { HoldOne: (g: Guild, m: GuildMember, id: number) => Promise<void> }).HoldOne(raid.guild, devRaid, 5);
+    check("Developer: Raid-Hold hält nicht fest", raid.cases.size === 0 && raid.added.length === 0 && raid.removed.length === 0);
+
+    // Anti-Nuke: Developer werden zurückgerollt und gemeldet, aber nicht festgehalten.
+    const nuke = NukeWorld();
+    nuke.world.client.config.DEV_USER_IDs = [MOD];
+    const devBefore = [...(nuke.exec.roles.cache as Map<string, unknown>).keys()].join();
+    for (let index = 1; index <= 3; index++) await nuke.run(AuditLogEvent.WebhookCreate, MOD, `devwh${index}`);
+    const devCards = nuke.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Developer: Anti-Nuke rollt zurück (Webhooks gelöscht)", nuke.spy.webhooks.join() === "devwh1,devwh2,devwh3", nuke.spy.webhooks.join());
+    check("Developer: Anti-Nuke meldet im Log", devCards.length === 1, String(devCards.length));
+    check("Developer: Karte behauptet kein Festhalten, zeigt Developer", devCards[0]?.payload.includes("Developer") === true && !devCards[0].payload.includes("Freigeben") && !devCards[0].payload.includes("entfernt, festgehalten") && !devCards[0].payload.includes("gestoppt"), devCards[0]?.payload);
+    check("Developer: Anti-Nuke vergibt keine Quarantäne-Rolle, nimmt keine Rolle", nuke.world.added.length === 0 && nuke.world.removed.length === 0 && nuke.world.cases.size === 0 && [...(nuke.exec.roles.cache as Map<string, unknown>).keys()].join() === devBefore, `${nuke.world.added} · ${nuke.world.removed}`);
+    const devHigh = NukeWorld();
+    devHigh.world.client.config.DEV_USER_IDs = [MOD];
+    (devHigh.exec.roles as unknown as Record<string, unknown>).highest = { position: 20 };
+    for (let index = 1; index <= 4; index++) await devHigh.run(AuditLogEvent.ChannelDelete, MOD, `dh${index}`);
+    const highCards = devHigh.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Developer mit hoher Rolle: Karte sagt Developer, nicht „Konnte nicht stoppen“", highCards.length === 1 && highCards[0].payload.includes("Developer") && !highCards[0].payload.includes("nicht stoppen") && devHigh.world.cases.size === 0);
+    // Developer MIT „Server verwalten“: Anti-Nuke greift nicht ein, nur ein stiller Protokoll-Eintrag.
+    const manage = NukeWorld();
+    const manageEvents: { kind: string; title: string; detail: string }[] = [];
+    manage.world.client.config.DEV_USER_IDs = [MOD];
+    (manage.exec as unknown as Record<string, unknown>).permissions = { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild };
+    (manage.world.client.avEvents as unknown as Record<string, unknown>).Add = async (_guild: string, kind: string, title: string, detail: string) => void manageEvents.push({ kind, title, detail });
+    const manageBefore = [...(manage.exec.roles.cache as Map<string, unknown>).keys()].join();
+    for (let index = 1; index <= 2; index++) await manage.run(AuditLogEvent.WebhookCreate, MOD, `mwh${index}`);
+    for (let index = 1; index <= 4; index++) await manage.run(AuditLogEvent.ChannelDelete, MOD, `mc${index}`, [{ key: "name", old: `kanal-${index}` }]);
+    check("Developer mit Server verwalten: kein Revert (Webhooks bleiben)", manage.spy.webhooks.length === 0 && manage.spy.kicked.length === 0, manage.spy.webhooks.join());
+    check("Developer mit Server verwalten: keine Karte, kein Ping, kein Log-Kanal", manage.world.sent.length === 0, manage.world.sent.map((entry) => entry.payload.slice(0, 60)).join(" | "));
+    check("Developer mit Server verwalten: kein Backup, kein Incident, kein Hold", manage.spy.risky.length === 0 && manage.spy.incidents === 0 && manage.world.holds.length === 0 && manage.world.cases.size === 0);
+    check("Developer mit Server verwalten: Rollen bleiben", manage.world.added.length === 0 && manage.world.removed.length === 0 && [...(manage.exec.roles.cache as Map<string, unknown>).keys()].join() === manageBefore);
+    check("Developer mit Server verwalten: genau ein stiller Protokoll-Eintrag mit Aktion und Anzahl", manageEvents.length === 1 && manageEvents[0].kind === "nuke" && manageEvents[0].detail.includes("4×") && manageEvents[0].title.includes("Developer") && manageEvents[0].detail.includes("Server verwalten"), JSON.stringify(manageEvents));
+
+    // Recht nur noch im Zwischenspeicher: der Developer-Abruf muss live (force) laden, dann wird zurückgerollt.
+    const stale = NukeWorld();
+    const staleCalls: unknown[] = [];
+    stale.world.client.config.DEV_USER_IDs = [MOD];
+    (stale.exec as unknown as Record<string, unknown>).permissions = { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild };
+    (stale.world.guild.members as unknown as Record<string, unknown>).fetch = async (arg: string | { user: string; force?: boolean }) => {
+        staleCalls.push(arg);
+        if (typeof arg === "object" && arg.force) return { ...stale.exec, permissions: { has: () => false } };
+        return stale.exec;
+    };
+    for (let index = 1; index <= 3; index++) await stale.run(AuditLogEvent.WebhookCreate, MOD, `swh${index}`);
+    check("Developer: Abruf mit force: true", staleCalls.length > 0 && (staleCalls[0] as { force?: boolean }).force === true, JSON.stringify(staleCalls));
+    check("Developer, Server verwalten nur noch im Cache: wird zurückgerollt", stale.spy.webhooks.length === 3 && stale.world.sent.some((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke")), stale.spy.webhooks.join());
+
+    // Mitglied lässt sich nicht laden: wie bisher (zurückrollen, melden).
+    const unloadable = NukeWorld();
+    unloadable.world.client.config.DEV_USER_IDs = [MOD];
+    (unloadable.world.guild.members as unknown as Record<string, unknown>).fetch = async () => Promise.reject(new Error("Unknown Member"));
+    for (let index = 1; index <= 3; index++) await unloadable.run(AuditLogEvent.WebhookCreate, MOD, `uwh${index}`);
+    check("Developer, Mitglied nicht ladbar: Rollback und Karte wie bisher", unloadable.spy.webhooks.length === 3 && unloadable.world.sent.some((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke")) && unloadable.world.cases.size === 0);
+
+    // Admin, der kein Developer ist: weiter gestoppt.
+    const nukeAdmin = NukeWorld();
+    (nukeAdmin.exec as unknown as Record<string, unknown>).permissions = { has: () => true };
+    for (let index = 1; index <= 4; index++) await nukeAdmin.run(AuditLogEvent.ChannelDelete, MOD, `ad${index}`);
+    const adminCards = nukeAdmin.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Admin ohne Developer-ID: weiter gestoppt, festgehalten, Karte", adminCards.length === 1 && nukeAdmin.world.holds.length === 1 && nukeAdmin.spy.risky.length === 1, String(adminCards.length));
+
+    // Developer mit Server verwalten lädt einen Nuke-Bot ein: Bot wird trotzdem gekickt und gemeldet.
+    const inviter = NukeWorld();
+    const INVBOT = "90071992547410202";
+    const invBot = inviter.world.member(INVBOT, [GUILD]);
+    inviter.world.client.config.DEV_USER_IDs = [MOD];
+    (inviter.exec as unknown as Record<string, unknown>).permissions = { has: () => true };
+    (invBot.user as unknown as Record<string, unknown>).bot = true;
+    (invBot.roles as unknown as Record<string, unknown>).highest = { position: 1 };
+    (invBot as unknown as Record<string, unknown>).kick = async () => void inviter.spy.kicked.push(INVBOT);
+    await inviter.run(AuditLogEvent.BotAdd, MOD, INVBOT);
+    for (let index = 1; index <= 4; index++) await inviter.run(AuditLogEvent.ChannelDelete, INVBOT, `ib${index}`, [{ key: "name", old: `kanal-${index}` }]);
+    const invCard = inviter.world.sent.find((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"))?.payload ?? "";
+    check("Developer (Server verwalten) als Einlader: Bot gekickt und gemeldet, Einlader nicht festgehalten", inviter.spy.kicked.includes(INVBOT) && invCard.includes("**Gemacht** Bot gekickt") && inviter.world.holds.length === 0 && inviter.world.cases.size === 0, invCard.slice(0, 300));
+
+    const stop = real();
+    stop.client.config.DEV_USER_IDs = [MOD];
+    const stopped = stop.member(MOD, [GUILD, R1]);
+    const incidents = stop.client.avIncidents as unknown as Record<string, unknown>;
+
+    (stopped.roles as unknown as Record<string, unknown>).highest = { position: 3 };
+    incidents.Create = async () => 1;
+    incidents.Save = async () => undefined;
+    await stop.client.antiVillainService.nuke.Stop(stop.guild, MOD, "channelDelete", 4, []);
+    check("Developer: Nuke-Hold nimmt keine Rollen und legt keinen Fall an", stop.cases.size === 0 && stop.removed.length === 0);
+
+    // Manuelles Festhalten.
+    const real2 = real();
+    real2.member(DEV, [GUILD]);
+    const teamMember = real2.member(MOD, [GUILD]);
+    (teamMember as unknown as Record<string, unknown>).permissions = { has: () => true };
+    const replies: string[] = [];
+    const press = {
+        customId: `av:holdu:${DEV}`,
+        guild: real2.guild,
+        guildId: GUILD,
+        member: teamMember,
+        user: teamMember.user,
+        inCachedGuild: () => true,
+        isButton: () => true,
+        isStringSelectMenu: () => false,
+        reply: async (payload: { content?: string }) => void replies.push(payload.content ?? JSON.stringify(payload)),
+    } as unknown as ButtonInteraction;
+    await real2.client.antiVillainService.OnButton(press);
+    check("Developer: manuelles Festhalten gibt die Hinweismeldung", replies.at(-1) === "RL Nexus Developer können nicht in Quarantäne gesetzt werden." && real2.cases.size === 0, replies.join(" | "));
+}
+
 async function main(): Promise<void> {
     console.log("\n🛡️  Anti Villain\n");
 
@@ -1782,6 +2186,7 @@ async function main(): Promise<void> {
     await checkApiStaff();
     await checkPrune();
     await checkDebris();
+    await checkDeveloper();
     await checkReview();
     await checkQuarantineActor(client);
 

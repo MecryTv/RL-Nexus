@@ -2288,6 +2288,25 @@ async function main(): Promise<void> {
             guildPage.includes('id="avBody"')
     );
 
+    // J-0050 Nachtrag B: Quarantäne ist eine eigene Kategorie neben dem Protokoll, kein Reiter in Anti Villain mehr.
+    const pagesDir = path.join(process.cwd(), "src", "dashboard", "client", "pages");
+    const guildSource = await readFile(path.join(pagesDir, "Guild.ts"), "utf8");
+    const avSource = await readFile(path.join(pagesDir, "GuildAntiVillain.ts"), "utf8");
+    const quarantineSource = await readFile(path.join(pagesDir, "GuildQuarantine.ts"), "utf8");
+    const railLinks = [...guildPage.matchAll(/<a data-section="([^"]+)"/g)].map((entry) => entry[1]);
+    const panes = /const PANES:[^=]*=\s*\[([\s\S]*?)\n\];/.exec(avSource)?.[1] ?? "";
+
+    check(
+        "Quarantäne: Leistenpunkt direkt nach Protokoll, Karte mit Rumpf, Modul wird geladen",
+        railLinks.indexOf("quarantaene") === railLinks.indexOf("protokoll") + 1 &&
+            railLinks.indexOf("protokoll") > 0 &&
+            guildPage.includes('<section class="setcard" id="quarantaene"') &&
+            guildPage.includes('id="quarantineBody"') &&
+            guildSource.includes('whenShown(["quarantaene"]') &&
+            guildSource.includes("GuildQuarantine.js")
+    );
+    check("Quarantäne: Fallkarte samt Knöpfen nur im neuen Modul, Reiter in PANES weg", panes.includes('"guard"') && !panes.includes("quarantine") && !panes.includes("Quarantäne") && ["Freigeben", "War kein Hack", "Bannen", "casesLocked"].every((text) => quarantineSource.includes(text)) && !avSource.includes("function caseCard") && !avSource.includes('"War kein Hack"'));
+
     // Jedes Modul steht unter einer Ueberschrift der Leiste. Ohne Kategorie
     // fiele es aus der Leiste heraus, ohne dass jemand es merkt.
     const known = new Set(categories.map((entry) => entry.id));

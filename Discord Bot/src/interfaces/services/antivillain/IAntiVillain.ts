@@ -128,4 +128,8 @@ export interface INukeState {
     bot?: boolean;
     /** Wer den Bot eingeladen hat - den hält der Anti-Nuke fest. */
     inviterId?: string | null;
+    /** Die Person ist RL Nexus Developer: zurückgerollt und gemeldet, aber nicht in Quarantäne. */
+    developer?: boolean;
+    /** Wer den Bot eingeladen hat, ist RL Nexus Developer und wurde nicht festgehalten. */
+    inviterDeveloper?: boolean;
 }

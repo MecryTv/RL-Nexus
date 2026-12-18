@@ -112,6 +112,7 @@ export const STAFF_WORDS: readonly string[] = ["admin", "administrator", "mod", 
 
 /** Wörtlich aus der Spec. */
 export const TEAM_ONLY = "Das entscheidet das Team.";
+export const DEVELOPER_EXEMPT = "RL Nexus Developer können nicht in Quarantäne gesetzt werden.";
 export const MODULE_OFF = "Anti Villain ist auf diesem Server aus.";
 
 /** W-0063: Die Namen für den Köder-Kanal, im Dashboard als Kacheln. */

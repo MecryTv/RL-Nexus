@@ -15,10 +15,10 @@ import {
     ThreadChannel,
 } from "discord.js";
 import BotClient from "../client/BotClient";
-import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_PREFIX, TRYOUT_TEAM_PINGS, TryoutThreadName } from "../constants/Tryout";
+import { DefaultTryoutMessages, DefaultTryoutNames, TRYOUT_NAME_KINDS, TRYOUT_NAME_LABELS, TRYOUT_PREFIX, UnknownNamePlaceholders, TRYOUT_TEAM_PINGS, TryoutName, TryoutThreadName } from "../constants/Tryout";
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
-import type { ITryout, ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
+import type { ITryout, ITryoutChannelState, ITryoutRenames, ITryoutTeamResult, ITryoutUpdate, ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import {
@@ -43,6 +43,8 @@ import {
     TryoutFields,
     TryoutTextProblem,
     TryoutModal,
+    TryoutNamesMessage,
+    TryoutNamesModal,
     TryoutNote,
     TryoutPanelMessage,
     TryoutPingsMessage,
@@ -52,13 +54,42 @@ import {
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
 import { EndingOf, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
-import { TeamError, TextName } from "./TeamService";
+import { TeamError } from "./TeamService";
 import logger from "../utils/logger";
 
 type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleSelectMenuInteraction | ModalSubmitInteraction;
 
 /** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
+/** So lange wartet das Umbenennen auf Discord, bevor es meldet „läuft noch“ (Discord erlaubt 2 Umbenennungen je Kanal in 10 Minuten; der Rest wartet im Hintergrund). */
+const RENAME_WAIT_MS = 15_000;
+/** Pause zwischen zwei angelegten Kanälen auf demselben Server. */
+const CREATE_PAUSE_MS = 2_000;
+/** Höchstens so lange wartet das Anlegen auf ein Rate-Limit (retry_after), danach bleibt der Rest für den nächsten Lauf. */
+const RATE_WAIT_MAX_MS = 30_000;
+
+const Sleep = (ms: number): Promise<void> => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
+
+/** Ist es ein Rate-Limit (429)? Dann: wie viele Millisekunden Discord warten lässt (retryAfter in ms, rawError.retry_after in s), sonst null. */
+export function RetryAfterMs(error: unknown): number | null {
+    const e = error as { status?: number; code?: number; retryAfter?: number; rawError?: { retry_after?: number } } | null;
+
+    if (!e || !(e.status === 429 || e.code === 429 || /\b429\b|rate ?limit/i.test(String(error)))) return null;
+
+    return typeof e.retryAfter === "number" ? e.retryAfter : typeof e.rawError?.retry_after === "number" ? e.rawError.retry_after * 1000 : 5000;
+}
+
+/** Der Grund eines Fehlers von Discord in einem Satz fürs Dashboard und das Panel. */
+export function WhyFailed(error: unknown): string {
+    const text = String(error);
+
+    if (RetryAfterMs(error) !== null) return "Discord begrenzt das gerade (Rate-Limit), später noch einmal versuchen";
+    if (/Maximum number of channels in category|parent_id/i.test(text)) return "Die Kategorie ist voll (höchstens 50 Kanäle)";
+    if (/30013|Maximum number of guild channels/i.test(text)) return "Der Server hat das Kanal-Limit (500) erreicht";
+    if (/Missing Permissions|50013|Missing Access|50001/i.test(text)) return "Dem Bot fehlen Rechte";
+
+    return "Discord hat abgelehnt";
+}
 /** So lange gilt die Sperre für die Test-Nachricht je Nutzer. */
 const TEST_WAIT_MS = 10_000;
 
@@ -81,6 +112,22 @@ export default class TryoutService {
     /** Team → frühestens wieder versuchen. */
     private readonly failed = new Map<number, number>();
     private readonly syncing = new Map<number, Promise<boolean>>();
+    /** So lange wartet RenameAll auf Discord (Prüfungen stellen es kürzer). */
+    RenameWait = RENAME_WAIT_MS;
+    /** Pause nach jedem angelegten Kanal je Server (Discord begrenzt das Anlegen von Kanälen); Prüfungen stellen sie kürzer. */
+    CreatePause = CREATE_PAUSE_MS;
+    /** So lange wartet das Anlegen höchstens auf ein Rate-Limit, bevor es den Rest dem nächsten Lauf überlässt. */
+    RateWaitMax = RATE_WAIT_MAX_MS;
+    /** Server → Kette der Anlagen: je Server immer nur eine zur Zeit. */
+    private readonly queues = new Map<string, Promise<unknown>>();
+    /** Server → frühestens wieder Kanäle anlegen (nach einem Rate-Limit). */
+    private readonly blocked = new Map<string, number>();
+    /** Team → warum der Kanal zuletzt nicht angelegt werden konnte. */
+    private readonly reasons = new Map<number, string>();
+    /** Teams, die gerade einen Kanal angelegt bekamen (danach folgt die Pause). */
+    private readonly madeNow = new Set<number>();
+    /** „Server:Team“ mit Umbenennungen, die am Rate-Limit hingen und im nächsten Lauf nachgeholt werden. */
+    private readonly pendingRenames = new Map<string, ITryoutNames | null>();
 
     constructor(
         private readonly client: BotClient,
@@ -170,11 +217,258 @@ export default class TryoutService {
 
         if (running) return running;
 
-        const job = this.MakeChannel(guild, team).finally(() => this.making.delete(team.id));
+        const job = this.Queued(guild.id, team.id, () => this.MakeChannel(guild, team)).finally(() => this.making.delete(team.id));
 
         this.making.set(team.id, job);
 
         return job;
+    }
+
+    /**
+     * Anlagen je Server nacheinander, nie parallel; nach einem wirklich angelegten Kanal eine Pause (CreatePause), damit
+     * viele Teams hintereinander Discords Grenze nicht sprengen. Ein Fehler reißt die Kette nicht ab.
+     */
+    private Queued(guildId: string, teamId: number, run: () => Promise<TextChannel | null>): Promise<TextChannel | null> {
+        const job = (this.queues.get(guildId) ?? Promise.resolve()).then(run);
+
+        this.queues.set(
+            guildId,
+            job.then(
+                async () => {
+                    if (this.madeNow.delete(teamId)) await Sleep(this.CreatePause);
+                },
+                () => undefined
+            )
+        );
+
+        return job;
+    }
+
+    /** Der Name, den der Tryout-Kanal des Teams nach den Vorlagen haben soll. */
+    ChannelNameFor(guild: Guild, team: ITeam, teams: ITeam[], names: ITryoutNames, parent: string | null = this.ParentOf(guild, team)): string {
+        const alone = !!parent && team.channels.categoryId === parent && !teams.some((other) => other.id !== team.id && this.UsesCategory(guild, other, parent));
+
+        return TryoutName(alone ? "channelSolo" : "channel", alone ? names.channelSolo : names.channel, { team: team.name, server: guild.name });
+    }
+
+    /** Das Thema des Tryout-Kanals, wie MakeChannel es setzt. */
+    private TopicFor(team: Pick<ITeam, "name">): string {
+        return `Tryouts von ${team.name}: ein privater Thread je Tryout.`.slice(0, 1024);
+    }
+
+    /**
+     * Der Zustand der Tryout-Kanäle je Team fürs Dashboard: gibt es den Kanal (über die gespeicherte ID), wie heißt
+     * er, wie sollte er nach den Vorlagen heißen (J-0049).
+     */
+    async ChannelStates(guild: Guild): Promise<ITryoutChannelState[]> {
+        const teams = await this.client.teamService.Teams(guild.id);
+        const names = (await this.client.teamService.Settings(guild.id)).tryout.names;
+
+        return teams.map((team) => {
+            const channel = this.ChannelOf(guild, team);
+            const wanted = this.ChannelNameFor(guild, team, teams, names);
+
+            return { teamId: team.id, teamName: team.name, exists: !!channel, channelId: channel?.id ?? null, actual: channel?.name ?? null, wanted, topicOk: channel ? channel.topic === this.TopicFor(team) : false };
+        });
+    }
+
+    /**
+     * Wartet auf die Umbenennungen und Themen-Änderungen: je Auftrag ein Hinweis, wenn Discord ablehnt (Rechte, Rate-Limit)
+     * oder die Anfrage zurückhält (2 Umbenennungen je Kanal in 10 Minuten). Die Antwort wartet höchstens RenameWait, die
+     * Anfrage bleibt in der Warteschlange von discord.js und wird nachgeholt. byTeam: dasselbe je Team, late: wartet auf Discord.
+     */
+    private async RunJobs(guild: Guild, jobs: { teamId: number; label: string; run: Promise<unknown> }[]): Promise<ITryoutRenames> {
+        const outcomes = await Promise.all(
+            jobs.map(async (job) => {
+                const timeout = Symbol("late");
+                let timer: NodeJS.Timeout | undefined;
+
+                try {
+                    const done = await Promise.race([job.run, new Promise<symbol>((resolve) => (timer = setTimeout(() => resolve(timeout), this.RenameWait)))]);
+
+                    return done === timeout ? { job, note: `${job.label}: Discord begrenzt das Umbenennen (2 je 10 Minuten), der Name ändert sich später.`, late: true } : { job, note: null, late: false };
+                } catch (error) {
+                    logger.warn(`🎯 Umbenennen (${job.label}) auf ${guild.id} fehlgeschlagen: ${String(error)}`);
+
+                    const limited = RetryAfterMs(error) !== null;
+
+                    return { job, note: `${job.label}: nicht umbenannt (${limited ? "Discord begrenzt das Umbenennen, später noch einmal versuchen" : WhyFailed(error)}).`, late: limited };
+                } finally {
+                    clearTimeout(timer);
+                    // Ein spät fertiger Auftrag soll nicht als unbehandelter Fehler enden.
+                    job.run.catch(() => undefined);
+                }
+            })
+        );
+        const byTeam = new Map<number, { renamed: number; problems: string[]; late: boolean }>();
+
+        for (const { job, note, late } of outcomes) {
+            const entry = byTeam.get(job.teamId) ?? { renamed: 0, problems: [], late: false };
+
+            if (note) entry.problems.push(note);
+            else entry.renamed++;
+
+            entry.late ||= late;
+            byTeam.set(job.teamId, entry);
+        }
+
+        const problems = outcomes.flatMap((outcome) => (outcome.note ? [outcome.note] : []));
+
+        return { renamed: outcomes.length - problems.length, problems, byTeam };
+    }
+
+    /**
+     * Bringt Namen (und mit topic das Thema) bestehender Tryout-Kanäle und die Namen offener Threads auf den Stand der
+     * Vorlagen - nur wo sie wirklich abweichen. Legt nie einen Kanal an. Der Kanal wird über die gespeicherte ID erkannt.
+     */
+    private async Apply(guild: Guild, names: ITryoutNames, what: { channels: boolean; threads: boolean; topic?: boolean; teamId?: number; from?: ITryoutNames | null }): Promise<ITryoutRenames> {
+        const jobs: { teamId: number; label: string; run: Promise<unknown> }[] = [];
+        const skipped: { teamId: number; note: string }[] = [];
+        const teams = await this.client.teamService.Teams(guild.id);
+
+        if (what.channels) {
+            for (const team of teams) {
+                if (what.teamId !== undefined && team.id !== what.teamId) continue;
+
+                const channel = this.ChannelOf(guild, team);
+
+                if (!channel) continue;
+
+                const want = this.ChannelNameFor(guild, team, teams, names);
+
+                // Mit „from“ (Vorlage geändert): nur umbenennen, was noch so heißt, wie die alte Vorlage es nennen würde. Ein von Hand umbenannter oder zugeordneter Kanal bleibt, es gibt einen Hinweis.
+                if (channel.name !== want && what.from && channel.name !== this.ChannelNameFor(guild, team, teams, what.from)) {
+                    skipped.push({ teamId: team.id, note: `Kanal ${team.name}: heißt „${channel.name}“ statt wie die alte Vorlage (nicht umbenannt – über Kanäle › Aktualisieren angleichen).` });
+                } else if (channel.name !== want) jobs.push({ teamId: team.id, label: `Kanal ${team.name}`, run: (async (): Promise<unknown> => channel.setName(want, "RL Team-Übersicht: Namensvorlage für Tryout-Kanäle"))() });
+                if (what.topic && channel.topic !== this.TopicFor(team)) jobs.push({ teamId: team.id, label: `Thema ${team.name}`, run: (async (): Promise<unknown> => channel.setTopic(this.TopicFor(team), "RL Team-Übersicht: Tryout-Kanal aktualisiert"))() });
+            }
+        }
+
+        if (what.threads) {
+            for (const tryout of await this.client.teamTryouts.OfGuild(guild.id)) {
+                if (what.teamId !== undefined && tryout.teamId !== what.teamId) continue;
+
+                const thread = guild.channels.cache.get(tryout.threadId) ?? (await guild.channels.fetch(tryout.threadId).catch(() => null));
+
+                if (!thread || !thread.isThread()) continue;
+
+                const member = guild.members.cache.get(tryout.userId) ?? (await guild.members.fetch(tryout.userId).catch(() => null));
+
+                // Ohne die Person ließe sich der Name nicht bilden: lieber den alten Namen lassen als „Unbekannt“ zu setzen.
+                if (!member) continue;
+
+                const want = TryoutThreadName(member.displayName, names.thread, { team: teams.find((team) => team.id === tryout.teamId)?.name, server: guild.name });
+
+                if (thread.name !== want) jobs.push({ teamId: tryout.teamId, label: `Thread ${thread.name}`, run: (async (): Promise<unknown> => thread.setName(want, "RL Team-Übersicht: Namensvorlage für Tryout-Threads"))() });
+            }
+        }
+
+        const result = await this.RunJobs(guild, jobs);
+
+        // Die übersprungenen Kanäle als Hinweis (kein Fehler, kein „wartet“).
+        for (const { teamId, note } of skipped) {
+            const entry = result.byTeam.get(teamId) ?? { renamed: 0, problems: [], late: false };
+
+            entry.problems.push(note);
+            result.byTeam.set(teamId, entry);
+            result.problems.push(note);
+        }
+
+        // Was an Discords Grenze hängt, holt der nächste Lauf nach (EnsureGuild), ohne dass jemand erneut klicken muss.
+        for (const [teamId, entry] of result.byTeam) {
+            if (entry.late) this.pendingRenames.set(`${guild.id}:${teamId}`, what.from ?? null);
+            else this.pendingRenames.delete(`${guild.id}:${teamId}`);
+        }
+
+        return result;
+    }
+
+    /**
+     * Die Vorlagen haben sich geändert: Tryout-Kanäle aller Teams und offene Threads bekommen den neuen Namen, aber nur,
+     * wenn der Name sich wirklich ändert. Fehler (Rechte, Rate-Limit) brechen nichts ab, sie kommen als Hinweis zurück.
+     */
+    async RenameAll(guild: Guild, before: ITryoutNames, after: ITryoutNames): Promise<{ renamed: number; problems: string[] }> {
+        if (!this.client.databaseService.Ready) return { renamed: 0, problems: [] };
+
+        const { renamed, problems } = await this.Apply(guild, after, { channels: before.channel !== after.channel || before.channelSolo !== after.channelSolo, threads: before.thread !== after.thread, from: before });
+
+        return { renamed, problems };
+    }
+
+    /**
+     * „Aktualisieren“ (J-0049, Nachtrag): Teams mit Tryout-Kanal bekommen Name nach Vorlage und Thema (nur bei Abweichung),
+     * die Info-Nachricht neu und ihre offenen Threads den Namen nach Vorlage. Teams ohne Kanal bekommen einen - nacheinander,
+     * mit Pause dazwischen und ohne Parallelität je Server (EnsureChannel), ein Fehler bei einem Team stoppt die anderen nicht.
+     * Hängt Discord im Rate-Limit, warten die übrigen Teams (Status „pending“) und kommen im nächsten Lauf dran. Es entsteht
+     * nie ein zweiter Kanal, wo einer lebt. teams: das Ergebnis je Team (angelegt, umbenannt, unverändert, Fehler mit Grund).
+     */
+    async UpdateChannels(guild: Guild, teamId?: number): Promise<ITryoutUpdate> {
+        const result: ITryoutUpdate = { created: 0, updated: 0, renamed: 0, problems: [], teams: [] };
+
+        if (!this.client.databaseService.Ready) return result;
+
+        const names = (await this.client.teamService.Settings(guild.id)).tryout.names;
+        const renames = await this.Apply(guild, names, { channels: true, threads: true, topic: true, teamId });
+        const selected = (await this.client.teamService.Teams(guild.id)).filter((team) => teamId === undefined || team.id === teamId);
+
+        result.renamed = renames.renamed;
+
+        for (const team of selected) {
+            const entry = renames.byTeam.get(team.id);
+            const row: ITryoutTeamResult = { teamId: team.id, teamName: team.name, status: "unchanged", detail: "Schon aktuell." };
+
+            try {
+                const known = this.ChannelOf(guild, team);
+
+                if (known) {
+                    // Nur die Info-Nachricht; ein Fehler dort ist ein Hinweis, kein Abbruch.
+                    if (await this.SyncInfo(guild, known, await this.client.teamService.Team(guild.id, team.id))) result.updated++;
+                    else entry?.problems.push("Die Info-Nachricht ließ sich nicht aktualisieren.");
+
+                    if (entry?.problems.length) {
+                        row.status = entry.late ? "pending" : "error";
+                        row.detail = entry.problems.join(" ");
+                    } else if (entry?.renamed) {
+                        row.status = "renamed";
+                        row.detail = `${entry.renamed} ${entry.renamed === 1 ? "Name oder Thema" : "Namen oder Themen"} geändert.`;
+                    }
+                } else if ((this.blocked.get(guild.id) ?? 0) > Date.now()) {
+                    // Discord hält das Anlegen gerade zurück: nicht weiter anstoßen, der nächste Lauf holt es nach.
+                    row.status = "pending";
+                    row.detail = "Discord begrenzt das Anlegen von Kanälen gerade. Wird im nächsten Lauf nachgeholt.";
+                } else if (await this.EnsureChannel(guild, team)) {
+                    result.created++;
+                    row.status = "created";
+                    row.detail = "Kanal angelegt.";
+                } else {
+                    const limited = (this.blocked.get(guild.id) ?? 0) > Date.now();
+
+                    row.status = limited ? "pending" : "error";
+                    row.detail = this.reasons.get(team.id) ?? "Der Kanal ließ sich nicht anlegen.";
+                }
+            } catch (error) {
+                row.status = "error";
+                row.detail = WhyFailed(error);
+            }
+
+            if (row.status === "error" || row.status === "pending") result.problems.push(`${team.name}: ${row.detail}`);
+
+            result.teams.push(row);
+        }
+
+        return result;
+    }
+
+    /** Der Tryout-Kanal des Teams, auch wenn er (noch) nicht im Cache steht: die gespeicherte ID wird bei Discord erfragt, bevor ein neuer angelegt wird. */
+    private async LiveChannel(guild: Guild, team: Pick<ITeam, "channels">): Promise<TextChannel | null> {
+        const cached = this.ChannelOf(guild, team);
+
+        if (cached) return cached;
+
+        const id = team.channels.tryoutChannelId;
+        const fetched = id ? await guild.channels.fetch(id).catch(() => null) : null;
+
+        return fetched?.type === ChannelType.GuildText ? (fetched as TextChannel) : null;
     }
 
     private async MakeChannel(guild: Guild, team: ITeam): Promise<TextChannel | null> {
@@ -182,28 +476,33 @@ export default class TryoutService {
         const lacking = MissingTryoutRights(me);
 
         if (!me || lacking.length) {
-            this.Failed(guild, team, `dem Bot fehlt: ${lacking.join(", ") || "er ist nicht greifbar"}`);
+            this.Failed(guild, team, `dem Bot fehlt: ${lacking.join(", ") || "er ist nicht greifbar"}`, `Dem Bot fehlt: ${lacking.join(", ") || "er ist nicht greifbar"}.`);
 
             return null;
         }
 
+        let channel: TextChannel | null = null;
+        let fresh: ITeam | null = null;
+
         try {
             // Frisch lesen: Rolle und Kanäle können sich seit dem Aufruf geändert haben.
-            const fresh = await this.client.teamService.Team(guild.id, team.id);
-            const again = this.ChannelOf(guild, fresh);
+            fresh = await this.client.teamService.Team(guild.id, team.id);
+
+            const again = await this.LiveChannel(guild, fresh);
 
             if (again) return again;
 
             const parent = this.ParentOf(guild, fresh);
             const roleId = fresh.roleId && guild.roles.cache.has(fresh.roleId) ? fresh.roleId : null;
-            // „tryouts“ schlicht nur in der eigenen, nicht geteilten Kategorie. Sonst (ganz oben, Kategorie über die Kanäle gefunden oder mit einem anderen Team geteilt) der Teamname im Kanalnamen, sonst hießen alle „tryouts“.
-            const alone = !!parent && fresh.channels.categoryId === parent && !(await this.client.teamService.Teams(guild.id)).some((other) => other.id !== fresh.id && this.UsesCategory(guild, other, parent));
-            const name = alone ? TRYOUT_CHANNEL_NAME : `${TRYOUT_CHANNEL_NAME}-${TextName(fresh.name)}`.slice(0, 100);
-            const channel = (await guild.channels.create({
+            // Der Name kommt aus den Vorlagen (J-0049): in der eigenen, nicht geteilten Kategorie die Solo-Vorlage („tryouts“), sonst die mit Teamname.
+            const teams = await this.client.teamService.Teams(guild.id);
+            const names = (await this.client.teamService.Settings(guild.id)).tryout.names;
+            const name = this.ChannelNameFor(guild, fresh, teams, names, parent);
+            const options = {
                 name,
-                type: ChannelType.GuildText,
+                type: ChannelType.GuildText as const,
                 parent,
-                topic: `Tryouts von ${fresh.name}: ein privater Thread je Tryout.`.slice(0, 1024),
+                topic: this.TopicFor(fresh),
                 permissionOverwrites: TryoutChannelOverwrites(
                     guild.id,
                     roleId,
@@ -211,7 +510,22 @@ export default class TryoutService {
                     fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : []))
                 ),
                 reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
-            })) as TextChannel;
+            };
+
+            try {
+                channel = (await guild.channels.create(options)) as TextChannel;
+            } catch (error) {
+                const wait = RetryAfterMs(error);
+
+                if (wait === null) throw error;
+
+                // Rate-Limit: einmal so lange warten, wie Discord sagt (höchstens RateWaitMax), dann ein zweiter Versuch.
+                await Sleep(Math.min(wait, this.RateWaitMax));
+                channel = (await guild.channels.create(options)) as TextChannel;
+            }
+
+            this.madeNow.add(team.id);
+
             const created = structuredClone(fresh.created);
 
             // Was der Bot angelegt hat, geht beim Löschen des Teams mit.
@@ -219,19 +533,32 @@ export default class TryoutService {
 
             await this.client.teams.Save(fresh.id, { channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null }, created });
             this.failed.delete(team.id);
+            this.reasons.delete(team.id);
             await this.SyncInfo(guild, channel, { ...fresh, channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null } });
 
             return channel;
         } catch (error) {
-            this.Failed(guild, team, String(error));
+            // Angelegt, aber die ID ließ sich nicht speichern: den Kanal wieder entfernen, sonst entstünde beim nächsten Lauf ein zweiter.
+            if (channel && fresh && !(await this.client.teamService.Team(guild.id, team.id).then((now) => now.channels.tryoutChannelId === channel!.id).catch(() => false))) {
+                await channel.delete("RL Team-Übersicht: Tryout-Kanal nicht gespeichert").catch(() => undefined);
+                this.madeNow.delete(team.id);
+            }
+
+            const wait = RetryAfterMs(error);
+
+            if (wait !== null) this.blocked.set(guild.id, Date.now() + Math.max(wait, 1000));
+
+            this.Failed(guild, team, String(error), WhyFailed(error));
 
             return null;
         }
     }
 
-    private Failed(guild: Guild, team: Pick<ITeam, "id" | "name">, why: string): void {
+    private Failed(guild: Guild, team: Pick<ITeam, "id" | "name">, why: string, reason = why): void {
         const quiet = (this.failed.get(team.id) ?? 0) > Date.now();
 
+        // Der Grund merkt sich fürs Dashboard; RETRY_MS drosselt nur noch das Log - nachgezogen wird bei jedem Lauf.
+        this.reasons.set(team.id, reason);
         this.failed.set(team.id, Date.now() + RETRY_MS);
 
         if (!quiet) logger.warn(`🎯 Tryout-Kanal für ${team.name} auf ${guild.id} nicht angelegt: ${why}`);
@@ -354,7 +681,12 @@ export default class TryoutService {
         return made;
     }
 
-    /** Zieht für alle Teams des Servers den Kanal nach. Zählt, wie viele neu entstanden sind. */
+    /**
+     * Zieht für alle Teams des Servers den Kanal nach, nacheinander (EnsureChannel reiht je Server ein und pausiert zwischen
+     * Anlagen). Ein Fehler bei einem Team bricht die anderen nicht ab; wer nicht klappt, kommt im nächsten Lauf wieder dran
+     * (nur das Log wird gedrosselt). Hängt Discord im Rate-Limit, ruht das Anlegen auf diesem Server bis zur Freigabe.
+     * Offene Umbenennungen, die am Rate-Limit hingen, werden hier nachgeholt. Zählt, wie viele Kanäle neu entstanden sind.
+     */
     async EnsureGuild(guild: Guild, force = false): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
         if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
@@ -363,12 +695,23 @@ export default class TryoutService {
         let made = 0;
 
         for (const team of await this.client.teamService.Teams(guild.id)) {
-            if (this.ChannelOf(guild, team)) continue;
-            if (!force && (this.failed.get(team.id) ?? 0) > Date.now()) continue;
-            if (await this.EnsureChannel(guild, team)) made++;
+            try {
+                if (this.ChannelOf(guild, team)) continue;
+                if (!force && (this.blocked.get(guild.id) ?? 0) > Date.now()) continue;
+                if (await this.EnsureChannel(guild, team)) made++;
+            } catch (error) {
+                this.Failed(guild, team, String(error), WhyFailed(error));
+            }
         }
 
         if (made) logger.user(`🎯 Auf ${guild.id} ${made} Tryout-${made === 1 ? "Kanal" : "Kanäle"} angelegt`);
+
+        // Umbenennungen, die beim letzten Mal an Discords Grenze hingen.
+        const names = (await this.client.teamService.Settings(guild.id)).tryout.names;
+
+        for (const [key, from] of [...this.pendingRenames].filter(([entry]) => entry.startsWith(`${guild.id}:`))) {
+            await this.Apply(guild, names, { channels: true, threads: true, topic: true, teamId: Number(key.split(":")[1]), from }).catch(() => undefined);
+        }
 
         return made;
     }
@@ -495,7 +838,7 @@ export default class TryoutService {
 
             try {
                 thread = await channel.threads.create({
-                    name: TryoutThreadName(name),
+                    name: TryoutThreadName(name, settings.names.thread, { team: team.name, server: guild.name }),
                     type: ChannelType.PrivateThread,
                     invitable: false,
                     autoArchiveDuration: settings.archiveMinutes as ThreadAutoArchiveDuration,
@@ -924,6 +1267,45 @@ export default class TryoutService {
             const updated = await this.RefreshInfos(guild);
 
             return void (await interaction.editReply(this.Edit(TryoutNote(updated ? `Im Kanal aktualisiert (${updated} ${updated === 1 ? "Team" : "Teams"}).` : "Es gibt keinen Tryout-Kanal zum Aktualisieren.", updated ? "ok" : "warn")) as never));
+        }
+
+        // J-0049 (Nachtrag): vorhandene Kanäle auf den Stand der Vorlagen bringen, nichts doppelt anlegen.
+        if (ref.action === "chupdate" && interaction.isButton()) {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+            const result = await this.UpdateChannels(guild);
+            const icon = { created: "✅ angelegt", renamed: "✅ umbenannt", unchanged: "✔ unverändert", error: "⚠ Fehler", pending: "⏳ wartet (Rate-Limit)" } as const;
+            const teamLines = result.teams.slice(0, 20).map((entry) => `${icon[entry.status]} · ${entry.teamName}${entry.status === "error" || entry.status === "pending" ? `: ${entry.detail}` : ""}`);
+            const lines = [
+                result.teams.length ? `Kanäle aktualisiert: ${result.created} neu, ${result.renamed} Namen/Themen geändert, ${result.updated} Info-Nachrichten.` : "Es gibt kein Team für Tryout-Kanäle.",
+                ...teamLines,
+                result.teams.length > 20 ? `… und ${result.teams.length - 20} weitere Teams` : "",
+                result.teams.some((entry) => entry.status === "error" || entry.status === "pending") ? "Was offen blieb, holt der Bot beim nächsten Lauf (alle 10 Minuten) nach." : "",
+            ].filter(Boolean);
+
+            return void (await interaction.editReply(this.Edit(TryoutNote(lines.join("\n"), result.problems.length ? "warn" : "ok")) as never));
+        }
+
+        // J-0049: Namen von Kanal und Thread.
+        if (ref.action === "names" && interaction.isButton()) return void (await interaction.update(this.Edit(TryoutNamesMessage(settings.names, undefined, kind)) as never));
+        if (ref.action === "nback" && interaction.isButton()) return void (await interaction.update(panel(settings, kind === "thread" ? "thread" : "channel") as never));
+        if (ref.action === "nedit" && interaction.isButton()) return void (await interaction.showModal(TryoutNamesModal(settings.names, kind)));
+
+        if ((ref.action === "nreset" && interaction.isButton()) || (ref.action === "nmodal" && interaction.isModalSubmit())) {
+            const asked = ref.action === "nreset" ? DefaultTryoutNames() : Object.fromEntries(TRYOUT_NAME_KINDS.map((key) => [key, (interaction as ModalSubmitInteraction).fields.getTextInputValue(key)]));
+            const bad = TRYOUT_NAME_KINDS.flatMap((key) => UnknownNamePlaceholders(asked[key] ?? "", key).map((name) => `{${name}} (${TRYOUT_NAME_LABELS[key]})`));
+
+            // Unbekannte Platzhalter nicht still verschlucken: nichts speichern, sagen warum.
+            if (bad.length) throw new TeamError(`Diese Platzhalter kenne ich nicht: ${bad.join(", ")}. Es wurde nichts gespeichert.`);
+
+            if (interaction.isModalSubmit() && !interaction.isFromMessage()) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            else await interaction.deferUpdate();
+
+            const saved = await this.client.teamService.SaveSettings(guild, { tryout: { names: asked } }, member);
+            const result = await this.RenameAll(guild, settings.names, saved.tryout.names).catch((error) => ({ renamed: 0, problems: [`Das Umbenennen hat nicht geklappt: ${String(error)}`] }));
+            const note = [result.renamed ? `✅ ${result.renamed} ${result.renamed === 1 ? "Name" : "Namen"} in Discord geändert.` : "", ...result.problems.map((problem) => `⚠ ${problem}`)].filter(Boolean).join("\n");
+
+            return void (await interaction.editReply(this.Edit(TryoutNamesMessage(saved.tryout.names, note || undefined, kind)) as never));
         }
 
         if (ref.action === "later" && interaction.isButton()) {

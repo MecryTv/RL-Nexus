@@ -16,6 +16,12 @@ import { bodyEditor, type IBody, type IBodyEditor } from "../layout/BodyEditor.j
 import type { IEditorContext } from "../layout/MessageEditor.js";
 import {
     DefaultPings,
+    DefaultTryoutNames,
+    TRYOUT_NAME_HINTS,
+    TRYOUT_NAME_KINDS,
+    TRYOUT_NAME_LABELS,
+    TRYOUT_NAME_TEMPLATE_MAX,
+    TryoutName,
     DefaultTryoutMessages,
     FillTryout,
     TRYOUT_ACCENTS,
@@ -28,11 +34,12 @@ import {
     TRYOUT_IMAGE_TITLE_MAX,
     TRYOUT_KIND_LABELS,
     TRYOUT_MAX_PINGS,
+    TRYOUT_NAME_PLACEHOLDERS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -40,6 +47,8 @@ interface IPayload {
     tryout: {
         limits: Record<string, number>;
         placeholders: typeof TRYOUT_PLACEHOLDERS;
+        namePlaceholders: typeof TRYOUT_NAME_PLACEHOLDERS;
+        channels: ITryoutChannelState[];
         /** Rechte, die dem Bot auf dem Server fehlen. */
         missing: string[];
     };
@@ -56,6 +65,8 @@ export function renderTeamTryout(guildId: string): void {
     let tryouts: ITryoutEntry[] = [];
     let tab: "overview" | "messages" | "active" = "overview";
     let kind: TryoutMessageKind = "channel";
+    /** Das Ergebnis des letzten Aktualisierens je Team (bleibt stehen, bis die Seite neu geladen wird). */
+    const lastResults = new Map<number, ITryoutTeamResult>();
 
     const when = (at: number): string => new Date(at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const since = (at: number): string => {
@@ -85,13 +96,20 @@ export function renderTeamTryout(guildId: string): void {
         save.addEventListener("click", async () => {
             save.disabled = true;
 
-            if (!(await call("", { action: "settings", settings: { tryout: draft } }))) {
+            const saved = await call<{ renamed?: number; problems?: string[] }>("", { action: "settings", settings: { tryout: draft } });
+
+            if (!saved) {
                 save.disabled = false;
 
                 return;
             }
 
             toast("info", "Gespeichert", "Gilt ab sofort. Die Kanal-Nachricht aktualisierst du mit „Im Kanal aktualisieren“.");
+
+            // J-0049: Umbenennen bestehender Kanäle und Threads - Fehler sind ein Hinweis, das Speichern gilt.
+            if (saved.renamed) toast("info", "Umbenannt", `${saved.renamed} ${saved.renamed === 1 ? "Name" : "Namen"} in Discord geändert.`);
+            if (saved.problems?.length) toast("warn", "Nicht alles umbenannt", saved.problems.join(" "));
+
             void reload();
         });
 
@@ -220,6 +238,131 @@ export function renderTeamTryout(guildId: string): void {
                     "Beim Beenden"
                 )
             ),
+            box
+        );
+    }
+
+    /* ------------------------------------------------------------
+       Kanäle je Team: anlegen oder aktualisieren (J-0049)
+       ------------------------------------------------------------ */
+    const STATUS_LABELS: Record<ITryoutTeamResult["status"], string> = { created: "✅ angelegt", renamed: "✅ umbenannt", unchanged: "✔ unverändert", error: "⚠ Fehler", pending: "⏳ wartet auf Discord" };
+
+    type IUpdate = { created: number; updated: number; renamed: number; problems: string[]; teams: ITryoutTeamResult[] };
+
+    /** Was „Anlegen“ und „Aktualisieren“ gemeldet haben: Zusammenfassung und je Team der Stand. */
+    const report = (answer: IUpdate): void => {
+        const parts = [answer.created ? `${answer.created} neu angelegt` : "", answer.updated ? `${answer.updated} Nachricht${answer.updated === 1 ? "" : "en"} aktualisiert` : "", answer.renamed ? `${answer.renamed} Name${answer.renamed === 1 ? "" : "n"} oder Thema geändert` : ""].filter(Boolean);
+
+        for (const entry of answer.teams ?? []) lastResults.set(entry.teamId, entry);
+
+        toast("info", "Kanäle aktualisiert", parts.join(" · ") || "Alles war schon auf dem Stand.");
+
+        if (answer.problems.length) toast("warn", "Nicht alles geklappt", `${answer.problems.join(" ")} Was offen bleibt, holt der Bot im nächsten Lauf (alle 10 Minuten) nach.`);
+    };
+
+    function channelsCard(): HTMLElement {
+        const states = data!.tryout.channels ?? [];
+        const one = async (state: ITryoutChannelState, knob: HTMLButtonElement): Promise<void> => {
+            knob.disabled = true;
+
+            const answer = await call<IUpdate>("", { action: "tryout.channels.sync", id: state.teamId });
+
+            knob.disabled = false;
+
+            if (answer) {
+                report(answer);
+                void reload();
+            }
+        };
+        const rows = states.map((state) => {
+            const same = state.exists && state.actual === state.wanted;
+            const knob = button("btn btn--quiet", icon(state.exists ? "#i-refresh" : "#i-plus"), state.exists ? "Aktualisieren" : "Anlegen");
+            const detail = state.exists
+                ? same
+                    ? `Vorhanden: #${state.actual}${state.topicOk ? "" : " · Thema weicht ab"}`
+                    : `Vorhanden: #${state.actual} → Soll: #${state.wanted}`
+                : `Noch kein Kanal · wird angelegt als #${state.wanted}`;
+            const done = lastResults.get(state.teamId);
+            const result = done ? ` · Zuletzt: ${STATUS_LABELS[done.status]}${done.status === "error" || done.status === "pending" ? ` (${done.detail})` : ""}` : "";
+
+            knob.addEventListener("click", () => void one(state, knob));
+
+            return row(state.teamName, detail + result, knob);
+        });
+        const all = button("btn", icon("#i-refresh"), "Alle aktualisieren");
+
+        all.title = "Bestehende Kanäle: Name nach Vorlage (nur bei Abweichung), Thema, Info-Nachricht und offene Threads. Fehlende Kanäle werden angelegt, vorhandene nie doppelt.";
+        all.disabled = states.length === 0;
+        all.addEventListener("click", async () => {
+            all.disabled = true;
+
+            const answer = await call<IUpdate>("", { action: "tryout.channels.sync" });
+
+            all.disabled = false;
+
+            if (answer) {
+                report(answer);
+                void reload();
+            }
+        });
+
+        return card(
+            "Kanäle",
+            "Ist und Soll des Tryout-Kanals je Team (Soll nach den gespeicherten Vorlagen). Wo einer steht, aktualisierst du ihn nur: Name, Thema, Info-Nachricht und Threads. Es entsteht nie ein zweiter. Discord erlaubt nur 2 Umbenennungen je Kanal in 10 Minuten.",
+            ...(rows.length ? rows : [el("p", "hintline", "Es gibt noch kein Team.")]),
+            el("div", "mcsave", all)
+        );
+    }
+
+    /* ------------------------------------------------------------
+       Namen von Kanal und Thread (J-0049)
+       ------------------------------------------------------------ */
+    function namesCard(draft: ITryoutSettings): HTMLElement {
+        const { box, touch } = saveButton(draft);
+        const guildName = data!.guild.name || "RL Nexus";
+        const placeholders = data!.tryout.namePlaceholders ?? TRYOUT_NAME_PLACEHOLDERS;
+        /** Dieselbe Funktion wie im Bot: die Vorschau ist der Name, den der Bot setzt. */
+        const sample = { team: placeholders.find((entry) => entry.key === "team")?.sample ?? "Team Phoenix", server: guildName, user: placeholders.find((entry) => entry.key === "user")?.sample ?? "Max" };
+        const rows = TRYOUT_NAME_KINDS.map((key: TryoutNameKind) => {
+            const field = el("input", "text");
+            const preview = el("code", "tmtry__namepreview");
+            const show = (): void => {
+                preview.textContent = (key === "thread" ? "" : "#") + TryoutName(key, field.value, sample);
+            };
+
+            field.type = "text";
+            field.value = draft.names[key];
+            field.maxLength = TRYOUT_NAME_TEMPLATE_MAX;
+            field.setAttribute("aria-label", TRYOUT_NAME_LABELS[key]);
+            field.addEventListener("input", () => {
+                draft.names[key] = field.value;
+                show();
+                touch();
+            });
+            show();
+
+            const reset = button("btn btn--quiet", "Standard");
+
+            reset.addEventListener("click", () => {
+                field.value = DefaultTryoutNames()[key];
+                draft.names[key] = field.value;
+                show();
+                touch();
+            });
+
+            return el(
+                "div",
+                "",
+                row(TRYOUT_NAME_LABELS[key], TRYOUT_NAME_HINTS[key], el("div", "", field, reset)),
+                el("p", "hintline", "Vorschau: ", preview)
+            );
+        });
+
+        return card(
+            "Namen",
+            "So heißen der Tryout-Kanal jedes Teams und die Threads. Beim Speichern benennt der Bot bestehende Kanäle und offene Threads um, wenn sich der Name ändert (Discord erlaubt nur 2 Umbenennungen je Kanal in 10 Minuten).",
+            el("p", "hintline", `Platzhalter: ${placeholders.map((entry) => `{${entry.key}} (${entry.label}${entry.kinds.length === 1 ? ", nur im Thread" : ""})`).join(" · ")}. Emoji, ｜ und ・ sind erlaubt. Kanalnamen werden klein und mit „-“ statt Leerzeichen geschrieben.`),
+            ...rows,
             box
         );
     }
@@ -553,6 +696,7 @@ export function renderTeamTryout(guildId: string): void {
 
         // Alte Stände: fehlende Felder bekommen die Vorgabe.
         draft.pings = { ...DefaultPings(), ...draft.pings };
+        draft.names = { ...DefaultTryoutNames(), ...draft.names };
         draft.messages = { ...DefaultTryoutMessages(), ...draft.messages };
         draft.messages.channel = { ...DefaultTryoutMessages().channel, ...draft.messages.channel };
         draft.messages.thread = { ...DefaultTryoutMessages().thread, ...draft.messages.thread };
@@ -560,7 +704,7 @@ export function renderTeamTryout(guildId: string): void {
 
         const tabs = el("div", "tktabs");
         const pane = el("div", "tkpane");
-        const overview = el("div", "", settingsCard(draft));
+        const overview = el("div", "", settingsCard(draft), namesCard(draft), channelsCard());
         const active = el("div", "", activeCard());
         const texts = messagesCard(draft);
         const list: [typeof tab, string, string][] = [
