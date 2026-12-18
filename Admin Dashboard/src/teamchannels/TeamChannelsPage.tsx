@@ -80,7 +80,6 @@ function TeamCard({ guildId, team, view, onSaved }: {
     const [result, setResult] = useState<Result | null>(null);
     const categories = view.channels.filter((channel) => channel.type === "category");
     const texts = view.channels.filter((channel) => channel.type === "text");
-    const total = draft.textIds.length + draft.voiceIds.length;
     const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(team));
     const known = (list: readonly ITeamChannelChoice[], id: string): boolean => id === "" || list.some((channel) => channel.id === id);
 
@@ -137,12 +136,12 @@ function TeamCard({ guildId, team, view, onSaved }: {
                 </Field>
             </div>
             <div className={styles.grid}>
-                <ChannelBox title="Text-Kanäle" type="text" channels={view.channels} picked={draft.textIds} max={view.max - draft.voiceIds.length} onChange={(textIds) => setDraft({ ...draft, textIds })} />
-                <ChannelBox title="Sprachkanäle" type="voice" channels={view.channels} picked={draft.voiceIds} max={view.max - draft.textIds.length} onChange={(voiceIds) => setDraft({ ...draft, voiceIds })} />
+                <ChannelBox title="Text-Kanäle" type="text" channels={view.channels} picked={draft.textIds} max={view.max} onChange={(textIds) => setDraft({ ...draft, textIds })} />
+                <ChannelBox title="Sprachkanäle" type="voice" channels={view.channels} picked={draft.voiceIds} max={view.max} onChange={(voiceIds) => setDraft({ ...draft, voiceIds })} />
             </div>
             <div className={styles.foot}>
                 <span className={styles.hint}>
-                    {total} von {view.max} Kanälen
+                    {draft.textIds.length} Text, {draft.voiceIds.length} Sprache (je höchstens {view.max})
                 </span>
                 <Button variant="primary" icon="check" busy={busy} disabled={!dirty} onClick={() => void save()}>
                     Speichern
