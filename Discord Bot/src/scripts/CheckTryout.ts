@@ -627,7 +627,7 @@ async function checkNames(): Promise<void> {
     }
 
     {
-        // Panel /tryout message › Namen.
+        // Tryout-Panel (/einstellungen › Tryouts) › Namen.
         const { world, state, service } = Setup();
 
         await service.EnsureGuild(world.guild);
@@ -666,7 +666,7 @@ async function checkNames(): Promise<void> {
         const modal0 = (text: string): boolean => text.includes("tryout:nmodal:0:thread");
         const panelOf = (kind: "channel" | "thread") => json(TryoutPanelMessage(state.tryout, kind).components.map((entry: any) => entry.toJSON()));
 
-        check("/tryout message hat den Knopf „Namen“ (Kanal- und Thread-Seite)", panelOf("channel").includes('"label":"Namen"') && panelOf("thread").includes('"label":"Namen"'));
+        check("Tryout-Panel (/einstellungen › Tryouts) hat den Knopf „Namen“ (Kanal- und Thread-Seite)", panelOf("channel").includes('"label":"Namen"') && panelOf("thread").includes('"label":"Namen"'));
 
         const names = await act(TryoutId("names", 0, "channel"));
 
@@ -876,7 +876,7 @@ async function checkUpdate(): Promise<void> {
             return json(replies);
         };
 
-        check("/tryout message: Knopf „Kanäle aktualisieren“ steht im Panel", json(TryoutPanelMessage(state.tryout, "channel").components.map((entry: any) => entry.toJSON())).includes("Kanäle aktualisieren"));
+        check("Tryout-Panel (/einstellungen › Tryouts): Knopf „Kanäle aktualisieren“ steht im Panel", json(TryoutPanelMessage(state.tryout, "channel").components.map((entry: any) => entry.toJSON())).includes("Kanäle aktualisieren"));
         check("Nur mit „Server verwalten“", (await click(LEA)).includes("Server verwalten") && world.log.renames.length === 0);
 
         const text = await click(ADMIN);
@@ -1869,7 +1869,7 @@ async function checkButtons(): Promise<void> {
     const panel = await service.Panel(world.guild, who(world, ADMIN));
     const panelText = json(panel.components.map((entry: any) => entry.toJSON()));
 
-    check("/tryout message: Panel mit Auswahl Kanal-/Thread-Nachricht, Zusammenfassung, Texte bearbeiten, Vorschau, Standard", ["Nachricht wählen", "Kanal-Nachricht", "Thread-Nachricht", "Texte bearbeiten", "Vorschau", "Standard", "Bildtitel", "Aufbau"].every((part) => panelText.includes(part)), panelText.slice(0, 200));
+    check("Tryout-Panel (/einstellungen › Tryouts): Panel mit Auswahl Kanal-/Thread-Nachricht, Zusammenfassung, Texte bearbeiten, Vorschau, Standard", ["Nachricht wählen", "Kanal-Nachricht", "Thread-Nachricht", "Texte bearbeiten", "Vorschau", "Standard", "Bildtitel", "Aufbau"].every((part) => panelText.includes(part)), panelText.slice(0, 200));
     check("… bei der Kanal-Nachricht „Im Kanal aktualisieren“, bei der Thread-Nachricht „Pings“", panelText.includes("Im Kanal aktualisieren") && !panelText.includes('"label":"Pings"') && json(TryoutPanelMessage(state.tryout, "thread").components.map((entry: any) => entry.toJSON())).includes('"label":"Pings"'));
     check("… nur für „Server verwalten“", (await fail(() => service.Panel(world.guild, who(world, LEA)))).includes("Server verwalten"));
 
