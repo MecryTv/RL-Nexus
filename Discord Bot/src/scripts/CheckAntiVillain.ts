@@ -336,7 +336,7 @@ function World(): IWorld {
             me: { id: BOT, roles: { highest: { position: 10 } } },
             fetch: async (arg: string | { user: string }) => {
                 const found = world.members.get(typeof arg === "string" ? arg : arg.user);
-                if (!found) throw new Error("Unknown Member");
+                if (!found) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
                 return found;
             },
             ban: async (id: string) => void world.directBans.push(id),
@@ -1667,6 +1667,31 @@ async function checkReview(): Promise<void> {
         const goneCase = await makeCase(gone, { savedRoles: [R1] });
         const goneDone = await av(gone).quarantine.Release(gone.guild, goneMod, goneCase.id, false);
         check("Person nicht auf dem Server: Verlauf sagt es", goneDone.timeline.at(-1)!.text.includes("nicht auf dem Server"), goneDone.timeline.at(-1)!.text);
+
+        // Fetch-Fehler: nur „unbekanntes Mitglied“ (10007) schließt den Fall, jeder andere Fehler lässt ihn offen.
+        for (const [label, error] of [["code 0", Object.assign(new Error("Service Unavailable"), { code: 0 })], ["ohne Code", new Error("ECONNRESET")]] as const) {
+            const flaky = World();
+            const flakyMod = flaky.member(MOD, [GUILD]);
+            const flakyPerson = living(flaky, [GUILD, QROLE]);
+            const flakyCase = await makeCase(flaky, { savedRoles: [R1, R2] });
+            const realFetch = (flaky.guild.members as unknown as { fetch: (arg: unknown) => Promise<unknown> }).fetch;
+            let thrown = "";
+
+            (flaky.guild.members as unknown as Record<string, unknown>).fetch = async () => Promise.reject(error);
+            await av(flaky).quarantine.Release(flaky.guild, flakyMod, flakyCase.id, false).catch((caught: Error) => void (thrown = caught.message));
+            const kept = flaky.cases.get(flakyCase.id)!;
+            check(`Fetch scheitert (${label}): Release wirft, Fall bleibt offen, Rollen bleiben gemerkt`, thrown.includes("gleich noch einmal") && kept.status === "open" && kept.savedRoles.join() === [R1, R2].join() && flakyPerson.has() === QROLE, `${thrown} · ${kept.status} · ${kept.savedRoles}`);
+
+            // Die Auto-Freigabe bricht nicht ab und holt es beim nächsten Lauf nach.
+            flaky.settings.quarantine.release = "team-24h";
+            (flaky.client as unknown as { guilds: { cache: Map<string, Guild> } }).guilds = { cache: new Map([[GUILD, flaky.guild]]) };
+            (flaky.client.avCases as unknown as Record<string, unknown>).AllOpen = async () => [...flaky.cases.values()].filter((entry) => entry.status === "open");
+            const early = await av(flaky).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check(`Fetch scheitert (${label}): Auto-Freigabe lässt den Fall offen`, early.released.length === 0 && flaky.cases.get(flakyCase.id)!.status === "open");
+            (flaky.guild.members as unknown as Record<string, unknown>).fetch = realFetch;
+            const later = await av(flaky).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check(`Fetch wieder da (${label}): nächster Lauf gibt frei, alle Rollen zurück`, later.released.includes(flakyCase.id) && flakyPerson.has() === [R1, R2].sort().join(), `${later.released} · ${flakyPerson.has()}`);
+        }
 
         // Auto-Freigabe, Dashboard-Weg (Release mit Mitglied) und Knopf: dasselbe Ergebnis.
         const ways: string[] = [];

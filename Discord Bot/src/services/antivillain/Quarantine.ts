@@ -1,4 +1,4 @@
-import { ChannelType, Guild, GuildBasedChannel, GuildMember, OverwriteResolvable, PermissionFlagsBits, Role } from "discord.js";
+import { ChannelType, Guild, GuildBasedChannel, GuildMember, OverwriteResolvable, PermissionFlagsBits, RESTJSONErrorCodes, Role } from "discord.js";
 import BotClient from "../../client/BotClient";
 import { DecidedCard, HoldCard, PersonCard } from "../../builder/AntiVillainView";
 import { ANTI_VILLAIN_MODULE, AUTO_RELEASE_MS, GUARDS, MAX_DELETED, MAX_DELETED_TEXT, TEAM_ONLY } from "../../constants/AntiVillain";
@@ -298,7 +298,16 @@ export default class Quarantine {
         const found = await this.Open(guild, actor, caseId);
         const settings = await this.av.Settings(guild.id);
         // Frisch vom Server: ein veralteter Zwischenspeicher würde beim Setzen der Rollen neuere wieder abnehmen.
-        const member = await guild.members.fetch({ user: found.userId, force: true }).catch(() => null);
+        // Nur „unbekanntes Mitglied“ heißt: nicht mehr auf dem Server. Jeder andere Fehler (Rate-Limit, 5xx, Netz) lässt den Fall offen, sonst gingen die Rollen still verloren.
+        let fetchError: unknown = null;
+        const member = await guild.members.fetch({ user: found.userId, force: true }).catch((error: unknown) => {
+            fetchError = error;
+
+            return null;
+        });
+
+        if (!member && (fetchError as { code?: number } | null)?.code !== RESTJSONErrorCodes.UnknownMember) throw new QuarantineError("Discord antwortet gerade nicht, versuch es gleich noch einmal.");
+
         let restored = 0;
         const missing: string[] = [];
 
