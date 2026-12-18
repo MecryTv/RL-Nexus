@@ -334,8 +334,8 @@ function World(): IWorld {
         channels: { cache: channels, fetch: async (id: string) => channels.get(id) ?? null },
         members: {
             me: { id: BOT, roles: { highest: { position: 10 } } },
-            fetch: async (id: string) => {
-                const found = world.members.get(id);
+            fetch: async (arg: string | { user: string }) => {
+                const found = world.members.get(typeof arg === "string" ? arg : arg.user);
                 if (!found) throw new Error("Unknown Member");
                 return found;
             },
@@ -1591,6 +1591,105 @@ async function checkReview(): Promise<void> {
         const twice = await makeCase(flaky, { savedRoles: [R1, R2] });
         await av(flaky).quarantine.Release(flaky.guild, flakyMod, twice.id, false);
         check("Sammel-Aufruf scheitert: Rollen einzeln zurück", flaky.added.sort().join() === [R1, R2].sort().join(), flaky.added.join());
+    }
+
+    /* I3b: Rollen zurück nach mehrfachem Hold, bei einzelnen Fehlern, gelöschten Rollen und über alle Wege. */
+    {
+        // Eine Person, deren Rollen sich wirklich ändern. failAdd/failRemove: Rollen-IDs, bei denen es einzeln scheitert; Sammelaufrufe mit so einer Rolle scheitern ganz.
+        const living = (world: IWorld, ids: string[], failAdd: string[] = [], failRemove: string[] = []) => {
+            const person = world.member(USER, ids);
+            const cache = person.roles.cache as unknown as Map<string, Role>;
+            const roles = (id: string) => world.guild.roles.cache.get(id)!;
+
+            (person.roles as unknown as Record<string, unknown>).remove = async (list: string[] | string) => {
+                const wanted = [list].flat();
+                if (wanted.some((id) => failRemove.includes(id))) throw new Error("Missing Permissions");
+                for (const id of wanted) cache.delete(id);
+            };
+            (person.roles as unknown as Record<string, unknown>).add = async (list: string[] | string) => {
+                const wanted = [list].flat();
+                if (wanted.some((id) => failAdd.includes(id))) throw new Error("Missing Permissions");
+                for (const id of wanted) cache.set(id, roles(id));
+            };
+
+            return { person, has: () => [...cache.keys()].filter((id) => id !== GUILD).sort().join() };
+        };
+
+        // Mehrfacher Hold: erst ein normaler, dann ein Anti-Nuke-Hold, nachdem die Person eine Rolle dazubekam.
+        const multi = World();
+        const multiMod = multi.member(MOD, [GUILD]);
+        const alive = living(multi, [GUILD, R1, R2]);
+
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Test", { strip: true });
+        const first = [...multi.cases.values()][0];
+        check("Hold nimmt die Rollen ab und merkt sie sich", first.savedRoles.sort().join() === [R1, R2].sort().join() && alive.has() === QROLE, `${first.savedRoles} · ${alive.has()}`);
+        await alive.person.roles.add(ROLE);
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Nochmal", { strip: true });
+        await av(multi).quarantine.Hold(multi.guild, alive.person, [], "Und nochmal", { strip: true });
+        const merged = multi.cases.get(first.id)!;
+        check("Mehrfacher Hold: ein Fall, alle Rollen gemerkt, keine Doppelten", multi.cases.size === 1 && merged.savedRoles.slice().sort().join() === [R1, R2, ROLE].sort().join(), String(merged.savedRoles));
+        await av(multi).quarantine.Release(multi.guild, multiMod, first.id, false);
+        check("Release nach mehrfachem Hold: alle Rollen zurück, Quarantäne-Rolle weg", alive.has() === [R1, R2, ROLE].sort().join(), alive.has());
+
+        // Eine einzelne Rolle scheitert beim Abnehmen: die anderen werden trotzdem abgenommen und gemerkt.
+        const stripFail = World();
+        const stripMod = stripFail.member(MOD, [GUILD]);
+        const sf = living(stripFail, [GUILD, R1, R2], [], [R1]);
+
+        await av(stripFail).quarantine.Hold(stripFail.guild, sf.person, [], "Test", { strip: true });
+        const sfCase = [...stripFail.cases.values()][0];
+        check("Abnehmen: eine fehlschlagende Rolle blockiert die andere nicht", sfCase.savedRoles.join() === R2 && sfCase.partial.includes(R1) && !sf.has().includes(R2), `${sfCase.savedRoles} · ${sfCase.partial} · ${sf.has()}`);
+        await av(stripFail).quarantine.Release(stripFail.guild, stripMod, sfCase.id, false);
+        check("Abnehmen scheiterte einzeln: Release gibt zurück, was abging", sf.has() === [R1, R2].sort().join(), sf.has());
+
+        // Eine einzelne Rolle scheitert beim Zurückgeben: die anderen kommen, der Verlauf nennt sie mit Namen.
+        const addFail = World();
+        const addMod = addFail.member(MOD, [GUILD]);
+        const af = living(addFail, [GUILD, QROLE], [R1]);
+        const afCase = await makeCase(addFail, { savedRoles: [R1, R2, ROLE] });
+        const afDone = await av(addFail).quarantine.Release(addFail.guild, addMod, afCase.id, false);
+        check("Zurückgeben: eine fehlschlagende Rolle blockiert die anderen nicht", af.has() === [R2, ROLE].sort().join() && afDone.status === "released", af.has());
+        check("Zurückgeben: Verlauf nennt die fehlende Rolle mit Namen, ohne ID", afDone.timeline.at(-1)!.text.includes("Stammspieler") && !afDone.timeline.at(-1)!.text.includes(R1), afDone.timeline.at(-1)!.text);
+
+        // Gelöschte, verwaltete und zu hohe Rollen: der Rest kommt, der Verlauf sagt, was nicht ging.
+        const odd = World();
+        const oddMod = odd.member(MOD, [GUILD]);
+        const of = living(odd, [GUILD, QROLE]);
+        const oddCase = await makeCase(odd, { savedRoles: [R1, "90071992547419999", BOOST, HIGH, R1] });
+        const oddDone = await av(odd).quarantine.Release(odd.guild, oddMod, oddCase.id, false);
+        const oddText = oddDone.timeline.at(-1)!.text;
+        check("Gelöschte, verwaltete, zu hohe Rolle: Rest kommt, Quarantäne weg", of.has() === R1 && oddDone.status === "released", of.has());
+        check("Rückmeldung nennt gelöschte, verwaltete und zu hohe Rolle", oddText.includes("1 gelöschte Rolle") && oddText.includes("Server Booster") && oddText.includes("Admin") && !oddText.includes("90071992547419999"), oddText);
+
+        // Person war weg: der Verlauf sagt, dass die Rollen nicht zurückkamen.
+        const gone = World();
+        const goneMod = gone.member(MOD, [GUILD]);
+        const goneCase = await makeCase(gone, { savedRoles: [R1] });
+        const goneDone = await av(gone).quarantine.Release(gone.guild, goneMod, goneCase.id, false);
+        check("Person nicht auf dem Server: Verlauf sagt es", goneDone.timeline.at(-1)!.text.includes("nicht auf dem Server"), goneDone.timeline.at(-1)!.text);
+
+        // Auto-Freigabe, Dashboard-Weg (Release mit Mitglied) und Knopf: dasselbe Ergebnis.
+        const ways: string[] = [];
+        for (const way of ["dashboard", "knopf", "auto"]) {
+            const w = World();
+            const m = w.member(MOD, [GUILD]);
+            const l = living(w, [GUILD, QROLE], [R2]);
+            const c = await makeCase(w, { savedRoles: [R1, R2, ROLE] });
+
+            if (way === "dashboard") await av(w).quarantine.Release(w.guild, m, c.id, false);
+            else if (way === "knopf") {
+                const press = { customId: `av:release:${c.id}`, guild: w.guild, guildId: GUILD, member: m, user: m.user, inCachedGuild: () => true, isButton: () => true, isStringSelectMenu: () => false, reply: async () => undefined } as unknown as ButtonInteraction;
+                await av(w).OnButton(press);
+            } else {
+                const result = await av(w).quarantine.Tick(Date.now() + 25 * 3_600_000);
+                if (!result.released.includes(c.id)) w.settings.quarantine.release = "team-24h";
+                if (!result.released.includes(c.id)) await av(w).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            }
+
+            const done = w.cases.get(c.id)!;
+            ways.push(`${l.has()}|${done.status}|${done.timeline.at(-1)!.text.replace(/ von \S+| Nach 24.*? selbst freigegeben|Freigegeben/g, "").includes("Vyrox Main")}`);
+        }
+        check("Dashboard, Knopf und Auto-Freigabe: dasselbe Ergebnis (R1 und ROLE zurück, fehlende Rolle genannt)", new Set(ways).size === 1 && ways[0].startsWith([R1, ROLE].sort().join()) && ways[0].endsWith("true"), ways.join(" ; "));
     }
 
     /* I4: Freigegebene aus der Welle trifft „Alle bannen“ nicht. */

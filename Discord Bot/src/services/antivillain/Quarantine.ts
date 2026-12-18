@@ -154,9 +154,17 @@ export default class Quarantine {
 
         if (!removable.length) return { removed: [], partial };
 
-        const ok = await member.roles.remove(removable, REASON).then(() => true).catch(() => false);
+        // Ein Sammelaufruf ist alles oder nichts: Scheitert er an einer Rolle (inzwischen gelöscht, verschoben), einzeln weiter.
+        if (await member.roles.remove(removable, REASON).then(() => true).catch(() => false)) return { removed: removable, partial };
 
-        return ok ? { removed: removable, partial } : { removed: [], partial: [...partial, ...removable] };
+        const removed: string[] = [];
+
+        for (const id of removable) {
+            if (await member.roles.remove(id, REASON).then(() => true).catch(() => false)) removed.push(id);
+            else partial.push(id);
+        }
+
+        return { removed, partial };
     }
 
     private async HoldNow(guild: Guild, member: GuildMember, hits: IHit[], why: string, options: IHoldOptions): Promise<IAvCase> {
@@ -176,8 +184,9 @@ export default class Quarantine {
             if (options.strip) {
                 const stripped = await this.Strip(guild, member, settings.quarantine.roleId);
 
-                patch.savedRoles = [...open.savedRoles, ...stripped.removed];
-                patch.partial = [...new Set([...open.partial, ...stripped.partial])];
+                // Ohne Doppelte, und was jetzt doch abging, ist nicht mehr „geblieben“.
+                patch.savedRoles = [...new Set([...open.savedRoles, ...stripped.removed])];
+                patch.partial = [...new Set([...open.partial, ...stripped.partial])].filter((id) => !patch.savedRoles!.includes(id));
             }
 
             await this.client.avCases.Save(open.id, patch);
@@ -288,16 +297,22 @@ export default class Quarantine {
     async Release(guild: Guild, actor: GuildMember | null, caseId: number, trusted: boolean): Promise<IAvCase> {
         const found = await this.Open(guild, actor, caseId);
         const settings = await this.av.Settings(guild.id);
-        const member = await guild.members.fetch(found.userId).catch(() => null);
+        // Frisch vom Server: ein veralteter Zwischenspeicher würde beim Setzen der Rollen neuere wieder abnehmen.
+        const member = await guild.members.fetch({ user: found.userId, force: true }).catch(() => null);
         let restored = 0;
         const missing: string[] = [];
 
+        if (!member && found.savedRoles.length) missing.push("Person nicht auf dem Server");
+
         if (member) {
             const top = guild.members.me?.roles.highest.position ?? 0;
-            const back = found.savedRoles.map((id) => guild.roles.cache.get(id)).filter((role): role is Role => role !== undefined);
-            const can = back.filter((role) => role.position < top);
+            const saved = [...new Set(found.savedRoles)];
+            const back = saved.map((id) => guild.roles.cache.get(id)).filter((role): role is Role => role !== undefined);
+            // Verwaltete Rollen und Rollen über dem Bot lassen sich nicht vergeben.
+            const can = back.filter((role) => !role.managed && role.position < top);
 
-            missing.push(...back.filter((role) => role.position >= top).map((role) => role.name));
+            if (saved.length > back.length) missing.push(`${saved.length - back.length} gelöschte ${saved.length - back.length === 1 ? "Rolle" : "Rollen"}`);
+            missing.push(...back.filter((role) => role.managed || role.position >= top).map((role) => role.name));
 
             if (can.length) {
                 const all = await member.roles.add(can.map((role) => role.id), FREED).then(() => true).catch(() => false);
