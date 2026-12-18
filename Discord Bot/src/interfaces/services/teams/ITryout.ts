@@ -57,6 +57,18 @@ export type TryoutAccess = "leaders" | "squad" | "admins";
 /** Was beim Beenden mit dem Thread geschieht. */
 export type TryoutEnding = "archive_lock" | "archive" | "delete";
 
+/** Welche Vorlage: Kanal mit Teamnamen, Kanal allein in der Kategorie, Thread. */
+export type TryoutNameKind = "channel" | "channelSolo" | "thread";
+
+/** Namensvorlagen mit Platzhaltern ({team}, {server}, {user}); den endgültigen Namen baut TryoutName (J-0049). */
+export interface ITryoutNames {
+    /** Tryout-Kanal, wenn mehrere Teams sich eine Kategorie teilen oder keine haben. */
+    channel: string;
+    /** Tryout-Kanal in der eigenen Kategorie des Teams. */
+    channelSolo: string;
+    thread: string;
+}
+
 export interface ITryoutSettings {
     enabled: boolean;
     pings: ITryoutPings;
@@ -64,6 +76,7 @@ export interface ITryoutSettings {
     /** Discord schließt den Thread nach so vielen Minuten Ruhe: 1440, 4320 oder 10080. */
     archiveMinutes: number;
     onEnd: TryoutEnding;
+    names: ITryoutNames;
     messages: { channel: ITryoutChannelText; thread: ITryoutThreadText; closing: ITryoutText };
 }
 

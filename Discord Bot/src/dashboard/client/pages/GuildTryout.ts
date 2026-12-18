@@ -16,6 +16,12 @@ import { bodyEditor, type IBody, type IBodyEditor } from "../layout/BodyEditor.j
 import type { IEditorContext } from "../layout/MessageEditor.js";
 import {
     DefaultPings,
+    DefaultTryoutNames,
+    TRYOUT_NAME_HINTS,
+    TRYOUT_NAME_KINDS,
+    TRYOUT_NAME_LABELS,
+    TRYOUT_NAME_TEMPLATE_MAX,
+    TryoutName,
     DefaultTryoutMessages,
     FillTryout,
     TRYOUT_ACCENTS,
@@ -28,11 +34,12 @@ import {
     TRYOUT_IMAGE_TITLE_MAX,
     TRYOUT_KIND_LABELS,
     TRYOUT_MAX_PINGS,
+    TRYOUT_NAME_PLACEHOLDERS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -40,6 +47,7 @@ interface IPayload {
     tryout: {
         limits: Record<string, number>;
         placeholders: typeof TRYOUT_PLACEHOLDERS;
+        namePlaceholders: typeof TRYOUT_NAME_PLACEHOLDERS;
         /** Rechte, die dem Bot auf dem Server fehlen. */
         missing: string[];
     };
@@ -85,13 +93,20 @@ export function renderTeamTryout(guildId: string): void {
         save.addEventListener("click", async () => {
             save.disabled = true;
 
-            if (!(await call("", { action: "settings", settings: { tryout: draft } }))) {
+            const saved = await call<{ renamed?: number; problems?: string[] }>("", { action: "settings", settings: { tryout: draft } });
+
+            if (!saved) {
                 save.disabled = false;
 
                 return;
             }
 
             toast("info", "Gespeichert", "Gilt ab sofort. Die Kanal-Nachricht aktualisierst du mit „Im Kanal aktualisieren“.");
+
+            // J-0049: Umbenennen bestehender Kanäle und Threads - Fehler sind ein Hinweis, das Speichern gilt.
+            if (saved.renamed) toast("info", "Umbenannt", `${saved.renamed} ${saved.renamed === 1 ? "Name" : "Namen"} in Discord geändert.`);
+            if (saved.problems?.length) toast("warn", "Nicht alles umbenannt", saved.problems.join(" "));
+
             void reload();
         });
 
@@ -220,6 +235,59 @@ export function renderTeamTryout(guildId: string): void {
                     "Beim Beenden"
                 )
             ),
+            box
+        );
+    }
+
+    /* ------------------------------------------------------------
+       Namen von Kanal und Thread (J-0049)
+       ------------------------------------------------------------ */
+    function namesCard(draft: ITryoutSettings): HTMLElement {
+        const { box, touch } = saveButton(draft);
+        const guildName = data!.guild.name || "RL Nexus";
+        const placeholders = data!.tryout.namePlaceholders ?? TRYOUT_NAME_PLACEHOLDERS;
+        /** Dieselbe Funktion wie im Bot: die Vorschau ist der Name, den der Bot setzt. */
+        const sample = { team: placeholders.find((entry) => entry.key === "team")?.sample ?? "Team Phoenix", server: guildName, user: placeholders.find((entry) => entry.key === "user")?.sample ?? "Max" };
+        const rows = TRYOUT_NAME_KINDS.map((key: TryoutNameKind) => {
+            const field = el("input", "text");
+            const preview = el("code", "tmtry__namepreview");
+            const show = (): void => {
+                preview.textContent = (key === "thread" ? "" : "#") + TryoutName(key, field.value, sample);
+            };
+
+            field.type = "text";
+            field.value = draft.names[key];
+            field.maxLength = TRYOUT_NAME_TEMPLATE_MAX;
+            field.setAttribute("aria-label", TRYOUT_NAME_LABELS[key]);
+            field.addEventListener("input", () => {
+                draft.names[key] = field.value;
+                show();
+                touch();
+            });
+            show();
+
+            const reset = button("btn btn--quiet", "Standard");
+
+            reset.addEventListener("click", () => {
+                field.value = DefaultTryoutNames()[key];
+                draft.names[key] = field.value;
+                show();
+                touch();
+            });
+
+            return el(
+                "div",
+                "",
+                row(TRYOUT_NAME_LABELS[key], TRYOUT_NAME_HINTS[key], el("div", "", field, reset)),
+                el("p", "hintline", "Vorschau: ", preview)
+            );
+        });
+
+        return card(
+            "Namen",
+            "So heißen der Tryout-Kanal jedes Teams und die Threads. Beim Speichern benennt der Bot bestehende Kanäle und offene Threads um, wenn sich der Name ändert (Discord erlaubt nur 2 Umbenennungen je Kanal in 10 Minuten).",
+            el("p", "hintline", `Platzhalter: ${placeholders.map((entry) => `{${entry.key}} (${entry.label}${entry.kinds.length === 1 ? ", nur im Thread" : ""})`).join(" · ")}. Emoji, ｜ und ・ sind erlaubt. Kanalnamen werden klein und mit „-“ statt Leerzeichen geschrieben.`),
+            ...rows,
             box
         );
     }
@@ -553,6 +621,7 @@ export function renderTeamTryout(guildId: string): void {
 
         // Alte Stände: fehlende Felder bekommen die Vorgabe.
         draft.pings = { ...DefaultPings(), ...draft.pings };
+        draft.names = { ...DefaultTryoutNames(), ...draft.names };
         draft.messages = { ...DefaultTryoutMessages(), ...draft.messages };
         draft.messages.channel = { ...DefaultTryoutMessages().channel, ...draft.messages.channel };
         draft.messages.thread = { ...DefaultTryoutMessages().thread, ...draft.messages.thread };
@@ -560,7 +629,7 @@ export function renderTeamTryout(guildId: string): void {
 
         const tabs = el("div", "tktabs");
         const pane = el("div", "tkpane");
-        const overview = el("div", "", settingsCard(draft));
+        const overview = el("div", "", settingsCard(draft), namesCard(draft));
         const active = el("div", "", activeCard());
         const texts = messagesCard(draft);
         const list: [typeof tab, string, string][] = [
