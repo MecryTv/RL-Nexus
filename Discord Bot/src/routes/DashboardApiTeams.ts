@@ -36,7 +36,7 @@ import { OrderTeams } from "../constants/TeamOrder";
 import { AllowedTimeouts, MOVE_DELIVERIES, MOVE_FOOTER_MAX, MOVE_KINDS, MOVE_MODES, MOVE_TEXT_MAX, MOVE_TIMEOUTS, MoveMinutes } from "../constants/TeamMove";
 import { IsWaitVoice, MissingMoveRights } from "../services/teams/TeamMove";
 import {
-    TRYOUT_ACCESS,
+    TRYOUT_STAFF_ROLES_MAX,
     TRYOUT_ARCHIVE_MINUTES,
     TRYOUT_ENDINGS,
     TRYOUT_FOOTER_MAX,
@@ -210,10 +210,14 @@ export function CheckTryout(input: unknown, guildId?: string): void {
     if (input === undefined) return;
     if (typeof input !== "object" || input === null || Array.isArray(input)) throw new TeamError("Die Einstellungen für Tryouts sind unvollständig.");
 
-    const { enabled, pings, access, archiveMinutes, onEnd, messages, names: nameTemplates } = input as Record<string, unknown>;
+    const { enabled, pings, staffRoles, archiveMinutes, onEnd, messages, names: nameTemplates } = input as Record<string, unknown>;
 
     if (enabled !== undefined && typeof enabled !== "boolean") throw new TeamError("Tryouts sind entweder an oder aus.");
-    if (access !== undefined && !TRYOUT_ACCESS.includes(access as never)) throw new TeamError("Wähle, wer Tryouts anlegen darf.");
+    // J-0053: Wer Tryouts verwaltet, steht fest (Führung des Teams + Server-Team). Das alte `access` kommt womöglich noch von einem älteren Browser und wird ignoriert.
+    if (staffRoles !== undefined) {
+        if (!Array.isArray(staffRoles) || staffRoles.length > TRYOUT_STAFF_ROLES_MAX || staffRoles.some((id) => typeof id !== "string" || !/^\d{15,25}$/.test(id))) throw new TeamError(`Das Server-Team besteht aus höchstens ${TRYOUT_STAFF_ROLES_MAX} Rollen dieses Servers.`);
+        if (guildId !== undefined && staffRoles.includes(guildId)) throw new TeamError("@everyone kann nicht zum Server-Team gehören. Wähle eigene Rollen.");
+    }
     if (archiveMinutes !== undefined && !TRYOUT_ARCHIVE_MINUTES.includes(archiveMinutes as number)) throw new TeamError("Ein Thread archiviert sich nach 1, 3 oder 7 Tagen.");
     if (onEnd !== undefined && !TRYOUT_ENDINGS.includes(onEnd as never)) throw new TeamError("Wähle, was beim Beenden mit dem Thread passiert.");
 

@@ -75,6 +75,13 @@ export default class SettingsButtons extends Event {
 
             await interaction.deferUpdate();
 
+            // Werkzeug (J-0053): ein eigenes Panel, nur für den Aufrufer sichtbar, das Menü bleibt stehen.
+            if (target.step === "e" && IsPanelModule(id) && PANEL_MODULES[id].open && PANEL_MODULES[id].tools?.some((tool) => tool.key === target.key)) {
+                const payload = await PANEL_MODULES[id].open!(this.client, guild, member, target.key!);
+
+                return void (await interaction.followUp(payload as never));
+            }
+
             const show = async (view: Awaited<ReturnType<typeof PanelView>>) =>
                 interaction.editReply({ ...view, attachments: [], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
 

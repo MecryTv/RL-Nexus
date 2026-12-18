@@ -10,7 +10,7 @@
 import { BASE } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
-import { api, button, card, confirmButton, el, IRole, loading, radioTiles, row, select, toggle } from "../core/Ui.js";
+import { api, button, card, confirmButton, el, IRole, loading, rolePicker, row, select, toggle } from "../core/Ui.js";
 import { clickSound } from "../core/Sound.js";
 import { bodyEditor, type IBody, type IBodyEditor } from "../layout/BodyEditor.js";
 import type { IEditorContext } from "../layout/MessageEditor.js";
@@ -25,8 +25,6 @@ import {
     DefaultTryoutMessages,
     FillTryout,
     TRYOUT_ACCENTS,
-    TRYOUT_ACCESS,
-    TRYOUT_ACCESS_LABELS,
     TRYOUT_ARCHIVE_MINUTES,
     TRYOUT_ENDING_LABELS,
     TRYOUT_ENDINGS,
@@ -39,7 +37,7 @@ import {
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -197,21 +195,22 @@ export function renderTeamTryout(guildId: string): void {
             warn,
             enabled,
             el("h4", "srhead", "Wer darf /tryout nutzen?"),
-            radioTiles<TryoutAccess>(
-                TRYOUT_ACCESS.map((key): [TryoutAccess, string, string, string] => [
-                    key,
-                    TRYOUT_ACCESS_LABELS[key],
-                    key === "leaders" ? "Captain, Co-Captain und Manager des Teams." : key === "squad" ? "Jeder, der im Kader des Teams steht." : "Nur wer „Server verwalten“ hat.",
-                    key === "leaders" ? "Standard" : "",
-                ]),
-                draft.access,
-                "Wer Tryouts anlegen darf",
-                (value) => {
-                    draft.access = value;
-                    touch();
-                }
+            el("p", "hintline", "Captain, Co-Captain und Manager des Teams sowie das Server-Team dürfen /tryout add, end, list und invite nutzen. Zum Server-Team gehören der Besitzer, wer „Server verwalten“ hat und die Rollen unten."),
+            row(
+                "Server-Team-Rollen",
+                "Wer eine dieser Rollen hat, darf /tryout für alle Teams nutzen",
+                rolePicker(
+                    data!.guild.roles,
+                    draft.staffRoles,
+                    (ids) => {
+                        draft.staffRoles = ids;
+                        touch();
+                    },
+                    [],
+                    25
+                )
             ),
-            el("p", "hintline", "Wer „Server verwalten“ hat, darf immer."),
+            el("p", "hintline", "Tryout-Einstellungen findest du auch in Discord mit /einstellungen."),
             row(
                 "Thread archiviert sich nach",
                 "So lange Ruhe, dann schließt Discord den Thread von selbst",

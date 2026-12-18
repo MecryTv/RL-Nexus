@@ -28,6 +28,7 @@ import { DefaultLftSettings } from "../constants/Lft";
 import { DefaultRankRoleSettings, Steps } from "../constants/RankRoles";
 import { DefaultSixSettings } from "../constants/SixMans";
 import { DefaultTeamSettings } from "../constants/Teams";
+import { DefaultTryout } from "../constants/Tryout";
 // Teil 4 · Imports Gruppe Rest
 import { DefaultClipSettings } from "../constants/Clips";
 import { DefaultMatchupSettings } from "../constants/Matchups";
@@ -196,6 +197,7 @@ async function checkRegisters(client: BotClient): Promise<Partial<Record<PanelMo
         "rl-6mans": DefaultSixSettings(),
         lft: DefaultLftSettings(),
         teams: DefaultTeamSettings(),
+        tryouts: DefaultTryout(),
         "rank-roles": DefaultRankRoleSettings(),
         // Teil 4 · Startwerte Gruppe Rest
         clips: DefaultClipSettings(),
@@ -221,6 +223,8 @@ async function checkRegisters(client: BotClient): Promise<Partial<Record<PanelMo
         "rl-6mans": (patch, previous) => client.sixMansService.CleanSettings(guild, patch, previous),
         lft: (patch, previous) => client.lookingForService.CleanSettings(guild, patch, previous),
         teams: (patch, previous) => client.teamService.CleanSettings(guild, patch, previous),
+        // Tryouts (J-0053) liegen im Teams-Modul unter `tryout`: das Register schickt nur diesen Teil.
+        tryouts: (patch, previous) => client.teamService.CleanSettings(guild, { tryout: patch }, { ...DefaultTeamSettings(), tryout: previous as ReturnType<typeof DefaultTryout> }).tryout,
         "rank-roles": (patch, previous) => client.rankRoleService.CleanSettings(guild, patch, previous),
         // Teil 4 · Clean Gruppe Rest
         clips: (patch, previous) => client.clipService.CleanSettings(guild, patch, previous),
@@ -237,7 +241,7 @@ async function checkRegisters(client: BotClient): Promise<Partial<Record<PanelMo
     };
     const order = PANEL_AREAS.flatMap((area) => area.ids).join(",");
 
-    check("24 Module in der Reihenfolge der Bereiche, ohne Gallery", Object.keys(PANEL_MODULES).join(",") === order && Object.keys(PANEL_MODULES).length === 24 && !("gallery" in PANEL_MODULES), Object.keys(PANEL_MODULES).join(","));
+    check("25 Module in der Reihenfolge der Bereiche, ohne Gallery", Object.keys(PANEL_MODULES).join(",") === order && Object.keys(PANEL_MODULES).length === 25 && !("gallery" in PANEL_MODULES), Object.keys(PANEL_MODULES).join(","));
     check("Höchstens 25 Module (Menü und Auswahl bei modul:)", Object.keys(PANEL_MODULES).length <= 25);
 
     for (const panel of Object.values(PANEL_MODULES)) {
@@ -493,9 +497,9 @@ async function checkView(start: Partial<Record<PanelModuleId, unknown>>): Promis
 
     const missing = rows.filter((row) => !overviewJson.includes(`"value":"${row.panel.id}"`)).map((row) => row.panel.id);
 
-    check("Übersicht: Menü „Modul wählen“ mit allen 24 Modulen", overviewJson.includes(`"custom_id":"set:m"`) && rows.length === 24 && missing.length === 0, missing.join(","));
+    check("Übersicht: Menü „Modul wählen“ mit allen 25 Modulen", overviewJson.includes(`"custom_id":"set:m"`) && rows.length === 25 && missing.length === 0, missing.join(","));
     check("Übersicht: nach den Bereichen der Dashboard-Leiste", titles.join(",") === PANEL_AREAS.map((area) => area.name).join(","), titles.join(","));
-    check("Übersicht: Nummern 1 bis 24 durchgezählt", numbers.join(",") === Array.from({ length: 24 }, (_, index) => index + 1).join(","));
+    check("Übersicht: Nummern 1 bis 25 durchgezählt", numbers.join(",") === Array.from({ length: 25 }, (_, index) => index + 1).join(","));
 
     const dim = overviewBlocks.flatMap((block) => (block.kind === "settings" ? block.items.filter((item) => item.dim).map((item) => item.label) : []));
 

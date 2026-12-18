@@ -53,7 +53,7 @@ import {
     TryoutThreadMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
-import { EndingOf, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
+import { EndingOf, IsServerTeam, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError } from "./TeamService";
 import logger from "../utils/logger";
 
@@ -757,7 +757,34 @@ export default class TryoutService {
 
             const keep = new Set<string>([me.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))]);
 
-            for (const tryout of running) if (tryout.channelId === channel.id) keep.add(tryout.userId);
+            let unsure = false;
+
+            for (const tryout of running) {
+                if (tryout.channelId !== channel.id) continue;
+
+                keep.add(tryout.userId);
+
+                // Eingeladene (/tryout invite) stehen nur im Thread: wer dort Mitglied ist, behält seine Rechte, solange das Tryout läuft.
+                // Archivierte Threads liegen nach einem Neustart nicht im Cache: dann direkt bei Discord holen. Nur „Unknown Channel“ (10003) heißt: Thread ist weg.
+                let thread: ThreadChannel | null = (channel.threads.cache.get(tryout.threadId) as ThreadChannel | undefined) ?? null;
+
+                if (!thread) {
+                    thread = await channel.threads.fetch(tryout.threadId).then((found) => found as ThreadChannel | null).catch((error: unknown) => {
+                        if ((error as { code?: number } | null)?.code !== 10003) unsure = true;
+
+                        return null;
+                    });
+                }
+
+                const inThread = thread ? await thread.members.fetch({ cache: false }).catch(() => null) : null;
+
+                if (thread && !inThread) unsure = true;
+
+                for (const id of inThread?.keys() ?? []) keep.add(id);
+            }
+
+            // Konnte ein Thread nicht gelesen werden, räumt dieser Lauf diesen Kanal nicht auf: lieber später als einen Eingeladenen aussperren.
+            if (unsure) continue;
 
             for (const entry of [...channel.permissionOverwrites.cache.values()]) {
                 if (entry.type !== OverwriteType.Member || keep.has(entry.id)) continue;
@@ -777,6 +804,7 @@ export default class TryoutService {
     /* ----------------------------------------------------------
        Tryout starten und beenden
        ---------------------------------------------------------- */
+    /** Wer die Texte, Namen und Kanäle der Tryouts ändert (/einstellungen): Besitzer und „Server verwalten“, wie /einstellungen selbst. */
     private IsAdmin(guild: Guild, member: Pick<GuildMember, "id" | "permissions">): boolean {
         return member.id === guild.ownerId || member.permissions.has(PermissionFlagsBits.ManageGuild);
     }
@@ -795,9 +823,9 @@ export default class TryoutService {
     /** Die Teams, für die diese Person Tryouts verwalten darf. */
     async TeamsFor(guild: Guild, member: GuildMember): Promise<ITeam[]> {
         const { settings, teams } = await this.Open(guild);
-        const admin = this.IsAdmin(guild, member);
+        const serverTeam = IsServerTeam(guild, member, settings.staffRoles);
 
-        return teams.filter((team) => MayTryout(team, member.id, settings.access, admin));
+        return teams.filter((team) => MayTryout(team, member.id, serverTeam));
     }
 
     /** /tryout add: Kanal sichern, Rechte setzen, privaten Thread anlegen, Mitglieder holen, speichern, begrüßen. */
@@ -807,7 +835,7 @@ export default class TryoutService {
         const team = teams.find((entry) => entry.id === input.teamId);
 
         if (!team) throw new TeamError("Dieses Team gibt es nicht.");
-        if (!MayTryout(team, staff.id, settings.access, this.IsAdmin(guild, staff))) throw new TeamError(`Du darfst für ${team.name} keine Tryouts anlegen.`);
+        if (!MayTryout(team, staff.id, IsServerTeam(guild, staff, settings.staffRoles))) throw new TeamError(`Du darfst für ${team.name} keine Tryouts anlegen.`);
         if (target.user.bot) throw new TeamError("Ein Bot kann kein Tryout machen.");
         if (team.players.some((player) => player.discordId === target.id)) throw new TeamError(`${target.displayName} steht schon im Kader von ${team.name}.`);
 
@@ -911,14 +939,87 @@ export default class TryoutService {
         };
     }
 
-    /** Darf diese Person dieses Tryout beenden? Wer es eingetragen hat, immer; sonst wie beim Anlegen. */
+    /** Darf diese Person dieses Tryout beenden, ansehen und Leute einladen? Wer es eingetragen hat, immer; sonst wie beim Anlegen. */
     async MayEnd(guild: Guild, tryout: ITryout, member: GuildMember): Promise<boolean> {
-        if (tryout.staffId === member.id || this.IsAdmin(guild, member)) return true;
+        if (tryout.staffId === member.id) return true;
 
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
+        const serverTeam = IsServerTeam(guild, member, settings.staffRoles);
+
+        if (serverTeam) return true;
+
         const team = (await this.client.teamService.Teams(guild.id)).find((entry) => entry.id === tryout.teamId);
 
-        return !!team && MayTryout(team, member.id, settings.access, false);
+        return !!team && MayTryout(team, member.id, false);
+    }
+
+    /**
+     * /tryout invite: holt in Ausnahmefällen jemanden (etwa einen Teamler) in den Thread des Tryouts.
+     * Rechte wie beim Beenden. Die Person bekommt Zugriff auf Thread (Mitglied hinzufügen) und Kanal
+     * (Lesen/Schreiben im Thread); im Thread steht, wer wen eingeladen hat. Gibt zurück, ob sie neu ist.
+     */
+    async Invite(guild: Guild, input: { tryoutId: number; target: GuildMember; staff: GuildMember }): Promise<{ thread: ThreadChannel; tryout: ITryout; note: string | null }> {
+        await this.Open(guild);
+
+        const { target, staff } = input;
+        const tryout = await this.client.teamTryouts.Get(input.tryoutId);
+
+        if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) throw new TeamError(GONE);
+        if (!(await this.MayEnd(guild, tryout, staff))) throw new TeamError("Dafür hast du kein Recht.");
+        if (target.user.bot) throw new TeamError("Einen Bot kannst du nicht einladen.");
+        if (target.id === tryout.userId) throw new TeamError(`${target.displayName} macht dieses Tryout selbst.`);
+
+        const channel = guild.channels.cache.get(tryout.channelId);
+
+        if (!channel || channel.type !== ChannelType.GuildText) throw new TeamError("Der Tryout-Kanal dieses Tryouts gibt es nicht mehr.");
+
+        const thread = (guild.channels.cache.get(tryout.threadId) ?? channel.threads.cache.get(tryout.threadId) ?? (await channel.threads.fetch(tryout.threadId).catch(() => null))) as ThreadChannel | null;
+
+        if (!thread || !thread.isThread()) throw new TeamError("Der Thread dieses Tryouts gibt es nicht mehr.");
+
+        const missing = MissingChannelRights(channel, guild.members.me);
+
+        if (missing.length) throw new TeamError(`Im Tryout-Kanal <#${channel.id}> fehlt mir: ${missing.join(", ")}.`);
+
+        // Wer schon im Thread steht, braucht keine Einladung.
+        const present = await thread.members.fetch({ cache: false }).catch(() => null);
+
+        if (present?.has(target.id)) throw new TeamError(`${target.displayName} ist schon im Thread: <#${thread.id}>`);
+
+        // Ein Thread kann archiviert sein (Ruhe); zum Einladen kurz öffnen, Discord archiviert ihn später wieder.
+        try {
+            if (thread.archived) await thread.setArchived(false, "Tryout: Einladung");
+        } catch (error) {
+            logger.warn(`🎯 Thread ${thread.id} nicht geöffnet: ${String(error)}`);
+
+            throw new TeamError(`Der Thread ist archiviert und ich konnte ihn nicht öffnen (${WhyFailed(error)}).`);
+        }
+
+        // Im privaten Thread braucht die Person den Kanal zu sehen, sonst bliebe der Thread leer für sie.
+        let note: string | null = null;
+
+        try {
+            await channel.permissionOverwrites.edit(target.id, OverwriteFlags(TryoutUserOverwrite(target.id)), { type: OverwriteType.Member, reason: `Tryout ${tryout.id}: eingeladen von ${staff.id}` });
+        } catch (error) {
+            logger.warn(`🎯 Rechte für ${target.id} in ${channel.id} nicht gesetzt: ${String(error)}`);
+            note = "Die Rechte im Tryout-Kanal konnte ich nicht setzen (mir fehlt wohl „Rollen verwalten“ oder „Kanäle verwalten“).";
+        }
+
+        try {
+            await thread.members.add(target.id, `Tryout ${tryout.id}: eingeladen von ${staff.id}`);
+        } catch (error) {
+            logger.warn(`🎯 ${target.id} nicht in Thread ${thread.id} geholt: ${String(error)}`);
+
+            // Die Rechte, die eben dazukamen, wieder wegnehmen: eine halbe Einladung bliebe sonst liegen.
+            if (!note) await channel.permissionOverwrites.delete(target.id, "Tryout: Einladung nicht geklappt").catch(() => undefined);
+
+            throw new TeamError(`Ich konnte ${target.displayName} nicht in den Thread holen: ${WhyFailed(error)}.`);
+        }
+
+        await thread.send({ content: `📨 ${staff.displayName} hat ${target.displayName} in dieses Tryout eingeladen.`, allowedMentions: { parse: [] } }).catch((error) => logger.warn(`🎯 Hinweis im Thread ${thread.id} nicht gesendet: ${String(error)}`));
+        logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id}: ${target.id} eingeladen (von ${staff.id})`);
+
+        return { thread, tryout, note };
     }
 
     /**
@@ -1080,7 +1181,7 @@ export default class TryoutService {
         return TryoutListMessage(entries, { server: guild.name, view: { owner: member.id, page: view.page ?? 1, teamId: view.teamId ?? 0 }, notice, banner });
     }
 
-    /** Das Panel /tryout message - nur für „Server verwalten“. */
+    /** Das Panel für Texte, Namen und Kanäle - erreichbar über /einstellungen („Tryouts“), dort darf es nur, wer „Server verwalten“ hat. */
     async Panel(guild: Guild, member: GuildMember) {
         if (!this.IsAdmin(guild, member)) throw new TeamError("Die Texte ändern darf nur, wer „Server verwalten“ hat.");
 

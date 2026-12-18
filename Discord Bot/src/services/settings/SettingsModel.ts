@@ -25,6 +25,7 @@ export type PanelModuleId =
     | "rl-6mans"
     | "lft"
     | "teams"
+    | "tryouts"
     | "rank-roles"
     | "clips"
     | "matchups"
@@ -88,6 +89,10 @@ export interface IPanelModule<S> {
     dashOnly: string[];
     /** Module ohne eigene Einstellungen (A1): ein Satz, warum, statt der Kacheln. */
     about?: string;
+    /** Knöpfe unter dem Menü, die ein eigenes Panel öffnen (nur für Dinge, die ein Feld nicht abbildet, J-0053). */
+    tools?: { key: string; label: string; emoji: string }[];
+    /** Das Panel hinter einem Knopf aus tools - eine eigene, nur für den Aufrufer sichtbare Nachricht. */
+    open?(client: BotClient, guild: Guild, member: GuildMember, key: string): Promise<object>;
     load(client: BotClient, guild: Guild): Promise<S>;
     /** Speichert über den Weg des Moduls. Gibt einen Hinweis zurück, wenn etwas so noch nicht greift. member: wer ändert (W-0116, Rollen). */
     save(client: BotClient, guild: Guild, patch: Record<string, unknown>, member: GuildMember): Promise<string | null>;
@@ -96,10 +101,10 @@ export interface IPanelModule<S> {
 /* ----------------------------------------------------------
    IDs: set:<schritt>[:<modul>[:<feld>[:<zusatz>]]]
    ---------------------------------------------------------- */
-/** s Übersicht, m Modul, w was ändern, c Kanal, r Rollen, t an/aus, o Auswahl, f Fenster, n keiner, b zurück, u rückgängig, p Panel senden, x Modul an/aus. */
-export type PanelStep = "s" | "m" | "w" | "c" | "r" | "t" | "o" | "f" | "n" | "b" | "u" | "p" | "x";
+/** s Übersicht, m Modul, w was ändern, c Kanal, r Rollen, t an/aus, o Auswahl, f Fenster, n keiner, b zurück, u rückgängig, p Panel senden, x Modul an/aus, e Werkzeug (eigenes Panel) öffnen. */
+export type PanelStep = "s" | "m" | "w" | "c" | "r" | "t" | "o" | "f" | "n" | "b" | "u" | "p" | "x" | "e";
 
-const STEPS = new Set<string>(["s", "m", "w", "c", "r", "t", "o", "f", "n", "b", "u", "p", "x"]);
+const STEPS = new Set<string>(["s", "m", "w", "c", "r", "t", "o", "f", "n", "b", "u", "p", "x", "e"]);
 
 export function PanelId(step: PanelStep, module?: string, key?: string, extra?: string): string {
     // Nur hinten kürzen: Eine Lücke in der Mitte bleibt leer stehen, sonst rutscht extra an die Stelle von key (W-0014, „Modul an“).
