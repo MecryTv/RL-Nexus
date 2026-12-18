@@ -13,8 +13,9 @@ import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
-import { RenderTryoutBanner, ITryoutBannerInput, BannerName, FitParts, Fit } from "../builder/TryoutCard";
+import { RenderTryoutBanner, ITryoutBannerInput, BannerName, BANNER_GLYPHS, FitParts, Fit } from "../builder/TryoutCard";
 import { createCanvas } from "@napi-rs/canvas";
+import { RegisterFonts } from "../builder/RankCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
 import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
@@ -1587,6 +1588,86 @@ async function checkList(): Promise<void> {
     check("Banner-Untertitel (gezeichnet): Servername mit [ _ * ` unverändert, ohne Backslash", odd.subtitle === "[RLN] Nexus_EU *x* `y` · 2 Teams" && !odd.subtitle.includes("\\"));
     check("Banner-Name: Emoji, Variation Selector, ZWJ, Flaggen fliegen raus, Leerzeichen bereinigt", BannerName("🎯 RL  Nexus 🇩🇪 ❤️") === "RL Nexus" && BannerName("👨‍👩‍👧 Team") === "Team" && BannerName("RL Nexus") === "RL Nexus" && BannerName("[RLN] Nexus_EU") === "[RLN] Nexus_EU", BannerName("🎯 RL  Nexus 🇩🇪 ❤️"));
     check("Banner-Name: nur Emoji (oder leer) → „Server“", BannerName("🎯🔥") === "Server" && BannerName(" 🎯 ") === "Server" && BannerName("") === "Server");
+    check("Banner-Name: Zierschrift per NFKC (𝓡𝓛 Nexus → RL Nexus, 𝕏 Clan → X Clan, 𝐀 → A, Vollbreite → normal)", BannerName("𝓡𝓛 Nexus") === "RL Nexus" && BannerName("𝕏 Clan") === "X Clan" && BannerName("𝐀𝐁") === "AB" && BannerName("ＲＬ Ｎｅｘｕｓ") === "RL Nexus", json([BannerName("𝓡𝓛 Nexus"), BannerName("𝕏 Clan")]));
+    check("Banner-Name: Zeichen ohne Glyph fliegen raus (U+E000, CJK, ✓, Steuerzeichen), Leerzeichen bereinigt", BannerName("A\uE000B") === "AB" && BannerName("RL 日本 Nexus") === "RL Nexus" && BannerName("Nexus ✓") === "Nexus" && BannerName("A\u0001\u0007B") === "AB" && BannerName("RL\u200BNexus") === "RLNexus");
+    check("Banner-Name: Umlaute, ß, Akzente und Satzzeichen bleiben", BannerName("Größe ÄÖÜ äöü ß Café – „Nexus“ · 1/2") === "Größe ÄÖÜ äöü ß Café – „Nexus“ · 1/2", BannerName("Größe ÄÖÜ äöü ß Café – „Nexus“ · 1/2"));
+    check("Banner-Name: nur nicht darstellbare Zeichen → „Server“", BannerName("\uE000") === "Server" && BannerName("日本語") === "Server" && BannerName("🎯 \uE000 ✓") === "Server");
+    check("Banner-Name: Cache-Schlüssel gleich für Zierschrift und Klartext, Alt-Text bleibt Original", (() => {
+        const alt = (bannerFirst(TryoutListMessage(few, { server: "𝓡𝓛 Nexus", view, now: NOW, banner: Buffer.from("png") })) as any)?.items?.[0]?.description ?? "";
+
+        return alt === "Tryouts · 𝓡𝓛 Nexus" && TryoutListBannerInput("𝓡𝓛 Nexus", 2, 3).subtitle === "𝓡𝓛 Nexus · 2 Teams";
+    })());
+    {
+        // Gegen die echten Schriftdateien: jede Zeichen in BANNER_GLYPHS hat in allen Schnitten eine Glyphe, und es fehlt keine gemeinsame.
+        const fsx = require("node:fs") as typeof import("node:fs");
+        const dir = "src/assets/fonts/";
+        const cmapOf = (file: string): Set<number> => {
+            const b = fsx.readFileSync(dir + file);
+            let off = 0;
+
+            for (let i = 0; i < b.readUInt16BE(4); i++) if (b.toString("latin1", 12 + i * 16, 16 + i * 16) === "cmap") off = b.readUInt32BE(20 + i * 16);
+
+            const set = new Set<number>();
+
+            for (let i = 0; i < b.readUInt16BE(off + 2); i++) {
+                const so = off + b.readUInt32BE(off + 8 + i * 8);
+                const format = b.readUInt16BE(so);
+
+                if (format === 4) {
+                    const sc = b.readUInt16BE(so + 6) / 2;
+                    const ends = so + 14;
+                    const starts = ends + sc * 2 + 2;
+                    const deltas = starts + sc * 2;
+                    const ranges = deltas + sc * 2;
+
+                    for (let k = 0; k < sc; k++) {
+                        const end = b.readUInt16BE(ends + k * 2);
+                        const start = b.readUInt16BE(starts + k * 2);
+                        const ro = b.readUInt16BE(ranges + k * 2);
+
+                        for (let c = start; c <= end && c < 0xffff; c++) {
+                            const glyph = ro === 0 ? (c + b.readUInt16BE(deltas + k * 2)) & 0xffff : b.readUInt16BE(ranges + k * 2 + ro + (c - start) * 2);
+
+                            if (glyph) set.add(c);
+                        }
+                    }
+                } else if (format === 12) {
+                    for (let g = 0; g < b.readUInt32BE(so + 12); g++) for (let c = b.readUInt32BE(so + 16 + g * 12); c <= b.readUInt32BE(so + 20 + g * 12); c++) set.add(c);
+                }
+            }
+
+            return set;
+        };
+        const sets = ["Rajdhani-SemiBold", "Rajdhani-Bold", "Rajdhani-Medium", "Oxanium-Bold", "Oxanium-ExtraBold"].map((name) => cmapOf(`${name}.ttf`));
+        const common = [...sets[0]!].filter((code) => code >= 0x20 && sets.every((set) => set.has(code)));
+        const listed = new Set(BANNER_GLYPHS.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_value, index) => from + index)));
+
+        check("BANNER_GLYPHS stimmt mit den Schriftdateien überein (gemeinsame Zeichen aller Schnitte)", common.length === listed.size && common.every((code) => listed.has(code)), `${common.length} vs ${listed.size}`);
+    }
+    {
+        // Pixelvergleich: Name mit Zierschrift gezeichnet = Klartext; ein fehlendes Zeichen (Kästchen) wäre deutlich anders.
+        await RegisterFonts();
+
+        const draw = async (text: string): Promise<Buffer> => {
+            const canvas = createCanvas(400, 60);
+            const ctx = canvas.getContext("2d");
+
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, 400, 60);
+            ctx.fillStyle = "#fff";
+            ctx.font = "600 30px Rajdhani, sans-serif";
+            ctx.fillText(text, 10, 40);
+
+            return canvas.toBuffer("image/png");
+        };
+        const same = (await draw(BannerName("𝓡𝓛 Nexus"))).equals(await draw("RL Nexus"));
+        const raw = (await draw("\uE000\uE000 Nexus")).equals(await draw(" Nexus"));
+        const withBox = (await draw("RL \uE000 Nexus")).equals(await draw("RL  Nexus"));
+        const clean = (await draw(BannerName("RL \uE000 Nexus"))).equals(await draw("RL Nexus"));
+
+        check("Pixelvergleich: Zierschrift-Name sieht gezeichnet aus wie Klartext (kein Kästchen)", same);
+        check("Pixelvergleich: ein Zeichen ohne Glyph wird ohne Bereinigung als Kästchen gezeichnet (Gegenprobe), mit BannerName nicht", !raw && !withBox && clean, json({ raw, withBox, clean }));
+    }
     const emojiInput = TryoutListBannerInput("🎯 RL Nexus", 2, 3);
     check("Emoji nur fürs Bild: Untertitel-Text bleibt unverändert", emojiInput.subtitle === "🎯 RL Nexus · 2 Teams" && emojiInput.subtitleParts?.name === "🎯 RL Nexus");
     const longName = "Ein sehr sehr langer Servername mit vielen Wörtern die nie in das Banner passen werden".repeat(2);
@@ -1783,6 +1864,31 @@ async function checkList(): Promise<void> {
         check("[Beenden]: Tryout beendet, Bestätigung wörtlich (ohne Liste)", state.rows[0]!.endedAt !== null && flat(done) === "✅ Das Tryout von **Max** (Team Phoenix) wurde beendet.", flat(done));
         check("[Beenden]: Bestätigung ohne Banner und ohne Datei", noFile(replies[0]));
         check("Zweiter Klick auf [Beenden]: „läuft nicht mehr“, nichts passiert doppelt", flat(await click(LEA, idOf(ask1, "do"), "button")).includes("läuft nicht mehr"));
+
+        // Banner-Zahl sinkt beim Beenden: 4 Tryouts in 3 Teams → zwei beenden → 4/3, 3/2, 2/2.
+        {
+            const fresh = Setup();
+            const [sam2, eve2, zoe2] = ["1030", "1031", "1032"].map((id, index) => fresh.world.person(id, ["Sam", "Eve", "Zoe"][index]!));
+
+            await fresh.service.Start(fresh.world.guild, { teamId: 1, target: who(fresh.world, MAX), staff: who(fresh.world, LEA) });
+            await fresh.service.Start(fresh.world.guild, { teamId: 2, target: sam2!, staff: who(fresh.world, NICO) });
+            await fresh.service.Start(fresh.world.guild, { teamId: 1, target: eve2!, staff: who(fresh.world, ADMIN) });
+            fresh.state.teams.push(Team(3, "Team Fremd", { players: [{ discordId: NICO, role: "captain" }] as never }));
+            await fresh.service.Start(fresh.world.guild, { teamId: 3, target: zoe2!, staff: who(fresh.world, NICO) });
+
+            const seen: string[] = [];
+            const look = async () => {
+                await fresh.service.ListFor(fresh.world.guild, who(fresh.world, ADMIN));
+                seen.push(`${fresh.state.rendered.at(-1)?.count}/${/· (\d+) Teams?$/.exec(fresh.state.rendered.at(-1)?.subtitle ?? "")?.[1]}`);
+            };
+
+            await look();
+            fresh.state.rows[1]!.endedAt = Date.now();
+            await look();
+            fresh.state.rows[2]!.endedAt = Date.now();
+            await look();
+            check("Banner-Zahl sinkt beim Beenden: Admin-Liste 4/3 → 3/2 → 2/2 (Tryouts/Teams)", seen.join(" → ") === "4/3 → 3/2 → 2/2", seen.join(" → "));
+        }
 
         // Seiten über den Dienst
         const pagers = Setup();
