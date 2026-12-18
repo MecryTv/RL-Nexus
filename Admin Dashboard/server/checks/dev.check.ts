@@ -118,6 +118,47 @@ export async function checkDev(): Promise<void> {
             assert.ok(!existsSync(path.join(flagsDir, "wartung-webseite")));
         });
 
+        await check("Team-Kanäle (J-0049): Admin 403 auf GET und POST, Developer geht an den Bot, der Fehler des Bots kommt mit Text zurück", async () => {
+            const guild = "300000000000000001";
+            const input = { teamId: 7, categoryId: null, textIds: ["400000000000000001"], voiceIds: [], tryoutChannelId: "400000000000000002" };
+
+            fake.teamChannelCalls.length = 0;
+            assert.deepEqual([(await get(`/api/team-channels/${guild}`, admin)).statusCode, (await send("POST", `/api/team-channels/${guild}`, input, admin)).statusCode], [403, 403]);
+            assert.equal(fake.teamChannelCalls.length, 0, "Der Bot wurde trotz 403 gefragt");
+
+            const view = await get(`/api/team-channels/${guild}`);
+            assert.equal(view.statusCode, 200);
+            assert.equal(view.json().teams[0].name, "Apex A");
+
+            const saved = await send("POST", `/api/team-channels/${guild}`, input);
+            assert.equal(saved.statusCode, 200, saved.body);
+            assert.deepEqual(fake.teamChannelCalls.at(-1), { method: "POST", guildId: guild, sub: `admin-dashboard:${USERS.developer}`, body: input });
+
+            // Ungültige Eingaben kommen nie beim Bot an.
+            const before = fake.teamChannelCalls.length;
+            for (const bad of [{ ...input, teamId: "7" }, { ...input, textIds: ["x"] }, { ...input, tryoutChannelId: "abc" }, { ...input, voiceIds: "nein" }]) {
+                assert.equal((await send("POST", `/api/team-channels/${guild}`, bad)).statusCode, 400, JSON.stringify(bad));
+            }
+            assert.equal((await get("/api/team-channels/abc")).statusCode, 400);
+            assert.equal(fake.teamChannelCalls.length, before);
+
+            fake.teamChannelReply = { status: 409, body: { error: "Der Tryout-Kanal gehört schon zu Apex B." } };
+            const refused = await send("POST", `/api/team-channels/${guild}`, input);
+            assert.deepEqual([refused.statusCode, refused.json()], [409, { error: "Der Tryout-Kanal gehört schon zu Apex B." }]);
+
+            fake.teamChannelReply = { status: 500, body: { error: "interner Text" } };
+            const broken = await send("POST", `/api/team-channels/${guild}`, input);
+            assert.deepEqual([broken.statusCode, broken.json().error], [502, "Der Bot hat das nicht angenommen."]);
+
+            fake.teamChannelReply = null;
+            fake.botDown = true;
+            try {
+                assert.equal((await get(`/api/team-channels/${guild}`)).statusCode, 502);
+            } finally {
+                fake.botDown = false;
+            }
+        });
+
         await check("Die Sessions kommen neueste zuerst, mit Zählern, laufender und gelöschten Teilen", async () => {
             const list = (await get("/api/logs/sessions")).json() as ILogSessionPage;
             const [five, four, three, two, one] = list.sessions;

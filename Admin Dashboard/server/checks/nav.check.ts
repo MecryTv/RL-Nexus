@@ -138,8 +138,8 @@ export async function checkNav(): Promise<void> {
         const developer = visibleAreas("developer");
 
         assert.equal(developer.at(-1)?.id, "dev");
-        // W-0061: Changelog kam dazu, W-0141 Leistung.
-        assert.equal(developer.at(-1)?.pages.length, 7);
+        // W-0061: Changelog kam dazu, W-0141 Leistung, J-0049 Team-Kanäle.
+        assert.equal(developer.at(-1)?.pages.length, 8);
 
         const entries = navEntries("admin");
 

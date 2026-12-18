@@ -11,11 +11,14 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
 import { createHmac } from "node:crypto";
 import { glob } from "node:fs/promises";
+import { ChannelType } from "discord.js";
 import path from "path";
 import { pathToFileURL } from "node:url";
 import BotClient from "../client/BotClient";
 import { ADMIN_ENV_KEYS, ADMIN_SCOPE, RESTART_DELAY } from "../constants/Admin";
 import { MODULE_IDS } from "../constants/Modules";
+import { MAX_TEAM_CHANNELS } from "../constants/Teams";
+import { CheckTeamChannelsInput } from "../routes/AdminGuildTeamChannels";
 import Command from "../structures/Command";
 import { ApplyPanelRef, FetchState, PanelDiff } from "../utils/guildpanels";
 import { CreateToken } from "../utils/jwt";
@@ -155,6 +158,52 @@ async function main(): Promise<void> {
             })
         ).status === 400
     );
+
+    console.log("\n  — J-0049: Kanäle der Teams —");
+
+    const teamUrl = `${BASE}/dcapi/admin/guilds/300000000000000001/team-channels`;
+    const post = (token: string, payload: unknown) => fetch(teamUrl, { method: "POST", body: JSON.stringify(payload), headers: { ...bearer(token), "Content-Type": "application/json" } });
+
+    check("Team-Kanäle ohne Token 401", (await fetch(teamUrl)).status === 401);
+    check("Team-Kanäle ohne Scope admin 403 (GET und POST)", (await fetch(teamUrl, { headers: bearer(plugin) })).status === 403 && (await post(plugin, {})).status === 403);
+    check("Team-Kanäle: Bot nicht auf dem Server 404 (GET und POST)", (await fetch(teamUrl, { headers: bearer(admin) })).status === 404 && (await post(admin, {})).status === 404);
+
+    // Attrappen: 11111 Kategorie, 2222x Text, 33331 Voice, 44441 Ankündigungen; 99999 gibt es nur auf einem anderen Server.
+    const KINDS: Record<string, ChannelType> = {
+        "11111": ChannelType.GuildCategory,
+        "22221": ChannelType.GuildText,
+        "22222": ChannelType.GuildText,
+        "33331": ChannelType.GuildVoice,
+        "44441": ChannelType.GuildAnnouncement,
+    };
+    const kindOf = (id: string) => KINDS[id];
+    const channels = (tryoutChannelId: string | null) => ({ kind: "channels" as const, categoryId: null, textIds: [], voiceIds: [], tryoutChannelId });
+    const teams = [
+        { id: 1, name: "Apex A", channels: channels("22221") },
+        { id: 2, name: "Apex B", channels: channels(null) },
+    ];
+    const verdict = (change: Record<string, unknown>): string => {
+        const result = CheckTeamChannelsInput({ teamId: 2, categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null, ...change }, kindOf, teams);
+
+        return result.ok ? "ok" : `${result.status}`;
+    };
+    const many = (count: number, prefix: string): string[] => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+
+    check("Gültige Zuordnung geht durch, null (entfernen) auch", verdict({ categoryId: "11111", textIds: ["22222"], voiceIds: ["33331"], tryoutChannelId: "22222" }) === "ok" && verdict({}) === "ok");
+    check(
+        "Falscher Typ 400: Text als Kategorie, Voice als Text, Text als Voice, Kategorie und Ankündigungskanal als Tryout",
+        [verdict({ categoryId: "22221" }), verdict({ textIds: ["33331"] }), verdict({ voiceIds: ["22221"] }), verdict({ tryoutChannelId: "11111" }), verdict({ tryoutChannelId: "44441" })].every((code) => code === "400")
+    );
+    check("Kanal von einem anderen Server 400 (Kategorie, Text, Tryout)", verdict({ textIds: ["99999"] }) === "400" && verdict({ tryoutChannelId: "99999" }) === "400" && verdict({ categoryId: "99999" }) === "400");
+    check("Tryout-Kanal bei einem anderen Team 409, beim selben Team nicht", verdict({ tryoutChannelId: "22221" }) === "409" && verdict({ teamId: 1, tryoutChannelId: "22221" }) === "ok");
+    check("Team von einem anderen Server 404, kaputte Eingaben 400", verdict({ teamId: 3 }) === "404" && verdict({ teamId: "2" }) === "400" && verdict({ textIds: "22222" }) === "400" && verdict({ voiceIds: [5] }) === "400" && verdict({ tryoutChannelId: "kanal" }) === "400");
+
+    // Zwölf verschiedene Kanäle gibt es in der Attrappe nicht: die Länge zählt vor dem Typ, also reichen erfundene IDs für die Grenze.
+    const text = many(MAX_TEAM_CHANNELS + 1, "2222");
+    const tooMany = CheckTeamChannelsInput({ teamId: 2, textIds: text }, kindOf, teams);
+
+    check(`Mehr als ${MAX_TEAM_CHANNELS} Kanäle 400 mit der Grenze im Text`, !tooMany.ok && tooMany.status === 400 && tooMany.error.includes(String(MAX_TEAM_CHANNELS)));
+
 
     console.log("\n  — /dcapi/admin/commands —");
 
