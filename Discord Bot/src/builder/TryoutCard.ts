@@ -54,7 +54,7 @@ export function FitParts(ctx: SKRSContext2D, name: string, rest: string, maxWidt
     const room = maxWidth - ctx.measureText(rest).width;
     let shown = name;
 
-    while (shown.length > 1 && ctx.measureText(shown).width > room) shown = `${shown.slice(0, -2).trimEnd()}…`;
+    while (Array.from(shown).length > 1 && ctx.measureText(shown).width > room) shown = `${Array.from(shown).slice(0, -2).join("").trimEnd()}…`;
 
     return shown + rest;
 }
@@ -72,7 +72,7 @@ export function Fit(ctx: SKRSContext2D, text: string, maxWidth: number, font: (s
 
     let shown = text;
 
-    while (shown.length > 1 && ctx.measureText(shown).width > maxWidth) shown = `${shown.slice(0, -2).trimEnd()}…`;
+    while (Array.from(shown).length > 1 && ctx.measureText(shown).width > maxWidth) shown = `${Array.from(shown).slice(0, -2).join("").trimEnd()}…`;
 
     return shown;
 }

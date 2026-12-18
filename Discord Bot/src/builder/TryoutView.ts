@@ -324,8 +324,19 @@ export function ReadTryoutListId(customId: string): (ITryoutListView & { op: Try
 }
 
 /** Name für Menüs: kein Markdown, also nur gekürzt. */
-function Plain(text: string, max: number): string {
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+export function Plain(text: string, max: number): string {
+    if (text.length <= max) return text;
+
+    // Nach Codepoints kürzen (kein halbes Surrogatpaar), Länge in UTF-16-Einheiten wie bei Discord.
+    let cut = "";
+
+    for (const char of text) {
+        if (cut.length + char.length > max - 1) break;
+
+        cut += char;
+    }
+
+    return `${cut}…`;
 }
 
 export interface ITryoutListOptions {

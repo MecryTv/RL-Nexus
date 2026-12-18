@@ -13,7 +13,7 @@ import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
-import { RenderTryoutBanner, ITryoutBannerInput, BannerName, FitParts } from "../builder/TryoutCard";
+import { RenderTryoutBanner, ITryoutBannerInput, BannerName, FitParts, Fit } from "../builder/TryoutCard";
 import { createCanvas } from "@napi-rs/canvas";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
@@ -24,7 +24,7 @@ import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryout, ITryoutEntry, ITryoutSettings } from "../interfaces/services/teams/ITryout";
 import { TRYOUT_LIST_IMAGE, TRYOUT_LONG_MS, TRYOUT_PAGE_SIZE, TryoutDuration, TryoutListState, TryoutStatus } from "../constants/Tryout";
-import { ReadTryoutListId, TryoutAnswerMessage, TryoutAskMessage, TryoutEndedText, TryoutKeptText, TryoutListBannerInput, TryoutListId, TryoutListMessage } from "../builder/TryoutView";
+import { ReadTryoutListId, TryoutAnswerMessage, TryoutAskMessage, TryoutEndedText, TryoutKeptText, TryoutListBannerInput, TryoutListId, TryoutListMessage, Plain } from "../builder/TryoutView";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import TryoutCommand from "../commands/user/Tryout";
@@ -1598,6 +1598,24 @@ async function checkList(): Promise<void> {
     const altText = (bannerFirst(altOdd) as any)?.items?.[0]?.description ?? (bannerFirst(altOdd) as any)?.description ?? "";
     const altLong = (bannerFirst(TryoutListMessage(few, { server: "x".repeat(300), view, now: NOW, banner: Buffer.from("png") })) as any)?.items?.[0]?.description ?? "";
     check("Alt-Text: Servername ohne Backslashes, unverändert; auf 100 Zeichen gekürzt", altText === "Tryouts · [RLN] Nexus_EU *x* `y`" && !altText.includes("\\") && altLong.length === 100, `${altText} | ${altLong.length}`);
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+    for (const lead of [86, 87, 88, 89]) {
+        const edge = Plain(`Tryouts · ${"x".repeat(lead)}${"🎯".repeat(5)}`, 100);
+
+        check(`Plain: Emoji an der Schnittstelle (${lead}): kein halbes Zeichen, ≤ 100`, !lone.test(edge) && edge.length <= 100 && edge.endsWith("…"), `${edge.length}`);
+    }
+
+    const edgeAlt = (bannerFirst(TryoutListMessage(few, { server: `${"x".repeat(88)}${"🎯".repeat(5)}`, view, now: NOW, banner: Buffer.from("png") })) as any)?.items?.[0]?.description ?? "";
+
+    check("Alt-Text mit Emoji an der Grenze: kein einzelnes Surrogat, ≤ 100", edgeAlt.length > 0 && !lone.test(edgeAlt) && edgeAlt.length <= 100, `${edgeAlt.length}`);
+    check("Plain: kurzer Text unverändert", Plain("🎯 kurz", 100) === "🎯 kurz");
+
+    const emojiLong = "🎯".repeat(60);
+    const emojiFont = (size: number): string => `600 ${size}px sans-serif`;
+
+    for (const fitName of [FitParts(measure, emojiLong, " · 2 Teams", 200, emojiFont, 30), Fit(measure, emojiLong, 200, emojiFont, 30)]) check("Fit/FitParts: kein halbes Zeichen im Bild", !lone.test(fitName) && fitName.includes("…"), fitName);
+
     for (const [file, name] of [["emoji", "🎯 RL Nexus"], ["lang", longName], ["nuremoji", "🎯🔥"]] as const) {
         const png = await RenderTryoutBanner(TryoutListBannerInput(name, 12, 34));
 
