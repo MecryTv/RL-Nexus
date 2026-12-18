@@ -22,8 +22,8 @@ import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryout, ITryoutEntry, ITryoutSettings } from "../interfaces/services/teams/ITryout";
-import { TRYOUT_LONG_MS, TRYOUT_PAGE_SIZE, TryoutDuration, TryoutListState, TryoutStatus } from "../constants/Tryout";
-import { ReadTryoutListId, TryoutAnswerMessage, TryoutAskMessage, TryoutEndedText, TryoutKeptText, TryoutListId, TryoutListMessage } from "../builder/TryoutView";
+import { TRYOUT_LIST_IMAGE, TRYOUT_LONG_MS, TRYOUT_PAGE_SIZE, TryoutDuration, TryoutListState, TryoutStatus } from "../constants/Tryout";
+import { ReadTryoutListId, TryoutAnswerMessage, TryoutAskMessage, TryoutEndedText, TryoutKeptText, TryoutListBannerInput, TryoutListId, TryoutListMessage } from "../builder/TryoutView";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import TryoutCommand from "../commands/user/Tryout";
@@ -1573,7 +1573,15 @@ async function checkList(): Promise<void> {
     const body = contents(first);
     const rows = body.split("\n").filter((line) => /^(🟠|🟢) /.test(line));
 
-    check("Kopf „🎯 TRYOUTS · Server“ mit Zusammenfassung (aktiv in Teams, längstes mit Dauer)", body.includes("🎯 TRYOUTS · RL Nexus") && body.includes("3 aktiv in 2 Teams · längstes: Luca, 3 Tagen"), body.slice(0, 200));
+    check("Ohne Banner (Fallback): Überschrift „TRYOUTS · Server“, darunter nur „Längstes: Luca, 3 Tage“, keine Anzahl", body.startsWith("### TRYOUTS · RL Nexus\n-# Längstes: Luca, 3 Tage") && body.includes("Längstes: Luca, 3 Tage") && !body.includes("aktiv in") && !body.includes("🎯") && !first.files?.length && !json(parts(first)).includes("attachment://"), body.slice(0, 200));
+    const bannered = TryoutListMessage(few, { server: "RL Nexus", view, now: NOW, banner: Buffer.from("png") });
+    const banneredBody = contents(bannered);
+    const bannerFirst = (payload: { components: unknown[] }) => (parts(payload)[0] as any).components?.[0];
+    const imageUrl = (component: any) => component?.items?.[0]?.media?.url ?? component?.media?.url;
+
+    check("Banner: erste Komponente im Container ist das Bild tryouts-liste.png, die Datei hängt an", imageUrl(bannerFirst(bannered)) === `attachment://${TRYOUT_LIST_IMAGE}` && TRYOUT_LIST_IMAGE === "tryouts-liste.png" && bannered.files?.length === 1 && (bannered.files[0] as any).name === TRYOUT_LIST_IMAGE, json(bannerFirst(bannered)));
+    check("Banner: keine doppelte Überschrift, keine Anzahl; darunter „Längstes: Luca, 3 Tage“", !banneredBody.includes("TRYOUTS") && !banneredBody.includes("aktiv in") && banneredBody.startsWith("-# Längstes: Luca, 3 Tage") && !json(parts(bannered)).includes('"content":"###'));
+    check("Banner: zählt dieselben Bausteine wie die Überschrift (Grenze 40 gilt weiter)", countParts(parts(bannered)) === countParts(parts(first)) && TryoutListBannerInput("RL Nexus", 2, 3).subtitle === "RL Nexus · 2 Teams" && TryoutListBannerInput("RL Nexus", 1, 1).subtitle === "RL Nexus · 1 Team");
     check("Tabelle im Code-Block mit Kopfzeile Spieler / Team / Start / Dauer / Gestartet von", /```\n {3}Spieler +Team +Start +Dauer +Gestartet von\n/.test(body) && body.includes("\n```"));
     check("Einträge nach Dauer: Luca (🟠) vor Mecry (🟢) vor Tim (🟢)", rows.length === 3 && /^🟠 Luca +Team Beta/.test(rows[0]!) && /^🟢 Mecry +Team Alpha/.test(rows[1]!) && /^🟢 Tim +Team Alpha/.test(rows[2]!), json(rows));
     check("Je Zeile: Start („15.12. 14:30“ / „heute 16:42“), Dauer und Starter mit echtem Namen", /Luca +Team Beta +\d\d\.\d\d\. \d\d:\d\d +3 Tage +Lea$/.test(rows[0]!) && /Mecry +Team Alpha +heute \d\d:\d\d +2 Std\. +Lea$/.test(rows[1]!) && /Tim +Team Alpha +heute \d\d:\d\d +40 Min\. +Lea$/.test(rows[2]!) && !body.includes("Staff"), json(rows));
@@ -1612,7 +1620,11 @@ async function checkList(): Promise<void> {
     const empty = TryoutListMessage([], { server: "RL Nexus", view, now: NOW });
     const emptyBody = contents(empty);
 
-    check("Leer: Texte wörtlich aus der finalen Fassung, keine Menüs", emptyBody.includes("🎯 TRYOUTS · RL Nexus") && emptyBody.includes("0 aktiv") && emptyBody.includes("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.") && !json(parts(empty)).includes("custom_id"));
+    check("Leer: Texte wörtlich aus der finalen Fassung, keine Menüs", emptyBody.startsWith("### TRYOUTS · RL Nexus\nGerade") && !emptyBody.includes("0 aktiv") && emptyBody.includes("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.") && !json(parts(empty)).includes("custom_id"));
+
+    const emptyBanner = TryoutListMessage([], { server: "RL Nexus", view, now: NOW, banner: Buffer.from("png") });
+
+    check("Leer mit Banner: Bild als erste Komponente und als Anhang, darunter nur die Leer-Texte", imageUrl(bannerFirst(emptyBanner)) === `attachment://${TRYOUT_LIST_IMAGE}` && emptyBanner.files?.length === 1 && contents(emptyBanner).startsWith("Gerade läuft kein Tryout, das du sehen darfst."));
 
     const askPayload = TryoutAskMessage(few[1]!, view, NOW);
     const ask = contents(askPayload);
@@ -1671,22 +1683,32 @@ async function checkList(): Promise<void> {
         const liveText = flat(live);
         const liveRows = liveText.split("\n").filter((row) => /^(🟠|🟢) /.test(row));
 
-        check("Liste (Lea, Captain): Sam (30 Std., 🟠) vor Max vor Eve; Zoe aus fremdem Team fehlt", liveRows.length === 3 && /^🟠 Sam /.test(liveRows[0]!) && /^🟢 Max /.test(liveRows[1]!) && /^🟢 Eve /.test(liveRows[2]!) && !liveText.includes("Zoe") && liveText.includes("3 aktiv in 2 Teams"), json(liveRows));
+        check("Liste (Lea, Captain): Sam (30 Std., 🟠) vor Max vor Eve; Zoe aus fremdem Team fehlt", liveRows.length === 3 && /^🟠 Sam /.test(liveRows[0]!) && /^🟢 Max /.test(liveRows[1]!) && /^🟢 Eve /.test(liveRows[2]!) && !liveText.includes("Zoe") && liveText.startsWith("-# Längstes: Sam, 1 Tag"), json(liveRows));
         check("Starter aus den Daten (echte Namen): Nico bei Sam, Admin bei Eve, Lea bei Max, nie „Staff“", liveRows[0]!.trimEnd().endsWith("Nico") && liveRows[1]!.trimEnd().endsWith("Lea") && liveRows[2]!.trimEnd().endsWith(who(world, ADMIN).displayName) && !liveText.includes("Staff"), json(liveRows));
-        check("Liste (Admin): sieht auch Zoe, 4 aktiv in 3 Teams", flat(json((await service.ListFor(world.guild, who(world, ADMIN))).components.map((part: any) => part.toJSON()))).includes("4 aktiv in 3 Teams"));
+        check("Liste (Admin): sieht auch Zoe, 4 aktiv in 3 Teams", flat(json((await service.ListFor(world.guild, who(world, ADMIN))).components.map((part: any) => part.toJSON()))).includes("Längstes: Sam, 1 Tag") && state.rendered.at(-1)?.count === 4 && state.rendered.at(-1)?.subtitle === `${world.guild.name} · 3 Teams`);
         check("Liste (Fremde): leer mit Hinweis", json((await service.ListFor(world.guild, who(world, JANA))).components.map((part: any) => part.toJSON())).includes("Gerade läuft kein Tryout"));
 
         // Filter
         const filtered = await click(LEA, idOf(live, "team"), "select", ["2"]);
 
-        check("Team-Filter: nur noch Team Nova, Menü steht auf dem Team", flat(filtered).includes("1 aktiv in 1 Team ") && flat(filtered).includes("Sam") && !flat(filtered).includes("Max") && filtered.includes('"default":true'));
-        check("Team-Filter wirkt nicht fürs falsche Team: ein Team ohne Rechte wird zu „alle“", flat(await click(LEA, idOf(live, "team"), "select", ["3"])).includes("3 aktiv"));
+        check("Team-Filter: nur noch Team Nova, Menü steht auf dem Team", flat(filtered).startsWith("-# Längstes: Sam") && flat(filtered).includes("Sam") && !flat(filtered).includes("Max") && filtered.includes('"default":true'));
+        check("Team-Filter wirkt nicht fürs falsche Team: ein Team ohne Rechte wird zu „alle“", flat(await click(LEA, idOf(live, "team"), "select", ["3"])).includes("Längstes: Sam, 1 Tag") && flat(await click(LEA, idOf(live, "team"), "select", ["3"])).includes("Max"));
         check("Team-Filter: Antwort ändert die Nachricht (kein Ephemeral-Flag beim Bearbeiten)", (replies[0].flags & 64) === 0);
+
+        const drawnBefore = state.rendered.length;
+        const withFile = (payload: any) => payload.files?.length === 1 && payload.files[0].name === TRYOUT_LIST_IMAGE && Array.isArray(payload.attachments) && payload.attachments.length === 0;
+        const noFile = (payload: any) => Array.isArray(payload.files) && payload.files.length === 0 && Array.isArray(payload.attachments) && payload.attachments.length === 0;
+
+        await click(LEA, idOf(live, "team"), "select", ["2"]);
+
+        check("Team-Filter: Update schickt das Banner wieder mit; Banner-Inhalt bleibt Gesamtzahl (3) und Teamzahl (2), nicht 1", withFile(replies[0]) && replies[0].components[0].toJSON().components[0].items?.[0]?.media?.url === `attachment://${TRYOUT_LIST_IMAGE}` && state.rendered.some((input) => input.count === 3 && input.subtitle.endsWith("· 2 Teams") && input.kicker === "Probetraining" && input.title === "TRYOUTS" && input.avatar === null && input.accent === "#ff1e2d") && !state.rendered.some((input) => input.subtitle.startsWith("RL Nexus · ") && input.count === 1));
+        check("Banner-Cache: gleiche Zahlen werden nicht noch einmal gezeichnet", state.rendered.length === drawnBefore);
 
         // Thread öffnen
         const thread = await click(LEA, idOf(live, "thread"), "select", [String(state.rows[0]!.id)]);
 
-        check("Thread öffnen: Link zum Thread des gewählten Tryouts in der Liste", flat(thread).includes("<#" + state.rows[0]!.threadId + ">") && thread.includes("TRYOUTS"));
+        check("Thread öffnen: Link zum Thread des gewählten Tryouts in der Liste", flat(thread).includes("<#" + state.rows[0]!.threadId + ">") && thread.includes("Längstes:"));
+        check("Thread öffnen: Update mit Datei", withFile((await click(LEA, idOf(live, "thread"), "select", [String(state.rows[0]!.id)]), replies[0])));
         check("Thread öffnen: fremdes Team (keine Rechte) wird abgelehnt", !(await click(LEA, idOf(live, "thread"), "select", [String(state.rows[3]!.id)])).includes("<#" + state.rows[3]!.threadId + ">"));
 
         // Beenden mit Rückfrage
@@ -1694,7 +1716,11 @@ async function checkList(): Promise<void> {
         const ask1 = await click(LEA, endLive, "select", [String(state.rows[0]!.id)]);
 
         check("Beenden-Menü: Rückfrage mit Spieler, Team, Dauer, Starter; noch nichts beendet", flat(ask1).includes("Soll das Tryout von **Max** (Team Phoenix) wirklich beendet werden?\n-# Läuft seit 2 Std. · gestartet von Lea") && ask1.includes('"label":"Beenden"') && state.rows[0]!.endedAt === null, flat(ask1));
+        await click(LEA, endLive, "select", [String(state.rows[0]!.id)]);
+
+        check("Rückfrage: ohne Banner und ohne Datei (Anhänge entfernt)", noFile(replies[0]) && !json(replies[0].components.map((part: any) => part.toJSON())).includes("attachment://"));
         check("[Abbrechen]: nur „Abgebrochen. Das Tryout von Max läuft weiter.“, Tryout läuft weiter", flat(await click(LEA, idOf(ask1, "back"), "button")) === "Abgebrochen. Das Tryout von **Max** läuft weiter." && state.rows[0]!.endedAt === null);
+        check("[Abbrechen]: Bestätigung ohne Banner und ohne Datei", noFile(replies[0]));
         check("Beenden eines fremden Teams per Menü: Rückfrage kommt nicht", !(await click(LEA, endLive, "select", [String(state.rows[3]!.id)])).includes("Tryout beenden?"));
         check("Fremde Person bedient die Liste von Lea: abgelehnt, nichts passiert", (await click(NICO, idOf(ask1, "do"), "button")).includes("nicht deine Liste") && state.rows[0]!.endedAt === null && (await click(JANA, endLive, "select", [String(state.rows[0]!.id)])).includes("nicht deine Liste"));
 
@@ -1714,6 +1740,7 @@ async function checkList(): Promise<void> {
         const done = await click(LEA, idOf(ask1, "do"), "button");
 
         check("[Beenden]: Tryout beendet, Bestätigung wörtlich (ohne Liste)", state.rows[0]!.endedAt !== null && flat(done) === "✅ Das Tryout von **Max** (Team Phoenix) wurde beendet.", flat(done));
+        check("[Beenden]: Bestätigung ohne Banner und ohne Datei", noFile(replies[0]));
         check("Zweiter Klick auf [Beenden]: „läuft nicht mehr“, nichts passiert doppelt", flat(await click(LEA, idOf(ask1, "do"), "button")).includes("läuft nicht mehr"));
 
         // Seiten über den Dienst
@@ -1743,7 +1770,20 @@ async function checkList(): Promise<void> {
         const second = await handlePage(LEA, nextId);
 
         check("▶: Seite 2 mit den letzten beiden (P1, P0), „2/2“", pageRows(second).join(",") === "P1,P0" && second.includes('"label":"2/2"'), json(pageRows(second)));
+        check("Seiten: beide Seiten tragen das Banner (12 aktiv, 1 Team) als erste Komponente und als Anhang", pageOne.includes(`attachment://${TRYOUT_LIST_IMAGE}`) && second.includes(`attachment://${TRYOUT_LIST_IMAGE}`) && second.includes('"files"') && pagers.state.rendered.at(-1)?.count === 12 && (pagers.state.rendered.at(-1)?.subtitle ?? "").endsWith("· 1 Team"), second.slice(0, 300));
         check("Fremde bedient die Seiten nicht", (await handlePage(NICO, nextId)).includes("nicht deine Liste"));
+    }
+
+    {
+        // Das Zeichnen scheitert: die Liste bleibt benutzbar, mit Überschrift statt Bild und ohne Datei.
+        const { world, service } = Setup({ render: async () => { throw new Error("kaputt"); } } as never);
+
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        const broken = await service.ListFor(world.guild, who(world, LEA));
+        const brokenJson = json(parts(broken));
+
+        check("Banner nicht zeichenbar: Überschrift „TRYOUTS · Server“, kein Bild, keine Datei, Liste mit Menüs", contents(broken).startsWith("### TRYOUTS · ") && !brokenJson.includes("attachment://") && !broken.files?.length && brokenJson.includes("custom_id") && contents(broken).includes("Längstes:"));
     }
 
     // /tryouts gibt es nicht mehr.

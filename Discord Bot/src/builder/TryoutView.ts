@@ -18,6 +18,7 @@ import {
     TRYOUT_KIND_HINTS,
     TRYOUT_KIND_LABELS,
     TRYOUT_KINDS,
+    TRYOUT_LIST_IMAGE,
     TRYOUT_PANEL_KINDS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_PREFIX,
@@ -334,6 +335,13 @@ export interface ITryoutListOptions {
     now?: number;
     /** Eine Zeile über der Liste (etwa der Thread-Link). */
     notice?: string;
+    /** Das gezeichnete Banner (RenderTryoutBanner); fehlt oder null: Überschrift „TRYOUTS · Server“ statt Bild. */
+    banner?: Buffer | null;
+}
+
+/** Die Daten des Listen-Banners: Server, Zahl der Teams und Gesamtzahl der für den Aufrufer sichtbaren Tryouts. */
+export function TryoutListBannerInput(server: string, teams: number, count: number): ITryoutBannerInput {
+    return { kicker: "Probetraining", title: "TRYOUTS", subtitle: `${Name(server)} · ${teams} ${teams === 1 ? "Team" : "Teams"}`, accent: TRYOUT_ACCENTS.channel, count, avatar: null };
 }
 
 /** Eine Zelle der Tabelle: ohne Umbrüche und Backticks (sie stehen im Code-Block), auf die Breite gekürzt und aufgefüllt. */
@@ -364,17 +372,20 @@ export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListO
     const now = options.now ?? Date.now();
     const state = TryoutListState(entries, { page: options.view.page, teamId: options.view.teamId });
     const view: ITryoutListView = { owner: options.view.owner, page: state.page, teamId: state.teamId };
-    const card = new ComponentV2Builder({ accentColor: RED }).heading(`🎯 TRYOUTS · ${Plain(Name(options.server), 100)}`, 3);
+    const card = new ComponentV2Builder({ accentColor: RED });
+    const image = options.banner ? { buffer: options.banner, name: TRYOUT_LIST_IMAGE } : undefined;
+
+    if (image) card.image(`attachment://${TRYOUT_LIST_IMAGE}`, `Tryouts · ${Plain(Name(options.server), 100)}`);
+    else card.heading(`TRYOUTS · ${Plain(Name(options.server), 100)}`, 3);
 
     if (options.notice) card.text(options.notice);
 
     if (!state.sorted.length) {
-        card.subtext("0 aktiv").separator().text("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.");
+        card.separator().text("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.");
 
-        return Payload(card, { ephemeral: true });
+        return Payload(card, { ephemeral: true, image });
     }
 
-    const teamCount = new Set(state.filtered.map((entry) => entry.teamId)).size;
     const longest = state.longest!;
     const pick = (entry: ITryoutEntry) => ({
         label: Plain(`${TryoutStatus(entry.createdAt, now)} ${entry.userName} · ${entry.teamName}`, 100),
@@ -382,7 +393,7 @@ export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListO
         description: Plain(`${TryoutDuration(entry.createdAt, now)}${entry.staffId ? ` · gestartet von ${entry.staffName}` : ""}`, 100),
     });
 
-    card.subtext(`${state.filtered.length} aktiv in ${teamCount} ${teamCount === 1 ? "Team" : "Teams"} · längstes: ${Plain(Name(longest.userName), 32)}, ${TryoutDuration(longest.createdAt, now, true)}`).separator();
+    card.subtext(`Längstes: ${Plain(Name(longest.userName), 32)}, ${TryoutDuration(longest.createdAt, now)}`).separator();
     card.text(Table(state.shown, now));
     card.subtext(`${TRYOUT_STATUS_OK} bis 24 Std. · ${TRYOUT_STATUS_LONG} länger als 24 Std., Zeit zum Entscheiden`);
     card.subtext("Team").select({
@@ -398,7 +409,7 @@ export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListO
         { customId: TryoutListId("page", { ...view, page: state.page + 1 }), label: "▶", tone: "secondary", disabled: state.page >= state.pages }
     );
 
-    return Payload(card, { ephemeral: true });
+    return Payload(card, { ephemeral: true, image });
 }
 
 /** Die Rückfrage vor dem Beenden (Texte wörtlich aus der finalen Variante C). */

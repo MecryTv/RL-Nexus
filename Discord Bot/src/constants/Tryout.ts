@@ -13,6 +13,9 @@ export const TRYOUT_PREFIX = "tryout";
 /** Name des Text-Kanals je Team. */
 export const TRYOUT_CHANNEL_NAME = "tryouts";
 
+/** Dateiname des Banners über /tryout list. */
+export const TRYOUT_LIST_IMAGE = "tryouts-liste.png";
+
 /**
  * Die Grenzen der alten Feld-Oberfläche (bis J-0047). Heute gelten sie nur noch für Texte im alten
  * Format, die beim Laden zu Bausteinen werden, und für das Fenster von /tryout message.
