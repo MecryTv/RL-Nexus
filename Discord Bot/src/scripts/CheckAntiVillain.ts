@@ -1741,6 +1741,28 @@ async function checkReview(): Promise<void> {
             ways.push(`${l.has()}|${done.status}|${done.timeline.at(-1)!.text.replace(/ von \S+| Nach 24.*? selbst freigegeben|Freigegeben/g, "").includes("Vyrox Main")}`);
         }
         check("Dashboard, Knopf und Auto-Freigabe: dasselbe Ergebnis (R1 und ROLE zurück, fehlende Rolle genannt)", new Set(ways).size === 1 && ways[0].startsWith([R1, ROLE].sort().join()) && ways[0].endsWith("true"), ways.join(" ; "));
+
+        // Dieselbe Freigabe über die echte Dashboard-Route (POST release / trust): gleiches Ergebnis wie der Knopf.
+        const buttonWorld = World();
+        const buttonMod = buttonWorld.member(MOD, [GUILD]);
+        const buttonPerson = living(buttonWorld, [GUILD, QROLE], [R2]);
+        const buttonCase = await makeCase(buttonWorld, { savedRoles: [R1, R2, ROLE] });
+
+        await av(buttonWorld).OnButton({ customId: `av:release:${buttonCase.id}`, guild: buttonWorld.guild, guildId: GUILD, member: buttonMod, user: buttonMod.user, inCachedGuild: () => true, isButton: () => true, isStringSelectMenu: () => false, reply: async () => undefined } as unknown as ButtonInteraction);
+        const buttonResult = `${buttonPerson.has()}|${buttonWorld.cases.get(buttonCase.id)!.status}`;
+
+        for (const action of ["release", "trust"] as const) {
+            const api = ApiWorld();
+            const person = living(api.world, [GUILD, QROLE], [R2]);
+            const routed = await makeCase(api.world, { savedRoles: [R1, R2, ROLE] });
+            const answer = await api.ask("POST", { action, id: routed.id });
+            const after = api.world.cases.get(routed.id)!;
+            const routeResult = `${person.has()}|${action === "trust" ? "released" : after.status}`;
+
+            check(`Dashboard-Route ${action}: 200, alle Rollen zurück (R1, ROLE), Quarantäne-Rolle weg`, answer.statusCode === 200 && person.has() === [R1, ROLE].sort().join() && !person.has().includes(QROLE), `${answer.statusCode} ${person.has()} ${answer.body.slice(0, 150)}`);
+            check(`Dashboard-Route ${action}: Fall geschlossen, Rollen wie beim Knopf`, after.status === (action === "trust" ? "trusted" : "released") && routeResult === buttonResult, `${routeResult} vs. ${buttonResult}`);
+            check(`Dashboard-Route ${action}: savedRoles ohne Doppelte`, new Set(after.savedRoles).size === after.savedRoles.length, String(after.savedRoles));
+        }
     }
 
     /* I4: Freigegebene aus der Welle trifft „Alle bannen“ nicht. */
