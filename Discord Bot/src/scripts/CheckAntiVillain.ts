@@ -563,6 +563,8 @@ async function checkCards(): Promise<void> {
 
     const partial = Json(HoldCard({ case: base, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: ["Admin"], incomplete: true, mode: "hold", quarantineChannelId: QCH }));
     check("Teilweise: Karte nennt die Rolle", partial.includes("nur teilweise festgehalten") && partial.includes("Admin"));
+    const partialMd = Json(HoldCard({ case: base, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: ["Mod_*Chef*"], incomplete: false, mode: "hold", quarantineChannelId: QCH }));
+    check("Teilweise: Rollenname mit * und _ maskiert auf der Karte", partialMd.includes(JSON.stringify(String.raw`Mod\_\*Chef\*`).slice(1, -1)) && !partialMd.includes("Mod_*Chef*"), partialMd.slice(0, 300));
     check("Nach Neustart: Aufräumen nicht vollständig", partial.includes("nicht vollständig"));
 
     const report = Json(HoldCard({ case: { ...base, id: 0 }, userName: "nico_rl", avatarUrl: null, ping: null, dashboardUrl: "https://dash.example/x", partial: [], incomplete: false, mode: "report", quarantineChannelId: null }));
@@ -1670,10 +1672,22 @@ async function checkReview(): Promise<void> {
         md.cases.set(mdCase.id, { ...md.cases.get(mdCase.id)!, teamMessageId: "m-card" });
         const mdDone = await av(md).quarantine.Release(md.guild, mdMod, mdCase.id, false);
         const mdCard = md.edits.join(" ");
-        const want = String.raw`Mod\_\*Chef\*`;
-        check("Rollenname mit * und _: im Verlauf escaped", mdDone.timeline.at(-1)!.text.includes(`nicht zurück: ${want}`), mdDone.timeline.at(-1)!.text);
+        const raw = "Mod_*Chef*";
+        const masked = String.raw`Mod\_\*Chef\*`;
+        const lastText = mdDone.timeline.at(-1)!.text;
+        check("Rollenname mit * und _: Verlauf speichert den Rohnamen", lastText.includes(`nicht zurück: ${raw}`) && !lastText.includes("\\"), lastText);
         // Die Karte liegt als JSON in den Edits, dort steht der Backslash doppelt.
-        check("Rollenname mit * und _: auf der Karte escaped", mdCard.includes(JSON.stringify(want).slice(1, -1)), mdCard.slice(0, 400));
+        check("Rollenname mit * und _: Discord-Karte zeigt ihn maskiert", mdCard.includes(JSON.stringify(masked).slice(1, -1)) && !mdCard.includes(`nicht zurück: ${raw}`), mdCard.slice(0, 400));
+
+        // Nichts geht zurück: die Fehlermeldung (Dashboard) nennt den Rohnamen.
+        const mdErr = World();
+        const mdErrMod = mdErr.member(MOD, [GUILD]);
+        (mdErr.guild.roles.cache.get(HIGH) as unknown as Record<string, unknown>).name = raw;
+        living(mdErr, [GUILD, QROLE]);
+        const mdErrCase = await makeCase(mdErr, { savedRoles: [HIGH] });
+        let errText = "";
+        await av(mdErr).quarantine.Release(mdErr.guild, mdErrMod, mdErrCase.id, false).catch((caught: Error) => void (errText = caught.message));
+        check("Rollenname mit * und _: Fehlermeldung von Release nennt den Rohnamen", errText.includes(`(${raw})`) && !errText.includes("\\"), errText);
 
         // Person war weg: der Verlauf sagt, dass die Rollen nicht zurückkamen.
         const gone = World();
