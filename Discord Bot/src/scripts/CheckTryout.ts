@@ -1573,7 +1573,7 @@ async function checkList(): Promise<void> {
     const body = contents(first);
     const rows = body.split("\n").filter((line) => /^(🟠|🟢) /.test(line));
 
-    check("Ohne Banner (Fallback): Überschrift „TRYOUTS · Server“, darunter nur „Längstes: Luca, 3 Tage“, keine Anzahl", body.startsWith("### TRYOUTS · RL Nexus\n-# Längstes: Luca, 3 Tage") && body.includes("Längstes: Luca, 3 Tage") && !body.includes("aktiv in") && !body.includes("🎯") && !first.files?.length && !json(parts(first)).includes("attachment://"), body.slice(0, 200));
+    check("Ohne Banner (Fallback): Überschrift „TRYOUTS · Server“, darunter „3 aktiv in 2 Teams“ (Gesamtzahlen wie im Banner, auch mit Team-Filter) und „Längstes: Luca, 3 Tage“", body.startsWith("### TRYOUTS · RL Nexus\n-# 3 aktiv in 2 Teams\n-# Längstes: Luca, 3 Tage") && contents(TryoutListMessage(few, { server: "RL Nexus", view: { ...view, teamId: 1 }, now: NOW })).startsWith("### TRYOUTS · RL Nexus\n-# 3 aktiv in 2 Teams\n-# Längstes: Mecry") && !body.includes("🎯") && !first.files?.length && !json(parts(first)).includes("attachment://"), body.slice(0, 200));
     const bannered = TryoutListMessage(few, { server: "RL Nexus", view, now: NOW, banner: Buffer.from("png") });
     const banneredBody = contents(bannered);
     const bannerFirst = (payload: { components: unknown[] }) => (parts(payload)[0] as any).components?.[0];
@@ -1581,7 +1581,10 @@ async function checkList(): Promise<void> {
 
     check("Banner: erste Komponente im Container ist das Bild tryouts-liste.png, die Datei hängt an", imageUrl(bannerFirst(bannered)) === `attachment://${TRYOUT_LIST_IMAGE}` && TRYOUT_LIST_IMAGE === "tryouts-liste.png" && bannered.files?.length === 1 && (bannered.files[0] as any).name === TRYOUT_LIST_IMAGE, json(bannerFirst(bannered)));
     check("Banner: keine doppelte Überschrift, keine Anzahl; darunter „Längstes: Luca, 3 Tage“", !banneredBody.includes("TRYOUTS") && !banneredBody.includes("aktiv in") && banneredBody.startsWith("-# Längstes: Luca, 3 Tage") && !json(parts(bannered)).includes('"content":"###'));
-    check("Banner: zählt dieselben Bausteine wie die Überschrift (Grenze 40 gilt weiter)", countParts(parts(bannered)) === countParts(parts(first)) && TryoutListBannerInput("RL Nexus", 2, 3).subtitle === "RL Nexus · 2 Teams" && TryoutListBannerInput("RL Nexus", 1, 1).subtitle === "RL Nexus · 1 Team");
+    const odd = TryoutListBannerInput("[RLN] Nexus_EU *x* `y`", 2, 3);
+
+    check("Banner-Untertitel (gezeichnet): Servername mit [ _ * ` unverändert, ohne Backslash", odd.subtitle === "[RLN] Nexus_EU *x* `y` · 2 Teams" && !odd.subtitle.includes("\\"));
+    check("Banner: ein Baustein weniger als der Fallback (Zählzeile) (Grenze 40 gilt weiter)", countParts(parts(bannered)) + 1 === countParts(parts(first)) && TryoutListBannerInput("RL Nexus", 2, 3).subtitle === "RL Nexus · 2 Teams" && TryoutListBannerInput("RL Nexus", 1, 1).subtitle === "RL Nexus · 1 Team");
     check("Tabelle im Code-Block mit Kopfzeile Spieler / Team / Start / Dauer / Gestartet von", /```\n {3}Spieler +Team +Start +Dauer +Gestartet von\n/.test(body) && body.includes("\n```"));
     check("Einträge nach Dauer: Luca (🟠) vor Mecry (🟢) vor Tim (🟢)", rows.length === 3 && /^🟠 Luca +Team Beta/.test(rows[0]!) && /^🟢 Mecry +Team Alpha/.test(rows[1]!) && /^🟢 Tim +Team Alpha/.test(rows[2]!), json(rows));
     check("Je Zeile: Start („15.12. 14:30“ / „heute 16:42“), Dauer und Starter mit echtem Namen", /Luca +Team Beta +\d\d\.\d\d\. \d\d:\d\d +3 Tage +Lea$/.test(rows[0]!) && /Mecry +Team Alpha +heute \d\d:\d\d +2 Std\. +Lea$/.test(rows[1]!) && /Tim +Team Alpha +heute \d\d:\d\d +40 Min\. +Lea$/.test(rows[2]!) && !body.includes("Staff"), json(rows));
@@ -1620,7 +1623,7 @@ async function checkList(): Promise<void> {
     const empty = TryoutListMessage([], { server: "RL Nexus", view, now: NOW });
     const emptyBody = contents(empty);
 
-    check("Leer: Texte wörtlich aus der finalen Fassung, keine Menüs", emptyBody.startsWith("### TRYOUTS · RL Nexus\nGerade") && !emptyBody.includes("0 aktiv") && emptyBody.includes("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.") && !json(parts(empty)).includes("custom_id"));
+    check("Leer: Texte wörtlich aus der finalen Fassung, keine Menüs", emptyBody.startsWith("### TRYOUTS · RL Nexus\n-# 0 aktiv in 0 Teams\nGerade") && emptyBody.includes("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.") && !json(parts(empty)).includes("custom_id"));
 
     const emptyBanner = TryoutListMessage([], { server: "RL Nexus", view, now: NOW, banner: Buffer.from("png") });
 
@@ -1783,7 +1786,7 @@ async function checkList(): Promise<void> {
         const broken = await service.ListFor(world.guild, who(world, LEA));
         const brokenJson = json(parts(broken));
 
-        check("Banner nicht zeichenbar: Überschrift „TRYOUTS · Server“, kein Bild, keine Datei, Liste mit Menüs", contents(broken).startsWith("### TRYOUTS · ") && !brokenJson.includes("attachment://") && !broken.files?.length && brokenJson.includes("custom_id") && contents(broken).includes("Längstes:"));
+        check("Banner nicht zeichenbar: Überschrift „TRYOUTS · Server“, kein Bild, keine Datei, Liste mit Menüs", contents(broken).startsWith("### TRYOUTS · ") && !brokenJson.includes("attachment://") && !broken.files?.length && brokenJson.includes("custom_id") && contents(broken).includes("Längstes:") && contents(broken).includes("-# 1 aktiv in 1 Team\n"));
     }
 
     // /tryouts gibt es nicht mehr.
