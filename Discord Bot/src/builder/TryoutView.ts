@@ -69,9 +69,10 @@ export type TryoutAction =
     | "names"
     | "nedit"
     | "nmodal"
-    | "nreset";
+    | "nreset"
+    | "chupdate";
 
-const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset"];
+const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "chupdate"];
 
 export function TryoutId(action: TryoutAction, id: number, kind?: TryoutMessageKind): string {
     return [TRYOUT_PREFIX, action, id, kind].filter((part) => part !== undefined).join(":");
@@ -499,7 +500,7 @@ export function TryoutPanelMessage(settings: Pick<ITryoutSettings, "messages" | 
         { customId: TryoutId("reset", 0, shown), label: "Standard", tone: "secondary" },
         shown === "channel" ? { customId: TryoutId("refresh", 0, shown), label: "Im Kanal aktualisieren", tone: "secondary" } : { customId: TryoutId("pings", 0, shown), label: "Pings", tone: "secondary" }
     )
-        .buttons({ customId: TryoutId("names", 0, shown), label: "Namen", tone: "secondary" })
+        .buttons({ customId: TryoutId("names", 0, shown), label: "Namen", tone: "secondary" }, { customId: TryoutId("chupdate", 0, shown), label: "Kanäle aktualisieren", tone: "secondary" })
         .subtext("Nur für dich sichtbar · Aufbau, Farbe, Fußzeile und weitere Bausteine änderst du im Dashboard im Studio. Hier änderst du den Bildtitel, den Bild-Untertitel und den ersten Text.");
 
     return Payload(card, { ephemeral: true });

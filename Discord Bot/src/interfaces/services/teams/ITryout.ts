@@ -104,3 +104,15 @@ export interface ITryoutEntry extends ITryout {
     /** Link zum Thread in Discord. */
     threadUrl: string;
 }
+
+/** Der Tryout-Kanal eines Teams fürs Dashboard: gibt es ihn, wie heißt er (Ist) und wie sollte er heißen (Soll, nach den Vorlagen). */
+export interface ITryoutChannelState {
+    teamId: number;
+    teamName: string;
+    exists: boolean;
+    channelId: string | null;
+    actual: string | null;
+    wanted: string;
+    /** Das Thema des Kanals stimmt. */
+    topicOk: boolean;
+}

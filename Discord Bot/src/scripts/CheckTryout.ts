@@ -93,7 +93,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, renameFail: false, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
+    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
     let counter = 0;
 
     const overwrites = () => {
@@ -165,7 +165,7 @@ function World(rights = true) {
             send: async (payload: any) => void messages.push({ payload, text: json(payload.components.map((part: any) => part.toJSON())) }),
             setName: async (name: string) => {
                 if (log.renameGate) await log.renameGate;
-                if (log.renameFail) throw new Error("Missing Permissions");
+                if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
 
                 thread.name = name;
                 log.renames.push(`thread:${name}`);
@@ -191,9 +191,16 @@ function World(rights = true) {
 
         channel.sent = sent;
         channel.permissionsFor = () => ({ has: () => !log.lacks });
+        channel.setTopic = async (topic: string) => {
+            if (log.renameGate) await log.renameGate;
+            if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
+
+            channel.topic = topic;
+            log.renames.push(`topic:${topic}`);
+        };
         channel.setName = async (name: string) => {
             if (log.renameGate) await log.renameGate;
-            if (log.renameFail) throw new Error("Missing Permissions");
+            if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
 
             channel.name = name;
             log.renames.push(`channel:${name}`);
@@ -245,6 +252,7 @@ function World(rights = true) {
             create: async (options: any) => {
                 const channel = addChannel(`8${++counter}00`, options.parent ?? null, options.name);
 
+                channel.topic = options.topic;
                 log.created.push({ ...options, id: channel.id });
 
                 return channel;
@@ -645,6 +653,168 @@ async function checkNames(): Promise<void> {
 
         check("Dashboard-Vorschau nutzt dieselbe Funktion wie der Bot (TryoutName aus constants/Tryout)", /import \{[^}]*\bTryoutName\b[^}]*\} from "\.\.\/\.\.\/\.\.\/constants\/Tryout\.js"/s.test(dashboard) && dashboard.includes("TryoutName(key, field.value, sample)"));
         check("Hilfe und Doku kennen die Namensvorlagen", help.includes("Namen bearbeiten") && docs.includes("`names`") && docs.includes("TryoutName"));
+    }
+}
+
+async function checkUpdate(): Promise<void> {
+    console.log("\n  — Kanäle aktualisieren (J-0049, Nachtrag) —");
+
+    const custom = { channel: "🎯｜{team}", channelSolo: "🎯｜tryouts", thread: "🏁 {user}" };
+    const all = (world: Built) => [...world.channels.values()] as any[];
+
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const before = await service.ChannelStates(world.guild);
+
+        check("Zustand je Team: Kanal vorhanden, Ist = Soll, Thema stimmt", before.length === 2 && before.every((entry) => entry.exists && entry.channelId && entry.actual === entry.wanted && entry.topicOk) && before[0]!.wanted === "tryouts" && before[1]!.wanted === "tryouts-team-nova", json(before));
+
+        const none = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren ohne Abweichung: legt nichts an, benennt nichts um, schreibt die Info-Nachrichten neu", none.created === 0 && none.updated === 2 && none.renamed === 0 && none.problems.length === 0 && world.log.created.length === 2 && world.log.renames.length === 0, json(none));
+
+        const [phoenix, nova] = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!));
+
+        state.tryout = { ...state.tryout, names: custom };
+        phoenix.topic = "alt";
+
+        const stale = await service.ChannelStates(world.guild);
+
+        check("Zustand nach geänderter Vorlage: Ist bleibt, Soll ist neu, Thema weicht ab", stale[0]!.actual === "tryouts" && stale[0]!.wanted === "🎯｜tryouts" && stale[1]!.wanted === "🎯｜team-nova" && !stale[0]!.topicOk && stale[1]!.topicOk, json(stale));
+
+        const done = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren: Namen und Thema bei Abweichung angepasst, kein zweiter Kanal", done.created === 0 && done.renamed === 3 && phoenix.name === "🎯｜tryouts" && nova.name === "🎯｜team-nova" && phoenix.topic === "Tryouts von Team Phoenix: ein privater Thread je Tryout." && world.log.created.length === 2 && state.teams[0]!.channels.tryoutChannelId === phoenix.id, json(done));
+
+        const again = await service.UpdateChannels(world.guild);
+
+        check("Zweites Aktualisieren: nur bei Abweichung umbenannt, also nichts mehr", again.renamed === 0 && world.log.renames.length === 3 && again.created === 0 && world.log.created.length === 2);
+
+        const only = await service.UpdateChannels(world.guild, 2);
+
+        check("Nur ein Team: das andere wird nicht angefasst", only.updated === 1 && only.renamed === 0);
+
+        // Ein Kanal fehlt in Discord: er wird angelegt, der andere bleibt.
+        world.channels.delete(phoenix.id);
+
+        const lost = await service.UpdateChannels(world.guild);
+
+        check("Kanal in Discord gelöscht: genau einer wird neu angelegt (der andere bleibt, kein Doppel)", lost.created === 1 && lost.updated === 1 && world.log.created.length === 3 && world.log.created[2].name === "🎯｜tryouts" && (await service.ChannelStates(world.guild)).every((entry) => entry.exists), json(lost));
+
+        const states = await service.ChannelStates(world.guild);
+
+        check("Zustand ohne Kanal: exists false, Soll steht trotzdem da", (() => {
+            world.channels.delete(states[1]!.channelId!);
+
+            return true;
+        })() && (await service.ChannelStates(world.guild)).some((entry) => !entry.exists && entry.channelId === null && entry.actual === null && entry.wanted === "🎯｜team-nova"));
+    }
+
+    {
+        // Offene Threads: bei Aktualisieren nach der Thread-Vorlage umbenannt.
+        const { world, state, service } = Setup();
+        const { thread } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        state.tryout = { ...state.tryout, names: custom };
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Aktualisieren benennt den offenen Thread nach der Vorlage um (der fehlende Kanal des anderen Teams wird angelegt, der vorhandene nicht doppelt)", thread.name === "🏁 Max" && result.renamed === 2 && result.created === 1 && world.log.created.length === 2, `${thread.name} | ${json(result)}`);
+    }
+
+    {
+        // Fehler: Rechte und Rate-Limit (429) als Hinweis, der Rest läuft weiter.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: custom };
+        world.log.renameFail = true;
+
+        const rights = await service.UpdateChannels(world.guild);
+
+        check("Fehlende Rechte: Hinweis je Kanal, kein Abbruch, die Info-Nachrichten werden trotzdem aktualisiert", rights.renamed === 0 && rights.problems.length >= 2 && rights.problems.every((note) => note.includes("Rechte")) && rights.updated === 2 && rights.created === 0, json(rights));
+
+        world.log.renameFail = false;
+        world.log.renameError = "429 Too Many Requests";
+        world.log.renameFail = true;
+
+        const limited = await service.UpdateChannels(world.guild);
+
+        check("429 von Discord: abgefangen, Hinweis „begrenzt“, kein Abbruch", limited.renamed === 0 && limited.problems.length >= 2 && limited.problems.every((note) => note.includes("begrenzt")) && limited.updated === 2, json(limited));
+
+        world.log.renameFail = false;
+        world.log.renameError = null;
+
+        let open!: () => void;
+
+        world.log.renameGate = new Promise<void>((resolve) => (open = resolve));
+        service.RenameWait = 30;
+
+        const held = await service.UpdateChannels(world.guild);
+
+        check("Rate-Limit (Anfrage hängt): Antwort kommt mit Hinweis „später“, die Info-Nachrichten sind trotzdem aktuell", held.problems.length >= 2 && held.problems.every((note) => note.includes("später")) && held.updated === 2, json(held));
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        check("… und die Namen ziehen nach, ohne dass ein zweiter Kanal entsteht", all(world).filter((entry) => entry.name === "🎯｜tryouts").length === 1 && world.log.created.length === 2);
+        world.log.renameGate = null;
+    }
+
+    {
+        // Knopf „Kanäle aktualisieren“ im Panel.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: custom };
+
+        const replies: any[] = [];
+        const click = async (userId: string) => {
+            replies.length = 0;
+
+            const interaction: any = {
+                customId: TryoutId("chupdate", 0, "channel"),
+                guild: world.guild,
+                member: world.members.get(userId),
+                deferred: false,
+                replied: false,
+                values: [],
+                deferReply: async () => void (interaction.deferred = true),
+                editReply: async (payload: unknown) => void replies.push(payload),
+                reply: async (payload: unknown) => void replies.push(payload),
+                isButton: () => true,
+                isModalSubmit: () => false,
+                isStringSelectMenu: () => false,
+                isRoleSelectMenu: () => false,
+            };
+
+            await service.Handle(interaction);
+
+            return json(replies);
+        };
+
+        check("/tryout message: Knopf „Kanäle aktualisieren“ steht im Panel", json(TryoutPanelMessage(state.tryout, "channel").components.map((entry: any) => entry.toJSON())).includes("Kanäle aktualisieren"));
+        check("Nur mit „Server verwalten“", (await click(LEA)).includes("Server verwalten") && world.log.renames.length === 0);
+
+        const text = await click(ADMIN);
+
+        check("Der Knopf aktualisiert alle Kanäle, legt keinen zweiten an und meldet das Ergebnis", text.includes("Aktualisiert: 2 Kanäle") && text.includes("2 Namen oder Themen") && world.log.created.length === 2 && all(world).some((entry) => entry.name === "🎯｜tryouts"), text.slice(0, 300));
+
+        const quiet = await click(ADMIN);
+
+        check("Nochmal: nichts mehr umbenannt", !quiet.includes("Namen oder Themen") && world.log.created.length === 2);
+    }
+
+    {
+        const route = readFileSync(join(__dirname, "..", "routes", "DashboardApiTeams.ts"), "utf8");
+        const dashboard = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTryout.ts"), "utf8");
+        const teams = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTeams.ts"), "utf8");
+        const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
+
+        check("GET liefert Ist/Soll je Team, die Aktion „tryout.channel.update“ aktualisiert statt anzulegen", route.includes("channels: await this.client.tryoutService.ChannelStates(guild)") && route.includes("UpdateChannels(guild"));
+        check("Dashboard: je Team „Anlegen“ oder „Aktualisieren“ mit Ist und Soll", dashboard.includes('state.exists ? "Aktualisieren" : "Anlegen"') && dashboard.includes("→ Soll:"));
+        check("Team-Setup zeigt Vorhandenes als „vorhanden“ und legt nichts doppelt an", teams.includes("wird nicht neu angelegt") && teams.includes("Alles vorhanden"));
+        check("Hilfe kennt „Kanäle aktualisieren“", help.includes("Kanäle aktualisieren"));
     }
 }
 
@@ -2219,6 +2389,7 @@ async function main(): Promise<void> {
     checkRights();
     await checkChannel();
     await checkNames();
+    await checkUpdate();
     await checkChannelDelete();
     await checkStart();
     await checkEnd();

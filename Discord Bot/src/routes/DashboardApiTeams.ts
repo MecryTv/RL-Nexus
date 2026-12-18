@@ -392,7 +392,7 @@ export default class DashboardApiTeams extends Route {
             rankStyles: RANK_STYLES,
             moveVoices: MoveVoices(guild, views.map((view) => view.team)),
             // J-0044: was die Karte „Tryouts“ braucht - Grenzen, Platzhalter, was dem Bot fehlt. Die laufenden Tryouts: Aktion "tryouts.list".
-            tryout: { limits: { imageTitle: TRYOUT_IMAGE_TITLE_MAX, imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX, blocks: TRYOUT_BLOCKS_MAX, docText: TRYOUT_DOC_TEXT_MAX, pings: TRYOUT_MAX_PINGS }, placeholders: TRYOUT_PLACEHOLDERS, namePlaceholders: TRYOUT_NAME_PLACEHOLDERS, missing: MissingTryoutRights(me) },
+            tryout: { limits: { imageTitle: TRYOUT_IMAGE_TITLE_MAX, imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX, blocks: TRYOUT_BLOCKS_MAX, docText: TRYOUT_DOC_TEXT_MAX, pings: TRYOUT_MAX_PINGS }, placeholders: TRYOUT_PLACEHOLDERS, namePlaceholders: TRYOUT_NAME_PLACEHOLDERS, channels: await this.client.tryoutService.ChannelStates(guild), missing: MissingTryoutRights(me) },
             // Was dem Vergeben der Rollen im Weg steht, und was der Bot ueberhaupt anlegen darf.
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
@@ -475,11 +475,12 @@ export default class DashboardApiTeams extends Route {
             case "tryout.channel.update": {
                 if (body.id !== undefined && body.id !== null && !(await service.Teams(guild.id)).some((team) => team.id === id)) throw new TeamError("Dieses Team gibt es nicht.");
 
-                const updated = await this.client.tryoutService.RefreshInfos(guild, body.id === undefined || body.id === null ? undefined : id);
+                // J-0049: „Aktualisieren“ = Name nach Vorlage (nur bei Abweichung), Thema, Info-Nachricht, Thread-Namen; fehlt der Kanal, wird er angelegt, einen zweiten gibt es nie.
+                const result = await this.client.tryoutService.UpdateChannels(guild, body.id === undefined || body.id === null ? undefined : id);
 
-                logger.user(`🎯 Tryout-Kanal-Nachricht auf ${guild.id} aktualisiert (${updated}, von ${actor.id})`);
+                logger.user(`🎯 Tryout-Kanäle auf ${guild.id} aktualisiert (${result.updated} Nachrichten, ${result.created} neu, ${result.renamed} umbenannt, von ${actor.id})`);
 
-                return { ok: true, updated };
+                return { ok: true, ...result, channels: await this.client.tryoutService.ChannelStates(guild) };
             }
 
             // J-0044: die Thread-Nachricht als Test per DM an den Nutzer, der das Dashboard bedient - mit Beispielwerten, ohne echte Pings.
