@@ -1509,6 +1509,26 @@ async function checkReview(): Promise<void> {
         check("Nuke-Bot: gekickt statt „0 Rollen entfernt“", spy.kicked.includes(NUKEBOT) && card.includes("**Gemacht** Bot gekickt") && !card.includes("**Gemacht** 0 Rollen"), card.slice(0, 300));
         check("Nuke-Bot: wer ihn eingeladen hat, wird festgehalten", world.holds.some((entry) => entry.userId === MOD), JSON.stringify(world.holds));
 
+        // Ein Developer lädt den Nuke-Bot ein: Bot raus, Karte da, Einlader aber nicht festgehalten.
+        const dev = NukeWorld();
+        const DEVBOT = "90071992547410201";
+        const devBot = dev.world.member(DEVBOT, [GUILD]);
+
+        dev.world.client.config.DEV_USER_IDs = [MOD];
+        (devBot.user as unknown as Record<string, unknown>).bot = true;
+        (devBot.roles as unknown as Record<string, unknown>).highest = { position: 1 };
+        (devBot as unknown as Record<string, unknown>).kick = async () => void dev.spy.kicked.push(DEVBOT);
+        (dev.exec.roles as unknown as Record<string, unknown>).highest = { position: 20 };
+        const devBefore = [...(dev.exec.roles.cache as Map<string, unknown>).keys()].join();
+
+        await dev.run(AuditLogEvent.BotAdd, MOD, DEVBOT);
+        for (let index = 1; index <= 4; index++) await dev.run(AuditLogEvent.ChannelDelete, DEVBOT, `db${index}`, [{ key: "name", old: `kanal-${index}` }]);
+
+        const devCard = dev.world.sent.find((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"))?.payload ?? "";
+        check("Developer lädt Nuke-Bot ein: Bot gekickt, Karte gemeldet", dev.spy.kicked.includes(DEVBOT) && devCard.includes("**Gemacht** Bot gekickt"), devCard.slice(0, 300));
+        check("Developer als Einlader: Karte nennt Developer, kein Festhalten, keine Knöpfe", devCard.includes(`eingeladen von <@${MOD}>`) && devCard.includes("Developer, nicht in Quarantäne") && !devCard.includes("entfernt, festgehalten") && !devCard.includes("Freigeben"), devCard);
+        check("Developer als Einlader: keine Quarantäne-Rolle, Rollen bleiben, kein Fall", dev.world.holds.length === 0 && dev.world.cases.size === 0 && dev.world.added.length === 0 && dev.world.removed.length === 0 && [...(dev.exec.roles.cache as Map<string, unknown>).keys()].join() === devBefore, `${dev.world.added} · ${dev.world.removed}`);
+
         const partial = NukeWorld();
         partial.world.partial = ["Admin"];
         for (let index = 1; index <= 4; index++) await partial.run(AuditLogEvent.ChannelDelete, MOD, `p${index}`);

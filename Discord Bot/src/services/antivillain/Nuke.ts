@@ -270,7 +270,7 @@ export default class Nuke {
             // Wer ihn eingeladen hat, ist der eigentliche Täter - außer dem Besitzer und vertrauten Bots.
             const inviter = state.inviterId && !(await this.Exempt(guild, state.inviterId)) ? await guild.members.fetch(state.inviterId).catch(() => null) : null;
 
-            if (inviter && inviter.roles.highest.position < top) {
+            if (inviter && (this.av.IsDeveloper(inviter.id) || inviter.roles.highest.position < top)) {
                 const held = await this.av.quarantine.Hold(guild, inviter, [], `Anti-Nuke: Hat einen Bot eingeladen, der ${label} ${count}× in 10 Minuten machte`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
                 caseId = held && held !== EXEMPT ? held.id : null;
