@@ -21,7 +21,12 @@ import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, T
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
-import type { ITryout, ITryoutSettings } from "../interfaces/services/teams/ITryout";
+import type { ITryout, ITryoutEntry, ITryoutSettings } from "../interfaces/services/teams/ITryout";
+import { TRYOUT_LONG_MS, TRYOUT_PAGE_SIZE, TryoutDuration, TryoutListState, TryoutStatus } from "../constants/Tryout";
+import { ReadTryoutListId, TryoutAskMessage, TryoutListId, TryoutListMessage } from "../builder/TryoutView";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import TryoutCommand from "../commands/user/Tryout";
 
 const GUILD = "90071992547409951";
 const BOT = "90071992547409900";
@@ -1081,9 +1086,8 @@ async function checkButtons(): Promise<void> {
 
     check("Fremder klickt „Tryout beenden“: kein Recht, Tryout läuft weiter", (await click(JANA, TryoutId("end", tryout.id))).includes("kein Recht") && state.rows[0]!.endedAt === null);
     check("Der Tryout-User selbst kann sich nicht beenden", (await click(MAX, TryoutId("end", tryout.id))).includes("kein Recht") && state.rows[0]!.endedAt === null);
-    check("„Beenden“ in der Liste fragt erst nach", (await click(LEA, TryoutId("ask", tryout.id))).includes("Ja, beenden") && state.rows[0]!.endedAt === null);
-    check("„Abbrechen“ lässt das Tryout laufen", (await click(LEA, TryoutId("keep", tryout.id))).includes("läuft weiter") && state.rows[0]!.endedAt === null);
-    check("„Ja, beenden“ beendet", (await click(LEA, TryoutId("end", tryout.id))).includes("beendet") && state.rows[0]!.endedAt !== null);
+    check("Der alte Knopf „ask“ gibt es nicht mehr (ignoriert)", (await click(LEA, "tryout:ask:" + tryout.id)) === "[]" && state.rows[0]!.endedAt === null);
+    check("„Tryout beenden“ im Thread beendet", (await click(LEA, TryoutId("end", tryout.id))).includes("beendet") && state.rows[0]!.endedAt !== null);
     check("Alter Knopf: „läuft nicht mehr“", (await click(LEA, TryoutId("end", tryout.id))).includes("nicht mehr"));
     check("Fremde Custom-ID wird ignoriert", (await click(LEA, "tmove:end:1")) === "[]");
 
@@ -1491,6 +1495,224 @@ async function checkChannelDelete(): Promise<void> {
     }
 }
 
+/** Alle Bausteine einer Nachricht (Discord erlaubt 40 je Nachricht). */
+function countParts(value: unknown): number {
+    if (Array.isArray(value)) return value.reduce((sum: number, item) => sum + countParts(item), 0);
+    if (value && typeof value === "object") {
+        const entry = value as Record<string, unknown>;
+
+        return (typeof entry.type === "number" ? 1 : 0) + Object.values(entry).reduce((sum: number, item) => sum + countParts(item), 0);
+    }
+
+    return 0;
+}
+
+const NOW = Date.UTC(2026, 11, 18, 12, 0, 0);
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+function Entry(id: number, userName: string, teamId: number, teamName: string, age: number, staffId = "1002", staffName = "Lea"): ITryoutEntry {
+    return { id, guildId: GUILD, teamId, userId: String(5000 + id), channelId: "1", threadId: String(7000 + id), staffId, createdAt: NOW - age, endedAt: null, teamName, userName, userAvatar: null, staffName, threadUrl: "x" };
+}
+
+async function checkList(): Promise<void> {
+    console.log("\n  — Liste /tryout list (Variante C) —");
+
+    const parts = (payload: { components: unknown[] }) => payload.components.map((entry: any) => entry.toJSON());
+    const text = (payload: { components: unknown[] }) => json(parts(payload));
+    const view = { owner: LEA, page: 1, teamId: 0 };
+
+    // Reine Rechnung: Status, Dauer, Sortierung, Filter, Seiten.
+    check("Status: genau 24 Stunden ist noch 🟢, eine Minute mehr 🟠", TryoutStatus(NOW - TRYOUT_LONG_MS, NOW) === "🟢" && TryoutStatus(NOW - TRYOUT_LONG_MS - MIN, NOW) === "🟠" && TryoutStatus(NOW, NOW) === "🟢" && TRYOUT_LONG_MS === 24 * HOUR);
+    check("Dauer: 40 Min., 2 Std., 3 Tage, mindestens 1 Min.", TryoutDuration(NOW - 40 * MIN, NOW) === "40 Min." && TryoutDuration(NOW - 2 * HOUR, NOW) === "2 Std." && TryoutDuration(NOW - 72 * HOUR, NOW) === "3 Tage" && TryoutDuration(NOW - 24 * HOUR, NOW) === "1 Tag" && TryoutDuration(NOW, NOW) === "1 Min.");
+
+    const few = [Entry(1, "Tim", 1, "Team Alpha", 40 * MIN), Entry(2, "Luca", 2, "Team Beta", 72 * HOUR), Entry(3, "Mecry", 1, "Team Alpha", 2 * HOUR)];
+    const sortedState = TryoutListState(few);
+
+    check("Sortierung: das längste Tryout zuerst", sortedState.sorted.map((entry) => entry.userName).join(",") === "Luca,Mecry,Tim" && sortedState.longest?.userName === "Luca");
+    check("Filter: nur das gewählte Team; unbekanntes Team zählt als alle", TryoutListState(few, { teamId: 1 }).filtered.map((entry) => entry.userName).join(",") === "Mecry,Tim" && TryoutListState(few, { teamId: 99 }).filtered.length === 3 && TryoutListState(few, { teamId: 99 }).teamId === 0);
+
+    const many = Array.from({ length: 23 }, (_value, index) => Entry(index + 1, `Spieler${index + 1}`, (index % 5) + 1, `Team ${(index % 5) + 1}`, (index + 1) * HOUR));
+    const pageTwo = TryoutListState(many, { page: 2 });
+
+    check("Seiten: 23 Einträge → 3 Seiten à 10, Seite 2 beginnt beim 11. längsten", TRYOUT_PAGE_SIZE === 10 && pageTwo.pages === 3 && pageTwo.shown.length === 10 && pageTwo.shown[0]!.userName === "Spieler13" && TryoutListState(many, { page: 3 }).shown.length === 3);
+    check("Seiten: zu große oder kaputte Seite wird auf den gültigen Bereich gesetzt", TryoutListState(many, { page: 99 }).page === 3 && TryoutListState(many, { page: -4 }).page === 1 && TryoutListState(many, { page: Number.NaN }).page === 1 && TryoutListState([]).pages === 1);
+
+    // Die Nachricht.
+    const first = TryoutListMessage(few, { server: "RL Nexus", view, now: NOW });
+    const firstText = text(first);
+    const at = (needle: string) => firstText.indexOf(needle);
+
+    check("Kopf „🎯 TRYOUTS · Server“ mit Zusammenfassung (aktiv, Teams, längstes)", firstText.includes("🎯 TRYOUTS · RL Nexus") && firstText.includes("3 aktiv · 2 Teams · längstes: Luca, 3 Tage"), firstText.slice(0, 300));
+    check("Einträge nach Dauer: Luca (🟠) vor Mecry (🟢) vor Tim (🟢)", at("Luca") < at("Mecry") && at("Mecry") < at("**Tim**") && firstText.includes("🟠 **Luca** → Team Beta") && firstText.includes("🟢 **Mecry** → Team Alpha") && firstText.includes("🟢 **Tim** → Team Alpha"));
+    check("Je Eintrag: Start, Dauer und „gestartet von“ als Erwähnung des echten Starters", firstText.includes("<t:") && firstText.includes("3 Tage · gestartet von <@1002>") && firstText.includes("40 Min. · gestartet von <@1002>") && !firstText.includes("Staff"));
+    check("Legende: 🟢 bis 24 Std., 🟠 länger als 24 Std.", firstText.includes("🟢 bis 24 Std.") && firstText.includes("🟠 länger als 24 Std."));
+    check("Nur ephemeral, pingt niemanden", (first.flags & 64) === 64 && first.allowedMentions.users.length === 0 && first.allowedMentions.roles.length === 0 && first.allowedMentions.parse.length === 0);
+
+    const noStarter = text(TryoutListMessage([Entry(1, "Tim", 1, "Team Alpha", 40 * MIN, "", "")], { server: "RL Nexus", view, now: NOW }));
+
+    check("Kein Starter gespeichert: Angabe fehlt, kein „Staff“, kein „gestartet von“", !noStarter.includes("gestartet von") && !noStarter.includes("Staff") && noStarter.includes("**Tim**"));
+
+    const ids = [...firstText.matchAll(/"custom_id":"([^"]+)"/g)].map((match) => match[1]!);
+
+    check("Menüs: Team-Filter, Thread öffnen, Tryout beenden; keine Seiten-Knöpfe bei einer Seite", ids.length === 3 && ids.every((id) => ReadTryoutListId(id)?.owner === LEA) && ["team", "thread", "end"].every((op) => ids.some((id) => ReadTryoutListId(id)?.op === op)) && firstText.includes("Alle Teams") && firstText.includes("Team Alpha") && !firstText.includes("◀"));
+    check("Menü „Tryout beenden“ zeigt Team, Dauer und Starter", firstText.includes("Luca · Team Beta") && firstText.includes("Dauer 3 Tage · gestartet von Lea"));
+    check("Nur ein Team: kein Team-Filter", !text(TryoutListMessage([few[0]!, few[2]!].map((entry) => ({ ...entry, teamId: 1 })), { server: "S", view, now: NOW })).includes("Alle Teams"));
+
+    const big = TryoutListMessage(many, { server: "RL Nexus", view, now: NOW });
+    const bigText = text(big);
+    const options = (JSON.parse(bigText) as any[]).flatMap((card) => JSON.stringify(card).match(/"value":"/g) ?? []).length;
+
+    check("Seite 1 von 3: 10 Einträge, „1/3“, ◀ aus, ▶ an", bigText.includes("1/3") && bigText.includes("Spieler23") && bigText.includes("Spieler14") && !bigText.includes("Spieler13") && /"label":"◀"[^}]*"disabled":true|"disabled":true[^}]*"label":"◀"/.test(bigText) && !/"label":"▶"[^}]*"disabled":true/.test(bigText), bigText.slice(-600));
+    check("Discord-Grenzen: höchstens 40 Bausteine, 25 Menü-Optionen, 4000 Zeichen, Option ≤ 100 Zeichen", countParts(parts(big)) <= 40 && options <= 3 * 25 && options <= 1 + 5 + 10 + 10 && big.components.length === 1 && bigText.length < 12000);
+
+    const long = TryoutListMessage(Array.from({ length: 10 }, (_value, index) => Entry(index + 1, "N".repeat(80), index + 1, "T".repeat(90), (index + 1) * HOUR, "1002", "S".repeat(90))), { server: "R".repeat(120), view, now: NOW });
+    const longJson = parts(long);
+    const labels = [...JSON.stringify(longJson).matchAll(/"(label|description|placeholder)":"([^"]*)"/g)].map((match) => match[2]!);
+
+    check("Sehr lange Namen: Labels und Beschreibungen bleiben ≤ 100 Zeichen, Bausteine ≤ 40", labels.every((label) => label.length <= 100) && countParts(longJson) <= 40);
+
+    const empty = TryoutListMessage([], { server: "RL Nexus", view, now: NOW });
+    const emptyText = text(empty);
+
+    check("Leer: Hinweis, eigenes Tryout starten, nur eigene Tryouts/Teams sichtbar, keine Menüs", emptyText.includes("0 aktiv") && emptyText.includes("Gerade läuft kein Tryout") && emptyText.includes("/tryout add") && emptyText.includes("deine eigenen Tryouts und die deiner Teams") && !emptyText.includes("custom_id"));
+
+    const ask = text(TryoutAskMessage(few[1]!, view, NOW));
+
+    check("Rückfrage: Team, Dauer, Starter, [Beenden] und [Abbrechen]", ask.includes("Luca") && ask.includes("Team Beta") && ask.includes("3 Tage") && ask.includes("<@1002>") && ask.includes('"label":"Beenden"') && ask.includes('"label":"Abbrechen"'));
+    check("Custom-IDs der Liste: lesen und schreiben passt, Unsinn wird abgelehnt", JSON.stringify(ReadTryoutListId(TryoutListId("do", { owner: LEA, page: 2, teamId: 3 }, 9))) === JSON.stringify({ op: "do", owner: LEA, page: 2, teamId: 3, id: 9 }) && ReadTryoutListId("tryout:l:evil:1:1:1") === null && ReadTryoutListId("tryout:l:page:x:1:1") === null && ReadTryoutListId("tryout:end:1") === null && TryoutListId("page", view).length < 100);
+
+    // Der Ablauf mit nachgebautem Server.
+    {
+        const { world, state, service } = Setup();
+        const sam = world.person("1020", "Sam");
+        const eve = world.person("1021", "Eve");
+        const zoe = world.person("1022", "Zoe");
+
+        await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        await service.Start(world.guild, { teamId: 2, target: sam, staff: who(world, NICO) });
+        await service.Start(world.guild, { teamId: 1, target: eve, staff: who(world, ADMIN) });
+        // Ein Tryout in einem Team, in dem Lea nichts zu sagen hat (und von jemand anderem gestartet).
+        state.teams.push(Team(3, "Team Fremd", { players: [{ discordId: NICO, role: "captain" }, { discordId: null, role: "player" }] as never }));
+        await service.Start(world.guild, { teamId: 3, target: zoe, staff: who(world, NICO) });
+        state.rows[0]!.createdAt = Date.now() - 2 * HOUR;
+        state.rows[1]!.createdAt = Date.now() - 30 * HOUR;
+        state.rows[2]!.createdAt = Date.now() - 10 * MIN;
+        state.rows[3]!.createdAt = Date.now() - 5 * HOUR;
+
+        const replies: any[] = [];
+        const click = async (userId: string, customId: string, kind: "button" | "select", values: string[] = []) => {
+            replies.length = 0;
+
+            const interaction: any = {
+                customId,
+                guild: world.guild,
+                member: world.members.get(userId),
+                deferred: false,
+                replied: false,
+                values,
+                deferUpdate: async () => void (interaction.deferred = true),
+                editReply: async (payload: unknown) => void replies.push(payload),
+                reply: async (payload: unknown) => void replies.push(payload),
+                update: async (payload: unknown) => void replies.push(payload),
+                isStringSelectMenu: () => kind === "select",
+                isRoleSelectMenu: () => false,
+                isButton: () => kind === "button",
+                isModalSubmit: () => false,
+            };
+
+            await service.Handle(interaction);
+
+            return json(replies.map((payload) => ({ ...payload, components: payload.components?.map((part: any) => part.toJSON?.() ?? part) })));
+        };
+        const idOf = (output: string, op: string) => [...output.matchAll(/"custom_id":"([^"]+)"/g)].map((match) => match[1]!).find((id) => ReadTryoutListId(id)?.op === op)!;
+
+        const live = json((await service.ListFor(world.guild, who(world, LEA))).components.map((part: any) => part.toJSON()));
+
+        check("Liste (Lea, Captain): Sam (30 Std.) vor Max vor Eve; Zoe aus fremdem Team fehlt", live.indexOf("Sam") < live.indexOf("Max") && live.indexOf("Max") < live.indexOf("Eve") && !live.includes("Zoe") && live.includes("3 aktiv") && live.includes("🟠 **Sam**") );
+        check("Starter aus den Daten: Nico bei Sam, Admin bei Eve, Lea bei Max", live.includes("<@" + NICO + ">") && live.includes("<@" + ADMIN + ">") && live.includes("<@" + LEA + ">") && !live.includes("Staff"));
+        check("Liste (Admin): sieht auch Zoe, 4 aktiv in 3 Teams", json((await service.ListFor(world.guild, who(world, ADMIN))).components.map((part: any) => part.toJSON())).includes("4 aktiv · 3 Teams"));
+        check("Liste (Fremde): leer mit Hinweis", json((await service.ListFor(world.guild, who(world, JANA))).components.map((part: any) => part.toJSON())).includes("Gerade läuft kein Tryout"));
+
+        // Filter
+        const filtered = await click(LEA, idOf(live, "team"), "select", ["2"]);
+
+        check("Team-Filter: nur noch Team Nova, Menü steht auf dem Team", filtered.includes("Sam") && !filtered.includes("**Max**") && filtered.includes("1 aktiv · 1 Team ") && filtered.includes('"default":true'));
+        check("Team-Filter wirkt nicht fürs falsche Team: ein Team ohne Rechte wird zu „alle“", (await click(LEA, idOf(live, "team"), "select", ["3"])).includes("3 aktiv"));
+        check("Team-Filter: Antwort ändert die Nachricht (kein Ephemeral-Flag beim Bearbeiten)", (replies[0].flags & 64) === 0);
+
+        // Thread öffnen
+        const thread = await click(LEA, idOf(live, "thread"), "select", [String(state.rows[0]!.id)]);
+
+        check("Thread öffnen: Link zum Thread des gewählten Tryouts in der Liste", thread.includes("<#" + state.rows[0]!.threadId + ">") && thread.includes("TRYOUTS"));
+        check("Thread öffnen: fremdes Team (keine Rechte) wird abgelehnt", !(await click(LEA, idOf(live, "thread"), "select", [String(state.rows[3]!.id)])).includes("<#" + state.rows[3]!.threadId + ">"));
+
+        // Beenden mit Rückfrage
+        const endLive = idOf(live, "end");
+        const ask1 = await click(LEA, endLive, "select", [String(state.rows[0]!.id)]);
+
+        check("Beenden-Menü: Rückfrage mit Team, Dauer, Starter; noch nichts beendet", ask1.includes("Tryout beenden?") && ask1.includes("Team Phoenix") && ask1.includes("Dauer 2 Std.") && ask1.includes("<@" + LEA + ">") && ask1.includes('"label":"Beenden"') && state.rows[0]!.endedAt === null);
+        check("[Abbrechen]: zurück zur Liste, Tryout läuft weiter", (await click(LEA, idOf(ask1, "back"), "button")).includes("TRYOUTS") && state.rows[0]!.endedAt === null);
+        check("Beenden eines fremden Teams per Menü: Rückfrage kommt nicht", !(await click(LEA, endLive, "select", [String(state.rows[3]!.id)])).includes("Tryout beenden?"));
+        check("Fremde Person bedient die Liste von Lea: abgelehnt, nichts passiert", (await click(NICO, idOf(ask1, "do"), "button")).includes("nicht deine Liste") && state.rows[0]!.endedAt === null && (await click(JANA, endLive, "select", [String(state.rows[0]!.id)])).includes("nicht deine Liste"));
+
+        // Rechte werden beim Beenden neu geprüft: Lea verliert ihre Rolle zwischen Rückfrage und [Beenden].
+        const keep = structuredClone(state.teams[0]!.players);
+
+        state.teams[0]!.players = [{ discordId: NICO, role: "captain" }] as never;
+        state.rows[0]!.staffId = TOM;
+
+        const denied = await click(LEA, idOf(ask1, "do"), "button");
+
+        check("Rechte beim Beenden neu geprüft: nicht mehr erlaubt → läuft weiter, Hinweis", state.rows[0]!.endedAt === null && denied.includes("darfst es nicht verwalten"));
+
+        state.teams[0]!.players = keep;
+        state.rows[0]!.staffId = LEA;
+
+        const done = await click(LEA, idOf(ask1, "do"), "button");
+
+        check("[Beenden]: Tryout beendet, die Liste kommt zurück ohne Max", state.rows[0]!.endedAt !== null && done.includes("ist beendet") && done.includes("2 aktiv") && !done.includes("🟢 **Max**"));
+        check("Zweiter Klick auf [Beenden]: „läuft nicht mehr“, nichts passiert doppelt", (await click(LEA, idOf(ask1, "do"), "button")).includes("läuft nicht mehr"));
+
+        // Seiten über den Dienst
+        const pagers = Setup();
+        const extra = Array.from({ length: 12 }, (_value, index) => pagers.world.person(String(2000 + index), `P${index}`));
+
+        for (const [index, target] of extra.entries()) {
+            await pagers.service.Start(pagers.world.guild, { teamId: 1, target, staff: who(pagers.world, LEA) });
+            pagers.state.rows[index]!.createdAt = Date.now() - (index + 1) * HOUR;
+        }
+
+        const pageOne = json((await pagers.service.ListFor(pagers.world.guild, who(pagers.world, LEA))).components.map((part: any) => part.toJSON()));
+        const nextId = [...pageOne.matchAll(/"custom_id":"(tryout:l:page:[^"]+)"/g)].map((match) => match[1]!).pop()!;
+
+        check("Seiten über den Dienst: 12 Einträge, Seite 1 mit 10 und „1/2“", pageOne.includes("1/2") && pageOne.includes("**P11**") && pageOne.includes("**P2**") && !pageOne.includes("**P1**") && !pageOne.includes("**P0**"));
+
+        const handlePage = async (userId: string, customId: string) => {
+            const out: any[] = [];
+            const interaction: any = { customId, guild: pagers.world.guild, member: pagers.world.members.get(userId), values: [], update: async (payload: any) => void out.push(payload), reply: async (payload: any) => void out.push(payload), isStringSelectMenu: () => false, isRoleSelectMenu: () => false, isButton: () => true, isModalSubmit: () => false };
+
+            await pagers.service.Handle(interaction);
+
+            return json(out.map((payload) => ({ ...payload, components: payload.components?.map((part: any) => part.toJSON?.() ?? part) })));
+        };
+        const second = await handlePage(LEA, nextId);
+
+        check("▶: Seite 2 mit den letzten beiden, „2/2“", second.includes("2/2") && second.includes("**P1**") && second.includes("**P0**") && !second.includes("**P11**"));
+        check("Fremde bedient die Seiten nicht", (await handlePage(NICO, nextId)).includes("nicht deine Liste"));
+    }
+
+    // /tryouts gibt es nicht mehr.
+    const commands = join(__dirname, "..", "commands");
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? files(join(dir, name)) : [join(dir, name)]));
+    const registered = files(commands).filter((file) => /\.ts$/.test(file)).map((file) => readFileSync(file, "utf8")).filter((source) => /name:\s*"tryouts"/.test(source) || /setName\(\s*"tryouts"/.test(source));
+    const data = new TryoutCommand(VIEW_CLIENT).data.toJSON() as { options: { name: string }[] };
+    const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
+
+    check("/tryouts ist nicht mehr registriert: keine Befehlsdatei, kein Befehl mit dem Namen", !existsSync(join(commands, "user", "Tryouts.ts")) && registered.length === 0);
+    check("/tryout list bleibt (neben add, end, message), die Hilfe kennt /tryouts nicht mehr", ["add", "end", "list", "message"].every((name) => data.options.some((option) => option.name === name)) && !/^\s{4}tryouts:/m.test(help) && !help.includes('"/tryouts"') && !readFileSync(join(__dirname, "..", "..", "docs", "Teams.md"), "utf8").includes("/tryouts`"));
+}
+
 async function main(): Promise<void> {
     checkPlaceholders();
     checkSettings();
@@ -1501,6 +1723,7 @@ async function main(): Promise<void> {
     await checkEnd();
     await checkSweep();
     await checkButtons();
+    await checkList();
     await checkApi();
     await checkStudioFormat();
 

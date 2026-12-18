@@ -356,3 +356,80 @@ export function TryoutThreadName(userName: string): string {
 
     return `Tryout-${name}`.slice(0, TRYOUT_THREAD_MAX);
 }
+
+/* ----------------------------------------------------------
+   Die Liste /tryout list (J-0048, Variante C)
+   ---------------------------------------------------------- */
+
+/** So viele Einträge stehen auf einer Seite der Liste (und in den Menüs „Thread öffnen“ und „Tryout beenden“; Discord erlaubt 25 je Menü). */
+export const TRYOUT_PAGE_SIZE = 10;
+/** Bis zu dieser Dauer ist ein Tryout 🟢, länger 🟠: 24 Stunden. */
+export const TRYOUT_LONG_MS = 24 * 60 * 60 * 1000;
+export const TRYOUT_STATUS_OK = "🟢";
+export const TRYOUT_STATUS_LONG = "🟠";
+/** Das Team-Menü hat „Alle Teams“ und höchstens so viele Teams (Discord: 25 Einträge). */
+export const TRYOUT_FILTER_TEAMS_MAX = 24;
+
+/** Die Daten, die die Liste je Tryout braucht (ein Ausschnitt von ITryoutEntry). */
+export interface ITryoutRow {
+    id: number;
+    teamId: number;
+    teamName: string;
+    userName: string;
+    staffId: string;
+    staffName: string;
+    createdAt: number;
+}
+
+export interface ITryoutListState<T extends ITryoutRow = ITryoutRow> {
+    /** Alle sichtbaren Tryouts nach Dauer, das längste zuerst. */
+    sorted: T[];
+    /** Nach dem Team-Filter. */
+    filtered: T[];
+    /** Die Seite (ab 1, auf den gültigen Bereich gesetzt) und ihre Einträge. */
+    page: number;
+    pages: number;
+    shown: T[];
+    /** Der gültige Filter (0: alle Teams). Ein Team ohne Tryouts zählt als „alle“. */
+    teamId: number;
+    teams: { id: number; name: string }[];
+    longest: T | null;
+}
+
+/** 🟢 bis 24 Stunden, 🟠 länger (genau 24 Stunden ist noch 🟢). */
+export function TryoutStatus(createdAt: number, now: number): string {
+    return now - createdAt > TRYOUT_LONG_MS ? TRYOUT_STATUS_LONG : TRYOUT_STATUS_OK;
+}
+
+/** „40 Min.“, „2 Std.“, „3 Tage“ - die größte passende Einheit, abgerundet, mindestens „1 Min.“. */
+export function TryoutDuration(createdAt: number, now: number): string {
+    const minutes = Math.max(1, Math.floor((now - createdAt) / 60000));
+
+    if (minutes < 60) return `${minutes} Min.`;
+
+    const hours = Math.floor(minutes / 60);
+
+    if (hours < 24) return `${hours} Std.`;
+
+    const days = Math.floor(hours / 24);
+
+    return days === 1 ? "1 Tag" : `${days} Tage`;
+}
+
+/** Sortiert (längstes zuerst, bei gleichem Start nach ID), filtert nach Team und schneidet die Seite zu. */
+export function TryoutListState<T extends ITryoutRow>(entries: T[], options: { page?: number; teamId?: number } = {}): ITryoutListState<T> {
+    const sorted = [...entries].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    const teams: { id: number; name: string }[] = [];
+
+    for (const entry of sorted) if (!teams.some((team) => team.id === entry.teamId)) teams.push({ id: entry.teamId, name: entry.teamName });
+
+    teams.sort((a, b) => a.name.localeCompare(b.name, "de") || a.id - b.id);
+
+    const menu = teams.slice(0, TRYOUT_FILTER_TEAMS_MAX);
+    const teamId = menu.some((team) => team.id === options.teamId) ? options.teamId! : 0;
+    const filtered = teamId ? sorted.filter((entry) => entry.teamId === teamId) : sorted;
+    const pages = Math.max(1, Math.ceil(filtered.length / TRYOUT_PAGE_SIZE));
+    const page = Math.min(Math.max(1, Math.floor(options.page ?? 1) || 1), pages);
+
+    return { sorted, filtered, page, pages, shown: filtered.slice((page - 1) * TRYOUT_PAGE_SIZE, page * TRYOUT_PAGE_SIZE), teamId, teams: menu, longest: filtered[0] ?? null };
+}

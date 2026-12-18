@@ -26,10 +26,12 @@ import {
     ITryoutLook,
     PingsSummary,
     ReadTryoutId,
+    ReadTryoutListId,
     ThreadBanner,
     TRYOUT_CHANNEL_IMAGE,
     TRYOUT_THREAD_IMAGE,
     TryoutAskMessage,
+    type ITryoutListView,
     TryoutChannelMessage,
     TryoutClosingMessage,
     TryoutCreatedMessage,
@@ -611,7 +613,7 @@ export default class TryoutService {
         }
     }
 
-    /** Alle laufenden Tryouts mit Namen - für /tryouts und das Dashboard. */
+    /** Alle laufenden Tryouts mit Namen - für /tryout list und das Dashboard. */
     async Active(guild: Guild): Promise<ITryoutEntry[]> {
         const [rows, teams] = await Promise.all([this.client.teamTryouts.OfGuild(guild.id), this.client.teamService.Teams(guild.id)]);
         const names = new Map<string, { name: string; avatar: string | null }>();
@@ -677,17 +679,22 @@ export default class TryoutService {
         }
     }
 
-    /** /tryout list und /tryouts: die Tryouts, die diese Person verwalten darf. */
-    async ListFor(guild: Guild, member: GuildMember) {
-        await this.Open(guild);
-
+    /** Die laufenden Tryouts, die diese Person verwalten darf (Rechte wie beim Beenden). */
+    private async Visible(guild: Guild, member: GuildMember): Promise<ITryoutEntry[]> {
         const entries: ITryoutEntry[] = [];
 
         for (const entry of await this.Active(guild)) {
             if (await this.MayEnd(guild, entry, member)) entries.push(entry);
         }
 
-        return TryoutListMessage(entries);
+        return entries;
+    }
+
+    /** /tryout list: die Tryouts, die diese Person verwalten darf, als Liste (Variante C). */
+    async ListFor(guild: Guild, member: GuildMember, view: Partial<ITryoutListView> = {}, notice?: string) {
+        await this.Open(guild);
+
+        return TryoutListMessage(await this.Visible(guild, member), { server: guild.name, view: { owner: member.id, page: view.page ?? 1, teamId: view.teamId ?? 0 }, notice });
     }
 
     /** Das Panel /tryout message - nur für „Server verwalten“. */
@@ -701,15 +708,20 @@ export default class TryoutService {
        Knöpfe, Auswahl und Fenster
        ---------------------------------------------------------- */
     async Handle(interaction: TryoutInteraction): Promise<void> {
-        const ref = ReadTryoutId(interaction.customId);
+        const listRef = ReadTryoutListId(interaction.customId);
+        const ref = listRef ? null : ReadTryoutId(interaction.customId);
         const guild = interaction.guild;
         const member = interaction.member as GuildMember | null;
 
-        if (!ref || !guild || !member || !("permissions" in member)) return;
+        if ((!ref && !listRef) || !guild || !member || !("permissions" in member)) return;
 
         const say = (text: string, tone: "ok" | "warn" | "info" = "info") => TryoutNote(text, tone);
 
         try {
+            if (listRef) return await this.Listed(interaction, listRef, guild, member);
+
+            if (!ref) return;
+
             switch (ref.action) {
                 case "end": {
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -723,18 +735,6 @@ export default class TryoutService {
 
                     return void (await interaction.editReply(this.Edit(say(problems.length ? `Das Tryout ist beendet. ${problems.join(" ")}` : "Das Tryout ist beendet.", problems.length ? "warn" : "ok"))));
                 }
-
-                case "ask": {
-                    const tryout = (await this.Active(guild)).find((entry) => entry.id === ref.id);
-
-                    if (!tryout) return void (await interaction.reply(say(GONE) as never));
-                    if (!(await this.MayEnd(guild, tryout, member))) return void (await interaction.reply(say("Dafür hast du kein Recht.", "warn") as never));
-
-                    return void (await interaction.reply(TryoutAskMessage(tryout) as never));
-                }
-
-                case "keep":
-                    return void (await (interaction as ButtonInteraction).update(this.Edit(say("Das Tryout läuft weiter.")) as never));
 
                 default:
                     return await this.Panelled(interaction, ref, guild, member);
@@ -750,6 +750,61 @@ export default class TryoutService {
             }
 
             throw error;
+        }
+    }
+
+    /**
+     * Die Liste bedienen: Seite, Team-Filter, Thread zeigen, Rückfrage und Beenden. Nur wer die Liste
+     * aufgerufen hat, darf sie bedienen; die Rechte werden bei jedem Schritt neu geprüft (Visible).
+     */
+    private async Listed(interaction: TryoutInteraction, ref: NonNullable<ReturnType<typeof ReadTryoutListId>>, guild: Guild, member: GuildMember): Promise<void> {
+        if (ref.owner !== member.id) return void (await interaction.reply(TryoutNote("Das ist nicht deine Liste. Öffne mit /tryout list deine eigene.", "warn") as never));
+        if (interaction.isModalSubmit() || interaction.isRoleSelectMenu()) return;
+
+        const view: ITryoutListView = { owner: member.id, page: ref.page, teamId: ref.teamId };
+        const show = async (next: Partial<ITryoutListView>, notice?: string) => this.Edit(await this.ListFor(guild, member, { ...view, ...next }, notice));
+        const picked = interaction.isStringSelectMenu() && /^[0-9]{1,10}$/.test(interaction.values[0] ?? "") ? Number(interaction.values[0]) : null;
+        const update = async (payload: never) => void (await (interaction as ButtonInteraction | StringSelectMenuInteraction).update(payload));
+
+        switch (ref.op) {
+            case "page":
+                return await update(await show({ page: ref.page }));
+
+            case "team":
+                return await update(await show({ page: 1, teamId: picked ?? 0 }));
+
+            case "back":
+                return await update(await show({}));
+
+            case "thread":
+            case "end": {
+                const entry = picked === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === picked);
+
+                if (!entry) return await update(await show({}, "⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten."));
+                if (ref.op === "thread") return await update(await show({}, `🧵 Thread von **${Name(entry.userName)}**: <#${entry.threadId}>`));
+
+                return await update(this.Edit(TryoutAskMessage(entry, view)));
+            }
+
+            case "do": {
+                if (!interaction.isButton()) return;
+
+                await interaction.deferUpdate();
+
+                const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
+
+                if (!entry) return void (await interaction.editReply(await show({}, "⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten.")));
+
+                try {
+                    const { problems } = await this.End(guild, entry.id);
+
+                    return void (await interaction.editReply(await show({}, `${problems.length ? "⚠" : "✅"} Das Tryout von **${Name(entry.userName)}** ist beendet.${problems.length ? ` ${problems.join(" ")}` : ""}`)));
+                } catch (error) {
+                    if (!(error instanceof TeamError)) throw error;
+
+                    return void (await interaction.editReply(await show({}, `⚠ ${error.message}`)));
+                }
+            }
         }
     }
 
