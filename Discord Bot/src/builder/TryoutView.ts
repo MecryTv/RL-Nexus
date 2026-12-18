@@ -6,10 +6,12 @@ import { Name } from "./TeamMoveView";
 import type { ITryoutBannerInput } from "./TryoutCard";
 import {
     DefaultTryoutMessages,
+    DocTextLength,
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
     TRYOUT_BLOCK_TEXT_MAX,
+    TRYOUT_DOC_TEXT_MAX,
     WithFirstText,
     TRYOUT_IMAGE_SUBTITLE_MAX,
     TRYOUT_IMAGE_TITLE_MAX,
@@ -454,6 +456,15 @@ export function TryoutFields(kind: TryoutMessageKind, settings: Pick<ITryoutSett
 
     return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), doc };
 }
+
+/** Zu langer Text im Dokument? Dann die Meldung für den Nutzer (Grenze und aktuelle Länge), sonst null. */
+export function TryoutTextProblem(fields: Record<string, unknown>): string | null {
+    const doc = fields.doc as IMessageDoc;
+    const length = DocTextLength(doc);
+
+    return length > TRYOUT_DOC_TEXT_MAX ? `Der Text ist zu lang: Die Nachricht darf insgesamt höchstens ${TRYOUT_DOC_TEXT_MAX} Zeichen Text haben, jetzt sind es ${length}. Kürze den Text, es wurde nichts gespeichert.` : null;
+}
+
 
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
 export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): Promise<ITryoutPayload> {

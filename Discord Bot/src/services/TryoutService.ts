@@ -35,6 +35,7 @@ import {
     TryoutCreatedMessage,
     TryoutListMessage,
     TryoutFields,
+    TryoutTextProblem,
     TryoutModal,
     TryoutNote,
     TryoutPanelMessage,
@@ -803,7 +804,13 @@ export default class TryoutService {
 
         if (ref.action === "modal" && interaction.isModalSubmit()) {
             const text = (id: string) => interaction.fields.getTextInputValue(id);
-            const next = await this.SaveMessage(guild, member, kind, TryoutFields(kind, settings, text));
+            const fields = TryoutFields(kind, settings, text);
+            const problem = TryoutTextProblem(fields);
+
+            // Zu viel Text: nichts speichern, klar sagen warum (sonst bliebe still der alte Text).
+            if (problem) throw new TeamError(problem);
+
+            const next = await this.SaveMessage(guild, member, kind, fields);
             const ask = kind === "channel";
 
             // Kanal-Nachricht: erst fragen, ob der Kanal gleich neu geschrieben werden soll.

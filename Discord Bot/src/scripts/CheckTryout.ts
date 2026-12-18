@@ -16,7 +16,7 @@ import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstT
 import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
+import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
@@ -1198,6 +1198,15 @@ S` }, { type: "separator", big: false, line: true }, { type: "text", body: "-# F
         const mine = TryoutMessagesOf({ closing: { doc: { blocks: [{ type: "text", body: "a".repeat(4000) }, { type: "text", body: "b" }] } } }, undefined).closing;
 
         return DocTextLength(mine.doc) <= TRYOUT_DOC_TEXT_MAX && json(mine) === json(defaults.closing);
+    })());
+    check("Modal: Text über der Gesamtgrenze gibt Meldung mit Grenze und Länge, innerhalb der Grenze keine; das Speichern lehnt den langen Text nicht still ab", (() => {
+        const settings = { messages: defaults };
+        const rest = DocTextLength(defaults.closing.doc) - FirstText(defaults.closing.doc).length;
+        const fits = TryoutFields("closing", settings, () => "a".repeat(TRYOUT_DOC_TEXT_MAX - rest));
+        const over = TryoutFields("closing", settings, () => "a".repeat(TRYOUT_DOC_TEXT_MAX - rest + 1));
+        const note = TryoutTextProblem(over);
+
+        return TryoutTextProblem(fits) === null && note !== null && note.includes(`${TRYOUT_DOC_TEXT_MAX}`) && note.includes(`${TRYOUT_DOC_TEXT_MAX + 1}`) && note.includes("nichts gespeichert");
     })());
     check("Altes Format im Speicher wird beim Laden übernommen (ohne Neuspeichern), danach als neues gespeichert und wieder geladen", (() => {
         const raw = { messages: { channel: { text: "Alt", steps: "", footer: "" } } };
