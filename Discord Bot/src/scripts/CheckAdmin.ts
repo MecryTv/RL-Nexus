@@ -18,7 +18,7 @@ import BotClient from "../client/BotClient";
 import { ADMIN_ENV_KEYS, ADMIN_SCOPE, RESTART_DELAY } from "../constants/Admin";
 import { MODULE_IDS } from "../constants/Modules";
 import { MAX_TEAM_CHANNELS } from "../constants/Teams";
-import { CheckTeamChannelsInput } from "../routes/AdminGuildTeamChannels";
+import { ChannelChoiceKind, CheckTeamChannelsInput } from "../routes/AdminGuildTeamChannels";
 import Command from "../structures/Command";
 import { ApplyPanelRef, FetchState, PanelDiff } from "../utils/guildpanels";
 import { CreateToken } from "../utils/jwt";
@@ -193,6 +193,11 @@ async function main(): Promise<void> {
 
     check("Stage und Ankündigungskanal sind als Sprach- und Text-Kanal gültig (wie CleanChannels)", verdict({ textIds: ["44441", "22222"], voiceIds: ["33332", "33331"] }) === "ok");
     check("Als Tryout-Kanal nur GuildText: Ankündigungen und Forum 400", verdict({ tryoutChannelId: "44441" }) === "400" && verdict({ tryoutChannelId: "55551" }) === "400");
+    check(
+        "Kanalliste: Ankündigung ist text mit announcement, GuildText nicht, Forum fehlt",
+        JSON.stringify([ChannelChoiceKind(ChannelType.GuildAnnouncement), ChannelChoiceKind(ChannelType.GuildText), ChannelChoiceKind(ChannelType.GuildStageVoice), ChannelChoiceKind(ChannelType.GuildForum)]) ===
+            JSON.stringify([{ type: "text", announcement: true }, { type: "text", announcement: false }, { type: "voice", announcement: false }, undefined])
+    );
     check("Gültige Zuordnung geht durch, null (entfernen) auch", verdict({ categoryId: "11111", textIds: ["22222"], voiceIds: ["33331"], tryoutChannelId: "22222" }) === "ok" && verdict({}) === "ok");
     check(
         "Falscher Typ 400: Text als Kategorie, Voice als Text, Text als Voice, Forum als Text, Kategorie als Tryout",

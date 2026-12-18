@@ -95,6 +95,13 @@ const TYPES: Partial<Record<ChannelType, "category" | "text" | "voice">> = {
     [ChannelType.GuildStageVoice]: "voice",
 };
 
+/** Ein Kanal der Liste für das Admin Dashboard: Art und ob es ein Ankündigungskanal ist (der Tryout-Kanal darf keiner sein). */
+export function ChannelChoiceKind(type: ChannelType): { type: "category" | "text" | "voice"; announcement: boolean } | undefined {
+    const kind = TYPES[type];
+
+    return kind ? { type: kind, announcement: type === ChannelType.GuildAnnouncement } : undefined;
+}
+
 /**
  * Kanalzuordnung der Teams eines Servers im Admin Dashboard (nur Developer, zum Testen und
  * Reparieren). GET: Teams mit Zuordnung und die Kanalliste. POST: Zuordnung eines Teams setzen.
@@ -123,7 +130,7 @@ export default class AdminGuildTeamChannels extends Route {
         const channels = [...guild.channels.cache.values()]
             .filter((channel) => TYPES[channel.type])
             .sort((a, b) => (a as GuildBasedChannel & { rawPosition: number }).rawPosition - (b as GuildBasedChannel & { rawPosition: number }).rawPosition)
-            .map((channel) => ({ id: channel.id, name: channel.name, type: TYPES[channel.type]!, categoryId: channel.parentId, botMissing: this.BotMissing(guild, channel) }));
+            .map((channel) => ({ id: channel.id, name: channel.name, ...ChannelChoiceKind(channel.type)!, categoryId: channel.parentId, botMissing: this.BotMissing(guild, channel) }));
 
         return {
             max: MAX_TEAM_CHANNELS,

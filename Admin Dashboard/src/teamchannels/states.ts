@@ -132,3 +132,6 @@ export const find = (channels: readonly ITeamChannelChoice[], id: string): ITeam
 
 /** Der Name eines Kanals, bei einem auf Discord gelöschten die ID. */
 export const nameOf = (channels: readonly ITeamChannelChoice[], id: string): string => find(channels, id)?.name ?? id;
+
+/** Auswahl für den Tryout-Kanal: nur normale Text-Kanäle, keine Ankündigungskanäle (der Bot lehnt sie ab). */
+export const tryoutChoices = (channels: readonly ITeamChannelChoice[]): ITeamChannelChoice[] => channels.filter((channel) => channel.type === "text" && !channel.announcement);

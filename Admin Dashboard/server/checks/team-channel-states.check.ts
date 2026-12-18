@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import type { ITeamChannelChoice, ITeamChannelTeam } from "../../shared/teamChannels.ts";
-import { countsOf, draftOf, entriesOf, isDirty, matches, missingCount, orderOf, rowsOf, stateOf } from "../../src/teamchannels/states.ts";
+import { countsOf, draftOf, entriesOf, isDirty, matches, missingCount, orderOf, rowsOf, stateOf, tryoutChoices } from "../../src/teamchannels/states.ts";
 import { check, section } from "./harness.ts";
 
-const channel = (id: string, type: ITeamChannelChoice["type"], botMissing: string[] = []): ITeamChannelChoice => ({ id, name: `k${id}`, type, categoryId: null, botMissing });
+const channel = (id: string, type: ITeamChannelChoice["type"], botMissing: string[] = [], announcement = false): ITeamChannelChoice => ({ id, name: `k${id}`, type, announcement, categoryId: null, botMissing });
 const team = (id: number, name: string, over: Partial<ITeamChannelTeam> = {}): ITeamChannelTeam => ({
     id,
     name,
@@ -63,6 +63,14 @@ export function checkTeamChannelStates(): void {
         assert.deepEqual(entries.filter((entry) => matches(entry, "missing", "")).map((entry) => entry.team.name), ["Bravo"]);
         assert.deepEqual(entries.filter((entry) => matches(entry, "all", "  ALP ")).map((entry) => entry.team.name), ["Alpha"]);
         assert.equal(entries.filter((entry) => matches(entry, "all", "")).length, 5);
+    });
+
+    check("Tryout-Auswahl: nur GuildText, Ankündigungs-, Sprach- und Kategorie-Kanäle fehlen", () => {
+        const all = [...channels, channel("6", "text", [], true)];
+
+        assert.deepEqual(tryoutChoices(all).map((entry) => entry.id), ["3", "5"]);
+        // Die normalen Text-Listen (Chips) behalten den Ankündigungskanal.
+        assert.ok(all.some((entry) => entry.type === "text" && entry.announcement));
     });
 
     check("Reihenfolge: Teams mit Problem oder Änderung zuerst, sonst wie vom Bot", () => {

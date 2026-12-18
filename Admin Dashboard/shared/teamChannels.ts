@@ -6,6 +6,8 @@ export interface ITeamChannelChoice {
     readonly id: string;
     readonly name: string;
     readonly type: TeamChannelType;
+    /** Ankündigungskanal (zählt als „text“, ist aber als Tryout-Kanal nicht erlaubt). */
+    readonly announcement: boolean;
     readonly categoryId: string | null;
     /** Was dem Bot dort fehlt (Klartext), leer wenn alles da ist. */
     readonly botMissing: readonly string[];

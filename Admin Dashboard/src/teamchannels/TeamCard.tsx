@@ -3,7 +3,7 @@ import type { ITeamChannelsSaved, ITeamChannelsView } from "../../shared/teamCha
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Chips, Dot, Pick } from "./parts";
-import { assignments, draftOf, find, isEmpty, missingCount, rowsOf, type IDraft, type IEntry } from "./states";
+import { assignments, draftOf, find, isEmpty, missingCount, rowsOf, tryoutChoices, type IDraft, type IEntry } from "./states";
 import styles from "./teamChannels.module.scss";
 
 export type Result = { readonly ok: true; readonly saved: ITeamChannelsSaved; readonly text: string } | { readonly ok: false; readonly message: string };
@@ -30,7 +30,6 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
     const rows = rowsOf(draft, channels);
     const gone = missingCount(draft, channels);
     const categories = channels.filter((channel) => channel.type === "category");
-    const texts = channels.filter((channel) => channel.type === "text");
     const category = find(channels, draft.categoryId);
     const tryout = find(channels, draft.tryoutChannelId);
     const changedTryout = draft.tryoutChannelId !== "" && draft.tryoutChannelId !== (team.tryoutChannelId ?? "");
@@ -97,7 +96,7 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
                     </div>
                     <div className={styles.row}>
                         <label htmlFor={`try-${team.id}`}>Tryout</label>
-                        <Pick id={`try-${team.id}`} value={draft.tryoutChannelId} list={texts} channels={channels} none="Keiner (Bot legt bei Bedarf einen an)" state={tryoutRow} onChange={(tryoutChannelId) => onDraft({ ...draft, tryoutChannelId })} />
+                        <Pick id={`try-${team.id}`} value={draft.tryoutChannelId} list={tryoutChoices(channels)} channels={channels} none="Keiner (Bot legt bei Bedarf einen an)" state={tryoutRow} onChange={(tryoutChannelId) => onDraft({ ...draft, tryoutChannelId })} />
                         <Dot state={tryoutRow} label={tryoutRow !== rows.tryout ? "Rechte werden beim Speichern gesetzt" : undefined} />
                     </div>
                     <p className={styles.count}>
