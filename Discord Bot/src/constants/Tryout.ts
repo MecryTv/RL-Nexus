@@ -1,5 +1,5 @@
 import type { IMessageBlock, IMessageDoc } from "../interfaces/builder/IMessageDoc.js";
-import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutAccess, TryoutEnding, TryoutMessageKind, TryoutNameKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
+import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutNameKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
 
 /**
  * Tryouts (J-0044): Vorgabe, Grenzen, Platzhalter und das Säubern der Einstellungen.
@@ -18,7 +18,7 @@ export const TRYOUT_LIST_IMAGE = "tryouts-liste.png";
 
 /**
  * Die Grenzen der alten Feld-Oberfläche (bis J-0047). Heute gelten sie nur noch für Texte im alten
- * Format, die beim Laden zu Bausteinen werden, und für das Fenster von /tryout message.
+ * Format, die beim Laden zu Bausteinen werden, und für das Fenster des Tryout-Panels.
  */
 export const TRYOUT_TEXT_MAX = 400;
 export const TRYOUT_FOOTER_MAX = 120;
@@ -39,10 +39,11 @@ export const TRYOUT_MAX_PINGS = 25;
 export const TRYOUT_MODAL_FIELDS = 5;
 
 export const TRYOUT_KINDS: readonly TryoutMessageKind[] = ["channel", "thread", "closing"];
-/** Im Befehl /tryout message wählbar - der Abschluss ändert nur das Dashboard. */
+/** Im Panel (/einstellungen › Tryouts) wählbar - der Abschluss ändert nur das Dashboard. */
 export const TRYOUT_PANEL_KINDS: readonly TryoutMessageKind[] = ["channel", "thread"];
 export const TRYOUT_TEAM_PINGS: readonly TryoutTeamPing[] = ["none", "role", "captainCore", "captain"];
-export const TRYOUT_ACCESS: readonly TryoutAccess[] = ["leaders", "squad", "admins"];
+/** So viele Server-Team-Rollen (staffRoles) kann ein Server eintragen (Obergrenze einer Rollenauswahl in Discord). */
+export const TRYOUT_STAFF_ROLES_MAX = 25;
 export const TRYOUT_ENDINGS: readonly TryoutEnding[] = ["archive_lock", "archive", "delete"];
 /** Die Zeiten, die Discord für das automatische Archivieren eines Threads kennt (ohne 1 Stunde). */
 export const TRYOUT_ARCHIVE_MINUTES: readonly number[] = [1440, 4320, 10080];
@@ -58,7 +59,6 @@ export const TRYOUT_KIND_HINTS: Record<TryoutMessageKind, string> = {
     closing: "Letzte Nachricht im Thread",
 };
 export const TRYOUT_TEAM_PING_LABELS: Record<TryoutTeamPing, string> = { none: "Keiner", role: "Team-Rolle", captainCore: "Captain + Stamm", captain: "Nur Captain" };
-export const TRYOUT_ACCESS_LABELS: Record<TryoutAccess, string> = { leaders: "Captain, Co-Captain, Manager", squad: "Jeder im Kader", admins: "Nur Server-Verwalter" };
 export const TRYOUT_ENDING_LABELS: Record<TryoutEnding, string> = { archive_lock: "Archivieren und sperren", archive: "Nur archivieren", delete: "Thread löschen" };
 
 /** Die Farbe je Nachricht, wenn das Dokument keine hat (Banner und Container). */
@@ -124,7 +124,7 @@ export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
     };
 }
 
-/** Der Text des ersten Text-Bausteins - das ändert /tryout message. */
+/** Der Text des ersten Text-Bausteins - das ändert das Tryout-Panel. */
 export function FirstText(doc: IMessageDoc): string {
     const block = doc.blocks.find((entry): entry is Extract<IMessageBlock, { type: "text" }> => entry.type === "text");
 
@@ -171,7 +171,7 @@ export function DefaultPings(): ITryoutPings {
 }
 
 export function DefaultTryout(): ITryoutSettings {
-    return { enabled: true, pings: DefaultPings(), access: "leaders", archiveMinutes: 10080, onEnd: "archive_lock", names: DefaultTryoutNames(), messages: DefaultTryoutMessages() };
+    return { enabled: true, pings: DefaultPings(), staffRoles: [], archiveMinutes: 10080, onEnd: "archive_lock", names: DefaultTryoutNames(), messages: DefaultTryoutMessages() };
 }
 
 /** Eine Zeile Text: Zeilenumbrüche weg, gekappt. */
@@ -336,6 +336,15 @@ export function PingsOf(input: unknown, previous: ITryoutPings = DefaultPings(),
     };
 }
 
+/** Die Server-Team-Rollen: nur Snowflakes, ohne Doppelte, nie @everyone (die Server-ID), höchstens TRYOUT_STAFF_ROLES_MAX. Alles andere ist kein Array: leer. */
+export function StaffRolesOf(input: unknown, guildId?: string): string[] {
+    if (!Array.isArray(input)) return [];
+
+    const ids = input.filter((id): id is string => typeof id === "string" && /^\d{15,25}$/.test(id) && id !== guildId);
+
+    return [...new Set(ids)].slice(0, TRYOUT_STAFF_ROLES_MAX);
+}
+
 /** Was fehlt oder nicht passt, bleibt beim alten Wert. */
 export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryout(), guildId?: string): ITryoutSettings {
     if (input === null || typeof input !== "object" || Array.isArray(input)) return previous;
@@ -346,7 +355,8 @@ export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryo
         enabled: typeof raw.enabled === "boolean" ? raw.enabled : previous.enabled,
         // Ältere Daten kannten nur „ping“: role, leaders (Führung einzeln) oder none.
         pings: PingsOf(raw.pings ?? (typeof raw.ping === "string" ? { team: { role: "role", leaders: "captain", none: "none" }[raw.ping] } : undefined), previous.pings, guildId),
-        access: TRYOUT_ACCESS.find((access) => access === raw.access) ?? previous.access,
+        // Altes `access` (J-0044) fällt hier weg: es wird nicht gelesen und beim nächsten Speichern nicht mehr geschrieben.
+        staffRoles: raw.staffRoles === undefined ? (previous.staffRoles ?? []) : StaffRolesOf(raw.staffRoles, guildId),
         archiveMinutes: typeof raw.archiveMinutes === "number" && TRYOUT_ARCHIVE_MINUTES.includes(raw.archiveMinutes) ? raw.archiveMinutes : previous.archiveMinutes,
         onEnd: TRYOUT_ENDINGS.find((ending) => ending === raw.onEnd) ?? previous.onEnd,
         names: TryoutNamesOf(raw.names, previous.names ?? DefaultTryoutNames()),

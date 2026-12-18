@@ -5,7 +5,7 @@
  */
 import { GuildMember, OverwriteType, PermissionFlagsBits } from "discord.js";
 import { ITeam, TeamRole } from "../../interfaces/services/teams/ITeams";
-import type { ITryoutPings, ITryoutSettings, TryoutAccess } from "../../interfaces/services/teams/ITryout";
+import type { ITryoutPings, ITryoutSettings } from "../../interfaces/services/teams/ITryout";
 import { TRYOUT_MAX_PINGS } from "../../constants/Tryout";
 
 const P = PermissionFlagsBits;
@@ -17,7 +17,7 @@ export interface ITryoutOverwrite {
     deny: bigint[];
 }
 
-/** Wer ein Team führt: darf Tryouts eintragen (Vorgabe) und wird bei „leaders“ gepingt. */
+/** Wer ein Team führt: darf Tryouts des Teams verwalten. */
 export const TRYOUT_LEADERS: readonly TeamRole[] = ["captain", "cocaptain", "manager"];
 
 /** Niemand außer dem Bot schreibt im Kanal selbst: weder Nachrichten noch eigene Threads. */
@@ -98,16 +98,22 @@ export function MissingTryoutRights(me: Pick<GuildMember, "permissions"> | null)
 }
 
 /**
- * Darf diese Person für das Team Tryouts anlegen und beenden? Wer „Server verwalten“
- * hat (admin), immer. Sonst nach Einstellung: Führung des Teams, jeder im Kader, nur Admins.
+ * Das Server-Team (J-0053): Besitzer, wer „Server verwalten“ hat, und Mitglieder mit einer der
+ * Server-Team-Rollen (Einstellung staffRoles). Es darf Tryouts für alle Teams verwalten.
  */
-export function MayTryout(team: Pick<ITeam, "players">, userId: string, access: TryoutAccess, admin: boolean): boolean {
-    if (admin) return true;
-    if (access === "admins") return false;
+export function IsServerTeam(guild: { ownerId: string }, member: { id: string; permissions: { has(flag: bigint): boolean }; roles: { cache: { has(id: string): boolean } } }, staffRoles: readonly string[]): boolean {
+    return member.id === guild.ownerId || member.permissions.has(P.ManageGuild) || staffRoles.some((id) => member.roles.cache.has(id));
+}
 
-    const mine = team.players.filter((player) => player.discordId === userId);
+/**
+ * Darf diese Person für das Team Tryouts anlegen, beenden, ansehen und Leute einladen?
+ * Das Server-Team (serverTeam, siehe IsServerTeam) für jedes Team; sonst nur die Führung des
+ * Teams selbst: Captain, Co-Captain, Manager. Spieler, Ersatz, Trial und Coach nicht.
+ */
+export function MayTryout(team: Pick<ITeam, "players">, userId: string, serverTeam: boolean): boolean {
+    if (serverTeam) return true;
 
-    return access === "squad" ? mine.length > 0 : mine.some((player) => TRYOUT_LEADERS.includes(player.role));
+    return team.players.some((player) => player.discordId === userId && TRYOUT_LEADERS.includes(player.role));
 }
 
 /** Wen eine Thread-Nachricht erwähnt: das Ergebnis der Ping-Einstellungen, schon auf höchstens 25 gekürzt. */

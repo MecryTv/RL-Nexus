@@ -19,8 +19,10 @@ import { RegisterFonts } from "../builder/RankCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
 import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
-import { MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
+import { IsServerTeam, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
+import { AreaOf, IsPanelModule, PANEL_AREAS, PANEL_MODULES } from "../services/settings/registers";
+import { MAX_SECTION_FIELDS, PanelId, ReadPanelId } from "../services/settings/SettingsModel";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryout, ITryoutEntry, ITryoutSettings } from "../interfaces/services/teams/ITryout";
@@ -37,6 +39,7 @@ const TEXT = "90071992547409964";
 const VOICE = "90071992547409965";
 const ROLE = "90071992547409970";
 const EXTRA = "90071992547409971";
+const EXTRA2 = "90071992547409972";
 const LEA = "1002"; // Captain
 const TOM = "1003"; // Stamm
 const NICO = "1004"; // Manager
@@ -149,6 +152,8 @@ function World(rights = true) {
             added: [] as string[],
             removed: [] as string[],
             members: {
+                /** Wie discord.js: die Mitglieder des Threads (Collection nach ID). */
+                fetch: async () => new Collection<string, any>(thread.added.filter((id: string) => !thread.removed.includes(id)).map((id: string) => [id, { id }] as const)),
                 remove: async (id: string) => {
                     if (thread.archived) throw new Error("Thread is archived");
 
@@ -162,7 +167,7 @@ function World(rights = true) {
             },
             url: `https://discord.com/channels/${GUILD}/thread`,
             isThread: () => true,
-            send: async (payload: any) => void messages.push({ payload, text: json(payload.components.map((part: any) => part.toJSON())) }),
+            send: async (payload: any) => void messages.push({ payload, text: json((payload.components ?? []).map((part: any) => part.toJSON())) }),
             setName: async (name: string) => {
                 if (log.renameGate) await log.renameGate;
                 if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
@@ -230,6 +235,7 @@ function World(rights = true) {
         channel.messages = { fetch: async (messageId: string) => sent.find((message) => message.id === messageId && !message.gone) ?? Promise.reject(new Error("Unknown Message")) };
         channel.threads = {
             cache: new Collection<string, any>(),
+            fetch: async (id: string) => channel.threads.cache.get(id) ?? Promise.reject(new Error("Unknown Channel")),
             create: async (options: any) => {
                 log.threads.push(options);
 
@@ -287,7 +293,7 @@ function World(rights = true) {
     };
 
     const person = (id: string, name: string, over: object = {}): GuildMember => {
-        const member: any = { id, displayName: name, user: { bot: false }, permissions: { has: () => false }, displayAvatarURL: () => `https://cdn/${id}.png`, send: async (payload: any) => {
+        const member: any = { id, displayName: name, user: { bot: false }, permissions: { has: () => false }, roles: { cache: new Collection<string, any>() }, displayAvatarURL: () => `https://cdn/${id}.png`, send: async (payload: any) => {
                 if (log.dmFail) throw new Error("Cannot send messages to this user");
 
                 log.dms.push({ id, payload, text: json(payload.components.map((part: any) => part.toJSON())) });
@@ -1133,14 +1139,16 @@ function checkSettings(): void {
 
     const base = DefaultTryout();
 
-    check("Vorgabe: an, Team-Rolle, Führung darf, 7 Tage, archivieren + sperren", base.enabled && base.pings.person && base.pings.team === "role" && base.pings.extraRole === null && base.access === "leaders" && base.archiveMinutes === 10080 && base.onEnd === "archive_lock");
+    check("Vorgabe: an, Team-Rolle, kein Server-Team, 7 Tage, archivieren + sperren", base.enabled && base.pings.person && base.pings.team === "role" && base.pings.extraRole === null && base.staffRoles.length === 0 && base.archiveMinutes === 10080 && base.onEnd === "archive_lock");
     check("Alte Daten ohne tryout bekommen die Vorgabe", json(NormalizeTeamSettings({ channelId: null }).tryout) === json(base));
     check("Ohne Zeile ebenso", json(NormalizeTeamSettings(null).tryout) === json(base));
 
     const stored = {
         enabled: false,
         pings: { person: false, team: "captainCore", extraRole: ROLE },
+        // Altes Feld aus J-0044: wird beim Einlesen verworfen.
         access: "squad",
+        staffRoles: [EXTRA, EXTRA],
         archiveMinutes: 1440,
         onEnd: "delete",
         // Im alten Format gespeichert (vor J-0047): wird beim Laden zu Bausteinen.
@@ -1151,10 +1159,12 @@ function checkSettings(): void {
 
     check(
         "Gespeichertes im alten Format wird übernommen: Thread-Text, leere Fußzeile bleibt weg, Trenner vor dem Knopf; Abschluss mit Standardtitel",
-        loaded.enabled === false && !loaded.pings.person && loaded.pings.team === "captainCore" && loaded.pings.extraRole === ROLE && loaded.access === "squad" && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.thread.imageTitle === "Hi" && json(loaded.messages.thread.doc.blocks) === json([{ type: "text", body: "{user} da" }, { type: "separator", big: false, line: true }]) && json(texts(loaded.messages.closing.doc)) === json(["### 🏁 Tryout beendet", "Tschüss {user}", "-# {server}"]),
+        loaded.enabled === false && !loaded.pings.person && loaded.pings.team === "captainCore" && loaded.pings.extraRole === ROLE && loaded.staffRoles.join() === EXTRA && !("access" in loaded) && loaded.archiveMinutes === 1440 && loaded.onEnd === "delete" && loaded.messages.thread.imageTitle === "Hi" && json(loaded.messages.thread.doc.blocks) === json([{ type: "text", body: "{user} da" }, { type: "separator", big: false, line: true }]) && json(texts(loaded.messages.closing.doc)) === json(["### 🏁 Tryout beendet", "Tschüss {user}", "-# {server}"]),
         json(loaded)
     );
-    check("Unsinn wird zur Vorgabe", json(NormalizeTeamSettings({ tryout: { enabled: "ja", ping: "x", pings: { person: "ja", team: "x", extraRole: 7 }, access: 3, archiveMinutes: 5, onEnd: "weg", messages: 7 } }).tryout) === json(base));
+    check("Server-Team-Rollen beim Einlesen: nur Snowflakes, ohne Doppelte, nie @everyone, höchstens 25", json(TryoutOf({ staffRoles: [EXTRA, EXTRA, "abc", GUILD, 7, null, EXTRA2] }, DefaultTryout(), GUILD).staffRoles) === json([EXTRA, EXTRA2]) && TryoutOf({ staffRoles: Array.from({ length: 40 }, (_, i) => `9007199254740${100 + i}`) }).staffRoles.length === 25 && TryoutOf({ staffRoles: "x" }, { ...DefaultTryout(), staffRoles: [EXTRA] }).staffRoles.length === 0 && TryoutOf({}, { ...DefaultTryout(), staffRoles: [EXTRA] }).staffRoles.join() === EXTRA);
+    check("Alte `access`-Werte fallen beim Einlesen weg, auch bei Daten ohne staffRoles", !("access" in TryoutOf({ access: "admins", enabled: true })) && !("access" in NormalizeTeamSettings({ tryout: { access: "squad" } }).tryout) && NormalizeTeamSettings({ tryout: { access: "squad" } }).tryout.staffRoles.length === 0);
+    check("Unsinn wird zur Vorgabe", json(NormalizeTeamSettings({ tryout: { enabled: "ja", ping: "x", pings: { person: "ja", team: "x", extraRole: 7 }, access: 3, staffRoles: "x", archiveMinutes: 5, onEnd: "weg", messages: 7 } }).tryout) === json(base));
     check("Altformat: Text höchstens 400, Fußzeile höchstens 120, Zeilenumbruch in der Fußzeile weg", (() => {
         const long = TryoutMessagesOf({ thread: { text: "a".repeat(900), footer: `${"b".repeat(300)}
 x` } }, undefined).thread;
@@ -1203,7 +1213,7 @@ x` } }, undefined).thread;
 
     check("API: ohne tryout nichts zu prüfen", bad(undefined) === "");
     check("API: gültige Einstellungen gehen durch", bad(stored) === "");
-    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { pings: [] }, { pings: { team: "alle" } }, { pings: { person: "ja" } }, { pings: { extraRole: "abc" } }, { pings: { extraRole: 5 } }, { pings: { extraRole: GUILD } }, { access: "jeder" }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { thread: 1 } }, { messages: { channel: { accent: "rot" } } }, { messages: { channel: { showCount: "ja" } } }, { messages: { thread: { showAvatar: 1 } } }].every((input) => bad(input) !== ""));
+    check("API: Unsinn wird abgelehnt", [null, 5, [], { enabled: "ja" }, { pings: [] }, { pings: { team: "alle" } }, { pings: { person: "ja" } }, { pings: { extraRole: "abc" } }, { pings: { extraRole: 5 } }, { pings: { extraRole: GUILD } }, { staffRoles: "x" }, { staffRoles: ["abc"] }, { staffRoles: [GUILD] }, { staffRoles: Array.from({ length: 26 }, (_, i) => `9007199254740${100 + i}`) }, { archiveMinutes: 60 }, { onEnd: "x" }, { messages: [] }, { messages: { thread: 1 } }, { messages: { channel: { accent: "rot" } } }, { messages: { channel: { showCount: "ja" } } }, { messages: { thread: { showAvatar: 1 } } }].every((input) => bad(input) !== ""));
     check("API: zu langer Text und zu lange Fußzeile", bad({ messages: { thread: { text: "a".repeat(401) } } }).includes("400") && bad({ messages: { closing: { footer: "a".repeat(121) } } }).includes("120"));
     check("API: Bildtitel, Bild-Untertitel und Ablauf haben ihre Grenzen", bad({ messages: { channel: { imageTitle: "a".repeat(41) } } }).includes("40") && bad({ messages: { channel: { imageSubtitle: "a".repeat(81) } } }).includes("80") && bad({ messages: { channel: { steps: "a".repeat(401) } } }).includes("400"));
     check("API: Pings mit null als Rolle, Farbe und Schalter gehen durch", bad({ pings: { person: false, team: "captain", extraRole: null }, messages: { channel: { accent: "#00ff00", showCount: false }, thread: { showAvatar: false } } }) === "");
@@ -1220,11 +1230,23 @@ function checkRights(): void {
 
     const team = Team(1, "Team Phoenix");
 
-    check("Führung (Captain, Manager) darf, Stamm nicht", MayTryout(team, LEA, "leaders", false) && MayTryout(team, NICO, "leaders", false) && !MayTryout(team, TOM, "leaders", false));
-    check("Fremde dürfen nie, auch bei „Kader“", !MayTryout(team, MAX, "leaders", false) && !MayTryout(team, MAX, "squad", false));
-    check("„Jeder im Kader“: auch der Stamm", MayTryout(team, TOM, "squad", false));
-    check("„Nur Admins“: die Führung nicht, wer Server verwaltet immer", !MayTryout(team, LEA, "admins", false) && MayTryout(team, MAX, "admins", true) && MayTryout(team, MAX, "leaders", true));
-    check("Ein Captain eines anderen Teams darf hier nicht", !MayTryout(Team(2, "Nova", { players: [{ discordId: JANA, role: "captain" }] as ITeam["players"] }), LEA, "leaders", false));
+    check("Führung (Captain, Manager) darf, Stamm nicht", MayTryout(team, LEA, false) && MayTryout(team, NICO, false) && !MayTryout(team, TOM, false));
+    check("Fremde dürfen nie", !MayTryout(team, MAX, false));
+    check("Das Server-Team darf für jedes Team, auch als Fremder", MayTryout(team, MAX, true));
+    check("Ein Captain eines anderen Teams darf hier nicht", !MayTryout(Team(2, "Nova", { players: [{ discordId: JANA, role: "captain" }] as ITeam["players"] }), LEA, false));
+
+    // J-0053: die feste Matrix je Aufgabe im Team.
+    const roleOf = (role: ITeam["players"][number]["role"]) => Team(3, "Matrix", { players: [{ discordId: "7001", role }] as ITeam["players"] });
+    const matrix = Object.fromEntries((["captain", "cocaptain", "manager", "player", "sub", "trial", "coach"] as const).map((role) => [role, MayTryout(roleOf(role), "7001", false)]));
+
+    check("Matrix: Captain, Co-Captain, Manager ja - Player, Sub, Trial, Coach nein", matrix.captain && matrix.cocaptain && matrix.manager && !matrix.player && !matrix.sub && !matrix.trial && !matrix.coach, json(matrix));
+
+    const mine = (over: object) => ({ id: "7002", permissions: { has: () => false }, roles: { cache: new Collection<string, unknown>() }, ...over }) as never;
+
+    check("Server-Team: Besitzer ja", IsServerTeam({ ownerId: "7002" }, mine({}), []));
+    check("Server-Team: „Server verwalten“ ja", IsServerTeam({ ownerId: "x" }, mine({ permissions: { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild } }), []));
+    check("Server-Team: Mitglied mit einer Staff-Rolle ja", IsServerTeam({ ownerId: "x" }, mine({ roles: { cache: new Collection([[EXTRA, {}]]) } }), [ROLE, EXTRA]));
+    check("Server-Team: ohne Staff-Rolle nein, auch bei leerer Liste", !IsServerTeam({ ownerId: "x" }, mine({ roles: { cache: new Collection([[EXTRA, {}]]) } }), [ROLE]) && !IsServerTeam({ ownerId: "x" }, mine({}), []));
 
     const ping = (team: ITeam, pings: Partial<ITryoutSettings["pings"]>, userId = MAX, exists: (id: string) => boolean = () => true) => TryoutPings(team, { person: false, team: "none", extraRole: null, ...pings }, userId, exists);
 
@@ -1569,9 +1591,8 @@ async function checkStart(): Promise<void> {
 
     state.tryout = { ...state.tryout, enabled: false };
     check("Tryouts aus: /tryout antwortet, dass es gerade nicht geht", (await fail(() => service.Start(world.guild, { teamId: 1, target: world.person("1012", "Neu3"), staff }))).includes("aus"));
-    state.tryout = { ...state.tryout, enabled: true, access: "squad" };
-    check("Einstellung „Jeder im Kader“ lässt den Stamm zu", (await service.Start(world.guild, { teamId: 1, target: world.person("1011", "Neu2"), staff: who(world, TOM) })).tryout.staffId === TOM);
-    state.tryout = { ...state.tryout, access: "leaders" };
+    state.tryout = { ...state.tryout, enabled: true };
+    check("Der Stamm darf keine Tryouts anlegen, auch nicht in seinem Team", (await fail(() => service.Start(world.guild, { teamId: 1, target: world.person("1011", "Neu2"), staff: who(world, TOM) }))).includes("keine Tryouts"));
 
     world.log.rightsFail = true;
 
@@ -2689,7 +2710,194 @@ async function checkList(): Promise<void> {
     const help = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
 
     check("/tryouts ist nicht mehr registriert: keine Befehlsdatei, kein Befehl mit dem Namen", !existsSync(join(commands, "user", "Tryouts.ts")) && registered.length === 0);
-    check("/tryout list bleibt (neben add, end, message), die Hilfe kennt /tryouts nicht mehr", ["add", "end", "list", "message"].every((name) => data.options.some((option) => option.name === name)) && !/^\s{4}tryouts:/m.test(help) && !help.includes('"/tryouts"') && !readFileSync(join(__dirname, "..", "..", "docs", "Teams.md"), "utf8").includes("/tryouts`"));
+    check("/tryout list bleibt (neben add, end, invite), die Hilfe kennt /tryouts nicht mehr", ["add", "end", "list", "invite"].every((name) => data.options.some((option) => option.name === name)) && !/^\s{4}tryouts:/m.test(help) && !help.includes('"/tryouts"') && !readFileSync(join(__dirname, "..", "..", "docs", "Teams.md"), "utf8").includes("/tryouts`"));
+}
+
+/** J-0053: wer darf was (mit dem nachgebauten Server), /tryout invite, Befehl, Hilfe und das Einstellungs-Modul. */
+async function checkAccess(): Promise<void> {
+    console.log("\n  — Rechte, Einladen, Einstellungen (J-0053) —");
+
+    const OWNER = "owner";
+    const STAFF = "1020";
+    const NOVA_CAPTAIN = "1021";
+    const novaTeam = (players: ITeam["players"]) => Team(2, "Team Nova", { players, roleId: null, channels: { ...EmptyChannels(), textIds: [], voiceIds: [] } });
+    const setup = (settings: Partial<ITryoutSettings> = {}) => {
+        const built = Setup({ settings, teams: [Team(1, "Team Phoenix"), novaTeam([{ discordId: NOVA_CAPTAIN, role: "captain" }] as ITeam["players"])] });
+
+        built.world.person(OWNER, "Besitzer");
+        built.world.person(NOVA_CAPTAIN, "Nova-Captain");
+        (built.world.person(STAFF, "Staff") as any).roles.cache.set(EXTRA, { id: EXTRA });
+
+        return built;
+    };
+
+    {
+        const { world, service } = setup({ staffRoles: [EXTRA] });
+        const names = async (id: string) => (await service.TeamsFor(world.guild, who(world, id))).map((team) => team.name).join();
+
+        check("Teams des Befehls: Captain nur das eigene, Server-Team (Staff-Rolle, Besitzer, Server verwalten) beide", (await names(LEA)) === "Team Phoenix" && (await names(NOVA_CAPTAIN)) === "Team Nova" && (await names(STAFF)) === "Team Phoenix,Team Nova" && (await names(OWNER)) === "Team Phoenix,Team Nova" && (await names(ADMIN)) === "Team Phoenix,Team Nova", await names(STAFF));
+        check("Teams des Befehls: Stamm und Fremde bekommen keins", (await names(TOM)) === "" && (await names(JANA)) === "");
+        check("Staff-Rolle legt für ein fremdes Team ein Tryout an", (await service.Start(world.guild, { teamId: 2, target: who(world, MAX), staff: who(world, STAFF) })).tryout.staffId === STAFF);
+        check("Besitzer legt an", (await service.Start(world.guild, { teamId: 1, target: who(world, JANA), staff: who(world, OWNER) })).tryout.staffId === OWNER);
+        check("Captain eines anderen Teams darf für Phoenix nicht", (await fail(() => service.Start(world.guild, { teamId: 1, target: who(world, BOTUSER), staff: who(world, NOVA_CAPTAIN) }))).includes("keine Tryouts"));
+    }
+
+    {
+        // Ohne die Rolle in den Einstellungen ist die Staff-Rolle nichts wert.
+        const { world, service } = setup({ staffRoles: [] });
+
+        check("Staff-Rolle zählt nur, wenn sie in den Einstellungen steht", (await fail(() => service.Start(world.guild, { teamId: 2, target: who(world, MAX), staff: who(world, STAFF) }))).includes("keine Tryouts"));
+    }
+
+    {
+        // Spieler, Ersatz, Trial und Coach: nie, auch im eigenen Team.
+        const roles = ["player", "sub", "trial", "coach", "cocaptain"] as const;
+        const results: Record<string, string> = {};
+
+        for (const role of roles) {
+            const { world, service } = Setup({ teams: [Team(1, "Team Phoenix", { players: [{ discordId: LEA, role }] as ITeam["players"] })] });
+
+            results[role] = await fail(() => service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) }));
+        }
+
+        check("Anlegen im eigenen Team: Co-Captain ja, Player/Sub/Trial/Coach nein", results.cocaptain === "" && roles.filter((role) => role !== "cocaptain").every((role) => results[role]!.includes("keine Tryouts")), json(results));
+    }
+
+    {
+        const { world, state, service } = setup({ staffRoles: [EXTRA] });
+        const phoenix = (await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) })).tryout;
+        const nova = (await service.Start(world.guild, { teamId: 2, target: who(world, JANA), staff: who(world, NOVA_CAPTAIN) })).tryout;
+        const may = (id: string, tryout: ITryout) => service.MayEnd(world.guild, tryout, who(world, id));
+
+        check("Beenden/Sehen/Einladen: Staff-Rolle für beide Teams, Captain nur im eigenen, Stamm nie", (await may(STAFF, phoenix)) && (await may(STAFF, nova)) && (await may(NICO, phoenix)) && !(await may(NICO, nova)) && !(await may(NOVA_CAPTAIN, phoenix)) && !(await may(TOM, phoenix)));
+        check("Der Ersteller darf sein Tryout weiter beenden, auch nach einem Teamwechsel", await (async () => {
+            state.teams[0]!.players = [{ discordId: TOM, role: "player" }] as ITeam["players"];
+
+            return may(LEA, phoenix);
+        })());
+        check("Liste (Staff-Rolle): beide Tryouts, Liste (Nova-Captain): nur das eigene", (await service.Active(world.guild)).length === 2 && json((await service.ListFor(world.guild, who(world, STAFF))).components.map((part: any) => part.toJSON())).includes("Jana") && !json((await service.ListFor(world.guild, who(world, NOVA_CAPTAIN))).components.map((part: any) => part.toJSON())).includes("Max"));
+
+        const typed = async (id: string, value: string) => {
+            let answer: { name: string; value: string }[] = [];
+
+            await service.Suggest({ guild: world.guild, member: who(world, id), options: { getFocused: () => ({ name: "tryout", value }) }, respond: async (list: typeof answer) => void (answer = list) } as never);
+
+            return answer.map((entry) => entry.name).join("|");
+        };
+
+        check("Vorschläge folgen derselben Regel", (await typed(STAFF, "")).includes("Max") && (await typed(STAFF, "")).includes("Jana") && (await typed(NOVA_CAPTAIN, "")) === "Jana · Team Nova" && (await typed(TOM, "")) === "");
+    }
+
+    {
+        // /tryout invite
+        const { world, state, service } = setup({ staffRoles: [EXTRA] });
+        const { tryout, thread } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        const channel = world.channels.get(tryout.channelId);
+        const invite = (target: string, staff: string, tryoutId = tryout.id) => service.Invite(world.guild, { tryoutId, target: who(world, target), staff: who(world, staff) });
+        const raw = thread as any;
+
+        check("Einladen (Captain): Person im Thread, Rechte im Kanal, Hinweis im Thread, ohne Erwähnung", await (async () => {
+            const done = await invite(STAFF, LEA);
+
+            return done.thread.id === thread.id && raw.added.includes(STAFF) && channel.permissionOverwrites.map.get(STAFF)?.ViewChannel === true && channel.permissionOverwrites.map.get(STAFF)?.SendMessagesInThreads === true && channel.permissionOverwrites.map.get(STAFF)?.SendMessages === false && done.note === null && raw.messages.at(-1).payload.content.includes("Lea hat Staff") && raw.messages.at(-1).payload.allowedMentions.parse.length === 0;
+        })());
+        check("Schon im Thread: klare Meldung, keine zweite Einladung", (await fail(() => invite(STAFF, LEA))).includes("schon im Thread") && raw.added.filter((id: string) => id === STAFF).length === 1);
+        check("Wer das Tryout macht, wird nicht eingeladen (steht schon drin)", (await fail(() => invite(MAX, LEA))).includes("macht dieses Tryout selbst"));
+        check("Ein Bot wird nicht eingeladen", (await fail(() => invite(BOTUSER, LEA))).includes("Bot"));
+        check("Ohne Recht (Stamm, Fremde, fremder Captain): abgelehnt, niemand dazu", (await fail(() => invite(JANA, TOM))).includes("kein Recht") && (await fail(() => invite(JANA, NOVA_CAPTAIN))).includes("kein Recht") && !raw.added.includes(JANA) && !channel.permissionOverwrites.map.has(JANA));
+        check("Staff-Rolle darf einladen", (await invite(JANA, STAFF)).thread.id === thread.id && raw.added.includes(JANA));
+        check("Unbekanntes Tryout", (await fail(() => invite(TOM, LEA, 999))).includes("läuft nicht mehr"));
+
+        // Kanal oder Thread weg, Bot ohne Rechte, Discord lehnt ab.
+        const fresh = setup();
+        const started = await fresh.service.Start(fresh.world.guild, { teamId: 1, target: who(fresh.world, MAX), staff: who(fresh.world, LEA) });
+        const again = (target: string) => fresh.service.Invite(fresh.world.guild, { tryoutId: started.tryout.id, target: who(fresh.world, target), staff: who(fresh.world, LEA) });
+        const target = fresh.world.channels.get(started.tryout.channelId);
+        const guest = fresh.world.person("1030", "Gast");
+        const guest2 = fresh.world.person("1031", "Gast2");
+        const guest3 = fresh.world.person("1032", "Gast3");
+
+        fresh.world.log.lacks = true;
+        check("Dem Bot fehlen Rechte im Kanal: benannt, niemand dazu", (await fail(() => again(JANA))).includes("fehlt mir") && !(started.thread as any).added.includes(JANA));
+        fresh.world.log.lacks = false;
+
+        fresh.world.log.notMembers.add(JANA);
+        check("Discord lehnt das Hinzufügen ab: Meldung, die eben gesetzten Rechte sind wieder weg", (await fail(() => again(JANA))).includes("nicht in den Thread holen") && !target.permissionOverwrites.map.has(JANA));
+        fresh.world.log.notMembers.delete(JANA);
+
+        fresh.world.log.rightsFail = true;
+        check("Rechte im Kanal nicht setzbar: Person kommt in den Thread, Hinweis im Ergebnis", await (async () => {
+            const done = await again(guest.id);
+
+            return (started.thread as any).added.includes(guest.id) && !!done.note;
+        })());
+        fresh.world.log.rightsFail = false;
+
+        (started.thread as any).archived = true;
+        check("Archivierter Thread wird zum Einladen geöffnet", (await again(guest2.id)).thread.id === started.thread.id && (started.thread as any).archived === false);
+
+        fresh.world.channels.delete(started.thread.id);
+        (target.threads.cache as Collection<string, unknown>).delete(started.thread.id);
+        check("Thread weg: klare Meldung", (await fail(() => fresh.service.Invite(fresh.world.guild, { tryoutId: started.tryout.id, target: who(fresh.world, JANA), staff: who(fresh.world, LEA) }))).includes("Thread"));
+
+        fresh.world.channels.delete(started.tryout.channelId);
+        check("Kanal weg: klare Meldung", (await fail(() => again(JANA))).includes("Kanal"));
+
+        const gone = setup();
+        const ended = await gone.service.Start(gone.world.guild, { teamId: 1, target: who(gone.world, MAX), staff: who(gone.world, LEA) });
+
+        await gone.service.End(gone.world.guild, ended.tryout.id);
+        check("Beendetes Tryout: „läuft nicht mehr“", (await fail(() => gone.service.Invite(gone.world.guild, { tryoutId: ended.tryout.id, target: who(gone.world, JANA), staff: who(gone.world, LEA) }))).includes("nicht mehr"));
+
+        state.tryout = { ...state.tryout, enabled: false };
+        check("Tryouts aus: auch Einladen sagt es", (await fail(() => invite(NICO, LEA))).includes("aus"));
+    }
+
+    {
+        // Der Aufräumlauf lässt Eingeladene stehen, solange das Tryout läuft - und räumt sie danach weg.
+        const { world, service } = setup();
+        const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+        const channel = world.channels.get(tryout.channelId);
+
+        await service.Invite(world.guild, { tryoutId: tryout.id, target: who(world, JANA), staff: who(world, LEA) });
+        await service.SweepGuild(world.guild);
+        check("Aufräumen: Eingeladene im laufenden Tryout behalten ihre Rechte", channel.permissionOverwrites.map.has(JANA) && channel.permissionOverwrites.map.has(MAX));
+
+        await service.End(world.guild, tryout.id);
+        await service.SweepGuild(world.guild);
+        check("Aufräumen nach dem Ende: auch die Eingeladene verliert die Rechte", !channel.permissionOverwrites.map.has(JANA) && !channel.permissionOverwrites.map.has(MAX));
+    }
+
+    // Befehl und Hilfe
+    const command = new TryoutCommand(VIEW_CLIENT).data.toJSON() as { options: { name: string; options?: { name: string; required?: boolean; autocomplete?: boolean }[] }[] };
+    const invited = command.options.find((option) => option.name === "invite");
+    const catalog = readFileSync(join(__dirname, "..", "constants", "HelpCatalog.ts"), "utf8");
+    const tryoutHelp = catalog.slice(catalog.indexOf("    tryout: {"), catalog.indexOf("    abmeldungen: {"));
+
+    check("Befehl: kein „message“, dafür „invite“ mit tryout (Autocomplete) und user", !command.options.some((option) => option.name === "message") && !!invited && invited.options?.find((option) => option.name === "tryout")?.autocomplete === true && invited.options?.find((option) => option.name === "user")?.required === true);
+    check("Hilfe: /tryout message raus, invite rein, wer = Team plus Server-Team", !/^\s{12}message: \{/m.test(tryoutHelp) && /^\s{12}invite: \{/m.test(tryoutHelp) && tryoutHelp.includes("Server-Team") && !tryoutHelp.includes("einstellbar"));
+
+    // Kein alter Rechte-Schalter mehr im Bot-Code (nur das Verwerfen alter Daten in constants/Tryout.ts, ohne den Typ).
+    const scan = (dir: string): string[] => readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? (name === "public" || name === "client" ? [] : scan(join(dir, name))) : /\.ts$/.test(name) && name !== "CheckTryout.ts" ? [join(dir, name)] : []));
+    const old = scan(join(__dirname, "..")).filter((file) => /TryoutAccess|TRYOUT_ACCESS|tryout\.access/.test(readFileSync(file, "utf8")));
+
+    check("Kein TryoutAccess/TRYOUT_ACCESS/tryout.access mehr im Bot-Code", old.length === 0, old.join(", "));
+
+    // Einstellungen: Modul Tryouts
+    const panel = PANEL_MODULES.tryouts;
+    const fields = panel.sections.flatMap((section) => section.fields);
+    const keys = fields.map((field) => field.key);
+    const settings = World().guild;
+    const teamService = new TeamService({} as BotClient);
+    const previous = { ...DefaultTeamSettings() };
+    const apply = (key: string, value: unknown) => teamService.CleanSettings(settings, { tryout: fields.find((field) => field.key === key)!.set(value as never, previous.tryout as never) }, previous).tryout;
+
+    check("Einstellungen: Modul „Tryouts“ steht im Panel und in den Bereichen, hängt am Teams-Modul", !!panel && panel.module === "teams" && PANEL_AREAS.some((area) => area.ids.includes("tryouts")) && AreaOf("tryouts") === "Rocket League" && IsPanelModule("tryouts"));
+    check("Einstellungen: an/aus, Server-Team, Pings, Archivzeit, Ende, drei Namen - closing steht in dashOnly", ["enabled", "staffRoles", "pingPerson", "pingTeam", "pingRole", "archiveMinutes", "onEnd", "name-channel", "name-channelSolo", "name-thread"].every((key) => keys.includes(key)) && panel.dashOnly.some((entry) => entry.includes("closing")) && fields.length <= MAX_SECTION_FIELDS && panel.sections.every((section) => section.fields.length <= MAX_SECTION_FIELDS));
+    check("Einstellungen: Texte-Knopf öffnet das Panel (Werkzeug „texts“)", panel.tools?.[0]?.key === "texts" && typeof panel.open === "function" && ReadPanelId(PanelId("e", "tryouts", "texts"))?.step === "e");
+    check("Einstellungen: Server-Team speichern säubert (nur bekannte Rollen, keine Doppelten, nie @everyone)", json(apply("staffRoles", [EXTRA, EXTRA, GUILD, "42", "90071992547409999"]).staffRoles) === json([EXTRA]), json(apply("staffRoles", [EXTRA, EXTRA, GUILD, "42"]).staffRoles));
+    check("Einstellungen: Archivzeit, Ende, Namen und Pings gehen durch den Weg des Dashboards", apply("archiveMinutes", "1440").archiveMinutes === 1440 && apply("onEnd", "delete").onEnd === "delete" && apply("name-thread", "Probe-{user}").names.thread === "Probe-{user}" && apply("pingTeam", "captain").pings.team === "captain" && apply("pingPerson", false).pings.person === false && apply("enabled", false).enabled === false);
+    check("Einstellungen: Anzeige der Archivzeit passt zu den Auswahlwerten", String(DefaultTryout().archiveMinutes) === fields.find((field) => field.key === "archiveMinutes")!.get(DefaultTryout()) && !!fields.find((field) => field.key === "archiveMinutes")!.choices?.some(([key]) => key === fields.find((field) => field.key === "archiveMinutes")!.get(DefaultTryout())));
 }
 
 async function main(): Promise<void> {
@@ -2705,6 +2913,7 @@ async function main(): Promise<void> {
     await checkStart();
     await checkEnd();
     await checkSweep();
+    await checkAccess();
     await checkButtons();
     await checkList();
     await checkApi();

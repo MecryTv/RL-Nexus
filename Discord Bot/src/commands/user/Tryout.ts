@@ -9,8 +9,9 @@ import { Name } from "../../builder/TeamMoveView";
 
 /**
  * /tryout (J-0044): Probetraining im Tryout-Kanal des Teams anlegen, beenden, auflisten
- * und die Texte ändern. Wer es nutzen darf, steht in den Einstellungen des
- * Teams-Moduls (Vorgabe: Captain, Co-Captain, Manager). Siehe docs/Teams.md.
+ * und jemanden einladen (J-0053). Dürfen: Captain, Co-Captain und Manager des Teams sowie das
+ * Server-Team (Besitzer, „Server verwalten“, Server-Team-Rollen aus /einstellungen → Tryouts).
+ * Die Texte und Namen ändert man in /einstellungen. Siehe docs/Teams.md.
  */
 export default class Tryout extends Command {
     constructor(client: BotClient) {
@@ -41,7 +42,13 @@ export default class Tryout extends Command {
                     .addStringOption((option) => option.setName("tryout").setDescription("Welches Tryout").setRequired(true).setAutocomplete(true))
             )
             .addSubcommand((sub) => sub.setName("list").setDescription("Zeigt die laufenden Tryouts"))
-            .addSubcommand((sub) => sub.setName("message").setDescription("Ändert die Texte der Tryouts (Server verwalten)")) as never;
+            .addSubcommand((sub) =>
+                sub
+                    .setName("invite")
+                    .setDescription("Holt in einem Ausnahmefall jemanden in den Thread eines Tryouts")
+                    .addStringOption((option) => option.setName("tryout").setDescription("Welches Tryout").setRequired(true).setAutocomplete(true))
+                    .addUserOption((option) => option.setName("user").setDescription("Wer dazukommt").setRequired(true))
+            ) as never;
     }
 
     async AutoComplete(interaction: AutocompleteInteraction): Promise<void> {
@@ -88,8 +95,22 @@ export default class Tryout extends Command {
                     return void (await interaction.reply((await service.ListFor(guild, member)) as never));
                 }
 
+                case "invite": {
+                    const target = interaction.options.getMember("user");
+
+                    if (!(target instanceof GuildMember)) throw new TeamError("Diese Person ist nicht auf dem Server.");
+
+                    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+                    const { thread, tryout, note } = await service.Invite(guild, { tryoutId: Number(interaction.options.getString("tryout", true)), target, staff: member });
+                    const text = `<@${target.id}> ist jetzt im Thread zum Tryout von <@${tryout.userId}>: ${thread.url}${note ? `
+${note}` : ""}`;
+
+                    return void (await interaction.editReply(TryoutNote(text, note ? "warn" : "ok") as never));
+                }
+
                 default:
-                    return void (await interaction.reply((await service.Panel(guild, member)) as never));
+                    throw new TeamError("Diesen Befehl gibt es nicht.");
             }
         } catch (error) {
             if (!(error instanceof TeamError)) throw error;

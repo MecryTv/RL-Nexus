@@ -772,7 +772,8 @@ export default class TeamService {
         const messages = Object.fromEntries(
             (["channel", "thread", "closing"] as const).map((kind) => [kind, { ...parsed.messages[kind], doc: CleanDoc(parsed.messages[kind].doc, guild.id) ?? previous.messages[kind].doc }])
         ) as ITeamSettings["tryout"]["messages"];
-        const tryout = { ...parsed, messages };
+        // Server-Team-Rollen, die es nicht mehr gibt, fallen weg.
+        const tryout = { ...parsed, messages, staffRoles: parsed.staffRoles.filter((id) => guild.roles.cache.has(id)) };
         const role = tryout.pings.extraRole;
 
         return role && !guild.roles.cache.has(role) ? { ...tryout, pings: { ...tryout.pings, extraRole: null } } : tryout;

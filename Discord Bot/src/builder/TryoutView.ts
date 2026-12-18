@@ -44,7 +44,7 @@ import type { ITryoutMentions } from "../services/teams/Tryout";
 
 /**
  * Tryouts (J-0044): die Nachrichten im Kanal und im Thread (Banner-Bild plus Container, Entwurf
- * „Banner-Karte“), die Antworten auf /tryout und das Panel /tryout message.
+ * „Banner-Karte“), die Antworten auf /tryout und das Panel hinter /einstellungen › Tryouts › „Texte & Kanäle“.
  */
 
 const RED = "#ff1e2d";
@@ -473,7 +473,7 @@ export function PingsSummary(pings: ITryoutPings, roleName?: string | null): str
     return parts.join(", ") || "niemand";
 }
 
-/** Das Panel /tryout message: Auswahl der Nachricht, ihre Texte, Bearbeiten, Vorschau, Standard und Pings oder Aktualisieren. */
+/** Das Panel hinter /einstellungen › Tryouts (früher /tryout message): Auswahl der Nachricht, ihre Texte, Bearbeiten, Vorschau, Standard und Pings oder Aktualisieren. */
 export function TryoutPanelMessage(settings: Pick<ITryoutSettings, "messages" | "pings">, kind: TryoutMessageKind): ITryoutPayload {
     const shown: TryoutMessageKind = kind === "thread" ? "thread" : "channel";
     const card = new ComponentV2Builder({ accentColor: RED })

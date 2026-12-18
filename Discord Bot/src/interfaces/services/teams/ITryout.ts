@@ -51,9 +51,6 @@ export interface ITryoutPings {
     extraRole: string | null;
 }
 
-/** Wer /tryout nutzen darf (zusätzlich immer: wer „Server verwalten“ hat). "leaders": Captain, Co-Captain, Manager des Teams. "squad": jeder im Kader des Teams. "admins": nur Server-Verwalter. */
-export type TryoutAccess = "leaders" | "squad" | "admins";
-
 /** Was beim Beenden mit dem Thread geschieht. */
 export type TryoutEnding = "archive_lock" | "archive" | "delete";
 
@@ -72,7 +69,11 @@ export interface ITryoutNames {
 export interface ITryoutSettings {
     enabled: boolean;
     pings: ITryoutPings;
-    access: TryoutAccess;
+    /**
+     * Server-Team (J-0053): Rollen, deren Mitglieder wie Besitzer und „Server verwalten“ für alle Teams
+     * Tryouts anlegen, beenden, einsehen und Leute einladen dürfen. Discord-Rollen-IDs, höchstens 25.
+     */
+    staffRoles: string[];
     /** Discord schließt den Thread nach so vielen Minuten Ruhe: 1440, 4320 oder 10080. */
     archiveMinutes: number;
     onEnd: TryoutEnding;

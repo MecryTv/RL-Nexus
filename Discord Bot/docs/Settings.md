@@ -8,18 +8,18 @@ Spec: `Admin Dashboard/docs/superpowers/specs/2026-11-01-einstellungen-panel-des
 
 | Schritt | Was passiert |
 |---|---|
-| `/einstellungen` ohne Modul | Übersicht: alle 23 Module als Kacheln (an/aus), je Bereich der Dashboard-Leiste ein Abschnitt, auf so viele Bilder verteilt wie nötig; Module ohne eigene Einstellungen blass. Darunter das Menü „Modul wählen“ |
+| `/einstellungen` ohne Modul | Übersicht: alle 25 Module als Kacheln (an/aus), je Bereich der Dashboard-Leiste ein Abschnitt, auf so viele Bilder verteilt wie nötig; Module ohne eigene Einstellungen blass. Darunter das Menü „Modul wählen“ |
 | Module ohne eigene Einstellungen | Self Roles, Rollen-Listen, Giveaways, Umfragen, Custom Message: ein Satz, warum, dazu nur „🔌 Modul an/aus“, „◀ Alle Module“ und „Dashboard“ (A1) |
 | `/einstellungen modul:Tickets` | Panel: Übersicht als Bild, jede Einstellung eine nummerierte Kachel mit ihrem Wert, gruppiert in Abschnitte, darunter „Nur im Dashboard“ |
 | Menü „Was willst du ändern?“ | Die Kachel leuchtet, darunter das passende Feld: Kanal- oder Rollen-Auswahl (mit „Keiner“), Knöpfe An/Aus, ein Menü mit den Möglichkeiten oder „Ändern“ für ein Fenster (Zahl, Text, Stufen) |
 | Nach dem Speichern | Bild neu, geänderte Kachel golden, „✅ Einstellung: alt → neu“ und „↩ Rückgängig“ |
-| Knöpfe | „🔌 Modul an/aus“ (nicht bei Level und Backups), „📨 Panel senden“ (Tickets), „◀ Alle Module“, „Dashboard“ |
+| Knöpfe | „🔌 Modul an/aus“ (nicht bei Level, Backups und Tryouts), „✏️ Texte & Kanäle“ (Tryouts: öffnet das Panel für Texte, Namen mit Vorschau und „Kanäle aktualisieren“, Schritt `e`), „📨 Panel senden“ (Tickets), „◀ Alle Module“, „Dashboard“ |
 
 Wer darf: wer „Server verwalten“ hat (oder der Owner), wie bei den Einstellungen im Dashboard. Der Befehl ist für alle anderen in Discord ausgeblendet (`setDefaultMemberPermissions`), jeder Klick prüft es trotzdem.
 
 ## Module
 
-Aus den Registern erzeugt (Stand 09.11.2026). Gallery fehlt: nichts einzustellen, ausschalten geht nicht.
+Aus den Registern erzeugt (Stand 09.11.2026, Tryouts ergänzt am 18.12.2026). Tryouts hat keinen eigenen Modul-Schalter: es hängt am Modul „RL Team-Übersicht“, an/aus steht im Feld „Tryouts“. Gallery fehlt: nichts einzustellen, ausschalten geht nicht.
 
 | Bereich | Modul | Im Panel | Nur im Dashboard |
 |---|---|---|---|
@@ -28,6 +28,7 @@ Aus den Registern erzeugt (Stand 09.11.2026). Gallery fehlt: nichts einzustellen
 | Rocket League | 2, 4 & 6 Mans | 12: Warteschlangen (2 Mans, 4 Mans, 6 Mans, Rauswurf nach) · Runden (Kanal, Kategorie, Sprachkanäle, DM beim Start, Ergebnis bestätigen) · Wertung (Start-MMR, Höchste Änderung, Rangliste öffentlich) | Stufen, Texte für Panel, Runde, Ergebnis und DM |
 | Rocket League | Looking for | 9: Suchen (Spieler-Suche, Spieler-Forum, Team-Suche, Team-Forum) · Meldung ans Team (Kanal, Ping-Rollen) · Regeln (Fragen, Schließen nach, Dürfen beenden) | Fragen, Tags, Beitrags- und DM-Texte, Panel |
 | Rocket League | RL Team-Übersicht | 14: Übersicht (Kanal, Anzeige, MMR, Ränge zeigen als, Aufgaben zeigen als, Teams je Kategorie) · Rollen im Kader (Rollen vergeben, Captain, Co-Captain, Stamm, Ersatz, Trial, Coach, Manager) | Teams und Kader, Formel, Karten-Design, Abzeichen, Reihenfolge, Texte und Bilder des Hubs |
+| Rocket League | Tryouts (J-0053) | 10: Allgemein (Tryouts an/aus, Server-Team, Archivzeit, Beim Ende) · Pings (Person pingen, Team pingen, Zusätzliche Rolle) · Namen (Kanal mit Teamname, Kanal in eigener Kategorie, Thread) · Knopf „Texte & Kanäle“ (Texte, Vorschau, Namen, Kanäle aktualisieren) | Aufbau und Bilder der Nachrichten, Abschluss beim Beenden (closing), laufende Tryouts beenden |
 | Rocket League | Rank Roles | 5: Playlists (1v1 Duell, 2v2 Doppel, 3v3 Standard) · Vergabe (Alte Rolle abnehmen, Platzierung auslassen) | Die Rolle je Rang |
 | Rocket League | Clips der Woche | 9: Kanäle (Clip-Kanal, Ansage-Kanal) · Abstimmung (Clips je Person, Abstimm-Emoji) · Runden (Termine automatisch, Clip-Seite öffentlich) · Ansagen (Kanal offen, Abstimmung läuft, Gewinner) | Termine, Preise, Ansage-Texte, Strafen, Sperrliste |
 | Rocket League | Matchups | 9: Meldungen (Kanal, Ping-Rollen, Erinnern vor Anpfiff, Farbe nach Stand) · Captains und Ergebnisse (Link offen, Tage im Voraus, Ergebnisse eintragen, Ergebnis-Knopf, Ans Ergebnis erinnern) | Partien, Ligen, Nachrichten |
