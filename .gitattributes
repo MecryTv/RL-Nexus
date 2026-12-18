@@ -1,2 +1,5 @@
 # Skripte für den Server: Mit CRLF bricht bash dort ab.
 *.sh text eol=lf
+
+# Dashboard-Bundles (Build schreibt LF): immer LF, auch bei core.autocrlf=true.
+"Discord Bot/src/dashboard/public/assets/**" text=auto eol=lf

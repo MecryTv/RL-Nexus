@@ -19,21 +19,27 @@ import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_PREFIX, TRYOUT_TEAM_
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
-import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
+import { RenderTryoutBanner, ITryoutBannerInput, BannerName } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import {
     ChannelBanner,
     ITryoutLook,
     PingsSummary,
     ReadTryoutId,
+    ReadTryoutListId,
     ThreadBanner,
     TRYOUT_CHANNEL_IMAGE,
     TRYOUT_THREAD_IMAGE,
+    TryoutAnswerMessage,
     TryoutAskMessage,
+    TryoutEndedText,
+    TryoutKeptText,
+    type ITryoutListView,
     TryoutChannelMessage,
     TryoutClosingMessage,
     TryoutCreatedMessage,
     TryoutListMessage,
+    TryoutListBannerInput,
     TryoutFields,
     TryoutTextProblem,
     TryoutModal,
@@ -93,6 +99,26 @@ export default class TryoutService {
 
             return null;
         }
+    }
+
+    /** Banner über /tryout list, gemerkt je Server, Teamzahl und Zahl (höchstens 20). */
+    private readonly listBanners = new Map<string, Buffer>();
+
+    private async ListBanner(server: string, teams: number, count: number): Promise<Buffer | null> {
+        const key = JSON.stringify([BannerName(server), teams, count]);
+        const known = this.listBanners.get(key);
+
+        if (known) return known;
+
+        const image = await this.Image(TryoutListBannerInput(server, teams, count));
+
+        if (image) {
+            if (this.listBanners.size >= 20) this.listBanners.delete(this.listBanners.keys().next().value as string);
+
+            this.listBanners.set(key, image);
+        }
+
+        return image;
     }
 
     /* ----------------------------------------------------------
@@ -611,7 +637,7 @@ export default class TryoutService {
         }
     }
 
-    /** Alle laufenden Tryouts mit Namen - für /tryouts und das Dashboard. */
+    /** Alle laufenden Tryouts mit Namen - für /tryout list und das Dashboard. */
     async Active(guild: Guild): Promise<ITryoutEntry[]> {
         const [rows, teams] = await Promise.all([this.client.teamTryouts.OfGuild(guild.id), this.client.teamService.Teams(guild.id)]);
         const names = new Map<string, { name: string; avatar: string | null }>();
@@ -677,17 +703,26 @@ export default class TryoutService {
         }
     }
 
-    /** /tryout list und /tryouts: die Tryouts, die diese Person verwalten darf. */
-    async ListFor(guild: Guild, member: GuildMember) {
-        await this.Open(guild);
-
+    /** Die laufenden Tryouts, die diese Person verwalten darf (Rechte wie beim Beenden). */
+    private async Visible(guild: Guild, member: GuildMember): Promise<ITryoutEntry[]> {
         const entries: ITryoutEntry[] = [];
 
         for (const entry of await this.Active(guild)) {
             if (await this.MayEnd(guild, entry, member)) entries.push(entry);
         }
 
-        return TryoutListMessage(entries);
+        return entries;
+    }
+
+    /** /tryout list: die Tryouts, die diese Person verwalten darf, als Liste (Variante C). */
+    async ListFor(guild: Guild, member: GuildMember, view: Partial<ITryoutListView> = {}, notice?: string) {
+        await this.Open(guild);
+
+        const entries = await this.Visible(guild, member);
+        // Das Banner zeigt immer die Gesamtzahl und die Teamzahl, auch beim Team-Filter.
+        const banner = await this.ListBanner(guild.name, new Set(entries.map((entry) => entry.teamId)).size, entries.length);
+
+        return TryoutListMessage(entries, { server: guild.name, view: { owner: member.id, page: view.page ?? 1, teamId: view.teamId ?? 0 }, notice, banner });
     }
 
     /** Das Panel /tryout message - nur für „Server verwalten“. */
@@ -701,15 +736,20 @@ export default class TryoutService {
        Knöpfe, Auswahl und Fenster
        ---------------------------------------------------------- */
     async Handle(interaction: TryoutInteraction): Promise<void> {
-        const ref = ReadTryoutId(interaction.customId);
+        const listRef = ReadTryoutListId(interaction.customId);
+        const ref = listRef ? null : ReadTryoutId(interaction.customId);
         const guild = interaction.guild;
         const member = interaction.member as GuildMember | null;
 
-        if (!ref || !guild || !member || !("permissions" in member)) return;
+        if ((!ref && !listRef) || !guild || !member || !("permissions" in member)) return;
 
         const say = (text: string, tone: "ok" | "warn" | "info" = "info") => TryoutNote(text, tone);
 
         try {
+            if (listRef) return await this.Listed(interaction, listRef, guild, member);
+
+            if (!ref) return;
+
             switch (ref.action) {
                 case "end": {
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -723,18 +763,6 @@ export default class TryoutService {
 
                     return void (await interaction.editReply(this.Edit(say(problems.length ? `Das Tryout ist beendet. ${problems.join(" ")}` : "Das Tryout ist beendet.", problems.length ? "warn" : "ok"))));
                 }
-
-                case "ask": {
-                    const tryout = (await this.Active(guild)).find((entry) => entry.id === ref.id);
-
-                    if (!tryout) return void (await interaction.reply(say(GONE) as never));
-                    if (!(await this.MayEnd(guild, tryout, member))) return void (await interaction.reply(say("Dafür hast du kein Recht.", "warn") as never));
-
-                    return void (await interaction.reply(TryoutAskMessage(tryout) as never));
-                }
-
-                case "keep":
-                    return void (await (interaction as ButtonInteraction).update(this.Edit(say("Das Tryout läuft weiter.")) as never));
 
                 default:
                     return await this.Panelled(interaction, ref, guild, member);
@@ -751,6 +779,71 @@ export default class TryoutService {
 
             throw error;
         }
+    }
+
+    /**
+     * Die Liste bedienen: Seite, Team-Filter, Thread zeigen, Rückfrage und Beenden. Nur wer die Liste
+     * aufgerufen hat, darf sie bedienen; die Rechte werden bei jedem Schritt neu geprüft (Visible).
+     */
+    private async Listed(interaction: TryoutInteraction, ref: NonNullable<ReturnType<typeof ReadTryoutListId>>, guild: Guild, member: GuildMember): Promise<void> {
+        if (ref.owner !== member.id) return void (await interaction.reply(TryoutNote("Das ist nicht deine Liste. Öffne mit /tryout list deine eigene.", "warn") as never));
+        if (interaction.isModalSubmit() || interaction.isRoleSelectMenu()) return;
+
+        const view: ITryoutListView = { owner: member.id, page: ref.page, teamId: ref.teamId };
+        const show = async (next: Partial<ITryoutListView>, notice?: string) => this.ListEdit(await this.ListFor(guild, member, { ...view, ...next }, notice));
+        const picked = interaction.isStringSelectMenu() && /^[0-9]{1,10}$/.test(interaction.values[0] ?? "") ? Number(interaction.values[0]) : null;
+        const update = async (payload: never) => void (await (interaction as ButtonInteraction | StringSelectMenuInteraction).update(payload));
+
+        switch (ref.op) {
+            case "page":
+                return await update(await show({ page: ref.page }));
+
+            case "team":
+                return await update(await show({ page: 1, teamId: picked ?? 0 }));
+
+            case "back": {
+                const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
+
+                return await update(this.ListEdit(TryoutAnswerMessage(entry ? TryoutKeptText(entry) : "Abgebrochen.")));
+            }
+
+            case "thread":
+            case "end": {
+                const entry = picked === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === picked);
+
+                if (!entry) return await update(await show({}, "⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten."));
+                if (ref.op === "thread") return await update(await show({}, `🧵 Thread von **${Name(entry.userName)}**: <#${entry.threadId}>`));
+
+                return await update(this.ListEdit(TryoutAskMessage(entry, view)));
+            }
+
+            case "do": {
+                if (!interaction.isButton()) return;
+
+                await interaction.deferUpdate();
+
+                const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
+
+                const answer = (text: string) => interaction.editReply(this.ListEdit(TryoutAnswerMessage(text)));
+
+                if (!entry) return void (await answer("⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten."));
+
+                try {
+                    const { problems } = await this.End(guild, entry.id);
+
+                    return void (await answer(problems.length ? `${TryoutEndedText(entry)} ⚠ ${problems.join(" ")}` : TryoutEndedText(entry)));
+                } catch (error) {
+                    if (!(error instanceof TeamError)) throw error;
+
+                    return void (await answer(`⚠ ${error.message}`));
+                }
+            }
+        }
+    }
+
+    /** Wie Edit, für die Liste: die Dateien der Nachricht werden ersetzt - mit Banner das neue, ohne Banner (Rückfrage, Bestätigung) keine. */
+    private ListEdit(payload: { flags: number; files?: unknown[] }): never {
+        return { ...(this.Edit(payload) as object), files: payload.files ?? [], attachments: [] } as never;
     }
 
     /** Antworten bearbeiten kennen keine Ephemeral-Flags. */
