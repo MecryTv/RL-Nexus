@@ -184,7 +184,8 @@ export default class Nuke {
 
         // Developer mit „Server verwalten“ auf diesem Server: nur zählen und still protokollieren, kein Backup, kein Revert, keine Karte, kein Hold.
         if (this.av.IsDeveloper(executorId)) {
-            const developer = await guild.members.fetch(executorId).catch(() => null);
+            // Live laden (force): ein gerade entzogenes Recht darf nicht aus dem Zwischenspeicher weitergelten.
+            const developer = await guild.members.fetch({ user: executorId, force: true }).catch(() => null);
 
             if (developer?.permissions.has(PermissionFlagsBits.ManageGuild)) {
                 const total = list.filter((track) => track.action === action).length;

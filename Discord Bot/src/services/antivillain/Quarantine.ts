@@ -1,4 +1,4 @@
-import { ChannelType, Guild, GuildBasedChannel, GuildMember, OverwriteResolvable, PermissionFlagsBits, RESTJSONErrorCodes, Role } from "discord.js";
+import { ChannelType, Guild, GuildBasedChannel, GuildMember, OverwriteResolvable, PermissionFlagsBits, RESTJSONErrorCodes, Role, escapeMarkdown } from "discord.js";
 import BotClient from "../../client/BotClient";
 import { DecidedCard, HoldCard, PersonCard } from "../../builder/AntiVillainView";
 import { ANTI_VILLAIN_MODULE, AUTO_RELEASE_MS, GUARDS, MAX_DELETED, MAX_DELETED_TEXT, TEAM_ONLY } from "../../constants/AntiVillain";
@@ -233,7 +233,7 @@ export default class Quarantine {
                 avatarUrl: member.user.displayAvatarURL?.() || null,
                 ping: settings.pingRoleId,
                 dashboardUrl: this.av.DashboardUrl(guild.id),
-                partial: partial.map((id) => guild.roles.cache.get(id)?.name ?? id),
+                partial: partial.map((id) => escapeMarkdown(guild.roles.cache.get(id)?.name ?? id)),
                 incomplete,
                 mode: "hold",
                 quarantineChannelId: settings.quarantine.channelId,
@@ -321,13 +321,13 @@ export default class Quarantine {
             const can = back.filter((role) => !role.managed && role.position < top);
 
             if (saved.length > back.length) missing.push(`${saved.length - back.length} gelöschte ${saved.length - back.length === 1 ? "Rolle" : "Rollen"}`);
-            missing.push(...back.filter((role) => role.managed || role.position >= top).map((role) => role.name));
+            missing.push(...back.filter((role) => role.managed || role.position >= top).map((role) => escapeMarkdown(role.name)));
 
             if (can.length) {
                 const all = await member.roles.add(can.map((role) => role.id), FREED).then(() => true).catch(() => false);
 
                 if (all) restored = can.length;
-                else for (const role of can) await member.roles.add(role.id, FREED).then(() => void restored++).catch(() => void missing.push(role.name));
+                else for (const role of can) await member.roles.add(role.id, FREED).then(() => void restored++).catch(() => void missing.push(escapeMarkdown(role.name)));
             }
 
             // Ging gar keine Rolle zurück, bleibt der Fall offen - sonst wären die Rollen still verloren.

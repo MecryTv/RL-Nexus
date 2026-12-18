@@ -1661,6 +1661,20 @@ async function checkReview(): Promise<void> {
         check("Gelöschte, verwaltete, zu hohe Rolle: Rest kommt, Quarantäne weg", of.has() === R1 && oddDone.status === "released", of.has());
         check("Rückmeldung nennt gelöschte, verwaltete und zu hohe Rolle", oddText.includes("1 gelöschte Rolle") && oddText.includes("Server Booster") && oddText.includes("Admin") && !oddText.includes("90071992547419999"), oddText);
 
+        // Rollenname mit Markdown-Zeichen: escaped auf Karte und im Verlauf.
+        const md = World();
+        const mdMod = md.member(MOD, [GUILD]);
+        (md.guild.roles.cache.get(HIGH) as unknown as Record<string, unknown>).name = "Mod_*Chef*";
+        living(md, [GUILD, QROLE]);
+        const mdCase = await makeCase(md, { savedRoles: [R1, HIGH] });
+        md.cases.set(mdCase.id, { ...md.cases.get(mdCase.id)!, teamMessageId: "m-card" });
+        const mdDone = await av(md).quarantine.Release(md.guild, mdMod, mdCase.id, false);
+        const mdCard = md.edits.join(" ");
+        const want = String.raw`Mod\_\*Chef\*`;
+        check("Rollenname mit * und _: im Verlauf escaped", mdDone.timeline.at(-1)!.text.includes(`nicht zurück: ${want}`), mdDone.timeline.at(-1)!.text);
+        // Die Karte liegt als JSON in den Edits, dort steht der Backslash doppelt.
+        check("Rollenname mit * und _: auf der Karte escaped", mdCard.includes(JSON.stringify(want).slice(1, -1)), mdCard.slice(0, 400));
+
         // Person war weg: der Verlauf sagt, dass die Rollen nicht zurückkamen.
         const gone = World();
         const goneMod = gone.member(MOD, [GUILD]);
@@ -2059,6 +2073,20 @@ async function checkDeveloper(): Promise<void> {
     check("Developer mit Server verwalten: kein Backup, kein Incident, kein Hold", manage.spy.risky.length === 0 && manage.spy.incidents === 0 && manage.world.holds.length === 0 && manage.world.cases.size === 0);
     check("Developer mit Server verwalten: Rollen bleiben", manage.world.added.length === 0 && manage.world.removed.length === 0 && [...(manage.exec.roles.cache as Map<string, unknown>).keys()].join() === manageBefore);
     check("Developer mit Server verwalten: genau ein stiller Protokoll-Eintrag mit Aktion und Anzahl", manageEvents.length === 1 && manageEvents[0].kind === "nuke" && manageEvents[0].detail.includes("4×") && manageEvents[0].title.includes("Developer") && manageEvents[0].detail.includes("Server verwalten"), JSON.stringify(manageEvents));
+
+    // Recht nur noch im Zwischenspeicher: der Developer-Abruf muss live (force) laden, dann wird zurückgerollt.
+    const stale = NukeWorld();
+    const staleCalls: unknown[] = [];
+    stale.world.client.config.DEV_USER_IDs = [MOD];
+    (stale.exec as unknown as Record<string, unknown>).permissions = { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild };
+    (stale.world.guild.members as unknown as Record<string, unknown>).fetch = async (arg: string | { user: string; force?: boolean }) => {
+        staleCalls.push(arg);
+        if (typeof arg === "object" && arg.force) return { ...stale.exec, permissions: { has: () => false } };
+        return stale.exec;
+    };
+    for (let index = 1; index <= 3; index++) await stale.run(AuditLogEvent.WebhookCreate, MOD, `swh${index}`);
+    check("Developer: Abruf mit force: true", staleCalls.length > 0 && (staleCalls[0] as { force?: boolean }).force === true, JSON.stringify(staleCalls));
+    check("Developer, Server verwalten nur noch im Cache: wird zurückgerollt", stale.spy.webhooks.length === 3 && stale.world.sent.some((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke")), stale.spy.webhooks.join());
 
     // Mitglied lässt sich nicht laden: wie bisher (zurückrollen, melden).
     const unloadable = NukeWorld();
