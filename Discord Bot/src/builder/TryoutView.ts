@@ -70,9 +70,10 @@ export type TryoutAction =
     | "nedit"
     | "nmodal"
     | "nreset"
+    | "nback"
     | "chupdate";
 
-const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "chupdate"];
+const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "nback", "chupdate"];
 
 export function TryoutId(action: TryoutAction, id: number, kind?: TryoutMessageKind): string {
     return [TRYOUT_PREFIX, action, id, kind].filter((part) => part !== undefined).join(":");
@@ -514,7 +515,7 @@ export function TryoutNamesPreview(names: ITryoutNames): string[] {
 }
 
 /** Das Panel „Namen“: die Vorlagen mit Vorschau, Bearbeiten, Standard, Zurück. */
-export function TryoutNamesMessage(names: ITryoutNames, note?: string): ITryoutPayload {
+export function TryoutNamesMessage(names: ITryoutNames, note?: string, kind: TryoutMessageKind = "channel"): ITryoutPayload {
     const keys = (kind: (typeof TRYOUT_NAME_KINDS)[number]) => TRYOUT_NAME_PLACEHOLDERS.filter((entry) => entry.kinds.includes(kind)).map((entry) => `{${entry.key}}`);
     const card = new ComponentV2Builder({ accentColor: RED })
         .heading("🏷️ Namen von Tryout-Kanal und Thread", 3)
@@ -523,7 +524,7 @@ export function TryoutNamesMessage(names: ITryoutNames, note?: string): ITryoutP
 
     if (note) card.text(note);
 
-    card.buttons({ customId: TryoutId("nedit", 0), label: "Namen bearbeiten", tone: "primary" }, { customId: TryoutId("nreset", 0), label: "Standard", tone: "secondary" }, { customId: TryoutId("pback", 0), label: "Zurück", tone: "secondary" }).subtext(
+    card.buttons({ customId: TryoutId("nedit", 0, kind), label: "Namen bearbeiten", tone: "primary" }, { customId: TryoutId("nreset", 0, kind), label: "Standard", tone: "secondary" }, { customId: TryoutId("nback", 0, kind), label: "Zurück", tone: "secondary" }).subtext(
         "Beim Speichern benennt der Bot bestehende Tryout-Kanäle und offene Threads um, wenn sich der Name ändert."
     );
 
@@ -531,8 +532,8 @@ export function TryoutNamesMessage(names: ITryoutNames, note?: string): ITryoutP
 }
 
 /** Das Fenster für die drei Vorlagen. */
-export function TryoutNamesModal(names: ITryoutNames): ModalBuilder {
-    const modal = new ModalBuilder().setCustomId(TryoutId("nmodal", 0)).setTitle("Namen der Tryouts");
+export function TryoutNamesModal(names: ITryoutNames, kind: TryoutMessageKind = "channel"): ModalBuilder {
+    const modal = new ModalBuilder().setCustomId(TryoutId("nmodal", 0, kind)).setTitle("Namen der Tryouts");
 
     for (const kind of TRYOUT_NAME_KINDS) {
         const input = new TextInputBuilder().setCustomId(kind).setStyle(TextInputStyle.Short).setMaxLength(TRYOUT_NAME_TEMPLATE_MAX).setRequired(false).setValue(names[kind].slice(0, TRYOUT_NAME_TEMPLATE_MAX));

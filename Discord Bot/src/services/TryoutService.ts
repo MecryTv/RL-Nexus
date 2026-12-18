@@ -127,7 +127,7 @@ export default class TryoutService {
     /** Teams, die gerade einen Kanal angelegt bekamen (danach folgt die Pause). */
     private readonly madeNow = new Set<number>();
     /** „Server:Team“ mit Umbenennungen, die am Rate-Limit hingen und im nächsten Lauf nachgeholt werden. */
-    private readonly pendingRenames = new Set<string>();
+    private readonly pendingRenames = new Map<string, ITryoutNames | null>();
 
     constructor(
         private readonly client: BotClient,
@@ -321,8 +321,9 @@ export default class TryoutService {
      * Bringt Namen (und mit topic das Thema) bestehender Tryout-Kanäle und die Namen offener Threads auf den Stand der
      * Vorlagen - nur wo sie wirklich abweichen. Legt nie einen Kanal an. Der Kanal wird über die gespeicherte ID erkannt.
      */
-    private async Apply(guild: Guild, names: ITryoutNames, what: { channels: boolean; threads: boolean; topic?: boolean; teamId?: number }): Promise<ITryoutRenames> {
+    private async Apply(guild: Guild, names: ITryoutNames, what: { channels: boolean; threads: boolean; topic?: boolean; teamId?: number; from?: ITryoutNames | null }): Promise<ITryoutRenames> {
         const jobs: { teamId: number; label: string; run: Promise<unknown> }[] = [];
+        const skipped: { teamId: number; note: string }[] = [];
         const teams = await this.client.teamService.Teams(guild.id);
 
         if (what.channels) {
@@ -335,7 +336,10 @@ export default class TryoutService {
 
                 const want = this.ChannelNameFor(guild, team, teams, names);
 
-                if (channel.name !== want) jobs.push({ teamId: team.id, label: `Kanal ${team.name}`, run: (async (): Promise<unknown> => channel.setName(want, "RL Team-Übersicht: Namensvorlage für Tryout-Kanäle"))() });
+                // Mit „from“ (Vorlage geändert): nur umbenennen, was noch so heißt, wie die alte Vorlage es nennen würde. Ein von Hand umbenannter oder zugeordneter Kanal bleibt, es gibt einen Hinweis.
+                if (channel.name !== want && what.from && channel.name !== this.ChannelNameFor(guild, team, teams, what.from)) {
+                    skipped.push({ teamId: team.id, note: `Kanal ${team.name}: heißt „${channel.name}“ statt wie die Vorlage (nicht umbenannt).` });
+                } else if (channel.name !== want) jobs.push({ teamId: team.id, label: `Kanal ${team.name}`, run: (async (): Promise<unknown> => channel.setName(want, "RL Team-Übersicht: Namensvorlage für Tryout-Kanäle"))() });
                 if (what.topic && channel.topic !== this.TopicFor(team)) jobs.push({ teamId: team.id, label: `Thema ${team.name}`, run: (async (): Promise<unknown> => channel.setTopic(this.TopicFor(team), "RL Team-Übersicht: Tryout-Kanal aktualisiert"))() });
             }
         }
@@ -361,9 +365,18 @@ export default class TryoutService {
 
         const result = await this.RunJobs(guild, jobs);
 
+        // Die übersprungenen Kanäle als Hinweis (kein Fehler, kein „wartet“).
+        for (const { teamId, note } of skipped) {
+            const entry = result.byTeam.get(teamId) ?? { renamed: 0, problems: [], late: false };
+
+            entry.problems.push(note);
+            result.byTeam.set(teamId, entry);
+            result.problems.push(note);
+        }
+
         // Was an Discords Grenze hängt, holt der nächste Lauf nach (EnsureGuild), ohne dass jemand erneut klicken muss.
         for (const [teamId, entry] of result.byTeam) {
-            if (entry.late) this.pendingRenames.add(`${guild.id}:${teamId}`);
+            if (entry.late) this.pendingRenames.set(`${guild.id}:${teamId}`, what.from ?? null);
             else this.pendingRenames.delete(`${guild.id}:${teamId}`);
         }
 
@@ -377,7 +390,7 @@ export default class TryoutService {
     async RenameAll(guild: Guild, before: ITryoutNames, after: ITryoutNames): Promise<{ renamed: number; problems: string[] }> {
         if (!this.client.databaseService.Ready) return { renamed: 0, problems: [] };
 
-        const { renamed, problems } = await this.Apply(guild, after, { channels: before.channel !== after.channel || before.channelSolo !== after.channelSolo, threads: before.thread !== after.thread });
+        const { renamed, problems } = await this.Apply(guild, after, { channels: before.channel !== after.channel || before.channelSolo !== after.channelSolo, threads: before.thread !== after.thread, from: before });
 
         return { renamed, problems };
     }
@@ -696,8 +709,8 @@ export default class TryoutService {
         // Umbenennungen, die beim letzten Mal an Discords Grenze hingen.
         const names = (await this.client.teamService.Settings(guild.id)).tryout.names;
 
-        for (const key of [...this.pendingRenames].filter((entry) => entry.startsWith(`${guild.id}:`))) {
-            await this.Apply(guild, names, { channels: true, threads: true, topic: true, teamId: Number(key.split(":")[1]) }).catch(() => undefined);
+        for (const [key, from] of [...this.pendingRenames].filter(([entry]) => entry.startsWith(`${guild.id}:`))) {
+            await this.Apply(guild, names, { channels: true, threads: true, topic: true, teamId: Number(key.split(":")[1]), from }).catch(() => undefined);
         }
 
         return made;
@@ -1274,8 +1287,9 @@ export default class TryoutService {
         }
 
         // J-0049: Namen von Kanal und Thread.
-        if (ref.action === "names" && interaction.isButton()) return void (await interaction.update(this.Edit(TryoutNamesMessage(settings.names)) as never));
-        if (ref.action === "nedit" && interaction.isButton()) return void (await interaction.showModal(TryoutNamesModal(settings.names)));
+        if (ref.action === "names" && interaction.isButton()) return void (await interaction.update(this.Edit(TryoutNamesMessage(settings.names, undefined, kind)) as never));
+        if (ref.action === "nback" && interaction.isButton()) return void (await interaction.update(panel(settings, kind === "thread" ? "thread" : "channel") as never));
+        if (ref.action === "nedit" && interaction.isButton()) return void (await interaction.showModal(TryoutNamesModal(settings.names, kind)));
 
         if ((ref.action === "nreset" && interaction.isButton()) || (ref.action === "nmodal" && interaction.isModalSubmit())) {
             const asked = ref.action === "nreset" ? DefaultTryoutNames() : Object.fromEntries(TRYOUT_NAME_KINDS.map((key) => [key, (interaction as ModalSubmitInteraction).fields.getTextInputValue(key)]));
@@ -1291,7 +1305,7 @@ export default class TryoutService {
             const result = await this.RenameAll(guild, settings.names, saved.tryout.names).catch((error) => ({ renamed: 0, problems: [`Das Umbenennen hat nicht geklappt: ${String(error)}`] }));
             const note = [result.renamed ? `✅ ${result.renamed} ${result.renamed === 1 ? "Name" : "Namen"} in Discord geändert.` : "", ...result.problems.map((problem) => `⚠ ${problem}`)].filter(Boolean).join("\n");
 
-            return void (await interaction.editReply(this.Edit(TryoutNamesMessage(saved.tryout.names, note || undefined)) as never));
+            return void (await interaction.editReply(this.Edit(TryoutNamesMessage(saved.tryout.names, note || undefined, kind)) as never));
         }
 
         if (ref.action === "later" && interaction.isButton()) {

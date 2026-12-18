@@ -486,7 +486,7 @@ function checkNamesPure(): void {
 
     check("API: gültige Vorlagen und Teil-Vorlagen gehen durch", !problem({ channel: "🎯｜{team}", channelSolo: "tryouts", thread: "Tryout-{user}" }) && !problem({}) && !problem({ thread: "" }));
     check("API: falscher Typ (Zahl, Liste, null, Objekt) wird abgelehnt", !!problem(5) && !!problem([]) && !!problem(null) && !!problem({ channel: 5 }) && !!problem({ thread: { a: 1 } }));
-    check("API: über 100 Zeichen wird abgelehnt, genau 100 geht (Emoji zählen einzeln)", !!problem({ thread: "x".repeat(101) }) && !problem({ thread: "x".repeat(100) }) && !!problem({ thread: "😀".repeat(101) }) && !problem({ thread: "😀".repeat(100) }));
+    check("API: über 100 Zeichen wird abgelehnt, genau 100 geht - gezählt wie bei der Kürzung und im Eingabefeld (UTF-16, ein Emoji = 2), keine stille Kürzung", !!problem({ thread: "x".repeat(101) }) && !problem({ thread: "x".repeat(100) }) && !!problem({ thread: "😀".repeat(51) }) && !problem({ thread: "😀".repeat(50) }) && TryoutNamesOf({ thread: "😀".repeat(50) }).thread === "😀".repeat(50));
     check("API: unbekannter Platzhalter wird abgelehnt ({user} im Kanal auch)", !!problem({ channel: "{foo}" }) && !!problem({ channelSolo: "{user}" }) && !problem({ thread: "{user} {team} {server}" }));
 }
 
@@ -557,7 +557,8 @@ async function checkNames(): Promise<void> {
         // Fehler: Rechte fehlen - kein Abbruch, ein Hinweis je Eintrag.
         world.log.renameFail = true;
 
-        const failed = await service.RenameAll(world.guild, d, { channel: "neu-{team}", channelSolo: "neu", thread: "neu {user}" });
+        const current = { ...custom, thread: "{user}", channelSolo: "tryouts" };
+        const failed = await service.RenameAll(world.guild, current, { channel: "neu-{team}", channelSolo: "neu", thread: "neu {user}" });
 
         check("Fehlende Rechte: kein Abbruch, je Kanal und Thread ein Hinweis, nichts umbenannt", failed.renamed === 0 && failed.problems.length === 3 && failed.problems.every((note) => note.includes("Rechte")) && phoenix.name === "tryouts", failed.problems.join(" | "));
         world.log.renameFail = false;
@@ -568,13 +569,37 @@ async function checkNames(): Promise<void> {
         world.log.renameGate = new Promise<void>((resolve) => (open = resolve));
         service.RenameWait = 30;
 
-        const slow = await service.RenameAll(world.guild, d, { channel: "spaet-{team}", channelSolo: "spaet", thread: "spaet {user}" });
+        const slow = await service.RenameAll(world.guild, current, { channel: "spaet-{team}", channelSolo: "spaet", thread: "spaet {user}" });
 
         check("Rate-Limit: die Antwort kommt mit Hinweis „später“, kein Fehler, noch nichts umbenannt", slow.problems.length === 3 && slow.problems.every((note) => note.includes("später")) && slow.renamed === 0 && phoenix.name === "tryouts", slow.problems.join(" | "));
         open();
         await new Promise((resolve) => setTimeout(resolve, 20));
         check("… und der Name ändert sich dann doch (die Anfrage lief weiter)", phoenix.name === "spaet" && thread.name === "spaet Max", `${phoenix.name} | ${thread.name}`);
         world.log.renameGate = null;
+    }
+
+    {
+        // Von Hand umbenannt oder einem anderen Zweck zugeordnet (z. B. #bewerbungen): bleibt, mit Hinweis.
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const [phoenix, nova] = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!));
+
+        phoenix.name = "bewerbungen";
+
+        const result = await service.RenameAll(world.guild, d, custom);
+
+        check("Von Hand benannter Kanal bleibt unverändert und erzeugt einen Hinweis", phoenix.name === "bewerbungen" && !world.log.renames.includes("channel:🎯｜tryouts") && result.problems.some((note) => note.includes("Team Phoenix") && note.includes("bewerbungen") && note.includes("nicht umbenannt")), json(result));
+        check("Der Kanal mit dem alten Vorlagennamen wird umbenannt", nova.name === "🎯｜team-nova" && result.renamed === 1, nova.name);
+
+        const again = await service.RenameAll(world.guild, d, custom);
+
+        check("Der Hinweis bleibt, solange der Kanal anders heißt; nichts wird nachträglich überschrieben", phoenix.name === "bewerbungen" && again.renamed === 0 && again.problems.length === 1);
+
+        phoenix.name = "tryouts";
+
+        check("Heißt er wieder wie die alte Vorlage, wird er umbenannt", (await service.RenameAll(world.guild, d, custom)).renamed === 1 && phoenix.name === "🎯｜tryouts");
     }
 
     {
@@ -628,6 +653,7 @@ async function checkNames(): Promise<void> {
             return json(replies);
         };
         const submit = (values: Record<string, string>) => ({ isButton: () => false, isModalSubmit: () => true, fields: { getTextInputValue: (id: string) => values[id] ?? "" } });
+        const modal0 = (text: string): boolean => text.includes("tryout:nmodal:0:thread");
         const panelOf = (kind: "channel" | "thread") => json(TryoutPanelMessage(state.tryout, kind).components.map((entry: any) => entry.toJSON()));
 
         check("/tryout message hat den Knopf „Namen“ (Kanal- und Thread-Seite)", panelOf("channel").includes('"label":"Namen"') && panelOf("thread").includes('"label":"Namen"'));
@@ -635,6 +661,11 @@ async function checkNames(): Promise<void> {
         const names = await act(TryoutId("names", 0, "channel"));
 
         check("„Namen“ zeigt die drei Vorlagen mit Vorschau (Team Phoenix, RL Nexus, Max)", names.includes("#tryouts-team-phoenix") && names.includes("#tryouts") && names.includes("Tryout-Max") && names.includes("tryouts-{team}") && names.includes("{user}"), names.slice(0, 400));
+
+        const threadNames = await act(TryoutId("names", 0, "thread"));
+
+        check("„Namen“ von der Thread-Seite: „Zurück“ führt zur Thread-Seite, von der Kanal-Seite zur Kanal-Seite", threadNames.includes('"custom_id":"tryout:nback:0:thread"') && names.includes('"custom_id":"tryout:nback:0:channel"') && (await act(TryoutId("nback", 0, "thread"))).includes("Tryout-Texte · Thread-Nachricht") && (await act(TryoutId("nback", 0, "channel"))).includes("Tryout-Texte · Kanal-Nachricht"), threadNames.slice(0, 100));
+        check("… auch das Fenster und „Standard“ merken sich die Seite", modal0(await act(TryoutId("nedit", 0, "thread"))) && threadNames.includes("tryout:nreset:0:thread") && threadNames.includes("tryout:nedit:0:thread"));
 
         const modal = await act(TryoutId("nedit", 0));
 

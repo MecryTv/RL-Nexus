@@ -225,7 +225,7 @@ export function CheckTryout(input: unknown, guildId?: string): void {
 
             if (value === undefined) continue;
             if (typeof value !== "string") throw new TeamError(`Die Vorlage „${TRYOUT_NAME_LABELS[kind]}“ muss ein Text sein.`);
-            if ([...value].length > TRYOUT_NAME_TEMPLATE_MAX) throw new TeamError(`Die Vorlage „${TRYOUT_NAME_LABELS[kind]}“ darf höchstens ${TRYOUT_NAME_TEMPLATE_MAX} Zeichen lang sein.`);
+            if (value.length > TRYOUT_NAME_TEMPLATE_MAX) throw new TeamError(`Die Vorlage „${TRYOUT_NAME_LABELS[kind]}“ darf höchstens ${TRYOUT_NAME_TEMPLATE_MAX} Zeichen lang sein.`);
 
             const unknown = UnknownNamePlaceholders(value, kind);
 
