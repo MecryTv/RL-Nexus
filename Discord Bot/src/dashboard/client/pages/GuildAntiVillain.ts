@@ -1,20 +1,22 @@
 /**
  * Abschnitt: Anti Villain.
  *
- * Oben das Lagebild statt Kennzahlen, darunter ein Menü mit fünf Reitern:
- * Quarantäne (Fallakten), Schutz, Köder, Raid und Nuke, Protokoll. Die Knöpfe
- * einer Fallakte wirken sofort, die Einstellungen erst mit „Speichern“.
+ * Oben das Lagebild statt Kennzahlen, darunter ein Menü mit vier Reitern:
+ * Schutz (mit den Einstellungen zum Festhalten), Köder, Raid und Nuke, Protokoll.
+ * Die Fallakten sind seit J-0050 eine eigene Kategorie in der Leiste
+ * (GuildQuarantine.ts). Die Einstellungen wirken erst mit „Speichern“.
  * Siehe docs/AntiVillain.md.
  */
 
 import { BASE } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
-import { api, button, card, confirmButton, el, face, IRole, loading, radioTiles, rolePicker, row, select, toggle, WHEN } from "../core/Ui.js";
+import { api, button, card, confirmButton, el, IRole, loading, radioTiles, rolePicker, row, select, toggle, WHEN } from "../core/Ui.js";
 import { ILogTargets, ILogThread, logTargetSelect } from "../core/LogTarget.js";
+import { ICase, quarantineHref, since } from "./GuildQuarantine.js";
 
 type Level = "locker" | "normal" | "streng";
-type Pane = "quarantine" | "guard" | "bait" | "raid" | "log";
+type Pane = "guard" | "bait" | "raid" | "log";
 type RaidSwitch = "invites" | "slowmode" | "hold" | "ping" | "verification";
 
 type BaitDesign = "plain" | "bar" | "dot" | "loud" | "keep" | "custom";
@@ -33,28 +35,6 @@ interface ISettings {
     pingRoleId: string | null;
 }
 
-interface ICase {
-    id: number;
-    userId: string;
-    name: string;
-    avatar: string | null;
-    accountAt: number | null;
-    score: number;
-    hits: { guard: string; points: number; detail: string; at: number }[];
-    timeline: { at: number; text: string }[];
-    partial: string[];
-    deleted: number;
-    incidentId: number | null;
-    createdAt: number;
-}
-
-interface IDeleted {
-    channelId: string;
-    at: number;
-    text: string;
-    files: string[];
-}
-
 interface IPayload {
     /** Modul aus: Fälle bleiben, Freigeben geht weiter, alles andere erst nach dem Einschalten. */
     off: boolean;
@@ -65,7 +45,8 @@ interface IPayload {
     casesLocked?: boolean;
     protocol: { id: number; at: number; kind: string; title: string; detail: string }[];
     raid: { since: number; joins: number; invitesUntil: number | null } | null;
-    readiness: { missing: string[]; aboveBot: string[] };
+    /** aboveBot zeigt GuildQuarantine.ts. */
+    readiness: { missing: string[] };
     intent: boolean;
     guards: { id: string; name: string; hint: string; icon: string; points: number }[];
     levels: Record<Level, { report: number; hold: number | null }>;
@@ -81,7 +62,6 @@ interface IPayload {
 }
 
 const PANES: [Pane, string, string][] = [
-    ["quarantine", "Quarantäne", "#i-lock"],
     ["guard", "Schutz", "#i-shield"],
     ["bait", "Köder", "#i-sparkle"],
     ["raid", "Raid und Nuke", "#i-users"],
@@ -95,29 +75,6 @@ const LEVELS: [Level, string, string][] = [
 ];
 
 const CLEANUP_TEXT: Record<number, string> = { 0: "nichts", 10: "letzte 10 Minuten", 60: "letzte Stunde", 1440: "letzte 24 Stunden" };
-
-const TIME = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
-
-/** „seit 12 Minuten“, „seit 3 Stunden“, „seit 2 Tagen“. */
-function since(at: number): string {
-    const minutes = Math.max(1, Math.round((Date.now() - at) / 60_000));
-
-    if (minutes < 60) return `seit ${minutes} ${minutes === 1 ? "Minute" : "Minuten"}`;
-
-    const hours = Math.round(minutes / 60);
-
-    return hours < 48 ? `seit ${hours} ${hours === 1 ? "Stunde" : "Stunden"}` : `seit ${Math.round(hours / 24)} Tagen`;
-}
-
-/** Wie alt ein Discord-Account ist. */
-function age(at: number): string {
-    const days = Math.floor((Date.now() - at) / 86_400_000);
-
-    if (days < 1) return "heute angelegt";
-    if (days < 60) return `${days} ${days === 1 ? "Tag" : "Tage"} alt`;
-
-    return days < 730 ? `${Math.floor(days / 30)} Monate alt` : `${Math.floor(days / 365)} Jahre alt`;
-}
 
 /** Schalter mit „an“/„aus“ daneben, wie in den anderen Modulen. */
 function switchLabel(on: boolean, label: string, change: (on: boolean) => void): HTMLElement {
@@ -154,19 +111,14 @@ export function renderAntiVillain(guildId: string): void {
 
     let data: IPayload | null = null;
     let draft: ISettings | null = null;
-    let pane: Pane = "quarantine";
+    let pane: Pane = "guard";
     let dirty = false;
-    // Aufgeklappte „Gelöschte ansehen“ je Fall - bleiben offen, wenn neu gezeichnet wird.
-    const opened = new Map<number, IDeleted[]>();
-
     const save = el("button", "btn btn--primary") as HTMLButtonElement;
 
     function touch(): void {
         dirty = true;
         save.disabled = false;
     }
-
-    const guardName = (id: string): string => data!.guards.find((guard) => guard.id === id)?.name ?? id;
 
     // Einrichten nimmt den gespeicherten Stand, nicht den Entwurf.
     function needsSetup(): boolean {
@@ -175,15 +127,31 @@ export function renderAntiVillain(guildId: string): void {
         return !quarantine.roleId || !quarantine.channelId || (bait.channel && !bait.channelId) || (bait.role && !bait.roleId);
     }
 
+    /** Verweis auf die Kategorie Quarantäne: dieselbe Leiste wie ein Klick links, mit Strg öffnet er einen neuen Tab. */
+    function quarantineLink(text = "Quarantäne"): HTMLAnchorElement {
+        const link = el("a", "avlink", text);
+
+        link.href = quarantineHref(guildId);
+        link.addEventListener("click", (event) => {
+            const rail = document.querySelector<HTMLElement>('#setRail a[data-section="quarantaene"]');
+
+            if (!rail || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+
+            event.preventDefault();
+            rail.click();
+        });
+
+        return link;
+    }
+
     /* ------------------------------------------------------------
        Kopf: Bereitschaft, Lagebild, Menü
        ------------------------------------------------------------ */
     function readiness(): HTMLElement[] {
-        const { missing, aboveBot } = data!.readiness;
+        const { missing } = data!.readiness;
         const parts: string[] = [];
 
         if (missing.length) parts.push(`Dem Bot fehlt: ${missing.join(", ")}.`);
-        if (aboveBot.length) parts.push(`Über seiner Rolle stehen ${aboveBot.join(", ")}. Diese Rollen kann er beim Festhalten nicht abnehmen, zieh seine Rolle in Discord weiter nach oben.`);
 
         return parts.length ? [el("div", "notice snnotice", icon("#i-warn"), el("span", "", parts.join(" ")))] : [];
     }
@@ -203,7 +171,7 @@ export function renderAntiVillain(guildId: string): void {
             "div",
             `avlage${raid ? " is-raid" : held ? "" : " is-calm"}`,
             el("span", "avlage__shield", icon(raid || held ? "#i-warn" : "#i-shield-check")),
-            el("div", "", el("div", "avlage__kicker", "Lage"), el("div", "avlage__title", title), el("div", "avlage__line", line)),
+            el("div", "", el("div", "avlage__kicker", "Lage"), el("div", "avlage__title", title), el("div", "avlage__line", line, ...(held ? [" ", quarantineLink("Zur Quarantäne")] : []))),
             el(
                 "div",
                 "avlage__facts",
@@ -232,8 +200,6 @@ export function renderAntiVillain(guildId: string): void {
             tab.setAttribute("role", "tab");
             tab.setAttribute("aria-selected", String(pane === id));
             tab.setAttribute("aria-controls", `avpane-${id}`);
-
-            if (id === "quarantine" && data!.cases.length) tab.append(el("span", "avnav__count", String(data!.cases.length)));
 
             if (id === "raid" && data!.raid) {
                 const dot = el("span", "avnav__live");
@@ -272,140 +238,6 @@ export function renderAntiVillain(guildId: string): void {
         box.setAttribute("aria-labelledby", `avtab-${id}`);
 
         return box;
-    }
-
-    /* ------------------------------------------------------------
-       Quarantäne
-       ------------------------------------------------------------ */
-    function meter(score: number): HTMLElement {
-        const { report, hold } = data!.levels[data!.settings.level];
-        const fill = el("span", "avmeter__fill");
-        const bar = el("div", "avmeter", fill);
-
-        fill.style.width = `${Math.min(100, score)}%`;
-
-        for (const mark of [report, hold]) {
-            if (mark === null) continue;
-
-            const line = el("span", "avmeter__mark");
-
-            line.style.left = `${mark}%`;
-            bar.append(line);
-        }
-
-        bar.setAttribute("role", "img");
-        bar.setAttribute("aria-label", `Verdacht ${Math.min(100, score)} von 100${hold === null ? "" : `, Festhalten ab ${hold}`}`);
-
-        return bar;
-    }
-
-    function deletedList(list: IDeleted[]): HTMLElement {
-        const channel = (id: string): string => data!.guild.channels.find((entry) => entry.id === id)?.name ?? "gelöschter Kanal";
-
-        if (!list.length) return el("p", "hintline", "Keine Nachrichten gespeichert.");
-
-        return el(
-            "ul",
-            "avdeleted",
-            ...list.map((message) =>
-                el(
-                    "li",
-                    "",
-                    el("small", "", `${WHEN.format(new Date(message.at))} · #${channel(message.channelId)}`),
-                    message.text || "(nur Dateien)",
-                    ...(message.files.length ? [el("small", "", message.files.join(", "))] : [])
-                )
-            )
-        );
-    }
-
-    function caseCard(entry: ICase): HTMLElement {
-        const tags = el("div", "avtags", ...entry.hits.map((hit) => el("span", "avtag", guardName(hit.guard), el("em", "", `+${hit.points}`))));
-
-        if (!entry.hits.length && entry.incidentId !== null) tags.append(el("span", "avtag", "Aus einer Raid-Welle"));
-
-        const who = el(
-            "div",
-            "avcase__who",
-            el(
-                "div",
-                "avcase__id",
-                face({ name: entry.name, avatar: entry.avatar }, "avcase__face"),
-                el("div", "", el("b", "", entry.name), el("i", "", [entry.accountAt ? `Account ${age(entry.accountAt)}` : "", `festgehalten ${since(entry.createdAt)}`].filter(Boolean).join(" · ")))
-            ),
-            el("div", "avscore", el("div", "avscore__top", el("span", "", "Verdacht"), el("b", "", `${Math.min(100, entry.score)} / 100`)), meter(entry.score)),
-            tags
-        );
-
-        if (entry.partial.length) who.append(el("div", "avtags", el("span", "avtag is-warn", icon("#i-warn"), `Nur teilweise: ${entry.partial.join(", ")} ${entry.partial.length === 1 ? "blieb" : "blieben"}`)));
-        if (entry.timeline.some((step) => step.text.startsWith("Erledigt gedrückt"))) who.append(el("div", "avtags", el("span", "avtag is-ok", icon("#i-check"), "Passwort geändert, sagt die Person")));
-
-        const steps = el(
-            "ol",
-            "avtl",
-            ...entry.timeline.map((step) =>
-                el(
-                    "li",
-                    "",
-                    el("time", "", TIME.format(new Date(step.at))),
-                    el("span", `avdot${step.text.startsWith("Erledigt") ? " is-ok" : step.text.startsWith("Festgehalten") ? " is-bot" : ""}`),
-                    el("span", "", step.text)
-                )
-            )
-        );
-
-        const act = async (action: "release" | "trust" | "ban", done: string): Promise<void> => {
-            const knobs = [...acts.querySelectorAll("button")];
-
-            for (const knob of knobs) knob.disabled = true;
-
-            const answer = await call<{ case: ICase }>("", { action, id: entry.id });
-
-            for (const knob of knobs) knob.disabled = false;
-
-            if (!answer) return;
-
-            opened.delete(entry.id);
-            toast("info", done, entry.name);
-            await refresh();
-        };
-
-        const release = button("btn btn--primary", icon("#i-unlock"), "Freigeben");
-        const trust = button("btn btn--quiet", icon("#i-check"), "War kein Hack");
-        const acts = el("div", "avcase__acts", release);
-
-        release.addEventListener("click", () => void act("release", "Freigegeben"));
-        trust.addEventListener("click", () => void act("trust", `Freigegeben und ${data!.limits.trustDays ?? 30} Tage vertraut`));
-
-        if (entry.deleted) {
-            const look = button("btn btn--quiet", icon("#i-eye"), `Gelöschte ansehen (${entry.deleted})`);
-
-            look.id = `avdeleted-${entry.id}`;
-            look.setAttribute("aria-expanded", String(opened.has(entry.id)));
-            look.addEventListener("click", async () => {
-                if (opened.has(entry.id)) {
-                    opened.delete(entry.id);
-                } else {
-                    const answer = await call<{ deleted: IDeleted[] }>("", { action: "deleted", id: entry.id });
-
-                    if (!answer) return;
-
-                    opened.set(entry.id, answer.deleted);
-                }
-
-                paint(look.id);
-            });
-            acts.append(look);
-        }
-
-        acts.append(trust, confirmButton("btn btn--quiet is-danger", "#i-gavel", "Bannen", "Wirklich bannen?", () => act("ban", "Gebannt")));
-
-        const main = el("div", "avcase__main", steps, acts);
-        const list = opened.get(entry.id);
-
-        if (list) main.append(deletedList(list));
-
-        return el("article", "avcase", who, main);
     }
 
     function setupButton(): HTMLButtonElement {
@@ -509,21 +341,6 @@ export function renderAntiVillain(guildId: string): void {
         );
     }
 
-    function quarantinePane(): HTMLElement[] {
-        const cases = data!.casesLocked
-            ? el("p", "avempty", icon("#i-lock"), "Privater Bereich: Die Fälle siehst du nur mit dem extra Ja für die privaten Bereiche.")
-            : data!.cases.length
-              ? el("div", "avcases", ...data!.cases.map(caseCard))
-              : el("p", "avempty", icon("#i-shield-check"), "Niemand festgehalten.");
-
-        return [
-            cases,
-            el("p", "avwhy", el("b", "", "„War kein Hack“ "), `gibt frei und merkt sich das: Die Person zählt dann ${data!.limits.trustDays ?? 30} Tage als vertraut, damit derselbe Fehlalarm nicht gleich wieder kommt.`),
-            holdCard(),
-            reportsCard(),
-        ];
-    }
-
     /* ------------------------------------------------------------
        Schutz
        ------------------------------------------------------------ */
@@ -590,6 +407,8 @@ export function renderAntiVillain(guildId: string): void {
 
         return [
             card("Schutzstufe", "Ab wie vielen Punkten der Bot das Team ruft und ab wann er festhält.", levels, scale()),
+            holdCard(),
+            reportsCard(),
             card(
                 "Woran der Bot einen gekaperten Account erkennt",
                 "Jeder Wächter gibt Punkte. Ein Treffer allein reicht selten, zwei zusammen fast immer. Die Punkte verfallen nach einer Stunde.",
@@ -882,7 +701,7 @@ export function renderAntiVillain(guildId: string): void {
     /* ------------------------------------------------------------
        Zeichnen und Laden
        ------------------------------------------------------------ */
-    const PANE_PARTS: Record<Pane, () => HTMLElement[]> = { quarantine: quarantinePane, guard: guardPane, bait: baitPane, raid: raidPane, log: logPane };
+    const PANE_PARTS: Record<Pane, () => HTMLElement[]> = { guard: guardPane, bait: baitPane, raid: raidPane, log: logPane };
 
     function paint(focus?: string): void {
         if (!data || !draft) return;
@@ -894,7 +713,7 @@ export function renderAntiVillain(guildId: string): void {
             host.replaceChildren(
                 el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Anti Villain ist aus. Erkannt wird nichts mehr, Festgehaltene bleiben es, bis das Team sie hier oder in den Karten freigibt.")),
                 lage(),
-                ...quarantinePane().slice(0, 2)
+                el("p", "avwhy", "Wer festgehalten ist, siehst du unter ", quarantineLink(), ".")
             );
 
             return;

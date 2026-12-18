@@ -1,4 +1,4 @@
-import { AttachmentBuilder, MessageCreateOptions, MessageFlags, TextDisplayBuilder } from "discord.js";
+import { AttachmentBuilder, MessageCreateOptions, MessageFlags, TextDisplayBuilder, escapeMarkdown } from "discord.js";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { BaitAlt, RenderBait } from "./BaitImage";
 import { SUPPORT_URL } from "../constants/Help";
@@ -79,7 +79,7 @@ export function HoldCard(input: IHoldCardInput): MessageCreateOptions {
 
     card.separator().text(`**Verdacht** ${ScoreBar(c.score)} **${c.score}** / 100`).text(Reasons(c.hits) || "–");
     if (c.deleted[0]) card.text(Quote(c.deleted[0].text));
-    if (input.partial.length) card.text(`⚠️ ${input.partial.join(", ")} ${input.partial.length === 1 ? "steht" : "stehen"} über dem Bot und bleibt. Die Person ist **nur teilweise festgehalten**.`);
+    if (input.partial.length) card.text(`⚠️ ${input.partial.map((name) => escapeMarkdown(name)).join(", ")} ${input.partial.length === 1 ? "steht" : "stehen"} über dem Bot und bleibt. Die Person ist **nur teilweise festgehalten**.`);
     if (input.incomplete) card.subtext("Aufräumen nicht vollständig: Der Bot war gerade neu gestartet und kennt nicht alle Nachrichten.");
 
     card.separator();
@@ -124,7 +124,7 @@ export function DecidedCard(input: { case: IAvCase; userName: string; by: string
     const card = new ComponentV2Builder({ accentColor: look.accent })
         .title(look.title, `<@${c.userId}> · \`${input.userName}\`${minutes ? ` · war ${minutes} ${minutes === 1 ? "Minute" : "Minuten"} festgehalten` : ""}`)
         .separator()
-        .text(`**${look.verb}** ${who}${input.restored ? ` · ${input.restored} ${input.restored === 1 ? "Rolle" : "Rollen"} zurück` : ""}${input.missing?.length ? ` · nicht zurück: ${input.missing.join(", ")}` : ""}`)
+        .text(`**${look.verb}** ${who}${input.restored ? ` · ${input.restored} ${input.restored === 1 ? "Rolle" : "Rollen"} zurück` : ""}${input.missing?.length ? ` · nicht zurück: ${input.missing.map((name) => escapeMarkdown(name)).join(", ")}` : ""}`)
         .text(`**Verdacht** ${c.score} / 100 · ${c.hits.map(GuardName).join(", ") || "–"}`)
         .buttons({ url: input.dashboardUrl, label: "Fallakte im Dashboard" })
         .subtext(`Anti Villain · ${Stamp(c.closedAt ?? Date.now())}`);
@@ -261,19 +261,24 @@ export function NukeCard(input: INukeCardInput): MessageCreateOptions {
 
     card.subtext([`<@${input.ping.ownerId}>`, ...(input.ping.roleId ? [`<@&${input.ping.roleId}>`] : [])].join(" "));
     card.title(
-        state.stopped ? (state.bot ? "⛔ Anti-Nuke: Bot gestoppt" : "⛔ Anti-Nuke: gestoppt") : `⚠️ Anti-Nuke: Konnte ${input.executorName} nicht stoppen`,
+        state.developer
+            ? `ℹ️ Anti-Nuke: ${input.executorName} ist Developer`
+            : state.stopped ? (state.bot ? "⛔ Anti-Nuke: Bot gestoppt" : "⛔ Anti-Nuke: gestoppt") : `⚠️ Anti-Nuke: Konnte ${input.executorName} nicht stoppen`,
         `<@${state.executorId}> · \`${input.executorName}\``
     ).separator();
     card.text(`**Was** ${action?.label ?? state.action}: ${state.count} in 10 Minuten (Grenze ${action?.limit ?? "?"})`);
     if (state.debris.length) card.text(`**Weg** ${state.debris.map((entry) => `\`${entry.kind === "channel" ? "#" : "@"}${entry.name}\``).join(" ")}`);
     const undone = state.reverted.length ? ` · ${state.reverted.join(", ")}` : "";
-    const inviter = state.inviterId ? ` · eingeladen von <@${state.inviterId}>${input.caseId !== null ? `: ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten` : ""}` : "";
+    const inviter = state.inviterId ? ` · eingeladen von <@${state.inviterId}>${input.caseId !== null ? `: ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten` : state.inviterDeveloper ? ": RL Nexus Developer, nicht in Quarantäne" : ""}` : "";
 
     if (state.bot) {
         card.text(state.stopped ? `**Gemacht** Bot gekickt${inviter}${undone}` : `**Ging nicht** Den Bot konnte ich nicht kicken, seine Rolle steht über RL Nexus. Kick ihn von Hand.${inviter}`);
     } else {
         card.text(
-            state.stopped
+            state.developer
+                ? `**Gemacht** Aktionen zurückgerollt${undone}
+**Nicht in Quarantäne** ${input.executorName} ist RL Nexus Developer: nicht festgehalten, Rollen unverändert.`
+                : state.stopped
                 ? `**Gemacht** ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten${undone}`
                 : `**Ging nicht** ${input.executorName} hat noch Rollen, die über dem Bot stehen. Schieb RL Nexus nach oben oder nimm sie von Hand weg.${undone}`
         );

@@ -164,6 +164,7 @@
           <a data-section="module" href="" title="Module"><svg><use href="#i-puzzle"/></svg><span>Module</span></a>
           <a data-section="team" href="" title="Moderatoren" aria-label="Moderatoren" hidden><svg><use href="#i-shield-check"/></svg><span>Mods</span></a>
           <a data-section="protokoll" href="" title="Protokoll" hidden><svg><use href="#i-scroll"/></svg><span>Protokoll</span></a>
+          <a data-section="quarantaene" href="" title="Quarantäne" hidden><svg><use href="#i-lock"/></svg><span>Quarantäne</span><span class="setrail__count" aria-hidden="true" hidden></span></a>
           <i class="setrail__sep" aria-hidden="true"></i>
         </nav>
         <div class="setcol">
@@ -629,6 +630,17 @@
           <h2 class="modhead"><svg><use href="#i-scroll"/></svg>Protokoll</h2>
           <p class="modlead">Jede Freigabe für den RL Nexus Staff und was dabei passiert ist, 180 Tage lang. Nur wer den Server verwaltet, sieht das.</p>
           <div id="protocolBody"></div>
+        </section>
+
+        <!-- J-0050: Fallakten von Anti Villain, Knöpfe Freigeben, War kein Hack, Bannen. GuildQuarantine.ts. -->
+        <section class="setcard" id="quarantaene" hidden>
+          <h2 class="modhead"><svg><use href="#i-lock"/></svg>Quarantäne</h2>
+          <p class="modlead">Wer von Anti Villain festgehalten wurde, wartet hier auf das Team. Freigeben, als Fehlalarm merken oder bannen. Was festhält und wie, stellst du unter Anti Villain ein.</p>
+          <div class="notice modnote" id="quarantineNote" hidden>
+            <svg><use href="#i-warn"/></svg>
+            <span></span>
+          </div>
+          <div id="quarantineBody"></div>
         </section>
 
         <section class="setcard" id="module" hidden>

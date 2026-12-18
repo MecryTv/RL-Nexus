@@ -6,6 +6,8 @@ Das Modul heißt `anti-villain` und wird unter *Module* eingeschaltet (oder `/mo
 
 > **Festhalten heißt nicht bestrafen.** Wer festgehalten ist, sieht nur noch den Quarantäne-Kanal. Gebannt wird nur, wenn das Team es entscheidet.
 
+> **Ausnahme:** RL Nexus Developer (`DEV_USER_IDs`) werden nie festgehalten: kein Punktestand, kein Löschen, kein Fall, auch nicht von Hand, per Raid oder Anti-Nuke. Löst ein Developer Anti-Nuke aus und hat er auf **diesem** Server „Server verwalten“ (Administrator zählt mit, die Rechte werden live am Mitglied geprüft), greift Anti-Nuke gar nicht ein: kein Sicherheits-Backup, kein Zurückrollen, keine Karte im Log-Kanal, kein Ping, kein Vorfall, kein Festhalten. Es gibt nur einen stillen Eintrag im Protokoll des Dashboards (Aktion, Anzahl, „Developer mit Server verwalten“). Lässt sich das Mitglied nicht laden, oder hat der Developer das Recht dort nicht, gilt: Anti-Nuke rollt die Aktionen zurück und meldet sie im Log, hält ihn aber nicht fest. Lädt ein Developer einen Bot ein, der nuked, wird der Bot trotzdem gekickt, zurückgerollt und gemeldet, nur der Einlader wird nicht festgehalten. Das Team bekommt dann den Hinweis „RL Nexus Developer können nicht in Quarantäne gesetzt werden.“
+
 ---
 
 ## Verdachtspunkte
@@ -44,7 +46,7 @@ Die **Schutzstufe** legt fest, was ab wie vielen Punkten passiert:
 4. Im Quarantäne-Kanal (und auf Wunsch per DM) steht, was jetzt zu tun ist: Passwort ändern, 2FA an, fremde Apps entfernen. Mit dem Knopf „Erledigt" bekommt das Team Bescheid, freigegeben wird dadurch nicht.
 5. Die Team-Karte im Meldekanal: wer, Verdacht mit Gründen, was gelöscht wurde, Knöpfe **Freigeben**, **Gelöschte ansehen**, **War kein Hack**, **Bannen**. Entscheiden darf das Team: Server-Besitzer, wer „Server verwalten" hat, und die Moderatoren der [Moderation](Moderation.md). Über den eigenen Fall entscheidet niemand, auch kein festgehaltener Moderator.
 
-**Freigeben** gibt die gemerkten Rollen zurück, auch nach einem Neustart. Rollen, die inzwischen über dem Bot stehen, nennt die Karte; geht gar keine Rolle zurück, bleibt der Fall offen. Schreibt jemand in der Sekunde des Festhaltens noch weiter, bleibt es bei einem Fall, und auch diese Nachrichten verschwinden. Mit „Team, sonst nach 24 Std. von selbst" gibt der Bot nach einem Tag ohne Entscheidung von selbst frei. Wer festgehalten den Server verlässt und wiederkommt, ist sofort wieder festgehalten.
+**Freigeben** gibt die gemerkten Rollen zurück, auch nach einem Neustart. Scheitert eine einzelne Rolle (beim Abnehmen wie beim Zurückgeben), blockiert sie die anderen nicht. Rollen, die inzwischen über dem Bot stehen, verwaltet oder gelöscht sind, nennt die Karte mit Namen (gelöschte als Anzahl); war die Person nicht mehr auf dem Server, steht das im Verlauf; geht gar keine Rolle zurück, bleibt der Fall offen. Schreibt jemand in der Sekunde des Festhaltens noch weiter, bleibt es bei einem Fall, und auch diese Nachrichten verschwinden. Mit „Team, sonst nach 24 Std. von selbst" gibt der Bot nach einem Tag ohne Entscheidung von selbst frei. Wer festgehalten den Server verlässt und wiederkommt, ist sofort wieder festgehalten.
 
 **Bannen** läuft über die Moderation (ein Fall mit Nummer), ist die aus, bannt der Bot direkt. Festhalten selbst legt nie einen Moderations-Fall an.
 
@@ -109,15 +111,16 @@ Rechtsklick auf ein Mitglied → *Apps* → **Hack melden**. Jede Meldung gibt 2
 
 ## Dashboard
 
-`/dashboard/guild/<id>/anti-villain` — oben ein **Lagebild** statt Kennzahlen („2 Accounts festgehalten" oder „Alles ruhig"), darunter ein Menü mit fünf Reitern:
+`/dashboard/guild/<id>/anti-villain` — oben ein **Lagebild** statt Kennzahlen („2 Accounts festgehalten" oder „Alles ruhig"), darunter ein Menü mit vier Reitern:
 
-1. **Quarantäne** mit Zahl: je Person eine Fallakte mit Verdachtsbalken, Gründen, Verlauf und den Knöpfen der Team-Karte. Darunter, was beim Festhalten passiert, und der Meldekanal.
-2. **Schutz**: Schutzstufe, die Wächter mit Schalter und Punkten, vertraute Rollen, Team-Accounts.
-3. **Köder**: Kanal und Rolle mit Zähler.
-4. **Raid und Nuke**: Raid-Einstellungen, „Raid-Modus starten", die Grenzen des Anti-Nuke, vertraute Bots.
-5. **Protokoll**: alles, was Anti Villain getan hat, die letzten 30 Tage.
+1. **Schutz**: Schutzstufe, die Wächter mit Schalter und Punkten, vertraute Rollen, Team-Accounts. Dazu, was beim Festhalten passiert, und der Meldekanal.
+2. **Köder**: Kanal und Rolle mit Zähler.
+3. **Raid und Nuke**: Raid-Einstellungen, „Raid-Modus starten", die Grenzen des Anti-Nuke, vertraute Bots.
+4. **Protokoll**: alles, was Anti Villain getan hat, die letzten 30 Tage.
 
-Fehlen dem Bot Rechte oder steht seine Rolle zu tief, steht das oben. Läuft ein Raid, steht ein roter Balken über **jeder** Modulseite des Servers, mit „Raid-Modus beenden". Wer das Modul ausschaltet, während Leute festgehalten sind, wird vorher gefragt: Ausschalten gibt niemanden frei. Solange jemand festgehalten ist, bleibt Anti Villain in der Leiste und zeigt nur die Fallakten zum Freigeben; die Knöpfe der Team-Karten gehen ebenfalls weiter. Neue Kanäle bekommen die Sperre weiter, und wer festgehalten geht und wiederkommt, ist wieder festgehalten.
+Die Fälle stehen als eigene Kategorie **Quarantäne** in der linken Leiste, direkt neben „Protokoll" (`/dashboard/guild/<id>/quarantaene`, mit Zahl der offenen Fälle): je Person eine Fallakte mit Verdachtsbalken, Gründen, Verlauf und den Knöpfen der Team-Karte. Dieselben Daten wie oben, kein eigener Endpunkt; die Karte „Lage" verweist dorthin. Wer sie sieht: wer den Server verwaltet, und Staff mit Freigabe (ohne das extra Ja gesperrt).
+
+Fehlen dem Bot Rechte oder steht seine Rolle zu tief, steht das oben. Läuft ein Raid, steht ein roter Balken über **jeder** Modulseite des Servers, mit „Raid-Modus beenden". Wer das Modul ausschaltet, während Leute festgehalten sind, wird vorher gefragt: Ausschalten gibt niemanden frei. Die Fallakten zum Freigeben liegen in der eigenen Kategorie „Quarantäne“ in der Leiste, und Anti Villain verweist darauf; die Knöpfe der Team-Karten gehen ebenfalls weiter. Neue Kanäle bekommen die Sperre weiter, und wer festgehalten geht und wiederkommt, ist wieder festgehalten.
 
 | Route | |
 |---|---|

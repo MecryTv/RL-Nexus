@@ -1,6 +1,7 @@
 import { AuditLogEvent, Guild, GuildAuditLogsEntry, GuildBasedChannel, PermissionFlagsBits, PermissionsBitField, Role } from "discord.js";
 import { LRUCache } from "lru-cache";
 import BotClient from "../../client/BotClient";
+import { EXEMPT } from "./Quarantine";
 import { NukeCard } from "../../builder/AntiVillainView";
 import { DEBRIS_KEEP_MS, NUKE_ACTIONS, SAFETY_DEBOUNCE_MS } from "../../constants/AntiVillain";
 import { ModuleValue } from "../../utils/moduleFlags";
@@ -181,6 +182,27 @@ export default class Nuke {
 
         this.tracks.set(key, list);
 
+        // Developer mit „Server verwalten“ auf diesem Server: nur zählen und still protokollieren, kein Backup, kein Revert, keine Karte, kein Hold.
+        if (this.av.IsDeveloper(executorId)) {
+            // Live laden (force): ein gerade entzogenes Recht darf nicht aus dem Zwischenspeicher weitergelten.
+            const developer = await guild.members.fetch({ user: executorId, force: true }).catch(() => null);
+
+            if (developer?.permissions.has(PermissionFlagsBits.ManageGuild)) {
+                const total = list.filter((track) => track.action === action).length;
+
+                if (total > settings.nuke.limits[action] && now - (this.stopped.get(key) ?? 0) > NukeWindow(guild.id)) {
+                    this.stopped.set(key, now);
+
+                    const label = NUKE_ACTIONS.find((item) => item.id === action)?.label ?? action;
+
+                    await this.client.avEvents.Add(guild.id, "nuke", `Anti-Nuke: ${developer.user.username} (Developer) nicht eingegriffen`, `${label} ${total}× in ${NukeWindow(guild.id) / 60_000} Minuten · Developer mit „Server verwalten“, kein Ping, keine Log-Kanal-Nachricht`).catch(() => undefined);
+                    logger.user(`Anti-Nuke auf ${guild.id}: Developer ${executorId} (${label} ${total}×) mit Server verwalten, nur protokolliert`);
+                }
+
+                return;
+            }
+        }
+
         // Riskant ist schon die erste Löschung - nur beim Bannen erst die zweite, ein einzelner Bann ist Alltag.
         const isRisky = action !== "banKick" || list.filter((track) => track.action === "banKick").length >= 2;
 
@@ -269,19 +291,22 @@ export default class Nuke {
             // Wer ihn eingeladen hat, ist der eigentliche Täter - außer dem Besitzer und vertrauten Bots.
             const inviter = state.inviterId && !(await this.Exempt(guild, state.inviterId)) ? await guild.members.fetch(state.inviterId).catch(() => null) : null;
 
-            if (inviter && inviter.roles.highest.position < top) {
+            if (inviter && (this.av.IsDeveloper(inviter.id) || inviter.roles.highest.position < top)) {
                 const held = await this.av.quarantine.Hold(guild, inviter, [], `Anti-Nuke: Hat einen Bot eingeladen, der ${label} ${count}× in 10 Minuten machte`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
-                caseId = held?.id ?? null;
-                state.rolesRemoved = held?.savedRoles?.length ?? 0;
+                caseId = held && held !== EXEMPT ? held.id : null;
+                state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
+                state.inviterDeveloper = held === EXEMPT;
             }
-        } else if (member && member.roles.highest.position < top) {
+        } else if (member && (this.av.IsDeveloper(executorId) || member.roles.highest.position < top)) {
             const held = await this.av.quarantine.Hold(guild, member, [], `Anti-Nuke: ${label} ${count}× in 10 Minuten`, { incidentId: state.incidentId, strip: true }).catch(() => null);
 
-            caseId = held?.id ?? null;
-            state.rolesRemoved = held?.savedRoles?.length ?? 0;
+            caseId = held && held !== EXEMPT ? held.id : null;
+            state.rolesRemoved = held && held !== EXEMPT ? held.savedRoles?.length ?? 0 : 0;
+            // Developer rollt Anti-Nuke zurück und meldet, hält ihn aber nicht fest.
+            state.developer = held === EXEMPT;
             // Gestoppt ist erst, wer keine Rolle mehr hat, die der Bot nicht abnehmen konnte.
-            state.stopped = held !== null && (held.partial ?? []).length === 0;
+            state.stopped = held !== null && held !== EXEMPT && (held.partial ?? []).length === 0;
         }
 
         state.reverted = await this.Revert(guild, list);
