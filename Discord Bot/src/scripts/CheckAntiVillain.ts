@@ -1693,6 +1693,32 @@ async function checkReview(): Promise<void> {
             check(`Fetch wieder da (${label}): nächster Lauf gibt frei, alle Rollen zurück`, later.released.includes(flakyCase.id) && flakyPerson.has() === [R1, R2].sort().join(), `${later.released} · ${flakyPerson.has()}`);
         }
 
+        // Eine Runde der Auto-Freigabe: Scheitert der Abruf bei einer Person, laufen die anderen Fälle weiter.
+        {
+            const OTHER = "90071992547410777";
+            const round = World();
+            const stuck = living(round, [GUILD, QROLE]);
+            const other = round.member(OTHER, [GUILD, QROLE]);
+            const otherCache = other.roles.cache as unknown as Map<string, Role>;
+
+            (other.roles as unknown as Record<string, unknown>).add = async (list: string[] | string) => void [list].flat().forEach((id) => otherCache.set(id, round.guild.roles.cache.get(id)!));
+            (other.roles as unknown as Record<string, unknown>).remove = async (list: string[] | string) => void [list].flat().forEach((id) => otherCache.delete(id));
+            const stuckCase = await makeCase(round, { userId: USER, savedRoles: [R1] });
+            const otherCase = await makeCase(round, { userId: OTHER, savedRoles: [R2] });
+            const members = round.guild.members as unknown as { fetch: (arg: { user: string }) => Promise<unknown> };
+            const realFetch = members.fetch;
+
+            members.fetch = async (arg) => (arg.user === USER ? Promise.reject(new Error("ECONNRESET")) : realFetch(arg));
+            round.settings.quarantine.release = "team-24h";
+            (round.client as unknown as { guilds: { cache: Map<string, Guild> } }).guilds = { cache: new Map([[GUILD, round.guild]]) };
+            (round.client.avCases as unknown as Record<string, unknown>).AllOpen = async () => [...round.cases.values()].filter((entry) => entry.status === "open");
+            const result = await av(round).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check("Auto-Freigabe: Fehler bei einer Person, die anderen Fälle derselben Runde laufen weiter", result.released.join() === String(otherCase.id) && round.cases.get(stuckCase.id)!.status === "open" && round.cases.get(otherCase.id)!.status === "released" && [...otherCache.keys()].includes(R2), `${result.released}`);
+            members.fetch = realFetch;
+            const again = await av(round).quarantine.Tick(Date.now() + 25 * 3_600_000);
+            check("Auto-Freigabe: nächster Lauf holt den offenen Fall nach", again.released.join() === String(stuckCase.id) && stuck.has() === R1, `${again.released} · ${stuck.has()}`);
+        }
+
         // Auto-Freigabe, Dashboard-Weg (Release mit Mitglied) und Knopf: dasselbe Ergebnis.
         const ways: string[] = [];
         for (const way of ["dashboard", "knopf", "auto"]) {
