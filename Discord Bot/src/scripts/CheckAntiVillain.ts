@@ -1839,6 +1839,18 @@ async function checkDeveloper(): Promise<void> {
     await bait.client.antiVillainService.OnMemberUpdate(bait.member(DEV, [GUILD]), bait.member(DEV, [GUILD, R2]));
     check("Developer: Köder-Kanal, Betrugslink und Köder-Rolle ohne Folge", bait.holds.length === 0 && gone.length === 0);
 
+    // Caught direkt: Developer bekommen weder Punkte noch Köder-Eintrag noch Warn-Update.
+    const caught = FlowWorld();
+    caught.client.config.DEV_USER_IDs = [DEV];
+    const caughtApi = caught.client.antiVillainService as unknown as { Caught: (g: Guild, m: GuildMember, how: string) => Promise<void> };
+    const caughtEvents: string[] = [];
+
+    (caught.client.avEvents as unknown as Record<string, unknown>).Add = async (_guild: string, kind: string) => void caughtEvents.push(kind);
+    await caughtApi.Caught(caught.guild, caught.member(DEV, [GUILD]), "schrieb in den Köder-Kanal");
+    check("Developer: Caught gibt keine Punkte, hält nicht fest, kein Köder-Eintrag", caught.holds.length === 0 && caughtEvents.length === 0, `${caught.holds.length} Holds · ${caughtEvents}`);
+    await caughtApi.Caught(caught.guild, caught.member(STRANGER, [GUILD]), "schrieb in den Köder-Kanal");
+    check("Nicht-Developer: Caught hält weiter fest und trägt ein", caught.holds.length === 1 && caughtEvents.includes("bait"), `${caught.holds.length} Holds · ${caughtEvents}`);
+
     // Raid und Nuke.
     const raid = real();
     const devRaid = raid.member(DEV, [GUILD, R1]);
