@@ -228,6 +228,8 @@ export function renderGuild(data: IPayload): void {
         if (guild.canManage) whenShown(["team"], () => void import("./GuildTeam.js").then((module) => module.renderTeam(guild.id)));
         // W-0049: Protokoll der Staff-Freigaben für alle, die verwalten - Staff selbst nie.
         if (guild.canManage && !staffView) whenShown(["protokoll"], () => void import("./GuildProtocol.js").then((module) => module.renderProtocol(guild.id, user.id)));
+        // J-0050: Quarantäne, die Fälle von Anti Villain. Sichtbar wie die Fälle dort: wer verwaltet, und Staff mit Freigabe (dann gesperrt ohne extra Ja).
+        if (guild.canManage || staffView) whenShown(["quarantaene"], () => void import("./GuildQuarantine.js").then((module) => module.renderQuarantine(guild.id)));
 
         // RL 6Mans: Einstellungen und die Live-Ansicht.
         whenShown(["rl-6mans"], () => void import("./GuildSixMans.js").then((module) => module.renderSixMans(guild.id)));
@@ -380,6 +382,16 @@ async function heldCount(guildId: string): Promise<number> {
     const data = response?.ok ? ((await response.json().catch(() => null)) as { held?: number } | null) : null;
 
     return data?.held ?? 0;
+}
+
+/** J-0050: Zahl der offenen Fälle am Eintrag Quarantäne in der Leiste; 0 versteckt sie. */
+function showHeld(count: number): void {
+    const badge = document.querySelector<HTMLElement>('#setRail a[data-section="quarantaene"] .setrail__count');
+
+    if (!badge) return;
+
+    badge.hidden = count < 1;
+    badge.textContent = String(count);
 }
 
 /** Ausschalten lässt Festgehaltene in Quarantäne (Spec: niemand wird von selbst frei). Sind welche da, erst fragen. */
@@ -639,6 +651,17 @@ function bindModules(guild: IGuild, only: Set<string> | null, side: INav): (modu
     rail.querySelector<HTMLElement>('a[data-section="team"]')!.hidden = !guild.canManage || only !== null;
     // W-0049: das Protokoll der Staff-Freigaben - nicht für Staff selbst.
     rail.querySelector<HTMLElement>('a[data-section="protokoll"]')!.hidden = !guild.canManage || only !== null || guild.role === "Staff";
+    // J-0050: Quarantäne neben dem Protokoll, mit der Zahl offener Fälle.
+    const quarantine = rail.querySelector<HTMLElement>('a[data-section="quarantaene"]')!;
+
+    quarantine.hidden = (!guild.canManage && guild.role !== "Staff") || only !== null;
+
+    if (!quarantine.hidden && guild.canManage) {
+        const count = (): void => void heldCount(guild.id).then(showHeld);
+
+        window.addEventListener("antivillain:raid", count);
+        count();
+    }
 
     function paint(): void {
         for (const [id, entry] of entries) {

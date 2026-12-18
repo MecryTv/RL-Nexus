@@ -111,13 +111,14 @@ Rechtsklick auf ein Mitglied → *Apps* → **Hack melden**. Jede Meldung gibt 2
 
 ## Dashboard
 
-`/dashboard/guild/<id>/anti-villain` — oben ein **Lagebild** statt Kennzahlen („2 Accounts festgehalten" oder „Alles ruhig"), darunter ein Menü mit fünf Reitern:
+`/dashboard/guild/<id>/anti-villain` — oben ein **Lagebild** statt Kennzahlen („2 Accounts festgehalten" oder „Alles ruhig"), darunter ein Menü mit vier Reitern:
 
-1. **Quarantäne** mit Zahl: je Person eine Fallakte mit Verdachtsbalken, Gründen, Verlauf und den Knöpfen der Team-Karte. Darunter, was beim Festhalten passiert, und der Meldekanal.
-2. **Schutz**: Schutzstufe, die Wächter mit Schalter und Punkten, vertraute Rollen, Team-Accounts.
-3. **Köder**: Kanal und Rolle mit Zähler.
-4. **Raid und Nuke**: Raid-Einstellungen, „Raid-Modus starten", die Grenzen des Anti-Nuke, vertraute Bots.
-5. **Protokoll**: alles, was Anti Villain getan hat, die letzten 30 Tage.
+1. **Schutz**: Schutzstufe, die Wächter mit Schalter und Punkten, vertraute Rollen, Team-Accounts. Dazu, was beim Festhalten passiert, und der Meldekanal.
+2. **Köder**: Kanal und Rolle mit Zähler.
+3. **Raid und Nuke**: Raid-Einstellungen, „Raid-Modus starten", die Grenzen des Anti-Nuke, vertraute Bots.
+4. **Protokoll**: alles, was Anti Villain getan hat, die letzten 30 Tage.
+
+Die Fälle stehen als eigene Kategorie **Quarantäne** in der linken Leiste, direkt neben „Protokoll" (`/dashboard/guild/<id>/quarantaene`, mit Zahl der offenen Fälle): je Person eine Fallakte mit Verdachtsbalken, Gründen, Verlauf und den Knöpfen der Team-Karte. Dieselben Daten wie oben, kein eigener Endpunkt; die Karte „Lage" verweist dorthin. Wer sie sieht: wer den Server verwaltet, und Staff mit Freigabe (ohne das extra Ja gesperrt).
 
 Fehlen dem Bot Rechte oder steht seine Rolle zu tief, steht das oben. Läuft ein Raid, steht ein roter Balken über **jeder** Modulseite des Servers, mit „Raid-Modus beenden". Wer das Modul ausschaltet, während Leute festgehalten sind, wird vorher gefragt: Ausschalten gibt niemanden frei. Solange jemand festgehalten ist, bleibt Anti Villain in der Leiste und zeigt nur die Fallakten zum Freigeben; die Knöpfe der Team-Karten gehen ebenfalls weiter. Neue Kanäle bekommen die Sperre weiter, und wer festgehalten geht und wiederkommt, ist wieder festgehalten.
 
