@@ -116,3 +116,27 @@ export interface ITryoutChannelState {
     /** Das Thema des Kanals stimmt. */
     topicOk: boolean;
 }
+
+/** Was das Aktualisieren aus einem Team gemacht hat: angelegt, umbenannt, unverändert, Fehler (mit Grund) oder wartet auf Discord (kommt im nächsten Lauf dran). */
+export interface ITryoutTeamResult {
+    teamId: number;
+    teamName: string;
+    status: "created" | "renamed" | "unchanged" | "error" | "pending";
+    detail: string;
+}
+
+/** Das Ergebnis von UpdateChannels. problems: eine Zeile je Team mit Fehler oder Wartestand. */
+export interface ITryoutUpdate {
+    created: number;
+    updated: number;
+    renamed: number;
+    problems: string[];
+    teams: ITryoutTeamResult[];
+}
+
+/** Das Ergebnis des Umbenennens (intern): je Team, was klappte und was an Discords Grenze hängt. */
+export interface ITryoutRenames {
+    renamed: number;
+    problems: string[];
+    byTeam: Map<number, { renamed: number; problems: string[]; late: boolean }>;
+}

@@ -93,7 +93,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
+    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, createError: null as null | ((options: any) => unknown), active: 0, maxActive: 0, createAt: [] as number[], attempts: 0, deleted: [] as string[], hidden: new Map<string, any>(), renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
     let counter = 0;
 
     const overwrites = () => {
@@ -191,6 +191,10 @@ function World(rights = true) {
 
         channel.sent = sent;
         channel.permissionsFor = () => ({ has: () => !log.lacks });
+        channel.delete = async () => {
+            channels.delete(channel.id);
+            log.deleted.push(channel.id);
+        };
         channel.setTopic = async (topic: string) => {
             if (log.renameGate) await log.renameGate;
             if (log.renameFail) throw new Error(log.renameError ?? "Missing Permissions");
@@ -248,8 +252,24 @@ function World(rights = true) {
         ownerId: "owner",
         channels: {
             cache: channels,
-            fetch: async (id: string) => channels.get(id) ?? Promise.reject(new Error("Unknown Channel")),
+            fetch: async (id: string) => channels.get(id) ?? log.hidden.get(id) ?? Promise.reject(new Error("Unknown Channel")),
             create: async (options: any) => {
+                log.attempts++;
+                log.active++;
+                log.maxActive = Math.max(log.maxActive, log.active);
+                log.createAt.push(Date.now());
+
+                try {
+                    const failure = log.createError?.(options);
+
+                    if (failure) throw failure;
+
+                    // Ein Augenblick Dauer: gleichzeitige Anlagen würden sich hier überlappen.
+                    await new Promise((resolve) => setTimeout(resolve, 3));
+                } finally {
+                    log.active--;
+                }
+
                 const channel = addChannel(`8${++counter}00`, options.parent ?? null, options.name);
 
                 channel.topic = options.topic;
@@ -300,6 +320,7 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         rows: [] as ITryout[],
         modules: ["teams"],
         saves: 0,
+        saveFail: false,
         dbReady: true,
         rendered: [] as ITryoutBannerInput[],
     };
@@ -330,6 +351,8 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         },
         teams: {
             Save: async (id: number, patch: Partial<ITeam>) => {
+                if (state.saveFail) throw new Error("Datenbank weg");
+
                 state.saves++;
                 state.teams = state.teams.map((team) => (team.id === id ? { ...team, ...structuredClone(patch) } : team));
             },
@@ -798,11 +821,11 @@ async function checkUpdate(): Promise<void> {
 
         const text = await click(ADMIN);
 
-        check("Der Knopf aktualisiert alle Kanäle, legt keinen zweiten an und meldet das Ergebnis", text.includes("Aktualisiert: 2 Kanäle") && text.includes("2 Namen oder Themen") && world.log.created.length === 2 && all(world).some((entry) => entry.name === "🎯｜tryouts"), text.slice(0, 300));
+        check("Der Knopf aktualisiert alle Kanäle, legt keinen zweiten an und meldet das Ergebnis", text.includes("2 Namen/Themen geändert") && text.includes("2 Info-Nachrichten") && text.includes("✅ umbenannt · Team Phoenix") && text.includes("✅ umbenannt · Team Nova") && world.log.created.length === 2 && all(world).some((entry) => entry.name === "🎯｜tryouts"), text.slice(0, 300));
 
         const quiet = await click(ADMIN);
 
-        check("Nochmal: nichts mehr umbenannt", !quiet.includes("Namen oder Themen") && world.log.created.length === 2);
+        check("Nochmal: je Team „unverändert“, nichts mehr umbenannt", quiet.includes("✔ unverändert · Team Phoenix") && quiet.includes("0 Namen/Themen geändert") && world.log.created.length === 2);
     }
 
     {
@@ -815,6 +838,212 @@ async function checkUpdate(): Promise<void> {
         check("Dashboard: je Team „Anlegen“ oder „Aktualisieren“ mit Ist und Soll", dashboard.includes('state.exists ? "Aktualisieren" : "Anlegen"') && dashboard.includes("→ Soll:"));
         check("Team-Setup zeigt Vorhandenes als „vorhanden“ und legt nichts doppelt an", teams.includes("wird nicht neu angelegt") && teams.includes("Alles vorhanden"));
         check("Hilfe kennt „Kanäle aktualisieren“", help.includes("Kanäle aktualisieren"));
+    }
+}
+
+async function checkCatchup(): Promise<void> {
+    console.log("\n  — Fehlende Kanäle nachholen: gedrosselt, fehlertolerant (J-0049, Nachtrag) —");
+
+    const many = (count: number): ITeam[] => Array.from({ length: count }, (_, index) => Team(index + 1, `Team ${index + 1}`, { roleId: null, channels: { ...EmptyChannels(), textIds: [], voiceIds: [] } }));
+    const channelsOf = (world: Built) => ([...world.channels.values()] as any[]).filter((entry) => entry.name?.startsWith("tryouts"));
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    {
+        // Mehrere Teams ohne Kanal: alle werden angelegt, nacheinander, mit Pause.
+        const { world, state, service } = Setup({ teams: many(5) });
+
+        service.CreatePause = 30;
+
+        const made = await service.EnsureGuild(world.guild);
+        const gaps = world.log.createAt.slice(1).map((at: number, index: number) => at - world.log.createAt[index]);
+
+        check("Fünf Teams ohne Kanal: alle fünf werden angelegt, jeder mit eigener ID", made === 5 && world.log.created.length === 5 && state.teams.every((team) => !!team.channels.tryoutChannelId) && new Set(state.teams.map((team) => team.channels.tryoutChannelId)).size === 5, `${made}`);
+        check("… nie zwei gleichzeitig (je Server eine Warteschlange)", world.log.maxActive === 1, `${world.log.maxActive}`);
+        check("… mit Pause zwischen den Anlagen (hier 30 ms)", gaps.length === 4 && gaps.every((gap: number) => gap >= 25), gaps.join());
+        check("Zweiter Lauf: nichts mehr anzulegen, kein zweiter Kanal", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === 5 && channelsOf(world).length === 5);
+    }
+
+    {
+        // Gleichzeitige Läufe (10-Minuten-Lauf, Dashboard, Panel) teilen sich die Warteschlange und legen nichts doppelt an.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 5;
+        await Promise.all([service.EnsureGuild(world.guild), service.UpdateChannels(world.guild), service.EnsureGuild(world.guild, true), ...state.teams.map((team) => service.EnsureChannel(world.guild, team))]);
+        check("Drei Läufe gleichzeitig: genau ein Kanal je Team, nie parallel angelegt", world.log.created.length === 4 && channelsOf(world).length === 4 && world.log.maxActive === 1, `${world.log.created.length}/${world.log.maxActive}`);
+    }
+
+    {
+        // Ein Fehler bei einem Team (Kategorie voll) stoppt die anderen nicht; im nächsten Lauf wird es nachgeholt.
+        const { world, state, service } = Setup({ teams: many(5) });
+
+        service.CreatePause = 0;
+        world.log.createError = (options: any) => (options.name === "tryouts-team-3" ? new Error("DiscordAPIError[50035]: Invalid Form Body parent_id[CHANNEL_PARENT_MAX_CHANNELS]: Maximum number of channels in category reached (50)") : null);
+
+        const first = await service.UpdateChannels(world.guild);
+        const byTeam = (id: number) => first.teams.find((entry) => entry.teamId === id)!;
+
+        check("Team 3 scheitert (Kategorie voll): die anderen vier werden trotzdem angelegt", first.created === 4 && world.log.created.length === 4 && !state.teams[2]!.channels.tryoutChannelId && [1, 2, 4, 5].every((id) => !!state.teams[id - 1]!.channels.tryoutChannelId), json(first.teams));
+        check("Das Ergebnis nennt je Team Status und Grund: angelegt, Fehler „Kategorie voll“", byTeam(1).status === "created" && byTeam(3).status === "error" && byTeam(3).detail.includes("Kategorie ist voll") && first.problems.length === 1 && first.problems[0]!.startsWith("Team 3:"), json(first.problems));
+
+        world.log.createError = null;
+
+        check("Der nächste 10-Minuten-Lauf holt es nach (ohne Wartezeit von einer Stunde), die anderen bleiben unberührt", (await service.EnsureGuild(world.guild)) === 1 && !!state.teams[2]!.channels.tryoutChannelId && world.log.created.length === 5 && channelsOf(world).length === 5);
+    }
+
+    {
+        // Fehlende Rechte beim Anlegen: Grund wird genannt, der Rest läuft - im 10-Minuten-Lauf und beim Aktualisieren.
+        const denied = (options: any) => (options.name === "tryouts-team-2" ? new Error("DiscordAPIError[50013]: Missing Permissions") : null);
+        const run = Setup({ teams: many(4) });
+
+        run.service.CreatePause = 0;
+        run.world.log.createError = denied;
+
+        check("10-Minuten-Lauf: Team 2 scheitert an den Rechten, Teams 1, 3 und 4 bekommen ihren Kanal", (await run.service.EnsureGuild(run.world.guild)) === 3 && !run.state.teams[1]!.channels.tryoutChannelId && [0, 2, 3].every((index) => !!run.state.teams[index]!.channels.tryoutChannelId));
+
+        const { world, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        world.log.createError = denied;
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Fehlende Rechte bei einem Team: Fehler „Dem Bot fehlen Rechte“, die anderen drei sind angelegt", result.created === 3 && result.teams[1]!.status === "error" && result.teams[1]!.detail.includes("fehlen Rechte"), json(result.teams));
+    }
+
+    {
+        // 429: einmal warten und es noch einmal versuchen - das Team wird angelegt statt abzubrechen.
+        const { world, state, service } = Setup({ teams: many(3) });
+        let thrown = 0;
+
+        service.CreatePause = 0;
+        world.log.createError = (options: any) => {
+            if (options.name !== "tryouts-team-2" || thrown >= 1) return null;
+
+            thrown++;
+
+            return Object.assign(new Error("You are being rate limited."), { status: 429, retryAfter: 25 });
+        };
+
+        const started = Date.now();
+        const made = await service.EnsureGuild(world.guild);
+
+        check("429 bei einem Team: der Bot wartet das retry_after ab (25 ms) und legt es dann an, alle drei sind da", made === 3 && Date.now() - started >= 25 && world.log.created.length === 3 && state.teams.every((team) => !!team.channels.tryoutChannelId), `${made} ${world.log.attempts}`);
+    }
+
+    {
+        // 429, das nicht weggeht: kein Abbruch, kein Dauerfeuer - der Rest wartet und wird im nächsten Lauf nachgeholt.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        service.RateWaitMax = 5;
+        world.log.createError = () => Object.assign(new Error("You are being rate limited."), { status: 429, retryAfter: 1200 });
+
+        const first = await service.UpdateChannels(world.guild);
+
+        check("Anhaltendes 429: nur ein Versuch mit Wiederholung (2 Anfragen), die übrigen Teams werden nicht mehr bedrängt", world.log.attempts === 2 && first.created === 0 && first.teams.every((entry) => entry.status === "pending"), `${world.log.attempts} ${json(first.teams.map((entry) => entry.status))}`);
+        check("… Stand „wartet“ mit Hinweis auf den nächsten Lauf; kein Absturz, kein Kanal", first.teams.every((entry) => entry.detail.length > 0) && state.teams.every((team) => !team.channels.tryoutChannelId) && first.problems.length === 4);
+
+        const quiet = await service.EnsureGuild(world.guild);
+
+        check("Der Lauf in der Sperrzeit bedrängt Discord nicht", quiet === 0 && world.log.attempts === 2);
+
+        world.log.createError = null;
+        await sleep(1250);
+
+        check("Nach der Wartezeit holt der nächste Lauf alle vier nach", (await service.EnsureGuild(world.guild)) === 4 && world.log.created.length === 4 && channelsOf(world).length === 4);
+    }
+
+    {
+        // Das Ergebnis je Team: angelegt, umbenannt, unverändert, Fehler.
+        const { world, state, service } = Setup({ teams: many(4) });
+
+        service.CreatePause = 0;
+        await service.EnsureChannel(world.guild, state.teams[0]!);
+        await service.EnsureChannel(world.guild, state.teams[1]!);
+        world.channels.get(state.teams[1]!.channels.tryoutChannelId!).name = "alt";
+        world.log.createError = (options: any) => (options.name === "tryouts-team-4" ? new Error("Missing Permissions") : null);
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Je Team ein Ergebnis: unverändert, umbenannt, angelegt, Fehler", json(result.teams.map((entry) => entry.status)) === json(["unchanged", "renamed", "created", "error"]) && result.created === 1 && result.renamed === 1 && result.problems.length === 1, json(result.teams));
+        check("Nur der abweichende Kanal wurde umbenannt (Team 2), kein zweiter Kanal für Team 1 und 2", world.log.renames.length === 1 && world.log.renames[0] === "channel:tryouts-team-2" && channelsOf(world).length === 3, json(world.log.renames));
+    }
+
+    {
+        // Umbenennen am Rate-Limit: Hinweis jetzt, im nächsten Lauf von selbst nachgeholt.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+        state.tryout = { ...state.tryout, names: { ...state.tryout.names, channel: "x-{team}" } };
+        world.log.renameFail = true;
+        world.log.renameError = "429 Too Many Requests";
+
+        const result = await service.UpdateChannels(world.guild);
+
+        check("Umbenennen mit 429: Status „wartet“ je Team, kein Abbruch", result.teams.every((entry) => entry.status === "pending") && result.renamed === 0, json(result.teams));
+
+        world.log.renameFail = false;
+        world.log.renameError = null;
+        await service.EnsureGuild(world.guild);
+
+        const named = state.teams.map((team) => world.channels.get(team.channels.tryoutChannelId!).name).sort().join();
+
+        check("Der nächste 10-Minuten-Lauf holt die Umbenennung nach, ohne neuen Klick", named === "x-team-1,x-team-2", named);
+    }
+
+    {
+        // Tote ID: der Kanal lebt in Discord, steht aber nicht im Cache - es darf kein zweiter entstehen.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.log.hidden.set(id, world.channels.get(id));
+        world.channels.delete(id);
+
+        check("Kanal nicht im Cache, aber in Discord: kein zweiter Kanal (die ID wird nachgefragt)", (await service.EnsureChannel(world.guild, state.teams[0]!)) !== null && world.log.created.length === 2);
+    }
+
+    {
+        // Angelegt, aber die ID ließ sich nicht speichern: der Kanal wird entfernt, es bleibt kein Waise.
+        const { world, state, service } = Setup({ teams: many(1) });
+
+        service.CreatePause = 0;
+        state.saveFail = true;
+
+        check("Speichern scheitert: kein Kanal gemeldet", (await service.EnsureGuild(world.guild)) === 0);
+        check("… der angelegte Kanal wird wieder entfernt (sonst gäbe es beim nächsten Lauf einen zweiten)", world.log.deleted.length === 1 && channelsOf(world).length === 0, `${world.log.deleted.length}`);
+
+        state.saveFail = false;
+
+        check("Danach klappt es: genau ein Kanal", (await service.EnsureGuild(world.guild)) === 1 && channelsOf(world).length === 1);
+    }
+
+    {
+        // Ein Team, dessen Lesen scheitert, stoppt die Schleife nicht.
+        const { world, state, service } = Setup({ teams: many(3) });
+        const original = (service as any).client.teamService.Team;
+
+        service.CreatePause = 0;
+        (service as any).client.teamService.Team = async (guild: string, id: number) => {
+            if (id === 2) throw new Error("kaputt");
+
+            return original(guild, id);
+        };
+
+        check("Team 2 kann nicht gelesen werden: Teams 1 und 3 bekommen ihren Kanal", (await service.EnsureGuild(world.guild)) === 2 && !state.teams[1]!.channels.tryoutChannelId && !!state.teams[0]!.channels.tryoutChannelId && !!state.teams[2]!.channels.tryoutChannelId);
+    }
+
+    {
+        const source = readFileSync(join(__dirname, "..", "services", "TryoutService.ts"), "utf8");
+        const ensure = source.slice(source.indexOf("async EnsureGuild("), source.indexOf("async EnsureAll("));
+        const dashboard = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "GuildTryout.ts"), "utf8");
+
+        check("Der Lauf alle 10 Minuten holt Teams ohne Kanal bei jedem Durchgang nach (keine Stunden-Sperre mehr im Lauf)", !ensure.includes("this.failed.get") && source.includes("Queued("));
+        check("Dashboard zeigt je Team das Ergebnis (angelegt, umbenannt, unverändert, Fehler)", ["created", "renamed", "unchanged", "error", "pending"].every((status) => dashboard.includes(status)));
     }
 }
 
@@ -1915,7 +2144,7 @@ async function checkChannelDelete(): Promise<void> {
         check("Ohne Rechte: keine Neuanlage, kein Absturz", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
         me.permissions.has = had;
         check("Danach (Sperre RETRY_MS): kein neuer Versuch, auch nicht beim nächsten Löschereignis", (await service.OnChannelDeleted(world.guild, id)) === 0 && world.log.created.length === before);
-        check("Der 10-Minuten-Lauf respektiert dieselbe Sperre", (await service.EnsureGuild(world.guild)) === 0 && world.log.created.length === before);
+        check("Der 10-Minuten-Lauf zieht dagegen sofort nach (die Sperre drosselt nur das Log und das Löschereignis, nicht das Nachholen)", (await service.EnsureGuild(world.guild)) === 1 && world.log.created.length === before + 1);
     }
 
     {
@@ -2390,6 +2619,7 @@ async function main(): Promise<void> {
     await checkChannel();
     await checkNames();
     await checkUpdate();
+    await checkCatchup();
     await checkChannelDelete();
     await checkStart();
     await checkEnd();

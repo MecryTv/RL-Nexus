@@ -39,7 +39,7 @@ import {
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelState, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutAccess, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -65,6 +65,8 @@ export function renderTeamTryout(guildId: string): void {
     let tryouts: ITryoutEntry[] = [];
     let tab: "overview" | "messages" | "active" = "overview";
     let kind: TryoutMessageKind = "channel";
+    /** Das Ergebnis des letzten Aktualisierens je Team (bleibt stehen, bis die Seite neu geladen wird). */
+    const lastResults = new Map<number, ITryoutTeamResult>();
 
     const when = (at: number): string => new Date(at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const since = (at: number): string => {
@@ -243,13 +245,19 @@ export function renderTeamTryout(guildId: string): void {
     /* ------------------------------------------------------------
        Kanäle je Team: anlegen oder aktualisieren (J-0049)
        ------------------------------------------------------------ */
-    /** Was „Anlegen“ und „Aktualisieren“ gemeldet haben, als Hinweise. */
-    const report = (answer: { created: number; updated: number; renamed: number; problems: string[] }): void => {
+    const STATUS_LABELS: Record<ITryoutTeamResult["status"], string> = { created: "✅ angelegt", renamed: "✅ umbenannt", unchanged: "✔ unverändert", error: "⚠ Fehler", pending: "⏳ wartet auf Discord" };
+
+    type IUpdate = { created: number; updated: number; renamed: number; problems: string[]; teams: ITryoutTeamResult[] };
+
+    /** Was „Anlegen“ und „Aktualisieren“ gemeldet haben: Zusammenfassung und je Team der Stand. */
+    const report = (answer: IUpdate): void => {
         const parts = [answer.created ? `${answer.created} neu angelegt` : "", answer.updated ? `${answer.updated} Nachricht${answer.updated === 1 ? "" : "en"} aktualisiert` : "", answer.renamed ? `${answer.renamed} Name${answer.renamed === 1 ? "" : "n"} oder Thema geändert` : ""].filter(Boolean);
+
+        for (const entry of answer.teams ?? []) lastResults.set(entry.teamId, entry);
 
         toast("info", "Kanäle aktualisiert", parts.join(" · ") || "Alles war schon auf dem Stand.");
 
-        if (answer.problems.length) toast("warn", "Nicht alles geklappt", answer.problems.join(" "));
+        if (answer.problems.length) toast("warn", "Nicht alles geklappt", `${answer.problems.join(" ")} Was offen bleibt, holt der Bot im nächsten Lauf (alle 10 Minuten) nach.`);
     };
 
     function channelsCard(): HTMLElement {
@@ -257,7 +265,7 @@ export function renderTeamTryout(guildId: string): void {
         const one = async (state: ITryoutChannelState, knob: HTMLButtonElement): Promise<void> => {
             knob.disabled = true;
 
-            const answer = await call<{ created: number; updated: number; renamed: number; problems: string[] }>("", { action: "tryout.channel.update", id: state.teamId });
+            const answer = await call<IUpdate>("", { action: "tryout.channel.update", id: state.teamId });
 
             knob.disabled = false;
 
@@ -274,10 +282,12 @@ export function renderTeamTryout(guildId: string): void {
                     ? `Vorhanden: #${state.actual}${state.topicOk ? "" : " · Thema weicht ab"}`
                     : `Vorhanden: #${state.actual} → Soll: #${state.wanted}`
                 : `Noch kein Kanal · wird angelegt als #${state.wanted}`;
+            const done = lastResults.get(state.teamId);
+            const result = done ? ` · Zuletzt: ${STATUS_LABELS[done.status]}${done.status === "error" || done.status === "pending" ? ` (${done.detail})` : ""}` : "";
 
             knob.addEventListener("click", () => void one(state, knob));
 
-            return row(state.teamName, detail, knob);
+            return row(state.teamName, detail + result, knob);
         });
         const all = button("btn", icon("#i-refresh"), "Alle aktualisieren");
 
@@ -286,7 +296,7 @@ export function renderTeamTryout(guildId: string): void {
         all.addEventListener("click", async () => {
             all.disabled = true;
 
-            const answer = await call<{ created: number; updated: number; renamed: number; problems: string[] }>("", { action: "tryout.channel.update" });
+            const answer = await call<IUpdate>("", { action: "tryout.channel.update" });
 
             all.disabled = false;
 
