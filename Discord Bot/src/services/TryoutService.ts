@@ -19,7 +19,7 @@ import { DefaultTryoutMessages, TRYOUT_CHANNEL_NAME, TRYOUT_PREFIX, TRYOUT_TEAM_
 import { TEAMS_MODULE } from "../constants/Teams";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
-import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
+import { RenderTryoutBanner, ITryoutBannerInput, BannerName } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import {
     ChannelBanner,
@@ -105,7 +105,7 @@ export default class TryoutService {
     private readonly listBanners = new Map<string, Buffer>();
 
     private async ListBanner(server: string, teams: number, count: number): Promise<Buffer | null> {
-        const key = JSON.stringify([server, teams, count]);
+        const key = JSON.stringify([BannerName(server), teams, count]);
         const known = this.listBanners.get(key);
 
         if (known) return known;

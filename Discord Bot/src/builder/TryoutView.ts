@@ -341,7 +341,9 @@ export interface ITryoutListOptions {
 
 /** Die Daten des Listen-Banners (gezeichnet, also ohne Markdown-Maskierung; Fit kürzt): Server, Zahl der Teams und Gesamtzahl der für den Aufrufer sichtbaren Tryouts. */
 export function TryoutListBannerInput(server: string, teams: number, count: number): ITryoutBannerInput {
-    return { kicker: "Probetraining", title: "TRYOUTS", subtitle: `${server} · ${teams} ${teams === 1 ? "Team" : "Teams"}`, accent: TRYOUT_ACCENTS.channel, count, avatar: null };
+    const rest = ` · ${teams} ${teams === 1 ? "Team" : "Teams"}`;
+
+    return { kicker: "Probetraining", title: "TRYOUTS", subtitle: `${server}${rest}`, subtitleParts: { name: server, rest }, accent: TRYOUT_ACCENTS.channel, count, avatar: null };
 }
 
 /** Eine Zelle der Tabelle: ohne Umbrüche und Backticks (sie stehen im Code-Block), auf die Breite gekürzt und aufgefüllt. */
@@ -377,7 +379,7 @@ export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListO
     const allTeams = new Set(entries.map((entry) => entry.teamId)).size;
     const image = options.banner ? { buffer: options.banner, name: TRYOUT_LIST_IMAGE } : undefined;
 
-    if (image) card.image(`attachment://${TRYOUT_LIST_IMAGE}`, `Tryouts · ${Plain(Name(options.server), 100)}`);
+    if (image) card.image(`attachment://${TRYOUT_LIST_IMAGE}`, Plain(`Tryouts · ${options.server}`, 100));
     else card.heading(`TRYOUTS · ${Plain(Name(options.server), 100)}`, 3).subtext(`${entries.length} aktiv in ${allTeams} ${allTeams === 1 ? "Team" : "Teams"}`);
 
     if (options.notice) card.text(options.notice);

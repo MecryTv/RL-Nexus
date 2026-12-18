@@ -13,7 +13,8 @@ import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { DefaultTryout, DefaultTryoutMessages, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
-import { RenderTryoutBanner, ITryoutBannerInput } from "../builder/TryoutCard";
+import { RenderTryoutBanner, ITryoutBannerInput, BannerName, FitParts } from "../builder/TryoutCard";
+import { createCanvas } from "@napi-rs/canvas";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
 import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
@@ -1584,6 +1585,25 @@ async function checkList(): Promise<void> {
     const odd = TryoutListBannerInput("[RLN] Nexus_EU *x* `y`", 2, 3);
 
     check("Banner-Untertitel (gezeichnet): Servername mit [ _ * ` unverändert, ohne Backslash", odd.subtitle === "[RLN] Nexus_EU *x* `y` · 2 Teams" && !odd.subtitle.includes("\\"));
+    check("Banner-Name: Emoji, Variation Selector, ZWJ, Flaggen fliegen raus, Leerzeichen bereinigt", BannerName("🎯 RL  Nexus 🇩🇪 ❤️") === "RL Nexus" && BannerName("👨‍👩‍👧 Team") === "Team" && BannerName("RL Nexus") === "RL Nexus" && BannerName("[RLN] Nexus_EU") === "[RLN] Nexus_EU", BannerName("🎯 RL  Nexus 🇩🇪 ❤️"));
+    check("Banner-Name: nur Emoji (oder leer) → „Server“", BannerName("🎯🔥") === "Server" && BannerName(" 🎯 ") === "Server" && BannerName("") === "Server");
+    const emojiInput = TryoutListBannerInput("🎯 RL Nexus", 2, 3);
+    check("Emoji nur fürs Bild: Untertitel-Text bleibt unverändert", emojiInput.subtitle === "🎯 RL Nexus · 2 Teams" && emojiInput.subtitleParts?.name === "🎯 RL Nexus");
+    const longName = "Ein sehr sehr langer Servername mit vielen Wörtern die nie in das Banner passen werden".repeat(2);
+    const measure = createCanvas(10, 10).getContext("2d");
+    const fitted = FitParts(measure, longName, " · 12 Teams", 600, (size) => `600 ${size}px sans-serif`, 30);
+    check("Langer Name: „· 12 Teams“ bleibt vollständig, nur der Name wird mit „…“ gekürzt", fitted.endsWith("… · 12 Teams") && measure.measureText(fitted).width <= 600, fitted);
+    check("Kurzer Name unverändert", FitParts(measure, "RL Nexus", " · 2 Teams", 600, (size) => `600 ${size}px sans-serif`, 30) === "RL Nexus · 2 Teams");
+    const altOdd = TryoutListMessage(few, { server: "[RLN] Nexus_EU *x* `y`", view, now: NOW, banner: Buffer.from("png") });
+    const altText = (bannerFirst(altOdd) as any)?.items?.[0]?.description ?? (bannerFirst(altOdd) as any)?.description ?? "";
+    const altLong = (bannerFirst(TryoutListMessage(few, { server: "x".repeat(300), view, now: NOW, banner: Buffer.from("png") })) as any)?.items?.[0]?.description ?? "";
+    check("Alt-Text: Servername ohne Backslashes, unverändert; auf 100 Zeichen gekürzt", altText === "Tryouts · [RLN] Nexus_EU *x* `y`" && !altText.includes("\\") && altLong.length === 100, `${altText} | ${altLong.length}`);
+    for (const [file, name] of [["emoji", "🎯 RL Nexus"], ["lang", longName], ["nuremoji", "🎯🔥"]] as const) {
+        const png = await RenderTryoutBanner(TryoutListBannerInput(name, 12, 34));
+
+        require("node:fs").writeFileSync(`${process.env.TEMP ?? "."}/tryout-banner-${file}.png`, png);
+        check(`Echt gezeichnet (${file}): PNG`, png.subarray(1, 4).toString() === "PNG");
+    }
     check("Banner: ein Baustein weniger als der Fallback (Zählzeile) (Grenze 40 gilt weiter)", countParts(parts(bannered)) + 1 === countParts(parts(first)) && TryoutListBannerInput("RL Nexus", 2, 3).subtitle === "RL Nexus · 2 Teams" && TryoutListBannerInput("RL Nexus", 1, 1).subtitle === "RL Nexus · 1 Team");
     check("Tabelle im Code-Block mit Kopfzeile Spieler / Team / Start / Dauer / Gestartet von", /```\n {3}Spieler +Team +Start +Dauer +Gestartet von\n/.test(body) && body.includes("\n```"));
     check("Einträge nach Dauer: Luca (🟠) vor Mecry (🟢) vor Tim (🟢)", rows.length === 3 && /^🟠 Luca +Team Beta/.test(rows[0]!) && /^🟢 Mecry +Team Alpha/.test(rows[1]!) && /^🟢 Tim +Team Alpha/.test(rows[2]!), json(rows));

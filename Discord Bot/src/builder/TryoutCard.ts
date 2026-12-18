@@ -26,6 +26,37 @@ export interface ITryoutBannerInput {
     avatar: { name: string; url: string | null } | null;
     /** Rechts ein kleiner Block (Thread-Banner: „Team / Phoenix / Tag 3“); fehlt oder null: keiner. Das Kanal-Banner ignoriert ihn. */
     side?: { label: string; value: string; note: string | null } | null;
+    /** Untertitel aus Name und festem Rest („ · 3 Teams“): gekürzt wird nur der Name, der Rest bleibt sichtbar. Ersetzt subtitle beim Zeichnen. */
+    subtitleParts?: { name: string; rest: string };
+}
+
+/** Der Name, wie er ins Bild gezeichnet wird: ohne Emoji, Variation Selectors, ZWJ, Flaggen-Buchstaben und Keycap-Rahmen, Leerzeichen bereinigt; leer: „Server“. */
+export function BannerName(name: string): string {
+    const clean = name
+        .replace(/[\p{Extended_Pictographic}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    return clean || "Server";
+}
+
+/** Wie Fit, aber nur der Name wird mit „…“ gekürzt; der Rest steht immer vollständig dahinter. */
+export function FitParts(ctx: SKRSContext2D, name: string, rest: string, maxWidth: number, font: (size: number) => string, size: number, min = 14): string {
+    let current = size;
+
+    ctx.font = font(current);
+
+    while (ctx.measureText(name + rest).width > maxWidth && current > min) {
+        current -= 2;
+        ctx.font = font(current);
+    }
+
+    const room = maxWidth - ctx.measureText(rest).width;
+    let shown = name;
+
+    while (shown.length > 1 && ctx.measureText(shown).width > room) shown = `${shown.slice(0, -2).trimEnd()}…`;
+
+    return shown + rest;
 }
 
 /** Schrift so lange verkleinern, bis der Text in maxWidth passt; zuletzt mit „…“. */
@@ -142,7 +173,9 @@ export async function RenderTryoutBanner(input: ITryoutBannerInput): Promise<Buf
     ctx.fillText(Fit(ctx, input.title, room, (size) => `800 ${size}px Oxanium, sans-serif`, 64, 28), left, 168);
 
     ctx.fillStyle = "#c9cfd9";
-    ctx.fillText(Fit(ctx, input.subtitle, room, (size) => `600 ${size}px Rajdhani, sans-serif`, 30), left, 220);
+    const subtitleFont = (size: number) => `600 ${size}px Rajdhani, sans-serif`;
+
+    ctx.fillText(input.subtitleParts ? FitParts(ctx, BannerName(input.subtitleParts.name), input.subtitleParts.rest, room, subtitleFont, 30) : Fit(ctx, input.subtitle, room, subtitleFont, 30), left, 220);
 
     if (input.count !== null) {
         ctx.textAlign = "center";
