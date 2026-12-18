@@ -1,11 +1,18 @@
 import { AttachmentBuilder, HexColorString, LabelBuilder, MessageFlags, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import type BotClient from "../client/BotClient";
 import ComponentV2Builder from "./ComponentV2Builder";
+import { RenderDoc } from "./MessageDoc";
 import { Name } from "./TeamMoveView";
 import type { ITryoutBannerInput } from "./TryoutCard";
 import {
     DefaultTryoutMessages,
+    DocTextLength,
     FillTryout,
-    TRYOUT_FOOTER_MAX,
+    FirstText,
+    TRYOUT_ACCENTS,
+    TRYOUT_BLOCK_TEXT_MAX,
+    TRYOUT_DOC_TEXT_MAX,
+    WithFirstText,
     TRYOUT_IMAGE_SUBTITLE_MAX,
     TRYOUT_IMAGE_TITLE_MAX,
     TRYOUT_KIND_HINTS,
@@ -16,9 +23,8 @@ import {
     TRYOUT_PREFIX,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
-    TRYOUT_TEXT_MAX,
-    TRYOUT_TITLE_MAX,
 } from "../constants/Tryout";
+import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
 import type { ITryoutMentions } from "../services/teams/Tryout";
 
@@ -30,7 +36,6 @@ import type { ITryoutMentions } from "../services/teams/Tryout";
 const RED = "#ff1e2d";
 const GREEN = "#23a55a";
 const BLUE = "#00afff";
-const GREY = "#80848e";
 const YELLOW = "#f0b232";
 
 export type TryoutAction =
@@ -82,6 +87,8 @@ interface IPayloadOptions {
     /** Ein Text über dem Container (die Erwähnungen). */
     lead?: string;
     image?: { buffer: Buffer | null; name: string };
+    /** Bilder aus dem Studio-Dokument (Galerie). */
+    files?: AttachmentBuilder[];
 }
 
 function Payload(card: ComponentV2Builder, options: IPayloadOptions = {}): ITryoutPayload {
@@ -91,7 +98,9 @@ function Payload(card: ComponentV2Builder, options: IPayloadOptions = {}): ITryo
         allowedMentions: { users: options.users ?? [], roles: options.roles ?? [], parse: [] },
     };
 
-    if (options.image?.buffer) payload.files = [new AttachmentBuilder(options.image.buffer, { name: options.image.name })];
+    const files = [...(options.image?.buffer ? [new AttachmentBuilder(options.image.buffer, { name: options.image.name })] : []), ...(options.files ?? [])];
+
+    if (files.length) payload.files = files;
 
     return payload;
 }
@@ -159,7 +168,7 @@ export function ChannelBanner(look: IChannelLook, settings: Pick<ITryoutSettings
         kicker: "Team · Probetraining",
         title: FillTryout(message.imageTitle, values),
         subtitle: FillTryout(message.imageSubtitle, values),
-        accent: message.accent,
+        accent: message.doc.accent ?? TRYOUT_ACCENTS.channel,
         count: message.showCount ? look.activeCount : null,
         avatar: null,
     };
@@ -176,7 +185,7 @@ export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, 
         // Eigene Texte gelten (mit Platzhaltern); ein leerer Text im Bild heißt Standard.
         title: FillTryout(message.imageTitle, values).trim() || FillTryout(fallback.imageTitle, values),
         subtitle: FillTryout(message.imageSubtitle, values).trim() || FillTryout(fallback.imageSubtitle, values),
-        accent: message.accent,
+        accent: message.doc.accent ?? TRYOUT_ACCENTS.thread,
         count: null,
         avatar: message.showAvatar ? { name: look.userName, url: look.userAvatar } : null,
         // Variante A „Banner links“: rechts das Team und der Tag des Tryouts („Tag 1“ am Starttag).
@@ -184,28 +193,46 @@ export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, 
     };
 }
 
+/** Alle Platzhalter, die es gibt, leer - was eine Nachricht nicht kennt, wird zu nichts (wie FillTryout es tat). */
+const EMPTY_VALUES: Record<string, string> = Object.fromEntries(TRYOUT_PLACEHOLDERS.map((entry) => [entry.key, ""]));
+
+/** Der Platzhalter für einen Baustein, der zu nichts wurde: RenderDoc setzt ihn ein, wenn gar nichts übrig bleibt. */
+const BLANK = "​";
+
 /**
- * Die Kanal-Nachricht: Banner, Text, Trenner, Ablauf, Trenner, Fußzeile - ohne Knöpfe, ohne Ping.
+ * Container aus Banner (oder Überschrift, head) und den Bausteinen des Studios; reserve: was danach noch kommt.
+ * Das Banner ist fest und kostet eine Komponente.
+ */
+async function Card(client: BotClient, doc: IMessageDoc, accent: string, values: Record<string, string>, head: ((card: ComponentV2Builder) => void) | null, reserve: number): Promise<{ card: ComponentV2Builder; files: AttachmentBuilder[] }> {
+    const card = new ComponentV2Builder({ accentColor: (doc.accent ?? accent) as HexColorString });
+
+    head?.(card);
+
+    const { files } = await RenderDoc(client, doc, { ...EMPTY_VALUES, ...values }, { into: card, reserve: reserve + (head ? 1 : 0), fallback: BLANK });
+
+    return { card, files };
+}
+
+/**
+ * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio - ohne Knöpfe, ohne Ping.
  * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift.
  */
-export function TryoutChannelMessage(look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false): ITryoutPayload {
+export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false): Promise<ITryoutPayload> {
     const message = settings.messages.channel;
-    const values = ChannelValues(look, false);
     const plain = ChannelValues(look, true);
-    const card = new ComponentV2Builder({ accentColor: message.accent as HexColorString });
+    const { card, files } = await Card(
+        client,
+        message.doc,
+        TRYOUT_ACCENTS.channel,
+        ChannelValues(look, false),
+        (head) => {
+            if (image) head.image(`attachment://${TRYOUT_CHANNEL_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryouts");
+            else head.heading(FillTryout(message.imageTitle, plain) || "Tryouts", 3);
+        },
+        0
+    );
 
-    if (image) card.image(`attachment://${TRYOUT_CHANNEL_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryouts");
-    else card.heading(FillTryout(message.imageTitle, plain) || "Tryouts", 3);
-
-    card.text(FillTryout(message.text, values) || "​");
-
-    const steps = FillTryout(message.steps, values);
-    const footer = FillTryout(message.footer, values);
-
-    if (steps) card.separator().text(`**Ablauf**\n${steps}`);
-    if (footer) card.separator().subtext(footer);
-
-    return Payload(card, { ephemeral, image: { buffer: image, name: TRYOUT_CHANNEL_IMAGE } });
+    return Payload(card, { ephemeral, image: { buffer: image, name: TRYOUT_CHANNEL_IMAGE }, files });
 }
 
 /** Die Pings über dem Container. */
@@ -214,50 +241,38 @@ function Lead(mentions: ITryoutMentions): string {
 }
 
 /**
- * Die Thread-Nachricht: über dem Container die Pings, darin Banner mit Avatar, Begrüßung, Fußzeile
- * und „Tryout beenden“. ping: false (Vorschau, Test, Bearbeiten): die Erwähnungen stehen da, lösen
- * aber nichts aus (allowedMentions leer).
+ * Die Thread-Nachricht: über dem Container die Pings, darin Banner mit Avatar, die Bausteine aus dem Studio
+ * und fest der Knopf „Tryout beenden“. ping: false (Vorschau, Test, Bearbeiten): die Erwähnungen stehen da,
+ * lösen aber nichts aus (allowedMentions leer).
  */
-export function TryoutThreadMessage(look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, options: { ping?: boolean; ephemeral?: boolean } = {}): ITryoutPayload {
+export async function TryoutThreadMessage(client: BotClient, look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, options: { ping?: boolean; ephemeral?: boolean } = {}): Promise<ITryoutPayload> {
     const message = settings.messages.thread;
-    const values = TryoutValues(look);
     const plain = TryoutValues(look, true);
-    const card = new ComponentV2Builder({ accentColor: message.accent as HexColorString });
-
-    if (image) card.image(`attachment://${TRYOUT_THREAD_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryout");
-    else card.heading(FillTryout(message.imageTitle, plain) || "Tryout", 3);
-
-    card.text(FillTryout(message.text, values) || "​");
-
-    const footer = FillTryout(message.footer, values);
-
-    // Reihenfolge laut Entwurf: Begrüßung, Trenner, Fußzeile, Knopf.
-    card.separator();
-
-    if (footer) card.subtext(footer);
+    const { card, files } = await Card(
+        client,
+        message.doc,
+        TRYOUT_ACCENTS.thread,
+        TryoutValues(look),
+        (head) => {
+            if (image) head.image(`attachment://${TRYOUT_THREAD_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryout");
+            else head.heading(FillTryout(message.imageTitle, plain) || "Tryout", 3);
+        },
+        // Die Knopfreihe: sie selbst und der Knopf darin.
+        2
+    );
 
     card.buttons({ customId: TryoutId("end", look.tryoutId), label: "Tryout beenden", tone: "danger" });
 
     const ping = options.ping !== false;
 
-    return Payload(card, { users: ping ? look.mentions.users : [], roles: ping ? look.mentions.roles : [], lead: Lead(look.mentions) || undefined, ephemeral: options.ephemeral, image: { buffer: image, name: TRYOUT_THREAD_IMAGE } });
+    return Payload(card, { users: ping ? look.mentions.users : [], roles: ping ? look.mentions.roles : [], lead: Lead(look.mentions) || undefined, ephemeral: options.ephemeral, image: { buffer: image, name: TRYOUT_THREAD_IMAGE }, files });
 }
 
-/** Der Abschluss im Thread, ohne Knopf und ohne Ping. */
-export function TryoutClosingMessage(look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">): ITryoutPayload {
-    const message = settings.messages.closing;
-    const values = TryoutValues(look);
-    const card = new ComponentV2Builder({ accentColor: GREY });
-    const title = FillTryout(message.title, values);
-    const footer = FillTryout(message.footer, values);
+/** Der Abschluss im Thread, ohne Knopf und ohne Ping: nur die Bausteine aus dem Studio. */
+export async function TryoutClosingMessage(client: BotClient, look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">): Promise<ITryoutPayload> {
+    const { card, files } = await Card(client, settings.messages.closing.doc, TRYOUT_ACCENTS.closing, TryoutValues(look), null, 0);
 
-    if (title) card.heading(title, 3);
-
-    card.text(FillTryout(message.text, values) || "​");
-
-    if (footer) card.subtext(footer);
-
-    return Payload(card);
+    return Payload(card, { files });
 }
 
 /** Ein Hinweis, nur für die Person. */
@@ -345,11 +360,11 @@ export function TryoutPanelMessage(settings: Pick<ITryoutSettings, "messages" | 
     if (shown === "channel") {
         const message = settings.messages.channel;
 
-        card.text(`**Bildtitel:** ${Short(message.imageTitle)}\n**Bild-Untertitel:** ${Short(message.imageSubtitle)}\n**Text:** ${Short(message.text)}\n**Ablauf:** ${Short(message.steps)}\n**Fußzeile:** ${Short(message.footer)}`);
+        card.text(`**Bildtitel:** ${Short(message.imageTitle)}\n**Bild-Untertitel:** ${Short(message.imageSubtitle)}\n**Text:** ${Short(FirstText(message.doc))}\n**Aufbau:** ${message.doc.blocks.length} Bausteine`);
     } else {
         const message = settings.messages.thread;
 
-        card.text(`**Bildtitel:** ${Short(message.imageTitle)}\n**Bild-Untertitel:** ${Short(message.imageSubtitle)}\n**Begrüßung:** ${Short(message.text)}\n**Fußzeile:** ${Short(message.footer)}\n**Pings:** ${PingsSummary(settings.pings)}`);
+        card.text(`**Bildtitel:** ${Short(message.imageTitle)}\n**Bild-Untertitel:** ${Short(message.imageSubtitle)}\n**Begrüßung:** ${Short(FirstText(message.doc))}\n**Aufbau:** ${message.doc.blocks.length} Bausteine\n**Pings:** ${PingsSummary(settings.pings)}`);
     }
 
     card.buttons(
@@ -357,7 +372,7 @@ export function TryoutPanelMessage(settings: Pick<ITryoutSettings, "messages" | 
         { customId: TryoutId("preview", 0, shown), label: "Vorschau", tone: "secondary" },
         { customId: TryoutId("reset", 0, shown), label: "Standard", tone: "secondary" },
         shown === "channel" ? { customId: TryoutId("refresh", 0, shown), label: "Im Kanal aktualisieren", tone: "secondary" } : { customId: TryoutId("pings", 0, shown), label: "Pings", tone: "secondary" }
-    ).subtext("Nur für dich sichtbar · Farben, Aufbau und Bildoptionen änderst du im Dashboard im Studio.");
+    ).subtext("Nur für dich sichtbar · Aufbau, Farbe, Fußzeile und weitere Bausteine änderst du im Dashboard im Studio. Hier änderst du den Bildtitel, den Bild-Untertitel und den ersten Text.");
 
     return Payload(card, { ephemeral: true });
 }
@@ -389,7 +404,11 @@ export function TryoutPingsMessage(pings: ITryoutPings, roleName?: string | null
     return Payload(card, { ephemeral: true });
 }
 
-/** Das Fenster zum Bearbeiten: die Texte, nicht die Bildoptionen (ein Fenster fasst höchstens 5 Felder). */
+/**
+ * Das Fenster zum Bearbeiten: Bildtitel, Bild-Untertitel und der Text des ersten Text-Bausteins. Alles
+ * andere (Ablauf, Fußzeile, Trenner, Farbe, Bilder) baut das Studio im Dashboard - ein Fenster fasst
+ * nur 5 Felder und kennt keine Bausteine.
+ */
 export function TryoutModal(kind: TryoutMessageKind, settings: Pick<ITryoutSettings, "messages">): ModalBuilder {
     const input = (id: string, style: TextInputStyle, max: number, value: string, required: boolean) =>
         new TextInputBuilder().setCustomId(id).setStyle(style).setMaxLength(max).setRequired(required).setValue(value.slice(0, max));
@@ -412,48 +431,49 @@ export function TryoutModal(kind: TryoutMessageKind, settings: Pick<ITryoutSetti
     };
     const modal = new ModalBuilder().setCustomId(TryoutId("modal", 0, kind)).setTitle(`${TRYOUT_KIND_LABELS[kind]} bearbeiten`.slice(0, 45));
     const keys = (which: TryoutMessageKind) => TRYOUT_PLACEHOLDERS.filter((entry) => entry.kinds.includes(which)).map((entry) => entry.key);
-    const THREAD_KEYS = keys("thread");
 
-    if (kind === "channel") {
-        const message = settings.messages.channel;
-
-        return modal.addLabelComponents(
-            field("Bildtitel", "imageTitle", TextInputStyle.Short, TRYOUT_IMAGE_TITLE_MAX, message.imageTitle, true),
-            field("Bild-Untertitel", "imageSubtitle", TextInputStyle.Short, TRYOUT_IMAGE_SUBTITLE_MAX, message.imageSubtitle, false, hint(keys("channel"))),
-            field("Text", "text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true, hint(keys("channel"))),
-            field("Ablauf", "steps", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.steps, false, "Ein Schritt je Zeile"),
-            field("Fußzeile", "footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false, hint(keys("channel")))
-        );
-    }
-
-    if (kind === "thread") {
-        const message = settings.messages.thread;
+    if (kind === "channel" || kind === "thread") {
+        const message = settings.messages[kind];
 
         return modal.addLabelComponents(
             field("Bildtitel", "imageTitle", TextInputStyle.Short, TRYOUT_IMAGE_TITLE_MAX, message.imageTitle, true),
-            field("Bild-Untertitel", "imageSubtitle", TextInputStyle.Short, TRYOUT_IMAGE_SUBTITLE_MAX, message.imageSubtitle, false, hint(THREAD_KEYS)),
-            field("Begrüßung", "text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true, hint(THREAD_KEYS)),
-            field("Fußzeile", "footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false, hint(THREAD_KEYS))
+            field("Bild-Untertitel", "imageSubtitle", TextInputStyle.Short, TRYOUT_IMAGE_SUBTITLE_MAX, message.imageSubtitle, false, hint(keys(kind))),
+            field(kind === "thread" ? "Begrüßung (erster Text)" : "Text (erster Text)", "text", TextInputStyle.Paragraph, TRYOUT_BLOCK_TEXT_MAX, FirstText(message.doc), true, hint(keys(kind)))
         );
     }
 
-    const message = settings.messages.closing;
-
-    return modal.addLabelComponents(
-        field("Titel", "title", TextInputStyle.Short, TRYOUT_TITLE_MAX, message.title, false),
-        field("Text", "text", TextInputStyle.Paragraph, TRYOUT_TEXT_MAX, message.text, true, hint(keys("closing"))),
-        field("Fußzeile", "footer", TextInputStyle.Short, TRYOUT_FOOTER_MAX, message.footer, false)
-    );
+    return modal.addLabelComponents(field("Text (erster Text)", "text", TextInputStyle.Paragraph, TRYOUT_BLOCK_TEXT_MAX, FirstText(settings.messages.closing.doc), true, hint(keys("closing"))));
 }
 
+/** Aus den Feldern des Fensters die Nachricht: die Banner-Felder und das Dokument mit dem neuen ersten Text. */
+export function TryoutFields(kind: TryoutMessageKind, settings: Pick<ITryoutSettings, "messages">, text: (id: string) => string): Record<string, unknown> {
+    const entry = settings.messages[kind];
+    // Ein leerer Text wird zum Standard (wie früher), sonst hätte die Nachricht keinen Inhalt.
+    const first = text("text").trim() || FirstText(DefaultTryoutMessages()[kind].doc);
+    const doc = WithFirstText(entry.doc, first);
+
+    if (kind === "closing") return { doc };
+
+    return { imageTitle: text("imageTitle"), imageSubtitle: text("imageSubtitle"), doc };
+}
+
+/** Zu langer Text im Dokument? Dann die Meldung für den Nutzer (Grenze und aktuelle Länge), sonst null. */
+export function TryoutTextProblem(fields: Record<string, unknown>): string | null {
+    const doc = fields.doc as IMessageDoc;
+    const length = DocTextLength(doc);
+
+    return length > TRYOUT_DOC_TEXT_MAX ? `Der Text ist zu lang: Die Nachricht darf insgesamt höchstens ${TRYOUT_DOC_TEXT_MAX} Zeichen Text haben, jetzt sind es ${length}. Kürze den Text, es wurde nichts gespeichert.` : null;
+}
+
+
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
-export function TryoutPreviewMessage(settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): ITryoutPayload {
+export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): Promise<ITryoutPayload> {
     const payload =
         kind === "channel"
-            ? TryoutChannelMessage({ teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true)
+            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true)
             : kind === "thread"
-              ? TryoutThreadMessage(look, settings, image, { ping: false, ephemeral: true })
-              : TryoutClosingMessage(look, settings);
+              ? await TryoutThreadMessage(client, look, settings, image, { ping: false, ephemeral: true })
+              : await TryoutClosingMessage(client, look, settings);
 
     return { ...payload, flags: payload.flags | MessageFlags.Ephemeral, allowedMentions: { users: [], roles: [], parse: [] } };
 }

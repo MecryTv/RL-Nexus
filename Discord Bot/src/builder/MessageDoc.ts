@@ -104,9 +104,10 @@ export async function RenderDoc(
     client: BotClient,
     doc: IMessageDoc,
     values: AnyPlaceholderValues,
-    options: { reserve?: number; fallback?: string } = {}
+    options: { reserve?: number; fallback?: string; into?: ComponentV2Builder } = {}
 ): Promise<IRenderedDoc> {
-    const builder = new ComponentV2Builder(doc.accent ? { accentColor: doc.accent as `#${string}` } : {});
+    // into: der Aufrufer hat den Container schon begonnen (etwa mit einem Banner-Bild) - die Bausteine kommen dahinter.
+    const builder = options.into ?? new ComponentV2Builder(doc.accent ? { accentColor: doc.accent as `#${string}` } : {});
 
     // Galerie-Bilder erst sammeln und einmal durch Attach(): im Dev-Modus
     // nummeriert es die Anhänge, ein zweiter Aufruf finge wieder bei 0 an.

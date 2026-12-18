@@ -48,6 +48,8 @@ import {
     TRYOUT_TEAM_PINGS,
     TRYOUT_TEXT_MAX,
     TRYOUT_TITLE_MAX,
+    TRYOUT_BLOCKS_MAX,
+    TRYOUT_DOC_TEXT_MAX,
 } from "../constants/Tryout";
 import { MissingTryoutRights } from "../services/teams/Tryout";
 import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
@@ -224,6 +226,7 @@ export function CheckTryout(input: unknown, guildId?: string): void {
     if (messages === undefined) return;
     if (messages === null || typeof messages !== "object" || Array.isArray(messages)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
 
+    // Banner-Texte, die es im neuen Format gibt; Texte im alten Format (text, steps, footer, title) gelten weiter, solange sie noch ankommen (Übernahme).
     const limits: Record<string, number> = {
         title: TRYOUT_TITLE_MAX,
         imageTitle: TRYOUT_IMAGE_TITLE_MAX,
@@ -233,6 +236,7 @@ export function CheckTryout(input: unknown, guildId?: string): void {
         footer: TRYOUT_FOOTER_MAX,
     };
     const names: Record<string, string> = { title: "Der Titel", imageTitle: "Der Bildtitel", imageSubtitle: "Der Bild-Untertitel", text: "Der Text", steps: "Der Ablauf", footer: "Die Fußzeile" };
+    const BLOCK_TYPES = ["text", "image", "separator", "section"];
 
     for (const kind of TRYOUT_KINDS) {
         const entry = (messages as Record<string, unknown>)[kind];
@@ -241,10 +245,13 @@ export function CheckTryout(input: unknown, guildId?: string): void {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new TeamError("Die Nachrichten der Tryouts sind unvollständig.");
 
         const fields = entry as Record<string, unknown>;
+        const doc = fields.doc;
 
         for (const [key, max] of Object.entries(limits)) {
             const value = fields[key];
 
+            // Im neuen Format steht der Text in den Bausteinen; die alten Grenzen gelten nur für die Felder des alten Formats.
+            if (doc !== undefined && ["title", "text", "steps", "footer"].includes(key)) continue;
             if (value !== undefined && (typeof value !== "string" || value.length > max)) throw new TeamError(`${names[key]} einer Nachricht darf höchstens ${max} Zeichen lang sein.`);
         }
 
@@ -253,6 +260,26 @@ export function CheckTryout(input: unknown, guildId?: string): void {
         for (const key of ["showCount", "showAvatar"]) {
             if (fields[key] !== undefined && typeof fields[key] !== "boolean") throw new TeamError("Zähler und Avatar sind entweder an oder aus.");
         }
+
+        if (doc === undefined) continue;
+        if (doc === null || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray((doc as { blocks?: unknown }).blocks)) throw new TeamError("Die Bausteine einer Nachricht sind unvollständig.");
+
+        const { blocks, accent } = doc as { blocks: unknown[]; accent?: unknown };
+        let length = 0;
+
+        if (blocks.length > TRYOUT_BLOCKS_MAX) throw new TeamError(`Eine Nachricht darf höchstens ${TRYOUT_BLOCKS_MAX} Bausteine haben.`);
+        if (accent !== undefined && (typeof accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(accent))) throw new TeamError("Die Farbe einer Nachricht muss wie #ff1e2d aussehen.");
+
+        for (const block of blocks) {
+            if (block === null || typeof block !== "object" || Array.isArray(block) || !BLOCK_TYPES.includes((block as { type?: string }).type as string)) throw new TeamError("Ein Baustein einer Nachricht ist unbekannt.");
+
+            const { body } = block as { body?: unknown };
+
+            if (body !== undefined && typeof body !== "string") throw new TeamError("Der Text eines Bausteins muss Text sein.");
+            if (typeof body === "string") length += body.length;
+        }
+
+        if (length > TRYOUT_DOC_TEXT_MAX) throw new TeamError(`Eine Nachricht darf insgesamt höchstens ${TRYOUT_DOC_TEXT_MAX} Zeichen Text haben.`);
     }
 }
 
@@ -344,7 +371,7 @@ export default class DashboardApiTeams extends Route {
             rankStyles: RANK_STYLES,
             moveVoices: MoveVoices(guild, views.map((view) => view.team)),
             // J-0044: was die Karte „Tryouts“ braucht - Grenzen, Platzhalter, was dem Bot fehlt. Die laufenden Tryouts: Aktion "tryouts.list".
-            tryout: { limits: { title: TRYOUT_TITLE_MAX, imageTitle: TRYOUT_IMAGE_TITLE_MAX, imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX, text: TRYOUT_TEXT_MAX, steps: TRYOUT_TEXT_MAX, footer: TRYOUT_FOOTER_MAX, pings: TRYOUT_MAX_PINGS }, placeholders: TRYOUT_PLACEHOLDERS, missing: MissingTryoutRights(me) },
+            tryout: { limits: { imageTitle: TRYOUT_IMAGE_TITLE_MAX, imageSubtitle: TRYOUT_IMAGE_SUBTITLE_MAX, blocks: TRYOUT_BLOCKS_MAX, docText: TRYOUT_DOC_TEXT_MAX, pings: TRYOUT_MAX_PINGS }, placeholders: TRYOUT_PLACEHOLDERS, missing: MissingTryoutRights(me) },
             // Was dem Vergeben der Rollen im Weg steht, und was der Bot ueberhaupt anlegen darf.
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
