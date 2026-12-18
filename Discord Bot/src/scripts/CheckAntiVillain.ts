@@ -1791,6 +1791,13 @@ async function checkDeveloper(): Promise<void> {
     const normal = await other.client.antiVillainService.quarantine.Hold(other.guild, other.member(USER, [GUILD, R1]), hit, "Test");
     check("Nicht-Developer: wird weiter festgehalten", normal !== "exempt" && other.cases.size === 1 && other.added.includes(QROLE));
 
+    // Dashboard-Admin (Administrator-Recht, aber nicht in DEV_USER_IDs) ist nicht ausgenommen.
+    const admin = real();
+    const adminMember = admin.member(USER, [GUILD, R1]);
+    (adminMember as unknown as Record<string, unknown>).permissions = { has: () => true };
+    const adminHeld = await admin.client.antiVillainService.quarantine.Hold(admin.guild, adminMember, hit, "Test");
+    check("Dashboard-Admin ohne Developer-ID: wird festgehalten", adminHeld !== "exempt" && admin.cases.size === 1 && !admin.client.antiVillainService.IsDeveloper(USER));
+
     // Score/Act: Hold wird gar nicht erst aufgerufen.
     const flow = FlowWorld();
     flow.client.config.DEV_USER_IDs = [DEV];
