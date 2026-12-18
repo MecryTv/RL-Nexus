@@ -30,7 +30,10 @@ import {
     ThreadBanner,
     TRYOUT_CHANNEL_IMAGE,
     TRYOUT_THREAD_IMAGE,
+    TryoutAnswerMessage,
     TryoutAskMessage,
+    TryoutEndedText,
+    TryoutKeptText,
     type ITryoutListView,
     TryoutChannelMessage,
     TryoutClosingMessage,
@@ -773,8 +776,11 @@ export default class TryoutService {
             case "team":
                 return await update(await show({ page: 1, teamId: picked ?? 0 }));
 
-            case "back":
-                return await update(await show({}));
+            case "back": {
+                const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
+
+                return await update(this.Edit(TryoutAnswerMessage(entry ? TryoutKeptText(entry) : "Abgebrochen.")));
+            }
 
             case "thread":
             case "end": {
@@ -793,16 +799,18 @@ export default class TryoutService {
 
                 const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
 
-                if (!entry) return void (await interaction.editReply(await show({}, "⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten.")));
+                const answer = (text: string) => interaction.editReply(this.Edit(TryoutAnswerMessage(text)));
+
+                if (!entry) return void (await answer("⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten."));
 
                 try {
                     const { problems } = await this.End(guild, entry.id);
 
-                    return void (await interaction.editReply(await show({}, `${problems.length ? "⚠" : "✅"} Das Tryout von **${Name(entry.userName)}** ist beendet.${problems.length ? ` ${problems.join(" ")}` : ""}`)));
+                    return void (await answer(problems.length ? `${TryoutEndedText(entry)} ⚠ ${problems.join(" ")}` : TryoutEndedText(entry)));
                 } catch (error) {
                     if (!(error instanceof TeamError)) throw error;
 
-                    return void (await interaction.editReply(await show({}, `⚠ ${error.message}`)));
+                    return void (await answer(`⚠ ${error.message}`));
                 }
             }
         }

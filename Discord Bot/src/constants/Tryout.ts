@@ -402,7 +402,7 @@ export function TryoutStatus(createdAt: number, now: number): string {
 }
 
 /** „40 Min.“, „2 Std.“, „3 Tage“ - die größte passende Einheit, abgerundet, mindestens „1 Min.“. */
-export function TryoutDuration(createdAt: number, now: number): string {
+export function TryoutDuration(createdAt: number, now: number, dative = false): string {
     const minutes = Math.max(1, Math.floor((now - createdAt) / 60000));
 
     if (minutes < 60) return `${minutes} Min.`;
@@ -413,7 +413,16 @@ export function TryoutDuration(createdAt: number, now: number): string {
 
     const days = Math.floor(hours / 24);
 
-    return days === 1 ? "1 Tag" : `${days} Tage`;
+    return days === 1 ? "1 Tag" : `${days} ${dative ? "Tagen" : "Tage"}`;
+}
+
+/** Wann es startete: „heute 16:42“ oder „15.12. 14:30“ (Zeit in Berlin). */
+export function TryoutStart(createdAt: number, now: number): string {
+    const zone = { timeZone: "Europe/Berlin" } as const;
+    const day = (at: number) => new Date(at).toLocaleDateString("de-DE", { ...zone, day: "2-digit", month: "2-digit", year: "numeric" });
+    const time = new Date(createdAt).toLocaleTimeString("de-DE", { ...zone, hour: "2-digit", minute: "2-digit", hour12: false });
+
+    return day(createdAt) === day(now) ? `heute ${time}` : `${new Date(createdAt).toLocaleDateString("de-DE", { ...zone, day: "2-digit", month: "2-digit" })} ${time}`;
 }
 
 /** Sortiert (längstes zuerst, bei gleichem Start nach ID), filtert nach Team und schneidet die Seite zu. */

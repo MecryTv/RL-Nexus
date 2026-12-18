@@ -27,8 +27,8 @@ import {
     TRYOUT_STATUS_OK,
     TryoutDuration,
     TryoutListState,
+    TryoutStart,
     TryoutStatus,
-    type ITryoutRow,
 } from "../constants/Tryout";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryoutEntry, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
@@ -332,16 +332,34 @@ export interface ITryoutListOptions {
     view: ITryoutListView;
     /** Jetzt, in ms (für Tests). */
     now?: number;
-    /** Eine Zeile über der Liste, etwa „Tryout von Luca beendet“. */
+    /** Eine Zeile über der Liste (etwa der Thread-Link). */
     notice?: string;
 }
 
-/** Die Zeile je Eintrag, wer es gestartet hat - nichts, wenn der Starter nicht gespeichert ist. */
-function StarterOf(entry: Pick<ITryoutRow, "staffId">): string {
-    return entry.staffId ? ` · gestartet von <@${entry.staffId}>` : "";
+/** Eine Zelle der Tabelle: ohne Umbrüche und Backticks (sie stehen im Code-Block), auf die Breite gekürzt und aufgefüllt. */
+function Cell(text: string, width: number): string {
+    const chars = Array.from(text.replace(/[`\r\n]+/g, " ").trim());
+    // Eine Stelle bleibt immer frei, damit die Spalten nie zusammenlaufen.
+    const cut = chars.length > width - 1 ? `${chars.slice(0, width - 2).join("")}…` : chars.join("");
+
+    return cut + " ".repeat(Math.max(0, width - Array.from(cut).length));
 }
 
-/** /tryout list (Variante C): Kopf mit Zusammenfassung, Einträge nach Dauer, Team-Filter, Thread öffnen, Tryout beenden, Seiten. */
+const COLUMN_PLAYER = 12;
+const COLUMN_TEAM = 11;
+const COLUMN_START = 13;
+const COLUMN_DURATION = 8;
+const COLUMN_STARTER = 14;
+
+/** Die Tabelle im Code-Block: Kopfzeile und je Eintrag Status, Spieler, Team, Start, Dauer, Gestartet von (leer ohne Starter). */
+function Table(entries: ITryoutEntry[], now: number): string {
+    const head = `   ${Cell("Spieler", COLUMN_PLAYER)}${Cell("Team", COLUMN_TEAM)}${Cell("Start", COLUMN_START)}${Cell("Dauer", COLUMN_DURATION)}Gestartet von`;
+    const rows = entries.map((entry) => `${TryoutStatus(entry.createdAt, now)} ${Cell(entry.userName, COLUMN_PLAYER)}${Cell(entry.teamName, COLUMN_TEAM)}${Cell(TryoutStart(entry.createdAt, now), COLUMN_START)}${Cell(TryoutDuration(entry.createdAt, now), COLUMN_DURATION)}${entry.staffId ? Cell(entry.staffName, COLUMN_STARTER).trimEnd() : ""}`.trimEnd());
+
+    return `\`\`\`\n${[head, ...rows].join("\n")}\n\`\`\``;
+}
+
+/** /tryout list (finale Variante C): Kopf mit Zusammenfassung, Tabelle nach Dauer, Menüs Team, Thread öffnen, Tryout beenden, Seiten. */
 export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListOptions): ITryoutPayload {
     const now = options.now ?? Date.now();
     const state = TryoutListState(entries, { page: options.view.page, teamId: options.view.teamId });
@@ -351,70 +369,56 @@ export function TryoutListMessage(entries: ITryoutEntry[], options: ITryoutListO
     if (options.notice) card.text(options.notice);
 
     if (!state.sorted.length) {
-        card.subtext("0 aktiv").separator().text("Gerade läuft kein Tryout. Starte eines mit `/tryout add`.").subtext("Du siehst nur deine eigenen Tryouts und die deiner Teams.");
+        card.subtext("0 aktiv").separator().text("Gerade läuft kein Tryout, das du sehen darfst.\n-# Du siehst nur Tryouts, die du selbst gestartet hast, und Tryouts deiner eigenen Teams. Starte ein neues mit /tryout.");
 
         return Payload(card, { ephemeral: true });
     }
 
     const teamCount = new Set(state.filtered.map((entry) => entry.teamId)).size;
     const longest = state.longest!;
+    const pick = (entry: ITryoutEntry) => ({
+        label: Plain(`${TryoutStatus(entry.createdAt, now)} ${entry.userName} · ${entry.teamName}`, 100),
+        value: String(entry.id),
+        description: Plain(`${TryoutDuration(entry.createdAt, now)}${entry.staffId ? ` · gestartet von ${entry.staffName}` : ""}`, 100),
+    });
 
-    card.subtext(`${state.filtered.length} aktiv · ${teamCount} ${teamCount === 1 ? "Team" : "Teams"} · längstes: ${Plain(Name(longest.userName), 32)}, ${TryoutDuration(longest.createdAt, now)}`).separator();
-    card.text(
-        state.shown
-            .map(
-                (entry) =>
-                    `${TryoutStatus(entry.createdAt, now)} **${Plain(Name(entry.userName), 32)}** → ${Plain(Name(entry.teamName), 32)}\n-# Start <t:${Math.floor(entry.createdAt / 1000)}:f> · ${TryoutDuration(entry.createdAt, now)}${StarterOf(entry)}`
-            )
-            .join("\n\n")
-    );
+    card.subtext(`${state.filtered.length} aktiv in ${teamCount} ${teamCount === 1 ? "Team" : "Teams"} · längstes: ${Plain(Name(longest.userName), 32)}, ${TryoutDuration(longest.createdAt, now, true)}`).separator();
+    card.text(Table(state.shown, now));
     card.subtext(`${TRYOUT_STATUS_OK} bis 24 Std. · ${TRYOUT_STATUS_LONG} länger als 24 Std., Zeit zum Entscheiden`);
-
-    // Das Team-Menü: nur wenn es überhaupt eine Wahl gibt.
-    if (state.teams.length > 1 || state.teamId) {
-        card.select({
-            customId: TryoutListId("team", view),
-            placeholder: "Team filtern",
-            options: [{ label: "Alle Teams", value: "0", default: !state.teamId }, ...state.teams.map((team) => ({ label: Plain(team.name, 100), value: String(team.id), default: team.id === state.teamId }))],
-        });
-    }
-
-    card.select({
-        customId: TryoutListId("thread", view),
-        placeholder: "Thread öffnen…",
-        options: state.shown.map((entry) => ({ label: Plain(`${entry.userName} · ${entry.teamName}`, 100), value: String(entry.id), description: Plain(`Dauer ${TryoutDuration(entry.createdAt, now)}`, 100) })),
+    card.subtext("Team").select({
+        customId: TryoutListId("team", view),
+        placeholder: "Alle Teams",
+        options: [{ label: "Alle Teams", value: "0", default: !state.teamId }, ...state.teams.map((team) => ({ label: Plain(team.name, 100), value: String(team.id), default: team.id === state.teamId }))],
     });
-    card.select({
-        customId: TryoutListId("end", view),
-        placeholder: "Tryout beenden…",
-        options: state.shown.map((entry) => ({
-            label: Plain(`${entry.userName} · ${entry.teamName}`, 100),
-            value: String(entry.id),
-            description: Plain(`Dauer ${TryoutDuration(entry.createdAt, now)}${entry.staffId ? ` · gestartet von ${entry.staffName}` : ""}`, 100),
-        })),
-    });
-
-    if (state.pages > 1) {
-        card.buttons(
-            { customId: TryoutListId("page", { ...view, page: state.page - 1 }), label: "◀", tone: "secondary", disabled: state.page <= 1 },
-            { customId: `${TRYOUT_PREFIX}:l:nop:${state.page}`, label: `${state.page}/${state.pages}`, tone: "secondary", disabled: true },
-            { customId: TryoutListId("page", { ...view, page: state.page + 1 }), label: "▶", tone: "secondary", disabled: state.page >= state.pages }
-        );
-    }
+    card.subtext("Thread öffnen").select({ customId: TryoutListId("thread", view), placeholder: "Spieler wählen…", options: state.shown.map(pick) });
+    card.subtext("Tryout beenden").select({ customId: TryoutListId("end", view), placeholder: "Spieler wählen…", options: state.shown.map(pick) });
+    card.buttons(
+        { customId: TryoutListId("page", { ...view, page: state.page - 1 }), label: "◀", tone: "secondary", disabled: state.page <= 1 },
+        { customId: `${TRYOUT_PREFIX}:l:nop:${state.page}`, label: `${state.page}/${state.pages}`, tone: "secondary", disabled: true },
+        { customId: TryoutListId("page", { ...view, page: state.page + 1 }), label: "▶", tone: "secondary", disabled: state.page >= state.pages }
+    );
 
     return Payload(card, { ephemeral: true });
 }
 
-/** Die Rückfrage vor dem Beenden: Team, Dauer und Starter; [Beenden] beendet, [Abbrechen] geht zurück zur Liste. */
+/** Die Rückfrage vor dem Beenden (Texte wörtlich aus der finalen Variante C). */
 export function TryoutAskMessage(entry: ITryoutEntry, view: ITryoutListView, now = Date.now()): ITryoutPayload {
-    const card = new ComponentV2Builder({ accentColor: YELLOW })
+    const card = new ComponentV2Builder({ accentColor: RED })
         .heading("Tryout beenden?", 3)
-        .text(`${TryoutStatus(entry.createdAt, now)} **${Plain(Name(entry.userName), 32)}** → ${Plain(Name(entry.teamName), 32)}\n-# Dauer ${TryoutDuration(entry.createdAt, now)}${StarterOf(entry)}`)
-        .text("Der Zugang zum Kanal wird entfernt und der Thread geschlossen.")
-        .buttons({ customId: TryoutListId("do", view, entry.id), label: "Beenden", tone: "danger" }, { customId: TryoutListId("back", view), label: "Abbrechen", tone: "secondary" });
+        .separator()
+        .text(`Soll das Tryout von **${Plain(Name(entry.userName), 32)}** (${Plain(Name(entry.teamName), 32)}) wirklich beendet werden?\n-# Läuft seit ${TryoutDuration(entry.createdAt, now, true)}${entry.staffId ? ` · gestartet von ${Plain(Name(entry.staffName), 32)}` : ""}`)
+        .buttons({ customId: TryoutListId("do", view, entry.id), label: "Beenden", tone: "danger" }, { customId: TryoutListId("back", view, entry.id), label: "Abbrechen", tone: "secondary" });
 
     return Payload(card, { ephemeral: true });
 }
+
+/** Die Antwort nach der Rückfrage: nur ein Satz (beendet oder abgebrochen). */
+export function TryoutAnswerMessage(text: string): ITryoutPayload {
+    return Payload(new ComponentV2Builder({ accentColor: RED }).text(text), { ephemeral: true });
+}
+
+export const TryoutEndedText = (entry: Pick<ITryoutEntry, "userName" | "teamName">): string => `✅ Das Tryout von **${Plain(Name(entry.userName), 32)}** (${Plain(Name(entry.teamName), 32)}) wurde beendet.`;
+export const TryoutKeptText = (entry: Pick<ITryoutEntry, "userName">): string => `Abgebrochen. Das Tryout von **${Plain(Name(entry.userName), 32)}** läuft weiter.`;
 
 /** Ein Text für das Panel: eine Zeile, gekürzt. */
 function Short(text: string, max = 90): string {
