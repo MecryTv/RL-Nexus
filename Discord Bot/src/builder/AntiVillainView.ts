@@ -261,19 +261,24 @@ export function NukeCard(input: INukeCardInput): MessageCreateOptions {
 
     card.subtext([`<@${input.ping.ownerId}>`, ...(input.ping.roleId ? [`<@&${input.ping.roleId}>`] : [])].join(" "));
     card.title(
-        state.stopped ? (state.bot ? "⛔ Anti-Nuke: Bot gestoppt" : "⛔ Anti-Nuke: gestoppt") : `⚠️ Anti-Nuke: Konnte ${input.executorName} nicht stoppen`,
+        state.developer
+            ? `ℹ️ Anti-Nuke: ${input.executorName} ist Developer`
+            : state.stopped ? (state.bot ? "⛔ Anti-Nuke: Bot gestoppt" : "⛔ Anti-Nuke: gestoppt") : `⚠️ Anti-Nuke: Konnte ${input.executorName} nicht stoppen`,
         `<@${state.executorId}> · \`${input.executorName}\``
     ).separator();
     card.text(`**Was** ${action?.label ?? state.action}: ${state.count} in 10 Minuten (Grenze ${action?.limit ?? "?"})`);
     if (state.debris.length) card.text(`**Weg** ${state.debris.map((entry) => `\`${entry.kind === "channel" ? "#" : "@"}${entry.name}\``).join(" ")}`);
     const undone = state.reverted.length ? ` · ${state.reverted.join(", ")}` : "";
-    const inviter = state.inviterId ? ` · eingeladen von <@${state.inviterId}>${input.caseId !== null ? `: ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten` : ""}` : "";
+    const inviter = state.inviterId ? ` · eingeladen von <@${state.inviterId}>${input.caseId !== null ? `: ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten` : state.inviterDeveloper ? ": RL Nexus Developer, nicht in Quarantäne" : ""}` : "";
 
     if (state.bot) {
         card.text(state.stopped ? `**Gemacht** Bot gekickt${inviter}${undone}` : `**Ging nicht** Den Bot konnte ich nicht kicken, seine Rolle steht über RL Nexus. Kick ihn von Hand.${inviter}`);
     } else {
         card.text(
-            state.stopped
+            state.developer
+                ? `**Gemacht** Aktionen zurückgerollt${undone}
+**Nicht in Quarantäne** ${input.executorName} ist RL Nexus Developer: nicht festgehalten, Rollen unverändert.`
+                : state.stopped
                 ? `**Gemacht** ${state.rolesRemoved} ${state.rolesRemoved === 1 ? "Rolle" : "Rollen"} entfernt, festgehalten${undone}`
                 : `**Ging nicht** ${input.executorName} hat noch Rollen, die über dem Bot stehen. Schieb RL Nexus nach oben oder nimm sie von Hand weg.${undone}`
         );
