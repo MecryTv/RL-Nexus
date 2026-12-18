@@ -126,6 +126,8 @@ export default class TryoutService {
     private readonly reasons = new Map<number, string>();
     /** Teams, die gerade einen Kanal angelegt bekamen (danach folgt die Pause). */
     private readonly madeNow = new Set<number>();
+    /** Teams, deren Kanal MakeChannel bei Discord schon vorfand (nicht gecacht, aber vorhanden): das ist kein Anlegen. */
+    private readonly adopted = new Set<number>();
     /** „Server:Team“ mit Umbenennungen, die am Rate-Limit hingen und im nächsten Lauf nachgeholt werden. */
     private readonly pendingRenames = new Map<string, ITryoutNames | null>();
 
@@ -437,9 +439,13 @@ export default class TryoutService {
                     row.status = "pending";
                     row.detail = "Discord begrenzt das Anlegen von Kanälen gerade. Wird im nächsten Lauf nachgeholt.";
                 } else if (await this.EnsureChannel(guild, team)) {
-                    result.created++;
-                    row.status = "created";
-                    row.detail = "Kanal angelegt.";
+                    // Lag der Kanal bei Discord schon (nur nicht im Cache), hat der Bot nichts angelegt.
+                    if (this.adopted.delete(team.id)) row.detail = "Kanal war schon da.";
+                    else {
+                        result.created++;
+                        row.status = "created";
+                        row.detail = "Kanal angelegt.";
+                    }
                 } else {
                     const limited = (this.blocked.get(guild.id) ?? 0) > Date.now();
 
@@ -488,9 +494,15 @@ export default class TryoutService {
             // Frisch lesen: Rolle und Kanäle können sich seit dem Aufruf geändert haben.
             fresh = await this.client.teamService.Team(guild.id, team.id);
 
+            this.adopted.delete(team.id);
+
             const again = await this.LiveChannel(guild, fresh);
 
-            if (again) return again;
+            if (again) {
+                this.adopted.add(team.id);
+
+                return again;
+            }
 
             const parent = this.ParentOf(guild, fresh);
             const roleId = fresh.roleId && guild.roles.cache.has(fresh.roleId) ? fresh.roleId : null;

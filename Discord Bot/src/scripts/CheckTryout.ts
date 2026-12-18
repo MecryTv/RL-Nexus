@@ -1062,6 +1062,33 @@ async function checkCatchup(): Promise<void> {
     }
 
     {
+        // Punkt 5 (Review): UpdateChannels zählt einen bei Discord gefundenen, nur nicht gecachten Kanal nicht als „angelegt“.
+        const { world, state, service } = Setup({ teams: many(2) });
+
+        service.CreatePause = 0;
+        await service.EnsureGuild(world.guild);
+
+        const id = state.teams[0]!.channels.tryoutChannelId!;
+
+        world.log.hidden.set(id, world.channels.get(id));
+        world.channels.delete(id);
+
+        const result = await service.UpdateChannels(world.guild);
+        const row = result.teams.find((entry) => entry.teamId === state.teams[0]!.id);
+
+        check("UpdateChannels: nicht gecachter, aber vorhandener Kanal zählt nicht als angelegt (unchanged, created 0, kein zweiter Kanal)", result.created === 0 && row?.status === "unchanged" && world.log.created.length === 2, json(result));
+
+        const second = Setup({ teams: many(2) });
+
+        second.service.CreatePause = 0;
+        second.world.channels.clear();
+
+        const fresh = await second.service.UpdateChannels(second.world.guild);
+
+        check("… ein wirklich fehlender Kanal zählt weiter als angelegt", fresh.created === 2 && fresh.teams.every((entry) => entry.status === "created"), json(fresh));
+    }
+
+    {
         // Angelegt, aber die ID ließ sich nicht speichern: der Kanal wird entfernt, es bleibt kein Waise.
         const { world, state, service } = Setup({ teams: many(1) });
 
