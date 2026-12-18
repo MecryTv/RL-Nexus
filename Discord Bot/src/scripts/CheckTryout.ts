@@ -96,7 +96,7 @@ function World(rights = true) {
     const channels = new Collection<string, any>();
     const roles = new Collection<string, any>();
     const members = new Collection<string, any>();
-    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, createError: null as null | ((options: any) => unknown), active: 0, maxActive: 0, createAt: [] as number[], attempts: 0, deleted: [] as string[], hidden: new Map<string, any>(), renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false };
+    const log = { created: [] as any[], threads: [] as any[], dms: [] as any[], rightsFail: false, createError: null as null | ((options: any) => unknown), active: 0, maxActive: 0, createAt: [] as number[], attempts: 0, deleted: [] as string[], hidden: new Map<string, any>(), renameFail: false, renameError: null as string | null, renames: [] as string[], renameGate: null as null | Promise<void>, dmFail: false, notMembers: new Set<string>(), lacks: false, threadFetchError: null as null | Error, hiddenThreads: new Map<string, any>() };
     let counter = 0;
 
     const overwrites = () => {
@@ -235,7 +235,11 @@ function World(rights = true) {
         channel.messages = { fetch: async (messageId: string) => sent.find((message) => message.id === messageId && !message.gone) ?? Promise.reject(new Error("Unknown Message")) };
         channel.threads = {
             cache: new Collection<string, any>(),
-            fetch: async (id: string) => channel.threads.cache.get(id) ?? Promise.reject(new Error("Unknown Channel")),
+            fetch: async (id: string) => {
+                if (log.threadFetchError) throw log.threadFetchError;
+
+                return channel.threads.cache.get(id) ?? log.hiddenThreads.get(id) ?? Promise.reject(Object.assign(new Error("Unknown Channel"), { code: 10003 }));
+            },
             create: async (options: any) => {
                 log.threads.push(options);
 
@@ -2863,6 +2867,25 @@ async function checkAccess(): Promise<void> {
         await service.SweepGuild(world.guild);
         check("Aufräumen: Eingeladene im laufenden Tryout behalten ihre Rechte", channel.permissionOverwrites.map.has(JANA) && channel.permissionOverwrites.map.has(MAX));
 
+        // Archivierter Thread, nach einem Neustart nicht im Cache: nur per fetch erreichbar.
+        const cached = channel.threads.cache.get(tryout.threadId);
+
+        channel.threads.cache.delete(tryout.threadId);
+        world.log.hiddenThreads.set(tryout.threadId, cached);
+        await service.SweepGuild(world.guild);
+        check("Aufräumen: Thread nicht im Cache, aber per fetch da - Eingeladene behalten ihre Rechte", channel.permissionOverwrites.map.has(JANA) && channel.permissionOverwrites.map.has(MAX));
+
+        // fetch scheitert anders (Rate-Limit, Netz): der Kanal wird nicht angefasst.
+        world.log.threadFetchError = new Error("Service unavailable");
+        await service.SweepGuild(world.guild);
+        check("Aufräumen: fetch scheitert mit anderem Fehler - Kanal übersprungen, Rechte bleiben", channel.permissionOverwrites.map.has(JANA));
+
+        world.log.threadFetchError = null;
+        world.log.hiddenThreads.clear();
+        await service.SweepGuild(world.guild);
+        check("Aufräumen: Thread gelöscht (10003) - normal aufgeräumt, Eingeladene verlieren die Rechte, der Tryout-User bleibt", !channel.permissionOverwrites.map.has(JANA) && channel.permissionOverwrites.map.has(MAX));
+
+        channel.threads.cache.set(tryout.threadId, cached);
         await service.End(world.guild, tryout.id);
         await service.SweepGuild(world.guild);
         check("Aufräumen nach dem Ende: auch die Eingeladene verliert die Rechte", !channel.permissionOverwrites.map.has(JANA) && !channel.permissionOverwrites.map.has(MAX));

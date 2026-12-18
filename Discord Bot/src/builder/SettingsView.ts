@@ -2,7 +2,7 @@ import { AttachmentBuilder, ContainerBuilder, Guild } from "discord.js";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { HelpBlock, RenderHelpImages } from "./HelpImage";
 import { ButtonOptions } from "../interfaces/builder/IComponentV2Builder";
-import { PANEL_AREAS } from "../services/settings/registers";
+import { PANEL_AREAS, PANEL_MODULES } from "../services/settings/registers";
 import { IPanelField, IPanelModule, PanelId, ShowValue } from "../services/settings/SettingsModel";
 import { Cut } from "../utils/cut";
 
@@ -60,7 +60,7 @@ export function PanelBlocks(state: IPanelState, view: IPanelView): HelpBlock[] {
             emoji: panel.emoji,
             text: `${panel.name} · Einstellungen`,
             sub: `${guild.name ?? "Server"} · Was du änderst, gilt sofort, wie im Dashboard.`,
-            ...(state.on ? {} : { note: "Das Modul ist aus. Einschalten mit dem Knopf unten." }),
+            ...(state.on ? {} : { note: panel.permanent ? `${panel.name} hängt am Modul ${Object.values(PANEL_MODULES).find((other) => other.module === panel.module && !other.permanent)?.name ?? panel.module}, das aus ist. Schalte es dort ein.` : "Das Modul ist aus. Einschalten mit dem Knopf unten." }),
         },
     ];
 

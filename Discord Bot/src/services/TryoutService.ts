@@ -765,7 +765,17 @@ export default class TryoutService {
                 keep.add(tryout.userId);
 
                 // Eingeladene (/tryout invite) stehen nur im Thread: wer dort Mitglied ist, behält seine Rechte, solange das Tryout läuft.
-                const thread = channel.threads.cache.get(tryout.threadId);
+                // Archivierte Threads liegen nach einem Neustart nicht im Cache: dann direkt bei Discord holen. Nur „Unknown Channel“ (10003) heißt: Thread ist weg.
+                let thread: ThreadChannel | null = (channel.threads.cache.get(tryout.threadId) as ThreadChannel | undefined) ?? null;
+
+                if (!thread) {
+                    thread = await channel.threads.fetch(tryout.threadId).then((found) => found as ThreadChannel | null).catch((error: unknown) => {
+                        if ((error as { code?: number } | null)?.code !== 10003) unsure = true;
+
+                        return null;
+                    });
+                }
+
                 const inThread = thread ? await thread.members.fetch({ cache: false }).catch(() => null) : null;
 
                 if (thread && !inThread) unsure = true;
