@@ -1873,6 +1873,49 @@ async function checkDeveloper(): Promise<void> {
     for (let index = 1; index <= 4; index++) await devHigh.run(AuditLogEvent.ChannelDelete, MOD, `dh${index}`);
     const highCards = devHigh.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
     check("Developer mit hoher Rolle: Karte sagt Developer, nicht „Konnte nicht stoppen“", highCards.length === 1 && highCards[0].payload.includes("Developer") && !highCards[0].payload.includes("nicht stoppen") && devHigh.world.cases.size === 0);
+    // Developer MIT „Server verwalten“: Anti-Nuke greift nicht ein, nur ein stiller Protokoll-Eintrag.
+    const manage = NukeWorld();
+    const manageEvents: { kind: string; title: string; detail: string }[] = [];
+    manage.world.client.config.DEV_USER_IDs = [MOD];
+    (manage.exec as unknown as Record<string, unknown>).permissions = { has: (flag: bigint) => flag === PermissionFlagsBits.ManageGuild };
+    (manage.world.client.avEvents as unknown as Record<string, unknown>).Add = async (_guild: string, kind: string, title: string, detail: string) => void manageEvents.push({ kind, title, detail });
+    const manageBefore = [...(manage.exec.roles.cache as Map<string, unknown>).keys()].join();
+    for (let index = 1; index <= 2; index++) await manage.run(AuditLogEvent.WebhookCreate, MOD, `mwh${index}`);
+    for (let index = 1; index <= 4; index++) await manage.run(AuditLogEvent.ChannelDelete, MOD, `mc${index}`, [{ key: "name", old: `kanal-${index}` }]);
+    check("Developer mit Server verwalten: kein Revert (Webhooks bleiben)", manage.spy.webhooks.length === 0 && manage.spy.kicked.length === 0, manage.spy.webhooks.join());
+    check("Developer mit Server verwalten: keine Karte, kein Ping, kein Log-Kanal", manage.world.sent.length === 0, manage.world.sent.map((entry) => entry.payload.slice(0, 60)).join(" | "));
+    check("Developer mit Server verwalten: kein Backup, kein Incident, kein Hold", manage.spy.risky.length === 0 && manage.spy.incidents === 0 && manage.world.holds.length === 0 && manage.world.cases.size === 0);
+    check("Developer mit Server verwalten: Rollen bleiben", manage.world.added.length === 0 && manage.world.removed.length === 0 && [...(manage.exec.roles.cache as Map<string, unknown>).keys()].join() === manageBefore);
+    check("Developer mit Server verwalten: genau ein stiller Protokoll-Eintrag mit Aktion und Anzahl", manageEvents.length === 1 && manageEvents[0].kind === "nuke" && manageEvents[0].detail.includes("4×") && manageEvents[0].title.includes("Developer") && manageEvents[0].detail.includes("Server verwalten"), JSON.stringify(manageEvents));
+
+    // Mitglied lässt sich nicht laden: wie bisher (zurückrollen, melden).
+    const unloadable = NukeWorld();
+    unloadable.world.client.config.DEV_USER_IDs = [MOD];
+    (unloadable.world.guild.members as unknown as Record<string, unknown>).fetch = async () => Promise.reject(new Error("Unknown Member"));
+    for (let index = 1; index <= 3; index++) await unloadable.run(AuditLogEvent.WebhookCreate, MOD, `uwh${index}`);
+    check("Developer, Mitglied nicht ladbar: Rollback und Karte wie bisher", unloadable.spy.webhooks.length === 3 && unloadable.world.sent.some((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke")) && unloadable.world.cases.size === 0);
+
+    // Admin, der kein Developer ist: weiter gestoppt.
+    const nukeAdmin = NukeWorld();
+    (nukeAdmin.exec as unknown as Record<string, unknown>).permissions = { has: () => true };
+    for (let index = 1; index <= 4; index++) await nukeAdmin.run(AuditLogEvent.ChannelDelete, MOD, `ad${index}`);
+    const adminCards = nukeAdmin.world.sent.filter((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"));
+    check("Admin ohne Developer-ID: weiter gestoppt, festgehalten, Karte", adminCards.length === 1 && nukeAdmin.world.holds.length === 1 && nukeAdmin.spy.risky.length === 1, String(adminCards.length));
+
+    // Developer mit Server verwalten lädt einen Nuke-Bot ein: Bot wird trotzdem gekickt und gemeldet.
+    const inviter = NukeWorld();
+    const INVBOT = "90071992547410202";
+    const invBot = inviter.world.member(INVBOT, [GUILD]);
+    inviter.world.client.config.DEV_USER_IDs = [MOD];
+    (inviter.exec as unknown as Record<string, unknown>).permissions = { has: () => true };
+    (invBot.user as unknown as Record<string, unknown>).bot = true;
+    (invBot.roles as unknown as Record<string, unknown>).highest = { position: 1 };
+    (invBot as unknown as Record<string, unknown>).kick = async () => void inviter.spy.kicked.push(INVBOT);
+    await inviter.run(AuditLogEvent.BotAdd, MOD, INVBOT);
+    for (let index = 1; index <= 4; index++) await inviter.run(AuditLogEvent.ChannelDelete, INVBOT, `ib${index}`, [{ key: "name", old: `kanal-${index}` }]);
+    const invCard = inviter.world.sent.find((entry) => entry.channelId === LOG && entry.payload.includes("Anti-Nuke"))?.payload ?? "";
+    check("Developer (Server verwalten) als Einlader: Bot gekickt und gemeldet, Einlader nicht festgehalten", inviter.spy.kicked.includes(INVBOT) && invCard.includes("**Gemacht** Bot gekickt") && inviter.world.holds.length === 0 && inviter.world.cases.size === 0, invCard.slice(0, 300));
+
     const stop = real();
     stop.client.config.DEV_USER_IDs = [MOD];
     const stopped = stop.member(MOD, [GUILD, R1]);

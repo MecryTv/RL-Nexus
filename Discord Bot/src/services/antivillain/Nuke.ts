@@ -182,6 +182,26 @@ export default class Nuke {
 
         this.tracks.set(key, list);
 
+        // Developer mit „Server verwalten“ auf diesem Server: nur zählen und still protokollieren, kein Backup, kein Revert, keine Karte, kein Hold.
+        if (this.av.IsDeveloper(executorId)) {
+            const developer = await guild.members.fetch(executorId).catch(() => null);
+
+            if (developer?.permissions.has(PermissionFlagsBits.ManageGuild)) {
+                const total = list.filter((track) => track.action === action).length;
+
+                if (total > settings.nuke.limits[action] && now - (this.stopped.get(key) ?? 0) > NukeWindow(guild.id)) {
+                    this.stopped.set(key, now);
+
+                    const label = NUKE_ACTIONS.find((item) => item.id === action)?.label ?? action;
+
+                    await this.client.avEvents.Add(guild.id, "nuke", `Anti-Nuke: ${developer.user.username} (Developer) nicht eingegriffen`, `${label} ${total}× in ${NukeWindow(guild.id) / 60_000} Minuten · Developer mit „Server verwalten“, kein Ping, keine Log-Kanal-Nachricht`).catch(() => undefined);
+                    logger.user(`Anti-Nuke auf ${guild.id}: Developer ${executorId} (${label} ${total}×) mit Server verwalten, nur protokolliert`);
+                }
+
+                return;
+            }
+        }
+
         // Riskant ist schon die erste Löschung - nur beim Bannen erst die zweite, ein einzelner Bann ist Alltag.
         const isRisky = action !== "banKick" || list.filter((track) => track.action === "banKick").length >= 2;
 

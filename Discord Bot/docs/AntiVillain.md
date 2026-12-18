@@ -6,7 +6,7 @@ Das Modul heißt `anti-villain` und wird unter *Module* eingeschaltet (oder `/mo
 
 > **Festhalten heißt nicht bestrafen.** Wer festgehalten ist, sieht nur noch den Quarantäne-Kanal. Gebannt wird nur, wenn das Team es entscheidet.
 
-> **Ausnahme:** RL Nexus Developer (`DEV_USER_IDs`) werden nie festgehalten: kein Punktestand, kein Löschen, kein Fall, auch nicht von Hand, per Raid oder Anti-Nuke. Anti-Nuke rollt die Aktionen eines Developers trotzdem zurück und meldet sie im Log, hält ihn aber nicht fest. Das Team bekommt dann den Hinweis „RL Nexus Developer können nicht in Quarantäne gesetzt werden.“
+> **Ausnahme:** RL Nexus Developer (`DEV_USER_IDs`) werden nie festgehalten: kein Punktestand, kein Löschen, kein Fall, auch nicht von Hand, per Raid oder Anti-Nuke. Löst ein Developer Anti-Nuke aus und hat er auf **diesem** Server „Server verwalten“ (Administrator zählt mit, die Rechte werden live am Mitglied geprüft), greift Anti-Nuke gar nicht ein: kein Sicherheits-Backup, kein Zurückrollen, keine Karte im Log-Kanal, kein Ping, kein Vorfall, kein Festhalten. Es gibt nur einen stillen Eintrag im Protokoll des Dashboards (Aktion, Anzahl, „Developer mit Server verwalten“). Lässt sich das Mitglied nicht laden, oder hat der Developer das Recht dort nicht, gilt: Anti-Nuke rollt die Aktionen zurück und meldet sie im Log, hält ihn aber nicht fest. Lädt ein Developer einen Bot ein, der nuked, wird der Bot trotzdem gekickt, zurückgerollt und gemeldet, nur der Einlader wird nicht festgehalten. Das Team bekommt dann den Hinweis „RL Nexus Developer können nicht in Quarantäne gesetzt werden.“
 
 ---
 
