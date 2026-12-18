@@ -1,83 +1,403 @@
-.pick {
-    display: grid;
-    max-width: 28rem;
-    padding: var(--s-4);
-    margin-bottom: var(--s-5);
+@use "mixins" as *;
+
+/* J-0049, Developer → Team-Kanäle (Entwurf B). Farben nach Bedeutung: ok grün, Kanal fehlt rot,
+   Rechte fehlen gelb, offen/ungespeichert blau. Das Marken-Rot bleibt Knöpfen und Menü. */
+
+$warn: #ffc53d;
+
+.sr {
+    @include sr;
 }
 
-.teams {
-    display: grid;
-    gap: var(--s-4);
+.faint,
+.hint,
+.count,
+.sum {
+    color: var(--c-text-faint);
+    font-size: 0.8125rem;
 }
 
-.team {
-    display: grid;
-    gap: var(--s-4);
-    padding: var(--s-4);
+.hint {
+    margin-top: 6px;
+}
 
-    h2 {
-        font-size: 1.1rem;
+.sum {
+    margin-bottom: var(--s-3);
+    color: var(--c-text-dim);
+}
+
+.filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    align-items: center;
+    margin-bottom: var(--s-2);
+}
+
+.fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 var(--s-3);
+    border: 1px solid var(--c-line-strong);
+    background: transparent;
+    color: var(--c-text-dim);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8125rem;
+
+    b {
+        font-weight: 700;
+    }
+
+    &.on {
+        border-color: rgb(255 255 255 / 30%);
+        background: rgb(255 255 255 / 8%);
+        color: var(--c-text);
     }
 }
 
-.grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: var(--s-4);
+.search {
+    display: flex;
+    align-items: center;
+    min-width: 220px;
+    min-height: 32px;
+    margin-left: auto;
+    padding: 0 var(--s-3);
+    border: 1px solid var(--c-line-strong);
+    background: var(--c-panel-solid);
+    gap: var(--s-2);
+    color: var(--c-text-faint);
+
+    input {
+        min-width: 0;
+        flex: 1;
+        border: 0;
+        background: transparent;
+        color: var(--c-text);
+        font: inherit;
+        outline: none;
+    }
 }
 
-.box {
-    min-width: 0;
+.dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--c-text-faint);
+
+    &.ok {
+        background: var(--c-win);
+    }
+
+    &.missing {
+        background: var(--c-loss);
+    }
+
+    &.rights {
+        background: $warn;
+    }
+
+    &.open {
+        background: var(--c-blue);
+    }
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr));
+    gap: var(--s-4);
+    margin-bottom: var(--s-4);
+}
+
+.card {
+    display: grid;
+    align-content: start;
+    padding: var(--s-4);
+    border: 1px solid var(--c-line);
+    border-top: 2px solid var(--c-line-strong);
+    background: var(--c-panel);
+    gap: var(--s-3);
+
+    &.s_ok {
+        border-top-color: var(--c-win);
+    }
+
+    &.s_missing {
+        border-top-color: var(--c-loss);
+    }
+
+    &.s_rights {
+        border-top-color: $warn;
+    }
+
+    &.dirty {
+        outline: 1px solid rgb(0 175 255 / 40%);
+    }
+
+    &.fold {
+        padding: var(--s-3) var(--s-4);
+    }
+
+    h3 {
+        font-size: 0.9375rem;
+        font-weight: 700;
+    }
+}
+
+.head {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: var(--s-3);
+}
+
+.unsaved {
+    color: var(--c-blue);
+}
+
+.state {
+    display: inline-flex;
+    align-items: center;
     padding: 0;
     border: 0;
-    margin: 0;
+    background: transparent;
+    color: var(--c-text);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8125rem;
+    gap: 6px;
+    white-space: nowrap;
 
-    legend {
-        margin-bottom: var(--s-2);
-        color: var(--c-text-dim);
-        font-size: 0.875rem;
+    &:disabled {
+        cursor: default;
+    }
+
+    i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--c-win);
+    }
+
+    &.t_missing {
+        color: #ffb3bb;
+
+        i {
+            background: var(--c-loss);
+        }
+    }
+
+    &.t_rights {
+        color: #ffe29a;
+
+        i {
+            background: $warn;
+        }
+    }
+
+    &.t_none {
+        color: var(--c-text-faint);
+
+        i {
+            background: var(--c-text-faint);
+        }
     }
 }
 
-.list {
+.row {
     display: grid;
-    max-height: 12rem;
+    grid-template-columns: 80px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--s-3);
+
+    > label {
+        margin-top: 10px;
+        color: var(--c-text-faint);
+        font-size: 0.75rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+    }
+
+    > span[role="img"] {
+        margin-top: 16px;
+    }
+}
+
+.select,
+.add {
+    width: 100%;
+    min-height: 40px;
+    padding: 0 var(--s-3);
+    border: 1px solid var(--c-line-strong);
+    background: var(--c-panel-solid);
+    color: var(--c-text);
+    font: inherit;
+    font-size: 0.9375rem;
+
+    &.bad {
+        border-color: var(--c-loss);
+    }
+
+    &.warn {
+        border-color: rgb(255 197 61 / 60%);
+    }
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 40px;
+    gap: 6px;
+}
+
+.add {
+    width: auto;
+    min-height: 30px;
+    border-style: dashed;
+    color: var(--c-text-faint);
+    font-size: 0.8125rem;
+}
+
+.tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border: 1px solid var(--c-line-strong);
+    background: rgb(255 255 255 / 4%);
+    font-size: 0.8125rem;
+    gap: 6px;
+    white-space: nowrap;
+
+    button {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--c-text-faint);
+        cursor: pointer;
+        font: inherit;
+    }
+}
+
+.tagBad {
+    border-color: rgb(255 77 94 / 50%);
+    color: #ffb3bb;
+}
+
+.note {
+    display: flex;
     padding: var(--s-2) var(--s-3);
     border: 1px solid var(--c-line-strong);
-    gap: var(--s-1);
-    overflow-y: auto;
+    border-left: 3px solid var(--c-blue);
+    background: rgb(0 175 255 / 6%);
+    font-size: 0.875rem;
 
-    label {
-        display: flex;
-        align-items: center;
-        gap: var(--s-2);
+    b {
+        display: block;
+        margin-bottom: 2px;
     }
+}
+
+.noteWarn {
+    border-left-color: $warn;
+    background: rgb(255 197 61 / 7%);
+}
+
+.noteOk {
+    border-left-color: var(--c-win);
+    background: rgb(53 224 127 / 7%);
+}
+
+.noteErr {
+    border-left-color: var(--c-loss);
+    background: rgb(255 77 94 / 8%);
+}
+
+.line {
+    display: block;
+}
+
+.link {
+    display: block;
+    padding: 0;
+    border: 0;
+    margin-top: 2px;
+    background: transparent;
+    color: var(--c-text);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
 }
 
 .foot {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--s-3);
+    padding-top: var(--s-3);
+    border-top: 1px solid var(--c-line);
+    gap: var(--s-2);
 }
 
-.hint,
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+}
+
+.emptyCard {
+    display: grid;
+    justify-items: center;
+    padding: var(--s-4);
+    border: 1px dashed var(--c-line-strong);
+    color: var(--c-text-dim);
+    font-size: 0.8125rem;
+    gap: var(--s-2);
+}
+
 .empty {
+    display: grid;
+    justify-items: center;
+    padding: var(--s-6) var(--s-4);
+    border: 1px dashed var(--c-line-strong);
+    margin-top: var(--s-4);
+    color: var(--c-text-dim);
+    gap: var(--s-2);
+    text-align: center;
+
+    h3 {
+        color: var(--c-text);
+    }
+}
+
+.emptyIcon {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--c-line-strong);
     color: var(--c-text-faint);
-    font-size: 0.875rem;
+    font-weight: 800;
+    place-items: center;
 }
 
-.ok,
-.error {
-    padding: var(--s-3);
-    border-left: 3px solid var(--c-line-strong);
-    font-size: 0.9rem;
+.none {
+    padding: var(--s-4);
+    color: var(--c-text-dim);
 }
 
-.ok {
-    border-color: var(--c-green, #3ecf8e);
-}
-
-.error {
-    border-color: var(--c-red, #ff5c5c);
+.savebar {
+    position: sticky;
+    z-index: 2;
+    bottom: var(--s-3);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--s-3) var(--s-4);
+    border: 1px solid rgb(0 175 255 / 35%);
+    background: #07101a;
+    gap: var(--s-3);
 }

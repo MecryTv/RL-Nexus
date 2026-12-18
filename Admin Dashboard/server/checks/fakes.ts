@@ -345,7 +345,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit): P
 
         fake.teamChannelCalls.push({ method, guildId: teamChannels[1], sub, body: init?.body ? JSON.parse(String(init.body)) : null });
 
-        if (method === "GET") return json({ max: 10, teams: [{ id: 7, name: "Apex A", kind: "channels", categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null }], channels: [] });
+        if (method === "GET") return json({ max: 10, teams: [{ id: 7, name: "Apex A", members: 3, kind: "channels", categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null }], channels: [] });
         if (fake.teamChannelReply) return json(fake.teamChannelReply.body, fake.teamChannelReply.status);
 
         return json({ ok: true, teamId: 7, infoPosted: true, notes: [] });

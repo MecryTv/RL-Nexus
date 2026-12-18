@@ -56,6 +56,7 @@ export function ServerScope({
     server,
     serverName,
     own,
+    single = false,
     onChange,
 }: {
     readonly guilds: readonly IGuildRow[];
@@ -65,6 +66,8 @@ export function ServerScope({
     readonly serverName: string | null;
     /** Eigene Angaben des gewählten Servers über alle Module. */
     readonly own: number;
+    /** Nur ein Server zur Wahl (Seiten ohne Standardwert für alle): keine Bereichsleiste, die Suche steht offen, solange keiner gewählt ist. */
+    readonly single?: boolean;
     readonly onChange: (server: string | null) => void;
 }): JSX.Element {
     const [picking, setPicking] = useState(false);
@@ -85,7 +88,7 @@ export function ServerScope({
         })
         .slice(0, SHOWN);
     const byId = /^\d{17,20}$/.test(search.trim()) && !guilds.some((entry) => entry.id === search.trim()) ? search.trim() : null;
-    const open = picking;
+    const open = picking || (single && server === null);
 
     const pick = (id: string): void => {
         remember(id);
@@ -96,6 +99,7 @@ export function ServerScope({
 
     return (
         <div className={styles.scope}>
+            {!single && (
             <div className={styles.seg} role="radiogroup" aria-label="Gilt für">
                 <button type="button" role="radio" aria-checked={server === null && !picking} onClick={() => {
                         setPicking(false);
@@ -107,6 +111,7 @@ export function ServerScope({
                     Ein Server
                 </button>
             </div>
+            )}
 
             {server !== null && !open && (
                 <>
@@ -114,17 +119,20 @@ export function ServerScope({
                         <GuildIcon guild={chosen} name={name} />
                         {name}
                         <small>
-                            {chosen ? ` · ${formatNumber(chosen.members)} Mitglieder` : ""} · {own === 1 ? "1 eigener Wert" : `${own} eigene Werte`}
+                            {chosen ? ` · ${formatNumber(chosen.members)} Mitglieder` : ""}
+                            {!single && ` · ${own === 1 ? "1 eigener Wert" : `${own} eigene Werte`}`}
                         </small>
                         <Icon name="chevron-down" size={14} aria-hidden="true" />
                     </button>
-                    <span className={styles.scopeHint}>
-                        Was du jetzt änderst, gilt <b>nur für {name}</b>.
-                    </span>
+                    {!single && (
+                        <span className={styles.scopeHint}>
+                            Was du jetzt änderst, gilt <b>nur für {name}</b>.
+                        </span>
+                    )}
                 </>
             )}
 
-            {server === null && !open && <span className={styles.scopeHint}>Was du jetzt änderst, gilt für alle Server ohne eigenen Wert.</span>}
+            {!single && server === null && !open && <span className={styles.scopeHint}>Was du jetzt änderst, gilt für alle Server ohne eigenen Wert.</span>}
 
             {open && (
                 <div className={styles.picker}>

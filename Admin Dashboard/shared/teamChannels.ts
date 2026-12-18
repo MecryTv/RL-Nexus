@@ -7,11 +7,14 @@ export interface ITeamChannelChoice {
     readonly name: string;
     readonly type: TeamChannelType;
     readonly categoryId: string | null;
+    /** Was dem Bot dort fehlt (Klartext), leer wenn alles da ist. */
+    readonly botMissing: readonly string[];
 }
 
 export interface ITeamChannelTeam {
     readonly id: number;
     readonly name: string;
+    readonly members: number;
     readonly kind: "category" | "channels";
     readonly categoryId: string | null;
     readonly textIds: readonly string[];

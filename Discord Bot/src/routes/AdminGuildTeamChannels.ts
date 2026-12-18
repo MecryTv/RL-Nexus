@@ -1,4 +1,4 @@
-import { ChannelType, Guild, GuildBasedChannel, TextChannel } from "discord.js";
+import { ChannelType, Guild, GuildBasedChannel, PermissionFlagsBits, TextChannel } from "discord.js";
 import { FastifyReply, FastifyRequest } from "fastify";
 import BotClient from "../client/BotClient";
 import { AdminActor, HasAdminScope } from "../constants/Admin";
@@ -113,13 +113,14 @@ export default class AdminGuildTeamChannels extends Route {
         const channels = [...guild.channels.cache.values()]
             .filter((channel) => TYPES[channel.type])
             .sort((a, b) => (a as GuildBasedChannel & { rawPosition: number }).rawPosition - (b as GuildBasedChannel & { rawPosition: number }).rawPosition)
-            .map((channel) => ({ id: channel.id, name: channel.name, type: TYPES[channel.type]!, categoryId: channel.parentId }));
+            .map((channel) => ({ id: channel.id, name: channel.name, type: TYPES[channel.type]!, categoryId: channel.parentId, botMissing: this.BotMissing(guild, channel) }));
 
         return {
             max: MAX_TEAM_CHANNELS,
             teams: teams.map((team) => ({
                 id: team.id,
                 name: team.name,
+                members: team.players.length,
                 kind: team.channels.kind,
                 categoryId: team.channels.categoryId,
                 textIds: team.channels.textIds,
@@ -128,6 +129,17 @@ export default class AdminGuildTeamChannels extends Route {
             })),
             channels,
         };
+    }
+
+    /** Was dem Bot in diesem Kanal fehlt: Kategorie „Kanäle verwalten“, Text-Kanal die Tryout-Rechte, Sprachkanal nichts geprüft. */
+    private BotMissing(guild: Guild, channel: GuildBasedChannel): string[] {
+        const me = guild.members.me;
+
+        if (!me) return [];
+        if (channel.type === ChannelType.GuildCategory) return channel.permissionsFor(me)?.has(PermissionFlagsBits.ManageChannels) ? [] : ["Kanäle verwalten"];
+        if (channel.type === ChannelType.GuildText) return MissingChannelRights(channel, me);
+
+        return [];
     }
 
     private async Set(request: FastifyRequest, reply: FastifyReply, guild: Guild): Promise<unknown> {
