@@ -42,7 +42,7 @@ export function Chips({ id, title, type, channels, picked, max, onChange }: {
     readonly type: "text" | "voice";
     readonly channels: readonly ITeamChannelChoice[];
     readonly picked: readonly string[];
-    /** Wie viele Kanäle dieser Art noch Platz haben. */
+    /** Höchstens so viele Kanäle dieser Art (je Liste, nicht zusammen). */
     readonly max: number;
     readonly onChange: (ids: string[]) => void;
 }): JSX.Element {

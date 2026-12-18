@@ -19,6 +19,10 @@ export interface ITeamChannelsInput {
 
 export type TeamChannelsCheck = { ok: true; value: ITeamChannelsInput } | { ok: false; status: number; error: string };
 
+/** Wie CleanChannels im TeamService: Text und Ankündigungen, Sprache und Stage. Der Tryout-Kanal bleibt nur GuildText. */
+const TEXT_TYPES: readonly ChannelType[] = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const VOICE_TYPES: readonly ChannelType[] = [ChannelType.GuildVoice, ChannelType.GuildStageVoice];
+
 const SNOWFLAKE = /^\d{5,25}$/;
 
 function Fail(status: number, error: string): TeamChannelsCheck {
@@ -56,19 +60,23 @@ export function CheckTeamChannelsInput(
     const voiceIds = IdList(input.voiceIds ?? []);
 
     if (categoryId === undefined || tryoutChannelId === undefined || !textIds || !voiceIds) return Fail(400, "Ungültige Kanal-ID.");
-    if (textIds.length + voiceIds.length > MAX_TEAM_CHANNELS) return Fail(400, `Höchstens ${MAX_TEAM_CHANNELS} Kanäle je Team.`);
+    // Wie CleanChannels im TeamService: das Limit gilt je Liste.
+    if (textIds.length > MAX_TEAM_CHANNELS || voiceIds.length > MAX_TEAM_CHANNELS) return Fail(400, `Höchstens ${MAX_TEAM_CHANNELS} Text- und ${MAX_TEAM_CHANNELS} Sprachkanäle je Team.`);
 
-    const expect = (id: string | null, type: ChannelType, label: string): string | null => {
+    const expect = (id: string | null, types: readonly ChannelType[], label: string): string | null => {
         if (!id) return null;
-        if (channelType(id) === undefined) return `${label} ${id} gibt es auf diesem Server nicht.`;
 
-        return channelType(id) === type ? null : `${label} ${id} hat den falschen Typ.`;
+        const type = channelType(id);
+
+        if (type === undefined) return `${label} ${id} gibt es auf diesem Server nicht.`;
+
+        return types.includes(type) ? null : `${label} ${id} hat den falschen Typ.`;
     };
     const problem =
-        expect(categoryId, ChannelType.GuildCategory, "Die Kategorie") ??
-        textIds.map((id) => expect(id, ChannelType.GuildText, "Der Text-Kanal")).find(Boolean) ??
-        voiceIds.map((id) => expect(id, ChannelType.GuildVoice, "Der Sprachkanal")).find(Boolean) ??
-        expect(tryoutChannelId, ChannelType.GuildText, "Der Tryout-Kanal");
+        expect(categoryId, [ChannelType.GuildCategory], "Die Kategorie") ??
+        textIds.map((id) => expect(id, TEXT_TYPES, "Der Text-Kanal")).find(Boolean) ??
+        voiceIds.map((id) => expect(id, VOICE_TYPES, "Der Sprachkanal")).find(Boolean) ??
+        expect(tryoutChannelId, [ChannelType.GuildText], "Der Tryout-Kanal");
 
     if (problem) return Fail(400, problem);
 
@@ -82,7 +90,9 @@ export function CheckTeamChannelsInput(
 const TYPES: Partial<Record<ChannelType, "category" | "text" | "voice">> = {
     [ChannelType.GuildCategory]: "category",
     [ChannelType.GuildText]: "text",
+    [ChannelType.GuildAnnouncement]: "text",
     [ChannelType.GuildVoice]: "voice",
+    [ChannelType.GuildStageVoice]: "voice",
 };
 
 /**
@@ -186,6 +196,14 @@ export default class AdminGuildTeamChannels extends Route {
         // created bleibt unberührt: nur was der Bot selbst angelegt hat, löscht das Team mit.
         await this.client.teams.Save(team.id, { channels });
 
+        // Wie TeamService.SaveTeam nach geänderten Kanälen: Karte ({team.channels}, {team.voice}) und Abwesenheits-Panel nachziehen.
+        const fresh = await this.client.teamService.Team(guild.id, team.id).catch(() => null);
+
+        if (fresh) {
+            await this.client.teamService.Refresh(guild, fresh).catch(() => undefined);
+            void this.client.absenceService.Refresh(guild.id, [fresh.id]).catch(() => undefined);
+        }
+
         let infoPosted: boolean | null = null;
 
         if (changed && channel) infoPosted = await this.client.tryoutService.SyncInfo(guild, channel, { ...team, channels });
@@ -195,6 +213,7 @@ export default class AdminGuildTeamChannels extends Route {
             if (running) notes.push(`${running} laufende(s) Tryout(s) bleiben im alten Kanal (${old}), neue starten im neuen.`);
         }
 
+        if (changed && old && !value.tryoutChannelId) notes.push("Tryout-Kanal entfernt: Das ist kein dauerhaftes Abschalten, der Bot legt beim nächsten Tryout einen neuen Kanal an.");
         if (infoPosted === false) notes.push("Die Info-Nachricht ließ sich nicht senden (siehe Log).");
 
         logger.warn(`🎯 Team-Kanäle von ${team.name} (${team.id}) auf ${guild.id} gesetzt, angefordert von ${AdminActor(request)}`);

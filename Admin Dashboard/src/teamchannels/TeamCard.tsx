@@ -28,7 +28,6 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
     const { team, draft, state, dirty } = entry;
     const channels = view.channels;
     const rows = rowsOf(draft, channels);
-    const total = draft.textIds.length + draft.voiceIds.length;
     const gone = missingCount(draft, channels);
     const categories = channels.filter((channel) => channel.type === "category");
     const texts = channels.filter((channel) => channel.type === "text");
@@ -83,7 +82,7 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
                     <div className={styles.row}>
                         <label htmlFor={`txt-${team.id}`}>Text</label>
                         <div>
-                            <Chips id={`txt-${team.id}`} title="Text-Kanal" type="text" channels={channels} picked={draft.textIds} max={view.max - draft.voiceIds.length} onChange={(textIds) => onDraft({ ...draft, textIds })} />
+                            <Chips id={`txt-${team.id}`} title="Text-Kanal" type="text" channels={channels} picked={draft.textIds} max={view.max} onChange={(textIds) => onDraft({ ...draft, textIds })} />
                             {rows.text === "missing" && <p className={styles.hint}>Auf Discord gelöscht. Entfernen oder neu wählen.</p>}
                         </div>
                         <Dot state={rows.text} />
@@ -91,7 +90,7 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
                     <div className={styles.row}>
                         <label htmlFor={`voc-${team.id}`}>Voice</label>
                         <div>
-                            <Chips id={`voc-${team.id}`} title="Sprachkanal" type="voice" channels={channels} picked={draft.voiceIds} max={view.max - draft.textIds.length} onChange={(voiceIds) => onDraft({ ...draft, voiceIds })} />
+                            <Chips id={`voc-${team.id}`} title="Sprachkanal" type="voice" channels={channels} picked={draft.voiceIds} max={view.max} onChange={(voiceIds) => onDraft({ ...draft, voiceIds })} />
                             {rows.voice === "missing" && <p className={styles.hint}>Auf Discord gelöscht. Entfernen oder neu wählen.</p>}
                         </div>
                         <Dot state={rows.voice} />
@@ -102,7 +101,7 @@ export function TeamCard({ entry, view, owners, open, creating, busy, result, on
                         <Dot state={tryoutRow} label={tryoutRow !== rows.tryout ? "Rechte werden beim Speichern gesetzt" : undefined} />
                     </div>
                     <p className={styles.count}>
-                        {total} von {view.max} Kanälen
+                        {draft.textIds.length} Text, {draft.voiceIds.length} Sprache (je höchstens {view.max})
                     </p>
 
                     {category && category.botMissing.length > 0 && (
