@@ -23,6 +23,8 @@ import { DAY_MS, HOUR_MS, SplitSpan } from "../constants/Activity";
 import { PERMANENT_MODULES } from "../constants/Modules";
 import { BETA_USERS_SQL, LoadFlags, ModuleOpen } from "../utils/moduleFlags";
 import DashboardService from "../services/DashboardService";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 // Eine Snowflake, die es bei Discord nicht gibt - Stand 2262.
 const GUILD = "9007199254740991";
@@ -102,6 +104,35 @@ async function checkSchema(client: BotClient): Promise<void> {
     const again = await service.Query<{ name: string }>(`SELECT name FROM ${MIGRATIONS_TABLE}`);
 
     check("Migrationen laufen nicht doppelt", again.length === applied.length, `${applied.length} → ${again.length}`);
+    check("Migration 065 (Modul Tryouts) ist vermerkt", applied.some((row) => row.name.startsWith("065")), applied.map((row) => row.name).join(", "));
+
+    await checkTryoutsMigration(client);
+}
+
+/**
+ * J-0055: 065 hängt „tryouts“ überall an, wo „teams“ steht - doppelt ausgeführt ändert sich nichts mehr,
+ * Server ohne „teams“ und alle anderen Einträge bleiben wie sie sind. Zwei erfundene Server, danach weg.
+ */
+async function checkTryoutsMigration(client: BotClient): Promise<void> {
+    const sql = readFileSync(path.join(process.cwd(), "src", "database", "migrations", "065_tryouts_module.sql"), "utf8");
+    const withTeams = "9007199254740980";
+    const without = "9007199254740981";
+    const db = client.databaseService;
+
+    try {
+        await db.Write("DELETE FROM guild_settings WHERE guild_id IN (?, ?)", [withTeams, without]);
+        await db.Write("INSERT INTO guild_settings (guild_id, modules, rank_roles) VALUES (?, ?, '{}'), (?, ?, '{}')", [withTeams, JSON.stringify(["clips", "teams", "welcome"]), without, JSON.stringify(["clips", "welcome"])]);
+        await db.RunScript(sql);
+
+        check("Migration 065: „tryouts“ kommt dazu, die anderen Einträge bleiben in ihrer Reihenfolge", JSON.stringify(await client.settings.RawModules(withTeams)) === JSON.stringify(["clips", "teams", "welcome", "tryouts"]), JSON.stringify(await client.settings.RawModules(withTeams)));
+        check("Migration 065: ohne „teams“ bleibt alles, wie es war", JSON.stringify(await client.settings.RawModules(without)) === JSON.stringify(["clips", "welcome"]));
+
+        await db.RunScript(sql);
+
+        check("Migration 065 darf doppelt laufen: „tryouts“ steht nur einmal", (await client.settings.RawModules(withTeams)).filter((id) => id === "tryouts").length === 1);
+    } finally {
+        await db.Write("DELETE FROM guild_settings WHERE guild_id IN (?, ?)", [withTeams, without]);
+    }
 }
 
 /**

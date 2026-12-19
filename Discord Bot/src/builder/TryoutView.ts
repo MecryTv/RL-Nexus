@@ -1,4 +1,4 @@
-import { AttachmentBuilder, HexColorString, LabelBuilder, MessageFlags, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { AttachmentBuilder, HexColorString, LabelBuilder, MessageFlags, ModalBuilder, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder } from "discord.js";
 import type BotClient from "../client/BotClient";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { RenderDoc } from "./MessageDoc";
@@ -10,6 +10,9 @@ import {
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
+    TRYOUT_COMMAND_RIGHTS,
+    TRYOUT_QUICK,
+    TRYOUT_CHANNEL_RULE,
     TRYOUT_NAME_HINTS,
     TRYOUT_NAME_KINDS,
     TRYOUT_NAME_LABELS,
@@ -29,6 +32,16 @@ import {
     TRYOUT_PANEL_KINDS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_PREFIX,
+    TRYOUT_REASON_MAX,
+    TRYOUT_RESULTS,
+    TRYOUT_RESULT_ICONS,
+    TRYOUT_RESULT_LABELS,
+    TRYOUT_TAKEOVER_DEFAULT,
+    TRYOUT_TAKEOVER_LABELS,
+    TRYOUT_TAKEOVER_ROLES,
+    ReadTakeoverRole,
+    TryoutResultText,
+    type TryoutTakeoverRole,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
     TRYOUT_STATUS_LONG,
@@ -39,8 +52,8 @@ import {
     TryoutStatus,
 } from "../constants/Tryout";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
-import type { ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
-import type { ITryoutMentions } from "../services/teams/Tryout";
+import type { ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind, TryoutResult } from "../interfaces/services/teams/ITryout";
+import { TRYOUT_LEADERS, type ITryoutMentions } from "../services/teams/Tryout";
 
 /**
  * Tryouts (J-0044): die Nachrichten im Kanal und im Thread (Banner-Bild plus Container, Entwurf
@@ -71,9 +84,10 @@ export type TryoutAction =
     | "nmodal"
     | "nreset"
     | "nback"
-    | "chupdate";
+    | "chupdate"
+    | "endmodal";
 
-const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "nback", "chupdate"];
+const ACTIONS: readonly TryoutAction[] = ["end", "sel", "edit", "preview", "reset", "modal", "refresh", "later", "pings", "pperson", "pteam", "prole", "pback", "names", "nedit", "nmodal", "nreset", "nback", "chupdate", "endmodal"];
 
 export function TryoutId(action: TryoutAction, id: number, kind?: TryoutMessageKind): string {
     return [TRYOUT_PREFIX, action, id, kind].filter((part) => part !== undefined).join(":");
@@ -138,6 +152,10 @@ export interface ITryoutLook {
     mentions: ITryoutMentions;
     /** Wie viele Tryouts des Teams gerade laufen. */
     activeCount: number;
+    /** Nur im Abschluss (J-0055): wie es ausging und der Grund; der Grund gilt nur, wenn showReason an ist. */
+    result?: TryoutResult | null;
+    reason?: string | null;
+    showReason?: boolean;
 }
 
 /** Datum in deutscher Zeit, „14.12.2026“ - für das Bild, wo keine Discord-Zeit gilt. */
@@ -151,7 +169,7 @@ function DateText(at: number): string {
  */
 export function TryoutValues(look: ITryoutLook, plain = false): Record<string, string> {
     if (plain) {
-        return { user: look.userName, team: look.teamName, staff: look.staffName, server: look.server, since: DateText(look.since), active_count: String(look.activeCount), members: "", thread: "" };
+        return { user: look.userName, team: look.teamName, staff: look.staffName, server: look.server, since: DateText(look.since), active_count: String(look.activeCount), members: "", thread: "", result: TryoutResultText(look.result ?? null), reason: "" };
     }
 
     return {
@@ -163,6 +181,9 @@ export function TryoutValues(look: ITryoutLook, plain = false): Record<string, s
         since: `<t:${Math.floor(look.since / 1000)}:d>`,
         thread: `<#${look.threadId}>`,
         active_count: String(look.activeCount),
+        result: TryoutResultText(look.result ?? null),
+        // Der Grund steht nur im Thread, wenn das im Studio so eingestellt ist: die Person liest dort mit.
+        reason: look.showReason && look.reason ? Name(look.reason) : "",
     };
 }
 
@@ -231,24 +252,75 @@ async function Card(client: BotClient, doc: IMessageDoc, accent: string, values:
     return { card, files };
 }
 
+/** Der feste Teil der Kanal-Nachricht (J-0055): Regel, Befehle, Tabelle „Wer darf was“ und die Schnellknöpfe. Nicht im Studio änderbar. */
+export interface ITryoutFixedPart {
+    /** Die beiden Textbausteine. */
+    commands: string;
+    rights: string;
+    /** Die Knöpfe der Reihe. */
+    buttons: { customId: string; label: string; tone: "primary" | "secondary" }[];
+    /** Wie viele Zeichen die Texte brauchen (so viel hält die Nachricht für sie frei). */
+    chars: number;
+    /** Wie viele Komponenten der Teil braucht: 3 Trenner, 2 Texte, die Reihe samt ihren Knöpfen. */
+    cost: number;
+}
+
+const LEADER_NAMES: Record<string, string> = { captain: "Captain", cocaptain: "Co-Captain", manager: "Manager" };
+
+/** Der Befehlsblock und die Tabelle entstehen aus TRYOUT_COMMAND_RIGHTS; /matchup und der Matchup-Knopf nur bei aktivem Modul „matchups“. */
+export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFixedPart {
+    const active = TRYOUT_COMMAND_RIGHTS.filter((entry) => !entry.module || (entry.module === "matchups" && options.matchups === true));
+    const code = (entries: typeof active) => entries.map((entry) => `\`${entry.command}\``).join(" ");
+    const own = active.filter((entry) => !entry.team);
+    const team = active.filter((entry) => entry.team);
+    const leaders = TRYOUT_LEADERS.map((role) => LEADER_NAMES[role]).join(", ").replace(/, ([^,]*)$/, " und $1");
+    const creators = active.filter((entry) => entry.creator);
+    const commands = [
+        `### Befehle\n**${TRYOUT_CHANNEL_RULE}**`,
+        ...own.map((entry) => `\`${entry.command}\` ${entry.text}`),
+        `Fürs Team: ${code(team)}`,
+    ].join("\n");
+    const rights = [
+        "### Wer darf was",
+        `✅ **Kader und Server-Team:** ${code(active.filter((entry) => !entry.lead))}`,
+        `🛡️ **Nur ${leaders} und Server-Team:** ${code(active.filter((entry) => entry.lead))}`,
+        `-# Kader: Spieler, Ersatz, Trial, Coach.${creators.length ? ` ${creators.map((entry) => `\`${entry.command}\``).join(" und ")} darf auch, wer das Tryout angelegt hat.` : ""}`,
+    ].join("\n");
+    const buttons: ITryoutFixedPart["buttons"] = [
+        { customId: TRYOUT_QUICK.new, label: "➕ Tryout anlegen", tone: "primary" },
+        { customId: TRYOUT_QUICK.list, label: "📋 Laufende Tryouts", tone: "secondary" },
+        { customId: TRYOUT_QUICK.absent, label: "🏖 Abmelden", tone: "secondary" },
+        ...(options.matchups ? [{ customId: TRYOUT_QUICK.matchups, label: "⚔ Matchups", tone: "secondary" as const }] : []),
+    ];
+
+    return { commands, rights, buttons, chars: commands.length + rights.length, cost: 3 + 2 + 1 + buttons.length };
+}
+
 /**
- * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio - ohne Knöpfe, ohne Ping.
- * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift.
+ * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio, danach der feste Teil (Regel, Befehle, Tabelle, Schnellknöpfe) - ohne Ping.
+ * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift. Der feste Teil hat Platz reserviert
+ * (Komponenten und Zeichen): was das Studio zu viel hat, fällt weg, nie der feste Teil. matchups: ist das Modul „matchups“ an.
  */
-export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false): Promise<ITryoutPayload> {
+export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
     const message = settings.messages.channel;
     const plain = ChannelValues(look, true);
+    const fixed = TryoutFixedPart(options);
     const { card, files } = await Card(
         client,
         message.doc,
         TRYOUT_ACCENTS.channel,
         ChannelValues(look, false),
         (head) => {
+            // Die Zeichen des festen Teils bleiben frei, auch wenn das Studio-Dokument sehr lang ist (Discord: 4000 je Nachricht).
+            head.holdText(fixed.chars);
+
             if (image) head.image(`attachment://${TRYOUT_CHANNEL_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryouts");
             else head.heading(FillTryout(message.imageTitle, plain) || "Tryouts", 3);
         },
-        0
+        fixed.cost
     );
+
+    card.releaseText(fixed.chars).separator().text(fixed.commands).separator().text(fixed.rights).separator().buttons(...fixed.buttons);
 
     return Payload(card, { ephemeral, image: { buffer: image, name: TRYOUT_CHANNEL_IMAGE }, files });
 }
@@ -300,12 +372,15 @@ export function TryoutNote(text: string, tone: "ok" | "warn" | "info" = "info"):
     return Payload(new ComponentV2Builder({ accentColor: tone === "ok" ? GREEN : tone === "warn" ? RED : BLUE }).text(`${heading} ${text}`), { ephemeral: true });
 }
 
-/** Die Antwort auf /tryout add: „Zum Thread“ und „Sofort beenden“. */
-export function TryoutCreatedMessage(look: ITryoutLook, threadUrl: string): ITryoutPayload {
+/** Die Antwort auf /tryout add: „Zum Thread“ und „Sofort beenden“; warning: Hinweis auf frühere Tryouts der Person (nur ein Hinweis). */
+export function TryoutCreatedMessage(look: ITryoutLook, threadUrl: string, warning?: string | null): ITryoutPayload {
     const card = new ComponentV2Builder({ accentColor: GREEN })
         .heading("✅ Tryout angelegt", 3)
-        .text(`<@${look.userId}> ist jetzt im Tryout bei **${Name(look.teamName)}**.`)
-        .buttons({ url: threadUrl, label: "Zum Thread" }, { customId: TryoutId("end", look.tryoutId), label: "Sofort beenden", tone: "danger" });
+        .text(`<@${look.userId}> ist jetzt im Tryout bei **${Name(look.teamName)}**.`);
+
+    if (warning) card.text(warning);
+
+    card.buttons({ url: threadUrl, label: "Zum Thread" }, { customId: TryoutId("end", look.tryoutId), label: "Sofort beenden", tone: "danger" });
 
     return Payload(card, { ephemeral: true });
 }
@@ -639,13 +714,196 @@ export function TryoutTextProblem(fields: Record<string, unknown>): string | nul
 
 
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
-export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): Promise<ITryoutPayload> {
+export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
     const payload =
         kind === "channel"
-            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true)
+            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true, options)
             : kind === "thread"
               ? await TryoutThreadMessage(client, look, settings, image, { ping: false, ephemeral: true })
               : await TryoutClosingMessage(client, look, settings);
 
     return { ...payload, flags: payload.flags | MessageFlags.Ephemeral, allowedMentions: { users: [], roles: [], parse: [] } };
+}
+
+/**
+ * Das Fenster „Tryout anlegen“ (Schnellknopf, J-0055): Team und Person wählen. Höchstens 25 Teams passen in ein Auswahlfeld;
+ * more: es fehlen Teams (die Auswahl ist schon gefiltert, siehe ModalTeams) - dann steht der Hinweis auf /tryout add da.
+ */
+export function TryoutNewModal(teams: { id: number; name: string }[], more = false): ModalBuilder {
+    return new ModalBuilder()
+        .setCustomId(TRYOUT_QUICK.modal)
+        .setTitle("Tryout anlegen")
+        .addLabelComponents(
+            new LabelBuilder()
+                .setLabel("Team")
+                .setDescription(more ? "Nur deine Teams. Für alle anderen: /tryout add." : "Bei welchem Team ist das Probetraining?")
+                .setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId("team").setPlaceholder("Team wählen").setRequired(true).addOptions(teams.slice(0, 25).map((team) => ({ label: Plain(team.name, 100), value: String(team.id) })))),
+            new LabelBuilder()
+                .setLabel("Person")
+                .setDescription("Wer macht das Tryout?")
+                .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId("user").setPlaceholder("Person wählen").setRequired(true).setMinValues(1).setMaxValues(1))
+        );
+}
+
+/* ----------------------------------------------------------
+   Beenden mit Ergebnis, Übernahme und Verlauf (J-0055)
+   ---------------------------------------------------------- */
+
+/** Das Beenden-Fenster (Knopf im Thread, /tryout end, Liste): Ergebnis wählen, Grund optional (bis 500 Zeichen). */
+export function TryoutEndModal(entry: { id: number; userName: string }, prefill: { result?: TryoutResult | null; reason?: string | null } = {}): ModalBuilder {
+    const title = `Tryout beenden: ${entry.userName}`;
+
+    return new ModalBuilder()
+        .setCustomId(TryoutId("endmodal", entry.id))
+        .setTitle(title.length > 45 ? `${title.slice(0, 44)}…` : title)
+        .addLabelComponents(
+            new LabelBuilder()
+                .setLabel("Ergebnis")
+                .setDescription("Wie ging das Tryout aus?")
+                .setStringSelectMenuComponent(
+                    new StringSelectMenuBuilder()
+                        .setCustomId("result")
+                        .setPlaceholder("Ergebnis wählen")
+                        .setRequired(true)
+                        .addOptions(TRYOUT_RESULTS.map((result) => ({ label: TRYOUT_RESULT_LABELS[result], value: result, default: prefill.result === result })))
+                ),
+            new LabelBuilder()
+                .setLabel("Grund (optional)")
+                .setDescription("Für Führung und Server-Team im Verlauf, im Thread nur, wenn es im Studio an ist.")
+                .setTextInputComponent(new TextInputBuilder().setCustomId("reason").setStyle(TextInputStyle.Paragraph).setMaxLength(TRYOUT_REASON_MAX).setRequired(false).setValue((prefill.reason ?? "").slice(0, TRYOUT_REASON_MAX)))
+        );
+}
+
+/** tryout:take:<aktion>:<tryout>:<rolle> - sel: Rolle gewählt (Menü), do: übernehmen, later: Panel schließen. */
+export type TryoutTakeOp = "sel" | "do" | "later";
+
+const TAKE_OPS: readonly TryoutTakeOp[] = ["sel", "do", "later"];
+
+export function TryoutTakeId(op: TryoutTakeOp, id: number, role: TryoutTakeoverRole): string {
+    return [TRYOUT_PREFIX, "take", op, id, role].join(":");
+}
+
+export function ReadTryoutTakeId(customId: string): { op: TryoutTakeOp; id: number; role: TryoutTakeoverRole } | null {
+    const [prefix, mark, op, id, role] = customId.split(":");
+
+    if (prefix !== TRYOUT_PREFIX || mark !== "take" || !TAKE_OPS.includes(op as TryoutTakeOp) || !/^\d{1,10}$/.test(id ?? "")) return null;
+
+    const picked = ReadTakeoverRole(role);
+
+    return picked ? { op: op as TryoutTakeOp, id: Number(id), role: picked } : null;
+}
+
+/**
+ * Das Panel nach „Übernommen“, nur für die Person, die beendet hat (ephemeral): Rollenauswahl (Standard Trial) und
+ * „In Kader übernehmen“. Wer die Rolle wählt, aktualisiert das Panel (die Rolle steckt in der ID des Knopfes).
+ */
+export function TryoutTakeoverMessage(entry: { id: number; userId: string; userName: string; teamName: string }, role: TryoutTakeoverRole = TRYOUT_TAKEOVER_DEFAULT, note?: string): ITryoutPayload {
+    const card = new ComponentV2Builder({ accentColor: GREEN })
+        .heading(`✅ Tryout von ${Plain(Name(entry.userName), 40)} beendet: Übernommen`, 3)
+        .text(`Möchtest du <@${entry.userId}> jetzt in den Kader von **${Plain(Name(entry.teamName), 60)}** eintragen?`);
+
+    if (note) card.text(note);
+
+    card.select({
+        customId: TryoutTakeId("sel", entry.id, role),
+        placeholder: "Rolle im Kader",
+        options: TRYOUT_TAKEOVER_ROLES.map((entryRole) => ({ label: TRYOUT_TAKEOVER_LABELS[entryRole], value: entryRole, default: entryRole === role })),
+    })
+        .buttons({ customId: TryoutTakeId("do", entry.id, role), label: "In Kader übernehmen", tone: "primary" }, { customId: TryoutTakeId("later", entry.id, role), label: "Später", tone: "secondary" })
+        .subtext("Nur für dich sichtbar · Später trägst du die Person über das Team-Menü ein.");
+
+    return Payload(card, { ephemeral: true });
+}
+
+/** Wo der Verlauf gerade steht: wem er gehört, welche Seite, welches Team und welche Person (0: alle). */
+export interface ITryoutHistoryView {
+    owner: string;
+    page: number;
+    teamId: number;
+    userId: string;
+}
+
+/** tryout:h:<aufrufer>:<seite>:<team>:<person> - der Aufrufer steht drin, damit nur er blättert; die Rechte werden bei jedem Blättern neu geprüft. */
+export function TryoutHistoryId(view: ITryoutHistoryView): string {
+    return [TRYOUT_PREFIX, "h", view.owner, view.page, view.teamId, view.userId || 0].join(":");
+}
+
+export function ReadTryoutHistoryId(customId: string): ITryoutHistoryView | null {
+    const [prefix, mark, owner, page, team, user] = customId.split(":");
+
+    if (prefix !== TRYOUT_PREFIX || mark !== "h" || !/^\d{1,25}$/.test(owner ?? "") || !/^\d{1,6}$/.test(page ?? "") || !/^\d{1,10}$/.test(team ?? "") || !/^\d{1,25}$/.test(user ?? "")) return null;
+
+    return { owner, page: Number(page), teamId: Number(team), userId: user === "0" ? "" : user };
+}
+
+/** Eine Zeile im Verlauf. reason: der Grund, wenn der Aufrufer ihn sehen darf (sonst null und hidden an). */
+export interface ITryoutHistoryRow {
+    id: number;
+    userName: string;
+    teamName: string;
+    createdAt: number;
+    endedAt: number;
+    result: TryoutResult | null;
+    endedByName: string | null;
+    reason: string | null;
+    hidden: boolean;
+}
+
+/** „02.12.–12.12.2026“, über den Jahreswechsel „28.12.2026–03.01.2027“. */
+export function TryoutSpan(from: number, to: number): string {
+    const parts = (at: number) => new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }).format(at);
+    const [a, b] = [parts(from), parts(to)];
+
+    if (a === b) return a;
+
+    return a.slice(6) === b.slice(6) ? `${a.slice(0, 6).replace(/\.$/, "")}.–${b}` : `${a}–${b}`;
+}
+
+/** Die Zeile des Verlaufs als Text: Zeichen, Person, Team, Zeitraum, Dauer, Ergebnis, Grund, wer beendet hat. */
+export function TryoutHistoryLine(row: ITryoutHistoryRow, showTeam: boolean): string {
+    const icon = row.result ? TRYOUT_RESULT_ICONS[row.result] : "⚪";
+    const reason = row.hidden ? ": —" : row.reason ? `: *${Plain(Name(row.reason).replace(/\s+/g, " "), 90)}*` : "";
+    const by = row.endedByName ? ` · von ${Plain(Name(row.endedByName), 30)}` : "";
+
+    return `${icon} **${Plain(Name(row.userName), 32)}**${showTeam ? ` · ${Plain(Name(row.teamName), 32)}` : ""} · ${TryoutSpan(row.createdAt, row.endedAt)} · ${TryoutDuration(row.createdAt, row.endedAt)} · ${TryoutResultText(row.result)}${reason}${by}`;
+}
+
+/** /tryout history: der Verlauf als ephemerale Karte mit Seiten. title: „Team Alpha“, „Mika“ oder „2 Teams“. */
+export function TryoutHistoryMessage(rows: ITryoutHistoryRow[], options: { title: string; view: ITryoutHistoryView; total: number; pages: number; showTeam: boolean }): ITryoutPayload {
+    const card = new ComponentV2Builder({ accentColor: BLUE }).heading(`📜 Verlauf: ${Plain(Name(options.title), 80)}`, 3);
+
+    if (!rows.length) {
+        card.subtext("Keine beendeten Tryouts").text("Hier gibt es noch nichts. Beendete Tryouts erscheinen mit Ergebnis, sobald es welche gibt.");
+
+        return Payload(card, { ephemeral: true });
+    }
+
+    const { view, pages } = options;
+
+    card.subtext(`${options.total} beendete${options.total === 1 ? "s Tryout" : " Tryouts"} · neueste zuerst`)
+        .separator()
+        .text(rows.map((row) => TryoutHistoryLine(row, options.showTeam)).join("\n"))
+        .subtext("Den Grund sehen nur Führung und Server-Team, für alle anderen steht dort „—“.");
+
+    if (pages > 1) {
+        card.buttons(
+            { customId: TryoutHistoryId({ ...view, page: view.page - 1 }), label: "◀", tone: "secondary", disabled: view.page <= 1 },
+            { customId: `${TRYOUT_PREFIX}:h:nop:${view.page}`, label: `${view.page}/${pages}`, tone: "secondary", disabled: true },
+            { customId: TryoutHistoryId({ ...view, page: view.page + 1 }), label: "▶", tone: "secondary", disabled: view.page >= pages }
+        );
+    }
+
+    return Payload(card, { ephemeral: true });
+}
+
+/** Die Warnung beim Anlegen: frühere Tryouts der Person bei diesem Team. Nur ein Hinweis, das Anlegen geht trotzdem. */
+export function TryoutEarlierText(earlier: { userName: string; teamName: string; endedAt: number; result: TryoutResult | null }[]): string | null {
+    const last = earlier[0];
+
+    if (!last) return null;
+
+    const day = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" }).format(last.endedAt);
+    const more = earlier.length > 1 ? ` (und ${earlier.length - 1} ${earlier.length === 2 ? "weiteres" : "weitere"} davor)` : "";
+
+    return `⚠ ${Plain(Name(last.userName), 32)} hatte am ${day} ein Tryout bei ${Plain(Name(last.teamName), 40)}: ${TryoutResultText(last.result)}.${more}`;
 }

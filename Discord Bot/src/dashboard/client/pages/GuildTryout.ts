@@ -37,7 +37,7 @@ import {
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutText, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -431,7 +431,12 @@ export function renderTeamTryout(guildId: string): void {
 
         /** Beispielwerte aus der Platzhalter-Liste des Bots; der Servername ist der echte. */
         const samples = (forKind: TryoutMessageKind): Record<string, string> =>
-            Object.fromEntries(data!.tryout.placeholders.filter((entry) => entry.kinds.includes(forKind)).map((entry) => [entry.key, entry.key === "server" ? guildName : entry.sample]));
+            Object.fromEntries(
+                data!.tryout.placeholders
+                    .filter((entry) => entry.kinds.includes(forKind))
+                    // Ist „Grund im Thread zeigen“ aus, bleibt {reason} im echten Thread leer: die Vorschau zeigt es genauso.
+                    .map((entry) => [entry.key, entry.key === "server" ? guildName : entry.key === "reason" && draft.messages.closing.showReason !== true ? "" : entry.sample])
+            );
         /** Im Bild stehen Namen statt Erwähnungen. */
         const plain = (forKind: TryoutMessageKind): Record<string, string> => Object.fromEntries(Object.entries(samples(forKind)).map(([key, value]) => [key, value.replace(/^@/, "")]));
 
@@ -551,6 +556,26 @@ export function renderTeamTryout(guildId: string): void {
                                       touch();
                                   })
                               )
+                    )
+                );
+            }
+
+            if (which === "closing") {
+                const closing = entry as unknown as ITryoutText;
+
+                parts.push(
+                    card(
+                        "Ergebnis und Grund",
+                        "{result} nennt, wie das Tryout ausging. {reason} ist der Grund, den die Führung beim Beenden einträgt.",
+                        row(
+                            "Grund im Thread zeigen",
+                            "Aus: {reason} bleibt leer. Die Person im Thread liest mit, der Grund steht dann nur im Verlauf und im Log.",
+                            toggle(closing.showReason === true, "Grund im Thread zeigen", (on) => {
+                                closing.showReason = on;
+                                again();
+                                touch();
+                            })
+                        )
                     )
                 );
             }

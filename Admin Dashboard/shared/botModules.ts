@@ -11,6 +11,7 @@ export const BOT_MODULE_IDS = [
     "rl-6mans",
     "lft",
     "teams",
+    "tryouts",
     "rank-roles",
     "clips",
     "matchups",
@@ -56,6 +57,7 @@ export const BOT_MODULE_CATEGORIES = [
  * die Kategorie in der Einteilung der Webseite.
  */
 export const BOT_MODULE_FALLBACK: Readonly<Record<string, { readonly name: string; readonly category: string; readonly description: string }>> = {
+    tryouts: { name: "Tryouts", category: "rocket-league", description: "Probetraining im eigenen Kanal je Team mit privatem Thread je Tryout. Läuft nur mit der RL Team-Übersicht." },
     "rocket-roulette": { name: "Rocket Roulette", category: "rocket-league", description: "Roulette-Abend mit privaten Matches, Teams jede Runde neu gemischt." },
     "role-lists": { name: "Rollen-Listen", category: "community", description: "Listen, die zeigen, wer welche Rolle hat." },
     "anti-villain": { name: "Anti Villain", category: "moderation", description: "Hält gekaperte Accounts, Raids und Nukes auf." },

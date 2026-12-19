@@ -13,6 +13,7 @@ export const MODULE_IDS = [
     "rl-6mans",
     "lft",
     "teams",
+    "tryouts",
     "rank-roles",
     "clips",
     "matchups",
@@ -36,6 +37,28 @@ export const MODULE_IDS = [
     "gallery",
     "backups",
 ] as const;
+
+/**
+ * Module, die nur zusammen mit einem anderen wirken: Tryouts hängen an der RL Team-Übersicht.
+ * Das Einschalten ohne das Elternmodul weisen die Schalter-Route, /module und /einstellungen ab
+ * (MissingParent); wird das Elternmodul ausgeschaltet, bleibt der Eintrag stehen, wirkt aber nicht
+ * (TryoutsOn in constants/Tryout.ts).
+ */
+export const MODULE_PARENTS: Readonly<Partial<Record<string, string>>> = { tryouts: "teams" };
+
+/** Der Hinweis, wenn das Modul ohne sein Elternmodul eingeschaltet werden soll, sonst null. */
+export function MissingParent(module: string, modules: readonly string[]): string | null {
+    const parent = MODULE_PARENTS[module];
+
+    return parent && !modules.includes(parent) ? `Tryouts brauchen die RL Team-Übersicht. Schalte zuerst das Modul „${parent}“ ein.` : null;
+}
+
+/** Wirkt das Modul wirklich? Es steht in der Liste, und sein Elternmodul (falls es eins hat) auch. */
+export function ModuleEffective(module: string, modules: readonly string[]): boolean {
+    const parent = MODULE_PARENTS[module];
+
+    return modules.includes(module) && (!parent || modules.includes(parent));
+}
 
 export type ModuleId = (typeof MODULE_IDS)[number];
 

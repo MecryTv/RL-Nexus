@@ -1,11 +1,19 @@
 import type { IMessageBlock, IMessageDoc } from "../interfaces/builder/IMessageDoc.js";
-import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutNameKind, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
+import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryoutSettings, ITryoutText, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutNameKind, TryoutResult, TryoutTeamPing } from "../interfaces/services/teams/ITryout.js";
 
 /**
  * Tryouts (J-0044): Vorgabe, Grenzen, Platzhalter und das Säubern der Einstellungen.
  * Bot und Dashboard lesen von hier; die Datei wird mit ins Frontend gebündelt,
  * deshalb ohne Node und discord.js. Siehe docs/Teams.md.
  */
+
+/** Das eigene Modul der Tryouts (J-0055). Es wirkt nur zusammen mit der RL Team-Übersicht: siehe TryoutsOn. */
+export const TRYOUTS_MODULE = "tryouts";
+
+/** Sind Tryouts auf diesem Server wirklich an? „tryouts“ und die RL Team-Übersicht („teams“) müssen beide an sein. */
+export function TryoutsOn(modules: readonly string[]): boolean {
+    return modules.includes(TRYOUTS_MODULE) && modules.includes("teams");
+}
 
 /** Der Anfang der Custom-IDs: tryout:<aktion>:<id>[:<art>]. */
 export const TRYOUT_PREFIX = "tryout";
@@ -113,6 +121,9 @@ function LegacyClosingDoc(old: { title: string; text: string; footer: string }):
 
 const body = (doc: IMessageDoc): ITryoutBody => ({ kind: "v2", content: "", embed: null, doc });
 
+/** Der Abschluss: Dokument plus der Schalter, ob {reason} den Grund zeigt (Standard aus: die Person im Thread liest mit). */
+const closingBody = (doc: IMessageDoc, showReason = false): ITryoutText => ({ ...body(doc), showReason });
+
 export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
     const { channel, thread, closing } = LEGACY;
 
@@ -120,7 +131,7 @@ export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
         // Die Reihenfolge der Felder ist überall gleich (TryoutMessagesOf), damit gespeichert und geladen gleich aussieht.
         channel: { kind: "v2", content: "", embed: null, imageTitle: channel.imageTitle, imageSubtitle: channel.imageSubtitle, showCount: channel.showCount, doc: LegacyChannelDoc(channel) },
         thread: { kind: "v2", content: "", embed: null, imageTitle: thread.imageTitle, imageSubtitle: thread.imageSubtitle, showAvatar: thread.showAvatar, doc: LegacyThreadDoc(thread) },
-        closing: body(LegacyClosingDoc(closing)),
+        closing: closingBody(LegacyClosingDoc(closing)),
     };
 }
 
@@ -152,7 +163,52 @@ export const TRYOUT_PLACEHOLDERS: readonly { key: string; label: string; sample:
     { key: "members", label: "Die gepingten Teammitglieder (höchstens 25)", sample: "@Lea @Tom", kinds: ["thread", "closing"] },
     { key: "since", label: "Seit wann (Datum)", sample: "14.12.2026", kinds: ["thread", "closing"] },
     { key: "thread", label: "Der Thread (Link)", sample: "#Tryout-Max", kinds: ["thread", "closing"] },
+    { key: "result", label: "Wie das Tryout ausging (Übernommen, Abgelehnt, Abgebrochen)", sample: "Übernommen", kinds: ["closing"] },
+    { key: "reason", label: "Der Grund, den die Führung beim Beenden eingetragen hat (nur wenn „Grund im Thread zeigen“ an ist, sonst leer)", sample: "Starke Mechanik", kinds: ["closing"] },
 ];
+
+/* ----------------------------------------------------------
+   Ergebnis, Übernahme und Verlauf (J-0055)
+   ---------------------------------------------------------- */
+
+/** Wie ein Tryout ausgehen kann; die Reihenfolge ist die der Auswahl im Fenster. */
+export const TRYOUT_RESULTS: readonly TryoutResult[] = ["accepted", "rejected", "cancelled"];
+export const TRYOUT_RESULT_LABELS: Record<TryoutResult, string> = { accepted: "Übernommen", rejected: "Abgelehnt", cancelled: "Abgebrochen" };
+export const TRYOUT_RESULT_ICONS: Record<TryoutResult, string> = { accepted: "✅", rejected: "❌", cancelled: "⚪" };
+/** Der Grund ist höchstens so lang (Spalte reason, Textfeld im Fenster). */
+export const TRYOUT_REASON_MAX = 500;
+
+/** Ein Ergebnis aus der Datenbank oder einer Eingabe: nur die drei bekannten, alles andere (auch NULL) ist null. */
+export function ReadTryoutResult(value: unknown): TryoutResult | null {
+    return TRYOUT_RESULTS.find((entry) => entry === value) ?? null;
+}
+
+/** Das Ergebnis in Worten; ohne Ergebnis (alte Zeilen, gelöschter Kanal) „Beendet“. */
+export function TryoutResultText(result: TryoutResult | null): string {
+    return result ? TRYOUT_RESULT_LABELS[result] : "Beendet";
+}
+
+/** Der Grund aus einer Eingabe: getrimmt, Windows-Umbrüche vereinheitlicht; leer ist null. tooLong: über der Grenze (nichts wird still gekürzt). */
+export function CleanTryoutReason(value: unknown): { reason: string | null; tooLong: boolean } {
+    const text = typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
+
+    return { reason: text.slice(0, TRYOUT_REASON_MAX) || null, tooLong: text.length > TRYOUT_REASON_MAX };
+}
+
+/** Als was jemand beim Übernehmen in den Kader eingetragen werden kann (Standard: Trial). Führungsrollen gehören nicht dazu. */
+export const TRYOUT_TAKEOVER_ROLES = ["trial", "player", "sub", "coach"] as const;
+export type TryoutTakeoverRole = (typeof TRYOUT_TAKEOVER_ROLES)[number];
+export const TRYOUT_TAKEOVER_LABELS: Record<TryoutTakeoverRole, string> = { trial: "Trial", player: "Spieler", sub: "Ersatz", coach: "Coach" };
+export const TRYOUT_TAKEOVER_DEFAULT: TryoutTakeoverRole = "trial";
+/** So lange nach dem Beenden geht die Übernahme über das Panel (danach: Teammenü), damit ein altes Panel nichts mehr eintragen kann. */
+export const TRYOUT_TAKEOVER_MS = 60 * 60 * 1000;
+
+export function ReadTakeoverRole(value: unknown): TryoutTakeoverRole | null {
+    return TRYOUT_TAKEOVER_ROLES.find((entry) => entry === value) ?? null;
+}
+
+/** So viele beendete Tryouts stehen auf einer Seite des Verlaufs. */
+export const TRYOUT_HISTORY_PAGE = 10;
 
 /**
  * Setzt die Platzhalter ein. Was gar kein Platzhalter ist, bleibt stehen; ein
@@ -310,12 +366,14 @@ export function TryoutMessagesOf(input: unknown, previous: Partial<Record<Tryout
         const e = IsRecord(raw.closing) ? raw.closing : null;
 
         if (!e) return old;
-        if (isNew(e)) return body(docFor(e, old.doc));
+        const showReason = typeof e.showReason === "boolean" ? e.showReason : (old.showReason ?? false);
+
+        if (isNew(e)) return closingBody(docFor(e, old.doc), showReason);
 
         const l = LEGACY.closing;
         const head = Line(e.title, TRYOUT_TITLE_MAX);
 
-        return body(LegacyClosingDoc({ title: head === null ? l.title : head || l.title, text: legacyText(e, "text", null, l.text), footer: legacyText(e, "footer", null, l.footer) }));
+        return closingBody(LegacyClosingDoc({ title: head === null ? l.title : head || l.title, text: legacyText(e, "text", null, l.text), footer: legacyText(e, "footer", null, l.footer) }), showReason);
     })();
 
     return { channel, thread, closing };
@@ -598,3 +656,38 @@ export function TryoutListState<T extends ITryoutRow>(entries: T[], options: { p
 
     return { sorted, filtered, page, pages, shown: filtered.slice((page - 1) * TRYOUT_PAGE_SIZE, page * TRYOUT_PAGE_SIZE), teamId, teams: menu, longest: filtered[0] ?? null };
 }
+
+/** Die Schnellknöpfe der angepinnten Info-Nachricht (J-0055). Feste IDs ohne Nummer; sie kommen vor ReadTryoutId an die Reihe. */
+export const TRYOUT_QUICK = {
+    new: `${TRYOUT_PREFIX}:new`,
+    list: `${TRYOUT_PREFIX}:list`,
+    absent: `${TRYOUT_PREFIX}:absent`,
+    matchups: `${TRYOUT_PREFIX}:matchups`,
+    modal: `${TRYOUT_PREFIX}:newmodal`,
+} as const;
+
+export type TryoutQuick = keyof typeof TRYOUT_QUICK;
+
+export function ReadTryoutQuick(customId: string): TryoutQuick | null {
+    return (Object.keys(TRYOUT_QUICK) as TryoutQuick[]).find((key) => TRYOUT_QUICK[key] === customId) ?? null;
+}
+
+/**
+ * Wer welchen Befehl im Tryout-Kanal nutzen darf (J-0055) - Grundlage für den Befehlsblock und die Tabelle
+ * „Wer darf was“ in der angepinnten Info-Nachricht. lead: nur Führung (Captain, Co-Captain, Manager) und Server-Team,
+ * sonst der ganze Kader und das Server-Team. creator: darf auch, wer das Tryout angelegt hat. module: gibt es den Befehl
+ * nur bei diesem aktiven Modul. team: steht im Block unter „Fürs Team“. Die Rechte selbst setzen MayTryout und MayEnd durch.
+ */
+export const TRYOUT_COMMAND_RIGHTS: readonly { command: string; text: string; lead: boolean; creator?: boolean; module?: string; team?: boolean }[] = [
+    { command: "/tryout add", text: "Person eintragen", lead: true },
+    { command: "/tryout invite", text: "Person in einen Thread holen", lead: true, creator: true },
+    { command: "/tryout end", text: "Tryout beenden", lead: true, creator: true },
+    { command: "/tryout list", text: "laufende Tryouts", lead: false },
+    { command: "/tryout history", text: "Verlauf mit Ergebnis", lead: false },
+    { command: "/abmelden", text: "für einen Zeitraum abmelden", lead: false, team: true },
+    { command: "/abmeldungen", text: "wer fehlt", lead: false, team: true },
+    { command: "/matchup", text: "Partien des Teams", lead: false, module: "matchups", team: true },
+];
+
+/** Die Regel, die oben im festen Teil steht. */
+export const TRYOUT_CHANNEL_RULE = "Hier nur Slash-Befehle, normale Nachrichten werden gelöscht.";

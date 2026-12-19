@@ -185,7 +185,13 @@ export default class AdminGuildTeamChannels extends Route {
 
             try {
                 await channel.permissionOverwrites.set(
-                    TryoutChannelOverwrites(guild.id, roleId, me.id, team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))),
+                    TryoutChannelOverwrites(
+                        guild.id,
+                        roleId,
+                        me.id,
+                        team.players.flatMap((player) => (player.discordId ? [player.discordId] : [])),
+                        (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id))
+                    ),
                     `RL Team-Übersicht: Tryout-Kanal für ${team.name} (Admin Dashboard)`
                 );
             } catch (error) {

@@ -5,7 +5,7 @@ import { ModuleLabel } from "../utils/managegate";
 import { SessionExpired } from "../services/DashboardService";
 import { ClearCookie, DASHBOARD_PATH, SESSION_COOKIE } from "../constants/Dashboard";
 import { SNOWFLAKE } from "../constants/Discord";
-import { IsModule, IsPermanent } from "../constants/Modules";
+import { IsModule, IsPermanent, MissingParent } from "../constants/Modules";
 import { WantsJSON } from "../utils/admin";
 import { SessionOf } from "../utils/dashboard";
 import logger from "../utils/logger";
@@ -69,6 +69,11 @@ export default class DashboardApiModules extends Route {
         }
 
         try {
+            // J-0055: Tryouts wirken nur mit der RL Team-Übersicht: ohne sie lässt sich das Modul nicht einschalten.
+            const parent = on ? MissingParent(moduleId, (await this.client.settings.Of(id)).modules) : null;
+
+            if (parent) return reply.code(400).send({ error: "Braucht ein anderes Modul", hint: parent });
+
             const modules = await service.SetModule(session, id, moduleId, on);
 
             // Gilt für fremde wie für unbekannte Server - ob es den Server gibt,

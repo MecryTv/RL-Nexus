@@ -152,6 +152,8 @@ export async function RenderDoc(
         const cost = BLOCK_COST[block.type];
 
         if (cost > budget) break;
+        // Ist das Textbudget der Nachricht (4000 Zeichen) aufgebraucht, würde jeder weitere Text zu „…“ und die Grenze doch reißen.
+        if ((block.type === "text" || block.type === "section") && builder.textLeft <= 0) break;
 
         if (block.type === "separator") {
             builder.separator({ divider: block.line !== false, spacing: block.big ? "large" : "small" });

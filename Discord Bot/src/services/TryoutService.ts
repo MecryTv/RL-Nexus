@@ -5,7 +5,9 @@ import {
     ChannelType,
     Guild,
     GuildMember,
+    Message,
     MessageFlags,
+    ModalBuilder,
     ModalSubmitInteraction,
     OverwriteType,
     PermissionFlagsBits,
@@ -15,10 +17,30 @@ import {
     ThreadChannel,
 } from "discord.js";
 import BotClient from "../client/BotClient";
-import { DefaultTryoutMessages, DefaultTryoutNames, TRYOUT_NAME_KINDS, TRYOUT_NAME_LABELS, TRYOUT_PREFIX, UnknownNamePlaceholders, TRYOUT_TEAM_PINGS, TryoutName, TryoutThreadName } from "../constants/Tryout";
-import { TEAMS_MODULE } from "../constants/Teams";
+import {
+    CleanTryoutReason,
+    DefaultTryoutMessages,
+    DefaultTryoutNames,
+    ReadTakeoverRole,
+    ReadTryoutQuick,
+    ReadTryoutResult,
+    TRYOUT_HISTORY_PAGE,
+    TRYOUT_NAME_KINDS,
+    TRYOUT_NAME_LABELS,
+    TRYOUT_PREFIX,
+    TRYOUT_REASON_MAX,
+    TRYOUT_TAKEOVER_LABELS,
+    TRYOUT_TAKEOVER_MS,
+    TRYOUT_TEAM_PINGS,
+    TryoutName,
+    TryoutQuick,
+    TryoutResultText,
+    TryoutThreadName,
+    TryoutsOn,
+    UnknownNamePlaceholders,
+} from "../constants/Tryout";
 import { ITeam } from "../interfaces/services/teams/ITeams";
-import type { ITryout, ITryoutChannelState, ITryoutRenames, ITryoutTeamResult, ITryoutUpdate, ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
+import type { ITryout, ITryoutChannelState, ITryoutOutcome, ITryoutRenames, ITryoutTeamResult, ITryoutUpdate, ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind, TryoutResult } from "../interfaces/services/teams/ITryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName } from "../builder/TryoutCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import {
@@ -35,7 +57,9 @@ import {
     TryoutEndedText,
     TryoutKeptText,
     type ITryoutListView,
+    type ITryoutPayload,
     TryoutChannelMessage,
+    TryoutNewModal,
     TryoutClosingMessage,
     TryoutCreatedMessage,
     TryoutListMessage,
@@ -46,6 +70,14 @@ import {
     TryoutNamesMessage,
     TryoutNamesModal,
     TryoutNote,
+    TryoutEarlierText,
+    TryoutEndModal,
+    TryoutHistoryMessage,
+    TryoutTakeoverMessage,
+    ReadTryoutHistoryId,
+    ReadTryoutTakeId,
+    type ITryoutHistoryRow,
+    type ITryoutHistoryView,
     TryoutPanelMessage,
     TryoutPingsMessage,
     TryoutPreviewMessage,
@@ -53,11 +85,19 @@ import {
     TryoutThreadMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
-import { EndingOf, IsServerTeam, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
+import { EndingOf, HistoryTeams, IsServerTeam, MayTakeOver, MayTryout, MaySeeReason, MissingChannelRights, MissingTryoutRights, ModalTeams, OverwriteFlags, OverwriteHolds, StaleStaffOverwrite, TryoutMessageRule, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError } from "./TeamService";
+import { MATCHUPS_MODULE } from "../constants/Matchups";
 import logger from "../utils/logger";
 
 type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleSelectMenuInteraction | ModalSubmitInteraction;
+
+/** Wie lange der Kanal-Index (welche Kanäle Tryout-Kanäle sind) gilt, bevor er neu gelesen wird. */
+const INDEX_MS = 30_000;
+/** Der Löschhinweis steht so lange im Kanal. */
+const NOTICE_MS = 8_000;
+/** Höchstens ein Hinweis je Person und Kanal in dieser Zeit; dazwischen wird still gelöscht. */
+const NOTICE_GAP_MS = 30_000;
 
 /** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
@@ -128,6 +168,12 @@ export default class TryoutService {
     private readonly madeNow = new Set<number>();
     /** Teams, deren Kanal MakeChannel bei Discord schon vorfand (nicht gecacht, aber vorhanden): das ist kein Anlegen. */
     private readonly adopted = new Set<number>();
+    /** Je Server die Tryout-Kanäle (J-0055: die Löschregel braucht sie bei jeder Nachricht, ohne jedes Mal die DB zu fragen). */
+    private readonly channelIndex = new Map<string, { at: number; ids: Set<string> }>();
+    /** „Kanal:Person“ → wann zuletzt ein Löschhinweis kam. */
+    private readonly noticed = new Map<string, number>();
+    /** Teams, für die das Nachziehen der Kanal-Rechte schon scheiterte und gewarnt wurde (bis es wieder klappt). */
+    private readonly rightsWarned = new Set<number>();
     /** „Server:Team“ mit Umbenennungen, die am Rate-Limit hingen und im nächsten Lauf nachgeholt werden. */
     private readonly pendingRenames = new Map<string, ITryoutNames | null>();
 
@@ -423,6 +469,8 @@ export default class TryoutService {
                 const known = this.ChannelOf(guild, team);
 
                 if (known) {
+                    await this.SyncRights(guild, team, known);
+
                     // Nur die Info-Nachricht; ein Fehler dort ist ein Hinweis, kein Abbruch.
                     if (await this.SyncInfo(guild, known, await this.client.teamService.Team(guild.id, team.id))) result.updated++;
                     else entry?.problems.push("Die Info-Nachricht ließ sich nicht aktualisieren.");
@@ -463,6 +511,102 @@ export default class TryoutService {
         }
 
         return result;
+    }
+
+    /** Der Index ist veraltet (Kanal angelegt oder gelöscht): beim nächsten Mal neu lesen. */
+    private ForgetIndex(guildId: string): void {
+        this.channelIndex.delete(guildId);
+    }
+
+    /** Ist das ein Tryout-Hauptkanal eines Teams? Aus dem Index (höchstens INDEX_MS alt), ohne DB-Abfrage je Nachricht. */
+    async IsTryoutChannel(guildId: string, channelId: string): Promise<boolean> {
+        const known = this.channelIndex.get(guildId);
+
+        if (known && Date.now() - known.at < INDEX_MS) return known.ids.has(channelId);
+
+        const ids = new Set((await this.client.teamService.Teams(guildId)).flatMap((team) => (team.channels.tryoutChannelId ? [team.channels.tryoutChannelId] : [])));
+
+        this.channelIndex.set(guildId, { at: Date.now(), ids });
+
+        return ids.has(channelId);
+    }
+
+    /**
+     * MessageCreate (J-0055): Im Tryout-Hauptkanal gelten nur Slash-Befehle. Normale Nachrichten von Menschen werden gelöscht,
+     * mit einem kurzen Hinweis (8 s, höchstens einer je Person und 30 s, keine DM); der Systemhinweis zum Anpinnen
+     * fliegt ohne Hinweis raus. Threads, Bots und Slash-Antworten bleiben. Gilt nur bei aktivem Modul „Tryouts“ (und „teams“).
+     */
+    async Message(message: Message): Promise<void> {
+        if (!message.inGuild() || !this.client.databaseService.Ready) return;
+
+        const verdict = TryoutMessageRule({ inThread: message.channel.isThread(), authorBot: message.author.bot, system: message.system, type: message.type });
+
+        if (verdict === "keep") return;
+        if (!(await this.IsTryoutChannel(message.guildId, message.channelId))) return;
+        if (!TryoutsOn((await this.client.settings.Of(message.guildId)).modules)) return;
+
+        await message.delete().catch((error: unknown) => logger.warn(`🎯 Nachricht im Tryout-Kanal ${message.channelId} auf ${message.guildId} nicht gelöscht: ${String(error)}`));
+
+        if (verdict === "delete-quiet") return;
+
+        const key = `${message.channelId}:${message.author.id}`;
+        const now = Date.now();
+
+        if (now - (this.noticed.get(key) ?? 0) < NOTICE_GAP_MS) return;
+
+        this.noticed.set(key, now);
+
+        // Was länger als der Abstand zurückliegt, braucht keinen Eintrag mehr.
+        if (this.noticed.size > 500) for (const [entry, at] of this.noticed) if (now - at >= NOTICE_GAP_MS) this.noticed.delete(entry);
+
+        const note = await message.channel.send({ content: `<@${message.author.id}> Hier gehen nur Slash-Befehle, zum Beispiel \`/tryout list\`. Normale Nachrichten werden gelöscht.`, allowedMentions: { users: [message.author.id] } }).catch(() => null);
+
+        if (note) setTimeout(() => void note.delete().catch(() => undefined), NOTICE_MS);
+    }
+
+    /**
+     * Zieht die Rechte eines vorhandenen Tryout-Kanals auf den Stand nach (J-0055: Kader und Server-Team senden,
+     * Bot verwaltet und pinnt). Nur Einträge, die nicht stimmen, werden geändert; fremde Einträge (die Tryout-Personen)
+     * bleiben unberührt. Zählt die geänderten Einträge. Ein Fehler (fehlendes Recht) wird nur geloggt, einmal je Team.
+     */
+    async SyncRights(guild: Guild, team: ITeam, channel: TextChannel): Promise<number> {
+        const me = guild.members.me;
+
+        if (!me) return 0;
+
+        let changed = 0;
+
+        try {
+            const roleId = team.roleId && guild.roles.cache.has(team.roleId) ? team.roleId : null;
+            const staff = (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id));
+            const wanted = TryoutChannelOverwrites(guild.id, roleId, me.id, team.players.flatMap((player) => (player.discordId ? [player.discordId] : [])), staff);
+
+            for (const entry of wanted) {
+                if (OverwriteHolds(channel.permissionOverwrites.cache.get(entry.id), entry)) continue;
+
+                await channel.permissionOverwrites.edit(entry.id, OverwriteFlags(entry), { type: entry.type, reason: "RL Team-Übersicht: Rechte im Tryout-Kanal nachgezogen" });
+                changed++;
+            }
+
+            // Eine Rolle, die nicht mehr zum Server-Team gehört (aus staffRoles genommen, auch die alte Team-Rolle), verliert ihren Eintrag.
+            // Erkannt an den Rechten, die der Bot selbst setzt (StaleStaffOverwrite): Hand-Einträge anderer Form bleiben.
+            const wantedRoles = wanted.filter((entry) => entry.type === OverwriteType.Role).map((entry) => entry.id);
+
+            for (const entry of [...channel.permissionOverwrites.cache.values()]) {
+                if (!StaleStaffOverwrite(entry, guild.id, wantedRoles)) continue;
+
+                await channel.permissionOverwrites.delete(entry.id, "RL Team-Übersicht: Rolle gehört nicht mehr zum Server-Team");
+                changed++;
+            }
+
+            this.rightsWarned.delete(team.id);
+        } catch (error) {
+            if (!this.rightsWarned.has(team.id)) logger.warn(`🎯 Rechte im Tryout-Kanal von ${team.name} auf ${guild.id} nicht nachgezogen: ${String(error)}`);
+
+            this.rightsWarned.add(team.id);
+        }
+
+        return changed;
     }
 
     /** Der Tryout-Kanal des Teams, auch wenn er (noch) nicht im Cache steht: die gespeicherte ID wird bei Discord erfragt, bevor ein neuer angelegt wird. */
@@ -519,7 +663,8 @@ export default class TryoutService {
                     guild.id,
                     roleId,
                     me.id,
-                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : []))
+                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : [])),
+                    (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id))
                 ),
                 reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
             };
@@ -544,6 +689,7 @@ export default class TryoutService {
             created.tryoutChannelId = channel.id;
 
             await this.client.teams.Save(fresh.id, { channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null }, created });
+            this.ForgetIndex(guild.id);
             this.failed.delete(team.id);
             this.reasons.delete(team.id);
             await this.SyncInfo(guild, channel, { ...fresh, channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null } });
@@ -594,12 +740,33 @@ export default class TryoutService {
         return job;
     }
 
+    /**
+     * Pinnt die Info-Nachricht an und löst alte Pins des Bots in diesem Kanal, damit nur eine Info oben bleibt (J-0055).
+     * Schon angepinnt: nichts zu tun für diese Nachricht. Fehlt dem Bot „Nachrichten anpinnen“ oder ist der Kanal voll
+     * (50 Pins), ist das kein Absturz - es wird nur geloggt, die Info-Nachricht steht trotzdem.
+     */
+    private async PinInfo(channel: TextChannel, message: Message, team: Pick<ITeam, "name">): Promise<void> {
+        try {
+            if (!message.pinned) await message.pin("RL Team-Übersicht: Info im Tryout-Kanal");
+
+            const me = this.client.user?.id;
+            const pins = await channel.messages.fetchPins();
+
+            for (const { message: pinned } of pins.items) {
+                if (pinned.author.id === me && pinned.id !== message.id) await pinned.unpin("RL Team-Übersicht: alte Info im Tryout-Kanal").catch(() => undefined);
+            }
+        } catch (error) {
+            logger.warn(`🎯 Info im Tryout-Kanal von ${team.name} auf ${channel.guildId} nicht angepinnt: ${String(error)}`);
+        }
+    }
+
     private async SyncInfoNow(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
         try {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
             const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
             const image = await this.Image(ChannelBanner(look, settings));
-            const payload = await TryoutChannelMessage(this.client, look, settings, image);
+            const matchups = (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE);
+            const payload = await TryoutChannelMessage(this.client, look, settings, image, false, { matchups });
             // Die Nachricht-ID frisch aus der DB: ein Aufruf davor kann sie schon gespeichert haben.
             const current = await this.client.teamService.Team(guild.id, team.id).catch(() => team);
             const messageId = current.channels.tryoutMessageId;
@@ -608,6 +775,8 @@ export default class TryoutService {
             if (old) {
                 // Beim Bearbeiten nie erneut pingen; das alte Bild fliegt raus, das neue kommt dazu.
                 await old.edit({ ...(this.Edit(payload) as object), allowedMentions: { parse: [] }, attachments: [] } as never);
+                // Beim Bearbeiten bleibt der Pin; war die Nachricht noch nicht angepinnt (älterer Stand), wird das nachgeholt.
+                if (!old.pinned) await this.PinInfo(channel, old, team);
 
                 return true;
             }
@@ -619,12 +788,40 @@ export default class TryoutService {
             const fresh = await this.client.teamService.Team(guild.id, team.id);
 
             await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
+            await this.PinInfo(channel, posted, team);
 
             return true;
         } catch (error) {
             logger.warn(`🎯 Info-Nachricht im Tryout-Kanal von ${team.name} auf ${guild.id} nicht gesendet: ${String(error)}`);
 
             return false;
+        }
+    }
+
+    /**
+     * Das Modul „matchups“ wurde ein- oder ausgeschaltet (J-0055): Der Matchup-Knopf und die Zeile /matchup in der angepinnten
+     * Info hängen daran, also zieht jedes Team mit Tryout-Kanal seine Info neu nach. Legt nie einen Kanal an, wirft nie.
+     * Gibt zurück, wie viele Infos aktuell sind.
+     */
+    async OnMatchupsToggled(guildId: string): Promise<number> {
+        try {
+            const guild = this.client.guilds.cache.get(guildId);
+
+            if (!guild || !this.client.databaseService.Ready || !TryoutsOn((await this.client.settings.Of(guildId)).modules)) return 0;
+
+            let updated = 0;
+
+            for (const team of await this.client.teamService.Teams(guildId)) {
+                const channel = this.ChannelOf(guild, team);
+
+                if (channel && (await this.SyncInfo(guild, channel, await this.client.teamService.Team(guildId, team.id)))) updated++;
+            }
+
+            return updated;
+        } catch (error) {
+            logger.warn(`🎯 Tryout-Info nach dem Umschalten von Matchups auf ${guildId} nicht aktualisiert: ${String(error)}`);
+
+            return 0;
         }
     }
 
@@ -670,15 +867,18 @@ export default class TryoutService {
     async OnChannelDeleted(guild: Guild, channelId: string): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
 
+        this.ForgetIndex(guild.id);
+
         const teams = (await this.client.teamService.Teams(guild.id)).filter((team) => team.channels.tryoutChannelId === channelId);
 
         if (!teams.length) return 0;
 
         for (const tryout of await this.client.teamTryouts.OfGuild(guild.id)) {
-            if (tryout.channelId === channelId) await this.End(guild, tryout.id).catch(() => undefined);
+            // Der Kanal ist weg: ein Abbruch, niemand hat beendet.
+            if (tryout.channelId === channelId) await this.End(guild, tryout.id, { result: "cancelled" }).catch(() => undefined);
         }
 
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
         if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) return 0;
 
         let made = 0;
@@ -701,14 +901,21 @@ export default class TryoutService {
      */
     async EnsureGuild(guild: Guild, force = false): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
         if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) return 0;
 
         let made = 0;
 
         for (const team of await this.client.teamService.Teams(guild.id)) {
             try {
-                if (this.ChannelOf(guild, team)) continue;
+                const known = this.ChannelOf(guild, team);
+
+                if (known) {
+                    await this.SyncRights(guild, team, known);
+
+                    continue;
+                }
+
                 if (!force && (this.blocked.get(guild.id) ?? 0) > Date.now()) continue;
                 if (await this.EnsureChannel(guild, team)) made++;
             } catch (error) {
@@ -745,7 +952,7 @@ export default class TryoutService {
         const me = guild.members.me;
 
         if (!me || !this.client.databaseService.Ready) return 0;
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
 
         const [teams, running] = await Promise.all([this.client.teamService.Teams(guild.id), this.client.teamTryouts.OfGuild(guild.id)]);
         let removed = 0;
@@ -811,13 +1018,20 @@ export default class TryoutService {
 
     private async Open(guild: Guild): Promise<{ settings: ITeamSettingsTryout; teams: ITeam[] }> {
         if (!this.client.databaseService.Ready) throw new TeamError("Die Datenbank ist gerade nicht erreichbar.");
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) throw new TeamError("Die RL Team-Übersicht ist auf diesem Server aus.");
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) throw new TeamError("Tryouts sind auf diesem Server nicht eingeschaltet. Dafür braucht es die Module „Tryouts“ und „RL Team-Übersicht“.");
 
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
 
         if (!settings.enabled) throw new TeamError("Tryouts sind auf diesem Server gerade aus.");
 
         return { settings, teams: await this.client.teamService.Teams(guild.id) };
+    }
+
+    /** Die Teams, deren Verlauf diese Person sehen darf (Kader des Teams, Server-Team alle). */
+    async HistoryTeamsOf(guild: Guild, member: GuildMember): Promise<ITeam[]> {
+        const { settings, teams } = await this.Open(guild);
+
+        return HistoryTeams(teams, member.id, IsServerTeam(guild, member, settings.staffRoles));
     }
 
     /** Die Teams, für die diese Person Tryouts verwalten darf. */
@@ -829,7 +1043,7 @@ export default class TryoutService {
     }
 
     /** /tryout add: Kanal sichern, Rechte setzen, privaten Thread anlegen, Mitglieder holen, speichern, begrüßen. */
-    async Start(guild: Guild, input: { teamId: number; target: GuildMember; staff: GuildMember }): Promise<{ tryout: ITryout; thread: ThreadChannel; look: ITryoutLook; missed: number }> {
+    async Start(guild: Guild, input: { teamId: number; target: GuildMember; staff: GuildMember }): Promise<{ tryout: ITryout; thread: ThreadChannel; look: ITryoutLook; missed: number; warning: string | null }> {
         const { settings, teams } = await this.Open(guild);
         const { target, staff } = input;
         const team = teams.find((entry) => entry.id === input.teamId);
@@ -849,6 +1063,10 @@ export default class TryoutService {
             const running = await this.client.teamTryouts.Active(guild.id, team.id, target.id);
 
             if (running) throw new TeamError(`${target.displayName} ist schon im Tryout bei ${team.name}: <#${running.threadId}>`);
+
+            // Frühere Tryouts der Person bei diesem Team: nur ein Hinweis für die Führung, angelegt wird trotzdem (J-0055).
+            const earlier = await this.client.teamTryouts.Ended(guild.id, { userId: target.id, teamIds: [team.id], limit: 20 }).catch(() => []);
+            const warning = TryoutEarlierText(earlier.map((entry) => ({ userName: target.displayName, teamName: team.name, endedAt: entry.endedAt ?? entry.createdAt, result: entry.result })));
 
             const channel = await this.EnsureChannel(guild, team);
 
@@ -915,8 +1133,9 @@ export default class TryoutService {
 
             await this.SyncInfo(guild, channel, await this.client.teamService.Team(guild.id, team.id));
             logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id}: ${target.id} bei Team ${team.id} (von ${staff.id})`);
+            void this.client.logService.Tryout(guild, "started", { userId: target.id, teamName: team.name, byId: staff.id, startedAt: tryout.createdAt, threadId: thread.id }).catch(() => undefined);
 
-            return { tryout, thread, look, missed };
+            return { tryout, thread, look, missed, warning };
         } finally {
             this.busy.delete(key);
         }
@@ -1019,6 +1238,10 @@ export default class TryoutService {
         await thread.send({ content: `📨 ${staff.displayName} hat ${target.displayName} in dieses Tryout eingeladen.`, allowedMentions: { parse: [] } }).catch((error) => logger.warn(`🎯 Hinweis im Thread ${thread.id} nicht gesendet: ${String(error)}`));
         logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id}: ${target.id} eingeladen (von ${staff.id})`);
 
+        const invitedTeam = (await this.client.teamService.Teams(guild.id)).find((entry) => entry.id === tryout.teamId);
+
+        void this.client.logService.Tryout(guild, "invited", { userId: tryout.userId, teamName: invitedTeam?.name ?? "Team", byId: staff.id, invitedId: target.id, startedAt: tryout.createdAt, threadId: thread.id }).catch(() => undefined);
+
         return { thread, tryout, note };
     }
 
@@ -1027,11 +1250,15 @@ export default class TryoutService {
      * archivieren und sperren oder löschen. Wer zuerst kommt, beendet; ein zweiter Klick bekommt
      * „läuft nicht mehr“. problems: was in Discord nicht geklappt hat - das Tryout ist trotzdem zu.
      */
-    async End(guild: Guild, id: number): Promise<{ tryout: ITryout; problems: string[] }> {
+    async End(guild: Guild, id: number, outcome: Partial<ITryoutOutcome> = {}): Promise<{ tryout: ITryout; problems: string[] }> {
         const tryout = await this.client.teamTryouts.Get(id);
 
         if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) throw new TeamError(GONE);
-        if (!(await this.client.teamTryouts.End(id))) throw new TeamError(GONE);
+        // Ergebnis und Grund prüft schon der Aufrufer (EndWith); hier zählt nur, was die Datenbank annimmt: bekanntes Ergebnis, Grund bis 500 Zeichen.
+        const result = ReadTryoutResult(outcome.result);
+        const reason = CleanTryoutReason(outcome.reason).reason;
+
+        if (!(await this.client.teamTryouts.End(id, { result: result ?? undefined, reason, endedBy: outcome.endedBy ?? null }))) throw new TeamError(GONE);
 
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
         const ending = EndingOf(settings);
@@ -1066,6 +1293,11 @@ export default class TryoutService {
                         (await this.client.teamTryouts.OfTeam(tryout.teamId)).length
                     );
 
+                    // Ergebnis und Grund für {result} und {reason}; der Grund nur, wenn der Abschluss im Studio ihn zeigen soll (Standard aus).
+                    look.result = result;
+                    look.reason = reason;
+                    look.showReason = settings.messages.closing.showReason === true;
+
                     await thread.send((await TryoutClosingMessage(this.client, look, settings)) as never);
                     if (ending.lock) await thread.setLocked(true);
                     if (ending.archive) await thread.setArchived(true);
@@ -1079,9 +1311,173 @@ export default class TryoutService {
         // Die Info im Kanal zählt neu (dieses Tryout läuft nicht mehr).
         if (team && channel?.type === ChannelType.GuildText) await this.SyncInfo(guild, channel as TextChannel, await this.client.teamService.Team(guild.id, team.id).catch(() => team));
 
-        logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id} beendet`);
+        logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id} beendet${result ? ` (${result})` : ""}`);
 
-        return { tryout: { ...tryout, endedAt: Date.now() }, problems };
+        const ended: ITryout = { ...tryout, endedAt: Date.now(), result, reason, endedBy: outcome.endedBy ?? null };
+
+        void this.client.logService.Tryout(guild, "ended", { userId: tryout.userId, teamName: team?.name ?? "Team", byId: ended.endedBy, startedAt: tryout.createdAt, endedAt: ended.endedAt!, result, reason, threadId: tryout.threadId }).catch(() => undefined);
+
+        return { tryout: ended, problems };
+    }
+
+    /** Der Anzeigename einer Person (Cache, sonst bei Discord), ohne Name die ID. */
+    private async NameOf(guild: Guild, id: string): Promise<string> {
+        const member = guild.members.cache.get(id) ?? (await guild.members.fetch(id).catch(() => null));
+
+        return member?.displayName ?? `Unbekannt (${id})`;
+    }
+
+    /**
+     * Das Beenden-Fenster für ein laufendes Tryout (Knopf im Thread, /tryout end, Liste). Prüft vorher, dass es noch läuft und
+     * die Person es beenden darf; sonst TeamError. Das Fenster fragt das Ergebnis und optional einen Grund.
+     */
+    async EndModalFor(guild: Guild, member: GuildMember, id: number, prefill: { result?: TryoutResult | null; reason?: string | null } = {}): Promise<ModalBuilder> {
+        const tryout = await this.client.teamTryouts.Get(id);
+
+        if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) throw new TeamError(GONE);
+        if (!(await this.MayEnd(guild, tryout, member))) throw new TeamError("Dafür hast du kein Recht.");
+
+        return TryoutEndModal({ id, userName: await this.NameOf(guild, tryout.userId) }, prefill);
+    }
+
+    /**
+     * Beenden mit Ergebnis (Fenster und /tryout end mit Option): prüft Ergebnis, Grund (bis 500 Zeichen) und Recht, beendet und
+     * baut die Antwort. Bei „Übernommen“ bekommt die beendende Person das Panel „In Kader übernehmen“, wenn sie das darf
+     * (Captain, Co-Captain, Manager, Server-Team); wer das Tryout nur angelegt hat, bekommt den Hinweis dazu.
+     */
+    async EndWith(guild: Guild, member: GuildMember, input: { tryoutId: number; result: unknown; reason: unknown }): Promise<ITryoutPayload> {
+        const result = ReadTryoutResult(input.result);
+
+        if (!result) throw new TeamError("Wähle aus, wie das Tryout ausging: Übernommen, Abgelehnt oder Abgebrochen.");
+
+        const { reason, tooLong } = CleanTryoutReason(input.reason);
+
+        if (tooLong) throw new TeamError(`Der Grund ist zu lang: höchstens ${TRYOUT_REASON_MAX} Zeichen.`);
+
+        const tryout = await this.client.teamTryouts.Get(input.tryoutId);
+
+        if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) throw new TeamError(GONE);
+        if (!(await this.MayEnd(guild, tryout, member))) throw new TeamError("Dafür hast du kein Recht.");
+
+        const { problems } = await this.End(guild, tryout.id, { result, reason, endedBy: member.id });
+        const name = await this.NameOf(guild, tryout.userId);
+        const base = `Das Tryout von <@${tryout.userId}> ist beendet: ${TryoutResultText(result)}.`;
+        const warn = problems.length ? ` ${problems.join(" ")}` : "";
+
+        if (result !== "accepted") return TryoutNote(`${base}${warn}`, problems.length ? "warn" : "ok");
+
+        const settings = (await this.client.teamService.Settings(guild.id)).tryout;
+        const team = (await this.client.teamService.Teams(guild.id)).find((entry) => entry.id === tryout.teamId);
+
+        if (!team) return TryoutNote(`${base}${warn}`, problems.length ? "warn" : "ok");
+
+        if (!MayTakeOver(team, member.id, IsServerTeam(guild, member, settings.staffRoles))) {
+            return TryoutNote(`${base}${warn}\nIn den Kader eintragen dürfen nur Captain, Co-Captain, Manager und das Server-Team.`, "ok");
+        }
+
+        return TryoutTakeoverMessage({ id: tryout.id, userId: tryout.userId, userName: name, teamName: team.name }, undefined, problems.length ? `⚠ ${problems.join(" ")}` : undefined);
+    }
+
+    /**
+     * „In Kader übernehmen“: trägt die Person eines mit „Übernommen“ beendeten Tryouts über TeamService.SaveTeam in den Kader
+     * ein (Rollen, Übersicht und Kanalrechte ziehen nach). Das Tryout ist dann schon beendet. Der Server prüft alles neu:
+     * Modul, Ergebnis, Recht (nicht nur das Panel), Frist, Rolle, Kaderlimit und ob die Person schon im Kader steht.
+     */
+    async Takeover(guild: Guild, input: { tryoutId: number; role: unknown; staff: GuildMember }): Promise<{ team: ITeam; userId: string; role: string }> {
+        const { settings, teams } = await this.Open(guild);
+        const role = ReadTakeoverRole(input.role);
+
+        if (!role) throw new TeamError("Diese Rolle gibt es für die Übernahme nicht. Wähle Trial, Spieler, Ersatz oder Coach.");
+
+        const tryout = await this.client.teamTryouts.Get(input.tryoutId);
+
+        if (!tryout || tryout.guildId !== guild.id) throw new TeamError("Dieses Tryout gibt es nicht.");
+        if (tryout.endedAt === null || tryout.result !== "accepted") throw new TeamError("Übernehmen geht nur, wenn das Tryout mit „Übernommen“ beendet wurde.");
+
+        const team = teams.find((entry) => entry.id === tryout.teamId);
+
+        if (!team) throw new TeamError("Dieses Team gibt es nicht mehr.");
+        if (!MayTakeOver(team, input.staff.id, IsServerTeam(guild, input.staff, settings.staffRoles))) throw new TeamError("Dafür hast du kein Recht. In den Kader eintragen dürfen nur Captain, Co-Captain, Manager und das Server-Team.");
+        if (Date.now() - tryout.endedAt > TRYOUT_TAKEOVER_MS) throw new TeamError("Das Tryout ist schon länger beendet. Trag die Person über das Team-Menü ein.");
+
+        const key = `take:${tryout.id}`;
+
+        if (this.busy.has(key)) throw new TeamError("Die Person wird gerade übernommen.");
+
+        this.busy.add(key);
+
+        try {
+            // Frisch lesen: seit dem Panel kann jemand die Person schon eingetragen haben (zweiter Klick, Team-Menü).
+            const fresh = await this.client.teamService.Team(guild.id, team.id);
+            const name = await this.NameOf(guild, tryout.userId);
+
+            if (fresh.players.some((player) => player.discordId === tryout.userId)) throw new TeamError(`${name} steht schon im Kader von ${team.name}.`);
+
+            const member = guild.members.cache.get(tryout.userId) ?? (await guild.members.fetch(tryout.userId).catch(() => null));
+
+            if (!member) throw new TeamError(`${name} ist nicht mehr auf dem Server.`);
+
+            // Das Kaderlimit und die Rechte für die Rolle prüft SaveTeam (TeamError mit Satz); die Person steht danach im Kader und hat ihre Rollen.
+            await this.client.teamService.SaveTeam(guild, team.id, { players: [...fresh.players, { id: `tryout-${tryout.id}`, discordId: tryout.userId, name: member.displayName, epicName: "", role }] }, input.staff);
+
+            logger.user(`🎯 Tryout ${tryout.id} auf ${guild.id}: ${tryout.userId} als ${role} in den Kader von Team ${team.id} übernommen (von ${input.staff.id})`);
+
+            return { team, userId: tryout.userId, role };
+        } finally {
+            this.busy.delete(key);
+        }
+    }
+
+    /**
+     * /tryout history: beendete Tryouts mit Ergebnis, wer beendet hat, Zeitraum und Seiten. Für den ganzen Kader und das
+     * Server-Team: sie sehen die Teams, in denen sie im Kader stehen (das Server-Team alle). Den Grund sehen nur Führung des
+     * Teams und Server-Team, für alle anderen steht „—“. Rechte werden bei jeder Seite neu geprüft.
+     */
+    async History(guild: Guild, member: GuildMember, view: Partial<ITryoutHistoryView> = {}) {
+        const { settings, teams } = await this.Open(guild);
+        const serverTeam = IsServerTeam(guild, member, settings.staffRoles);
+        const visible = HistoryTeams(teams, member.id, serverTeam);
+
+        if (!visible.length) throw new TeamError("Den Verlauf sehen nur Mitglieder eines Kaders und das Server-Team.");
+
+        const teamId = view.teamId ?? 0;
+
+        if (teamId && !visible.some((team) => team.id === teamId)) throw new TeamError("Den Verlauf dieses Teams siehst du nicht: Du stehst dort nicht im Kader.");
+
+        const userId = view.userId ?? "";
+        const filter = { userId: userId || undefined, teamIds: teamId ? [teamId] : visible.map((team) => team.id) };
+        const total = await this.client.teamTryouts.CountEnded(guild.id, filter);
+        const pages = Math.max(1, Math.ceil(total / TRYOUT_HISTORY_PAGE));
+        const page = Math.min(Math.max(1, Math.floor(view.page ?? 1) || 1), pages);
+        const found = await this.client.teamTryouts.Ended(guild.id, { ...filter, limit: TRYOUT_HISTORY_PAGE, offset: (page - 1) * TRYOUT_HISTORY_PAGE });
+        const names = new Map<string, string>();
+        const nameOf = async (id: string) => {
+            if (!names.has(id)) names.set(id, await this.NameOf(guild, id));
+
+            return names.get(id)!;
+        };
+        const rows: ITryoutHistoryRow[] = [];
+
+        for (const entry of found) {
+            const team = teams.find((item) => item.id === entry.teamId);
+            const hidden = !MaySeeReason(team, member.id, serverTeam);
+
+            rows.push({
+                id: entry.id,
+                userName: await nameOf(entry.userId),
+                teamName: team?.name ?? "Team",
+                createdAt: entry.createdAt,
+                endedAt: entry.endedAt ?? entry.createdAt,
+                result: entry.result,
+                endedByName: entry.endedBy ? await nameOf(entry.endedBy) : null,
+                reason: hidden ? null : entry.reason,
+                hidden,
+            });
+        }
+
+        const title = teamId ? (visible.find((team) => team.id === teamId)?.name ?? "Team") : userId ? await nameOf(userId) : visible.length === 1 ? visible[0]!.name : serverTeam ? "alle Teams" : `${visible.length} Teams`;
+
+        return TryoutHistoryMessage(rows, { title, view: { owner: member.id, page, teamId, userId }, total, pages, showTeam: !teamId && visible.length > 1 });
     }
 
     /** Das Team wird gelöscht: laufende Tryouts verlieren ihre Rechte im Tryout-Kanal, soweit er bleibt. Die Zeilen gehen per Cascade. */
@@ -1138,7 +1534,9 @@ export default class TryoutService {
 
         try {
             if (focus.name === "team") {
-                const teams = (await this.TeamsFor(guild, member)).filter((team) => !typed || team.name.toLowerCase().includes(typed) || team.tag.toLowerCase() === typed);
+                // /tryout history: die Teams, deren Verlauf diese Person sehen darf; sonst die, für die sie Tryouts verwalten darf.
+                const mine = interaction.options.getSubcommand(false) === "history" ? await this.HistoryTeamsOf(guild, member) : await this.TeamsFor(guild, member);
+                const teams = mine.filter((team) => !typed || team.name.toLowerCase().includes(typed) || team.tag.toLowerCase() === typed);
 
                 return void (await interaction.respond(teams.slice(0, 25).map((team) => ({ name: team.name.slice(0, 100), value: String(team.id) }))));
             }
@@ -1191,33 +1589,111 @@ export default class TryoutService {
     /* ----------------------------------------------------------
        Knöpfe, Auswahl und Fenster
        ---------------------------------------------------------- */
+    /**
+     * Die Schnellknöpfe der angepinnten Info (J-0055). Alle sehen alle Knöpfe; „Tryout anlegen“ ist nur für Führung und
+     * Server-Team, die anderen bekommen eine ephemere Absage. Die Antworten sind immer nur für die Person.
+     */
+    private async Quick(interaction: TryoutInteraction, quick: TryoutQuick, guild: Guild, member: GuildMember): Promise<void> {
+        switch (quick) {
+            case "new": {
+                if (!interaction.isButton()) return;
+
+                const teams = await this.TeamsFor(guild, member);
+
+                if (!teams.length) throw new TeamError("Tryouts anlegen dürfen nur Captain, Co-Captain und Manager des Teams sowie das Server-Team.");
+
+                // Über 25 Teams passt nicht alles ins Auswahlfeld: das Team dieses Kanals und die eigenen zuerst, dazu der Hinweis auf /tryout add.
+                const shown = ModalTeams(teams, { userId: member.id, channelId: interaction.channelId });
+
+                return void (await interaction.showModal(TryoutNewModal(shown.teams.map((team) => ({ id: team.id, name: team.name })), shown.more)));
+            }
+
+            case "modal": {
+                if (!interaction.isModalSubmit()) return;
+
+                const teamId = Number(interaction.fields.getStringSelectValues("team")[0]);
+                const target = interaction.fields.getSelectedMembers("user")?.first();
+
+                if (!target) throw new TeamError("Diese Person ist nicht auf dem Server.");
+
+                // Anlegen dauert (Kanal, Rechte, Thread, Mitglieder): erst antworten, dann arbeiten. Start prüft die Rechte noch einmal.
+                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+                const { thread, look, warning } = await this.Start(guild, { teamId, target: target as GuildMember, staff: member });
+
+                return void (await interaction.editReply(this.Edit(TryoutCreatedMessage(look, thread.url, warning)) as never));
+            }
+
+            case "list":
+                return void (await (interaction as ButtonInteraction).reply((await this.ListFor(guild, member)) as never));
+
+            case "absent":
+                if (!interaction.isButton() || !interaction.inCachedGuild()) return;
+
+                await this.Open(guild);
+
+                return await this.client.absenceService.Open(interaction);
+
+            case "matchups": {
+                if (!interaction.isButton()) return;
+
+                if (!(await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE)) throw new TeamError("Matchups sind auf diesem Server aus.");
+
+                return void (await interaction.reply((await this.client.matchupService.ListView(guild, member, Date.now())) as never));
+            }
+        }
+    }
+
     async Handle(interaction: TryoutInteraction): Promise<void> {
+        const quick = ReadTryoutQuick(interaction.customId);
         const listRef = ReadTryoutListId(interaction.customId);
-        const ref = listRef ? null : ReadTryoutId(interaction.customId);
+        const takeRef = ReadTryoutTakeId(interaction.customId);
+        const historyRef = ReadTryoutHistoryId(interaction.customId);
+        const ref = listRef || quick || takeRef || historyRef ? null : ReadTryoutId(interaction.customId);
         const guild = interaction.guild;
         const member = interaction.member as GuildMember | null;
 
-        if ((!ref && !listRef) || !guild || !member || !("permissions" in member)) return;
+        if ((!ref && !listRef && !quick && !takeRef && !historyRef) || !guild || !member || !("permissions" in member)) return;
 
         const say = (text: string, tone: "ok" | "warn" | "info" = "info") => TryoutNote(text, tone);
 
         try {
+            if (quick) return await this.Quick(interaction, quick, guild, member);
             if (listRef) return await this.Listed(interaction, listRef, guild, member);
+            if (takeRef) return await this.Taken(interaction, takeRef, guild, member);
+            if (historyRef) return await this.Paged(interaction, historyRef, guild, member);
 
             if (!ref) return;
 
             switch (ref.action) {
+                // Knopf „Tryout beenden“ (Thread) und „Sofort beenden“: das Fenster fragt Ergebnis und Grund. Das Recht prüft EndModalFor, beim Absenden noch einmal EndWith.
                 case "end": {
+                    if (!interaction.isButton()) return;
+
+                    return void (await interaction.showModal(await this.EndModalFor(guild, member, ref.id)));
+                }
+
+                case "endmodal": {
+                    if (!interaction.isModalSubmit()) return;
+
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-                    const tryout = await this.client.teamTryouts.Get(ref.id);
+                    const picked = ((): string | undefined => {
+                        try {
+                            return interaction.fields.getStringSelectValues("result")[0];
+                        } catch {
+                            return undefined;
+                        }
+                    })();
+                    const reason = ((): string => {
+                        try {
+                            return interaction.fields.getTextInputValue("reason");
+                        } catch {
+                            return "";
+                        }
+                    })();
 
-                    if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) return void (await interaction.editReply(this.Edit(say(GONE))));
-                    if (!(await this.MayEnd(guild, tryout, member))) return void (await interaction.editReply(this.Edit(say("Dafür hast du kein Recht.", "warn"))));
-
-                    const { problems } = await this.End(guild, ref.id);
-
-                    return void (await interaction.editReply(this.Edit(say(problems.length ? `Das Tryout ist beendet. ${problems.join(" ")}` : "Das Tryout ist beendet.", problems.length ? "warn" : "ok"))));
+                    return void (await interaction.editReply(this.Edit(await this.EndWith(guild, member, { tryoutId: ref.id, result: picked, reason }))));
                 }
 
                 default:
@@ -1276,25 +1752,55 @@ export default class TryoutService {
             case "do": {
                 if (!interaction.isButton()) return;
 
-                await interaction.deferUpdate();
-
                 const entry = ref.id === null ? undefined : (await this.Visible(guild, member)).find((item) => item.id === ref.id);
 
-                const answer = (text: string) => interaction.editReply(this.ListEdit(TryoutAnswerMessage(text)));
+                if (!entry) return await update(this.ListEdit(TryoutAnswerMessage("⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten.")));
 
-                if (!entry) return void (await answer("⚠ Dieses Tryout läuft nicht mehr oder du darfst es nicht verwalten."));
-
-                try {
-                    const { problems } = await this.End(guild, entry.id);
-
-                    return void (await answer(problems.length ? `${TryoutEndedText(entry)} ⚠ ${problems.join(" ")}` : TryoutEndedText(entry)));
-                } catch (error) {
-                    if (!(error instanceof TeamError)) throw error;
-
-                    return void (await answer(`⚠ ${error.message}`));
-                }
+                // Wie überall: Ergebnis und Grund fragt das Fenster. Die Rückfrage bleibt stehen; ein zweiter Versuch sagt „läuft nicht mehr“.
+                return void (await interaction.showModal(await this.EndModalFor(guild, member, entry.id)));
             }
         }
+    }
+
+    /** Die Angaben für das Übernahme-Panel eines beendeten Tryouts; wirft TeamError, wenn es das Panel nicht (mehr) geben darf. */
+    private async TakeoverEntry(guild: Guild, member: GuildMember, id: number): Promise<{ id: number; userId: string; userName: string; teamName: string }> {
+        const { settings, teams } = await this.Open(guild);
+        const tryout = await this.client.teamTryouts.Get(id);
+        const team = tryout ? teams.find((entry) => entry.id === tryout.teamId) : undefined;
+
+        if (!tryout || tryout.guildId !== guild.id || !team || tryout.endedAt === null || tryout.result !== "accepted") throw new TeamError("Dieses Tryout gibt es nicht oder es wurde nicht übernommen.");
+        if (!MayTakeOver(team, member.id, IsServerTeam(guild, member, settings.staffRoles))) throw new TeamError("Dafür hast du kein Recht.");
+
+        return { id: tryout.id, userId: tryout.userId, userName: await this.NameOf(guild, tryout.userId), teamName: team.name };
+    }
+
+    /** Das Übernahme-Panel bedienen: Rolle wählen (Panel neu), „In Kader übernehmen“ (Takeover), „Später“. Die Rechte prüft der Server bei jedem Schritt. */
+    private async Taken(interaction: TryoutInteraction, ref: NonNullable<ReturnType<typeof ReadTryoutTakeId>>, guild: Guild, member: GuildMember): Promise<void> {
+        if (ref.op === "sel") {
+            if (!interaction.isStringSelectMenu()) return;
+
+            const role = ReadTakeoverRole(interaction.values[0]) ?? ref.role;
+
+            return void (await interaction.update(this.Edit(TryoutTakeoverMessage(await this.TakeoverEntry(guild, member, ref.id), role)) as never));
+        }
+
+        if (!interaction.isButton()) return;
+
+        if (ref.op === "later") return void (await interaction.update(this.Edit(TryoutNote("Okay. Trag die Person später über das Team-Menü in den Kader ein.", "info")) as never));
+
+        await interaction.deferUpdate();
+
+        const done = await this.Takeover(guild, { tryoutId: ref.id, role: ref.role, staff: member });
+
+        await interaction.editReply(this.Edit(TryoutNote(`<@${done.userId}> steht jetzt im Kader von **${Name(done.team.name)}** (${TRYOUT_TAKEOVER_LABELS[ref.role]}).`, "ok")) as never);
+    }
+
+    /** Im Verlauf blättern; nur wer ihn aufgerufen hat. */
+    private async Paged(interaction: TryoutInteraction, ref: ITryoutHistoryView, guild: Guild, member: GuildMember): Promise<void> {
+        if (ref.owner !== member.id) return void (await interaction.reply(TryoutNote("Das ist nicht dein Verlauf. Öffne mit /tryout history deinen eigenen.", "warn") as never));
+        if (!interaction.isButton()) return;
+
+        await interaction.update(this.Edit(await this.History(guild, member, ref)) as never);
     }
 
     /** Wie Edit, für die Liste: die Dateien der Nachricht werden ersetzt - mit Banner das neue, ohne Banner (Rückfrage, Bestätigung) keine. */
@@ -1342,7 +1848,7 @@ export default class TryoutService {
             const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
             const image = banner ? await this.Image(banner, kind === "thread" ? "thread" : "channel") : null;
 
-            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image)) as never));
+            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image, { matchups: (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE) })) as never));
         }
 
         if (ref.action === "reset" && interaction.isButton()) {

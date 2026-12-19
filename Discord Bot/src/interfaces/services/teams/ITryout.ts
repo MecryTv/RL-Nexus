@@ -17,8 +17,14 @@ export interface ITryoutBody {
     doc: IMessageDoc;
 }
 
-/** Der Abschluss im Thread: nur das Studio-Dokument (Titel, Text, Fußzeile sind Bausteine darin). */
-export type ITryoutText = ITryoutBody;
+/** Der Abschluss im Thread: das Studio-Dokument (Titel, Text, Fußzeile sind Bausteine darin). */
+export interface ITryoutText extends ITryoutBody {
+    /**
+     * Zeigt {reason} den Grund? Aus (Standard): {reason} bleibt leer, denn die Person im Thread liest mit (J-0055).
+     * Gilt nur für den Abschluss; bei den anderen Nachrichten fehlt das Feld.
+     */
+    showReason?: boolean;
+}
 
 /** Die Kanal-Nachricht: Banner-Bild (Titel, Untertitel, Zahl der aktiven) plus Container aus dem Studio. */
 export interface ITryoutChannelText extends ITryoutBody {
@@ -94,6 +100,22 @@ export interface ITryout {
     createdAt: number;
     /** null: läuft noch. */
     endedAt: number | null;
+    /** Wie es ausging (J-0055); null: läuft noch oder endete vor Migration 066 / durch einen gelöschten Kanal. */
+    result: TryoutResult | null;
+    /** Der freie Grund, höchstens 500 Zeichen. */
+    reason: string | null;
+    /** Wer beendet hat; null: automatisch (Kanal weg) oder vor 066. */
+    endedBy: string | null;
+}
+
+/** Wie ein Tryout ausging: übernommen, abgelehnt oder abgebrochen. */
+export type TryoutResult = "accepted" | "rejected" | "cancelled";
+
+/** Was beim Beenden festgehalten wird. */
+export interface ITryoutOutcome {
+    result: TryoutResult;
+    reason: string | null;
+    endedBy: string | null;
 }
 
 /** Eine Zeile der Liste im Dashboard: das Tryout samt Namen. */
