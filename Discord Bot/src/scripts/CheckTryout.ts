@@ -3228,6 +3228,28 @@ async function checkSeparateModule(): Promise<void> {
         check("Gegenprobe: Tryouts aus, der Knopf sagt es", (await click(LEA, "tryout:new")).includes("nicht eingeschaltet"));
     }
 
+    // Zähler im Banner (Variante A: „AKTIV“): kommt bei Start und Ende eines Tryouts im Banner-Aufruf an
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const drawn = () => state.rendered.filter((entry) => entry.kicker === "Team · Probetraining");
+        const base = drawn().length;
+        const { tryout } = await service.Start(world.guild, { teamId: 1, target: who(world, MAX), staff: who(world, LEA) });
+
+        check("Banner: nach dem Start eines Tryouts wird der Zähler 1 neu gezeichnet", drawn().length > base && drawn().at(-1)?.count === 1, json(drawn().at(-1)));
+
+        await service.End(world.guild, tryout.id);
+
+        check("Banner: nach dem Ende steht der Zähler wieder auf 0", drawn().at(-1)?.count === 0, json(drawn().at(-1)));
+
+        state.tryout = { ...state.tryout, messages: { ...state.tryout.messages, channel: { ...state.tryout.messages.channel, showCount: false } } };
+        await service.RefreshInfos(world.guild, 1);
+
+        check("Gegenprobe: mit ausgeschaltetem Zähler (showCount) bekommt das Banner keine Zahl", drawn().at(-1)?.count === null, json(drawn().at(-1)));
+    }
+
     // Anpinnen
     {
         const { world, state, service } = Setup();
