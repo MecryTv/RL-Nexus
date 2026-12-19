@@ -1,0 +1,33 @@
+# NUR TEST, NIE PRODUKTION.
+# Wegwerf-MariaDB ausschließlich für `npm run check:db`. Die Zugangsdaten
+# unten sind erfundene Testwerte und gehören zu keinem echten System.
+#
+# Start:  docker compose -f docker-compose.test.yml up -d --wait
+# Abbau:  docker compose -f docker-compose.test.yml down -v
+#         (löscht nur das Test-Volume rlnexus-test-data)
+
+name: rlnexus-test
+
+services:
+  mariadb:
+    image: mariadb:11.4
+    container_name: rlnexus-test-mariadb
+    restart: "no"
+    environment:
+      MARIADB_DATABASE: rlnexus_test
+      MARIADB_USER: rlnexus_test
+      MARIADB_PASSWORD: nur-test-passwort-nicht-echt
+      MARIADB_ROOT_PASSWORD: nur-test-root-passwort-nicht-echt
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - rlnexus-test-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+volumes:
+  rlnexus-test-data:
