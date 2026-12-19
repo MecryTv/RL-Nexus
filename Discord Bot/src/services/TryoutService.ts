@@ -5,6 +5,7 @@ import {
     ChannelType,
     Guild,
     GuildMember,
+    Message,
     MessageFlags,
     ModalSubmitInteraction,
     OverwriteType,
@@ -15,8 +16,7 @@ import {
     ThreadChannel,
 } from "discord.js";
 import BotClient from "../client/BotClient";
-import { DefaultTryoutMessages, DefaultTryoutNames, TRYOUT_NAME_KINDS, TRYOUT_NAME_LABELS, TRYOUT_PREFIX, UnknownNamePlaceholders, TRYOUT_TEAM_PINGS, TryoutName, TryoutThreadName } from "../constants/Tryout";
-import { TEAMS_MODULE } from "../constants/Teams";
+import { DefaultTryoutMessages, DefaultTryoutNames, TRYOUT_NAME_KINDS, TRYOUT_NAME_LABELS, TRYOUT_PREFIX, ReadTryoutQuick, TryoutQuick, TryoutsOn, UnknownNamePlaceholders, TRYOUT_TEAM_PINGS, TryoutName, TryoutThreadName } from "../constants/Tryout";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { ITryout, ITryoutChannelState, ITryoutRenames, ITryoutTeamResult, ITryoutUpdate, ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName } from "../builder/TryoutCard";
@@ -36,6 +36,7 @@ import {
     TryoutKeptText,
     type ITryoutListView,
     TryoutChannelMessage,
+    TryoutNewModal,
     TryoutClosingMessage,
     TryoutCreatedMessage,
     TryoutListMessage,
@@ -53,11 +54,19 @@ import {
     TryoutThreadMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
-import { EndingOf, IsServerTeam, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
+import { EndingOf, IsServerTeam, MayTryout, MissingChannelRights, MissingTryoutRights, OverwriteFlags, OverwriteHolds, TryoutMessageRule, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError } from "./TeamService";
+import { MATCHUPS_MODULE } from "../constants/Matchups";
 import logger from "../utils/logger";
 
 type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleSelectMenuInteraction | ModalSubmitInteraction;
+
+/** Wie lange der Kanal-Index (welche Kanäle Tryout-Kanäle sind) gilt, bevor er neu gelesen wird. */
+const INDEX_MS = 30_000;
+/** Der Löschhinweis steht so lange im Kanal. */
+const NOTICE_MS = 8_000;
+/** Höchstens ein Hinweis je Person und Kanal in dieser Zeit; dazwischen wird still gelöscht. */
+const NOTICE_GAP_MS = 30_000;
 
 /** Nach einem Fehlschlag legt der Dienst einen Kanal frühestens nach dieser Zeit wieder an (nicht bei jedem Lauf, nicht im Log fluten). */
 const RETRY_MS = 60 * 60_000;
@@ -128,6 +137,12 @@ export default class TryoutService {
     private readonly madeNow = new Set<number>();
     /** Teams, deren Kanal MakeChannel bei Discord schon vorfand (nicht gecacht, aber vorhanden): das ist kein Anlegen. */
     private readonly adopted = new Set<number>();
+    /** Je Server die Tryout-Kanäle (J-0055: die Löschregel braucht sie bei jeder Nachricht, ohne jedes Mal die DB zu fragen). */
+    private readonly channelIndex = new Map<string, { at: number; ids: Set<string> }>();
+    /** „Kanal:Person“ → wann zuletzt ein Löschhinweis kam. */
+    private readonly noticed = new Map<string, number>();
+    /** Teams, für die das Nachziehen der Kanal-Rechte schon scheiterte und gewarnt wurde (bis es wieder klappt). */
+    private readonly rightsWarned = new Set<number>();
     /** „Server:Team“ mit Umbenennungen, die am Rate-Limit hingen und im nächsten Lauf nachgeholt werden. */
     private readonly pendingRenames = new Map<string, ITryoutNames | null>();
 
@@ -423,6 +438,8 @@ export default class TryoutService {
                 const known = this.ChannelOf(guild, team);
 
                 if (known) {
+                    await this.SyncRights(guild, team, known);
+
                     // Nur die Info-Nachricht; ein Fehler dort ist ein Hinweis, kein Abbruch.
                     if (await this.SyncInfo(guild, known, await this.client.teamService.Team(guild.id, team.id))) result.updated++;
                     else entry?.problems.push("Die Info-Nachricht ließ sich nicht aktualisieren.");
@@ -463,6 +480,91 @@ export default class TryoutService {
         }
 
         return result;
+    }
+
+    /** Der Index ist veraltet (Kanal angelegt oder gelöscht): beim nächsten Mal neu lesen. */
+    private ForgetIndex(guildId: string): void {
+        this.channelIndex.delete(guildId);
+    }
+
+    /** Ist das ein Tryout-Hauptkanal eines Teams? Aus dem Index (höchstens INDEX_MS alt), ohne DB-Abfrage je Nachricht. */
+    async IsTryoutChannel(guildId: string, channelId: string): Promise<boolean> {
+        const known = this.channelIndex.get(guildId);
+
+        if (known && Date.now() - known.at < INDEX_MS) return known.ids.has(channelId);
+
+        const ids = new Set((await this.client.teamService.Teams(guildId)).flatMap((team) => (team.channels.tryoutChannelId ? [team.channels.tryoutChannelId] : [])));
+
+        this.channelIndex.set(guildId, { at: Date.now(), ids });
+
+        return ids.has(channelId);
+    }
+
+    /**
+     * MessageCreate (J-0055): Im Tryout-Hauptkanal gelten nur Slash-Befehle. Normale Nachrichten von Menschen werden gelöscht,
+     * mit einem kurzen Hinweis (8 s, höchstens einer je Person und 30 s, keine DM); der Systemhinweis zum Anpinnen
+     * fliegt ohne Hinweis raus. Threads, Bots und Slash-Antworten bleiben. Gilt nur bei aktivem Modul „Tryouts“ (und „teams“).
+     */
+    async Message(message: Message): Promise<void> {
+        if (!message.inGuild() || !this.client.databaseService.Ready) return;
+
+        const verdict = TryoutMessageRule({ inThread: message.channel.isThread(), authorBot: message.author.bot, system: message.system, type: message.type });
+
+        if (verdict === "keep") return;
+        if (!(await this.IsTryoutChannel(message.guildId, message.channelId))) return;
+        if (!TryoutsOn((await this.client.settings.Of(message.guildId)).modules)) return;
+
+        await message.delete().catch((error: unknown) => logger.warn(`🎯 Nachricht im Tryout-Kanal ${message.channelId} auf ${message.guildId} nicht gelöscht: ${String(error)}`));
+
+        if (verdict === "delete-quiet") return;
+
+        const key = `${message.channelId}:${message.author.id}`;
+        const now = Date.now();
+
+        if (now - (this.noticed.get(key) ?? 0) < NOTICE_GAP_MS) return;
+
+        this.noticed.set(key, now);
+
+        // Was länger als der Abstand zurückliegt, braucht keinen Eintrag mehr.
+        if (this.noticed.size > 500) for (const [entry, at] of this.noticed) if (now - at >= NOTICE_GAP_MS) this.noticed.delete(entry);
+
+        const note = await message.channel.send({ content: `<@${message.author.id}> Hier gehen nur Slash-Befehle, zum Beispiel \`/tryout list\`. Normale Nachrichten werden gelöscht.`, allowedMentions: { users: [message.author.id] } }).catch(() => null);
+
+        if (note) setTimeout(() => void note.delete().catch(() => undefined), NOTICE_MS);
+    }
+
+    /**
+     * Zieht die Rechte eines vorhandenen Tryout-Kanals auf den Stand nach (J-0055: Kader und Server-Team senden,
+     * Bot verwaltet und pinnt). Nur Einträge, die nicht stimmen, werden geändert; fremde Einträge (die Tryout-Personen)
+     * bleiben unberührt. Zählt die geänderten Einträge. Ein Fehler (fehlendes Recht) wird nur geloggt, einmal je Team.
+     */
+    async SyncRights(guild: Guild, team: ITeam, channel: TextChannel): Promise<number> {
+        const me = guild.members.me;
+
+        if (!me) return 0;
+
+        let changed = 0;
+
+        try {
+            const roleId = team.roleId && guild.roles.cache.has(team.roleId) ? team.roleId : null;
+            const staff = (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id));
+            const wanted = TryoutChannelOverwrites(guild.id, roleId, me.id, team.players.flatMap((player) => (player.discordId ? [player.discordId] : [])), staff);
+
+            for (const entry of wanted) {
+                if (OverwriteHolds(channel.permissionOverwrites.cache.get(entry.id), entry)) continue;
+
+                await channel.permissionOverwrites.edit(entry.id, OverwriteFlags(entry), { type: entry.type, reason: "RL Team-Übersicht: Rechte im Tryout-Kanal nachgezogen" });
+                changed++;
+            }
+
+            this.rightsWarned.delete(team.id);
+        } catch (error) {
+            if (!this.rightsWarned.has(team.id)) logger.warn(`🎯 Rechte im Tryout-Kanal von ${team.name} auf ${guild.id} nicht nachgezogen: ${String(error)}`);
+
+            this.rightsWarned.add(team.id);
+        }
+
+        return changed;
     }
 
     /** Der Tryout-Kanal des Teams, auch wenn er (noch) nicht im Cache steht: die gespeicherte ID wird bei Discord erfragt, bevor ein neuer angelegt wird. */
@@ -519,7 +621,8 @@ export default class TryoutService {
                     guild.id,
                     roleId,
                     me.id,
-                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : []))
+                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : [])),
+                    (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id))
                 ),
                 reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
             };
@@ -544,6 +647,7 @@ export default class TryoutService {
             created.tryoutChannelId = channel.id;
 
             await this.client.teams.Save(fresh.id, { channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null }, created });
+            this.ForgetIndex(guild.id);
             this.failed.delete(team.id);
             this.reasons.delete(team.id);
             await this.SyncInfo(guild, channel, { ...fresh, channels: { ...fresh.channels, tryoutChannelId: channel.id, tryoutMessageId: null } });
@@ -594,12 +698,33 @@ export default class TryoutService {
         return job;
     }
 
+    /**
+     * Pinnt die Info-Nachricht an und löst alte Pins des Bots in diesem Kanal, damit nur eine Info oben bleibt (J-0055).
+     * Schon angepinnt: nichts zu tun für diese Nachricht. Fehlt dem Bot „Nachrichten anpinnen“ oder ist der Kanal voll
+     * (50 Pins), ist das kein Absturz - es wird nur geloggt, die Info-Nachricht steht trotzdem.
+     */
+    private async PinInfo(channel: TextChannel, message: Message, team: Pick<ITeam, "name">): Promise<void> {
+        try {
+            if (!message.pinned) await message.pin("RL Team-Übersicht: Info im Tryout-Kanal");
+
+            const me = this.client.user?.id;
+            const pins = await channel.messages.fetchPins();
+
+            for (const { message: pinned } of pins.items) {
+                if (pinned.author.id === me && pinned.id !== message.id) await pinned.unpin("RL Team-Übersicht: alte Info im Tryout-Kanal").catch(() => undefined);
+            }
+        } catch (error) {
+            logger.warn(`🎯 Info im Tryout-Kanal von ${team.name} auf ${channel.guildId} nicht angepinnt: ${String(error)}`);
+        }
+    }
+
     private async SyncInfoNow(guild: Guild, channel: TextChannel, team: ITeam): Promise<boolean> {
         try {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
             const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
             const image = await this.Image(ChannelBanner(look, settings));
-            const payload = await TryoutChannelMessage(this.client, look, settings, image);
+            const matchups = (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE);
+            const payload = await TryoutChannelMessage(this.client, look, settings, image, false, { matchups });
             // Die Nachricht-ID frisch aus der DB: ein Aufruf davor kann sie schon gespeichert haben.
             const current = await this.client.teamService.Team(guild.id, team.id).catch(() => team);
             const messageId = current.channels.tryoutMessageId;
@@ -608,6 +733,8 @@ export default class TryoutService {
             if (old) {
                 // Beim Bearbeiten nie erneut pingen; das alte Bild fliegt raus, das neue kommt dazu.
                 await old.edit({ ...(this.Edit(payload) as object), allowedMentions: { parse: [] }, attachments: [] } as never);
+                // Beim Bearbeiten bleibt der Pin; war die Nachricht noch nicht angepinnt (älterer Stand), wird das nachgeholt.
+                if (!old.pinned) await this.PinInfo(channel, old, team);
 
                 return true;
             }
@@ -619,6 +746,7 @@ export default class TryoutService {
             const fresh = await this.client.teamService.Team(guild.id, team.id);
 
             await this.client.teams.Save(team.id, { channels: { ...fresh.channels, tryoutMessageId: posted.id } });
+            await this.PinInfo(channel, posted, team);
 
             return true;
         } catch (error) {
@@ -670,6 +798,8 @@ export default class TryoutService {
     async OnChannelDeleted(guild: Guild, channelId: string): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
 
+        this.ForgetIndex(guild.id);
+
         const teams = (await this.client.teamService.Teams(guild.id)).filter((team) => team.channels.tryoutChannelId === channelId);
 
         if (!teams.length) return 0;
@@ -678,7 +808,7 @@ export default class TryoutService {
             if (tryout.channelId === channelId) await this.End(guild, tryout.id).catch(() => undefined);
         }
 
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
         if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) return 0;
 
         let made = 0;
@@ -701,14 +831,21 @@ export default class TryoutService {
      */
     async EnsureGuild(guild: Guild, force = false): Promise<number> {
         if (!this.client.databaseService.Ready) return 0;
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
         if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) return 0;
 
         let made = 0;
 
         for (const team of await this.client.teamService.Teams(guild.id)) {
             try {
-                if (this.ChannelOf(guild, team)) continue;
+                const known = this.ChannelOf(guild, team);
+
+                if (known) {
+                    await this.SyncRights(guild, team, known);
+
+                    continue;
+                }
+
                 if (!force && (this.blocked.get(guild.id) ?? 0) > Date.now()) continue;
                 if (await this.EnsureChannel(guild, team)) made++;
             } catch (error) {
@@ -745,7 +882,7 @@ export default class TryoutService {
         const me = guild.members.me;
 
         if (!me || !this.client.databaseService.Ready) return 0;
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return 0;
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) return 0;
 
         const [teams, running] = await Promise.all([this.client.teamService.Teams(guild.id), this.client.teamTryouts.OfGuild(guild.id)]);
         let removed = 0;
@@ -811,7 +948,7 @@ export default class TryoutService {
 
     private async Open(guild: Guild): Promise<{ settings: ITeamSettingsTryout; teams: ITeam[] }> {
         if (!this.client.databaseService.Ready) throw new TeamError("Die Datenbank ist gerade nicht erreichbar.");
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) throw new TeamError("Die RL Team-Übersicht ist auf diesem Server aus.");
+        if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) throw new TeamError("Tryouts sind auf diesem Server nicht eingeschaltet. Dafür braucht es die Module „Tryouts“ und „RL Team-Übersicht“.");
 
         const settings = (await this.client.teamService.Settings(guild.id)).tryout;
 
@@ -1191,17 +1328,71 @@ export default class TryoutService {
     /* ----------------------------------------------------------
        Knöpfe, Auswahl und Fenster
        ---------------------------------------------------------- */
+    /**
+     * Die Schnellknöpfe der angepinnten Info (J-0055). Alle sehen alle Knöpfe; „Tryout anlegen“ ist nur für Führung und
+     * Server-Team, die anderen bekommen eine ephemere Absage. Die Antworten sind immer nur für die Person.
+     */
+    private async Quick(interaction: TryoutInteraction, quick: TryoutQuick, guild: Guild, member: GuildMember): Promise<void> {
+        switch (quick) {
+            case "new": {
+                if (!interaction.isButton()) return;
+
+                const teams = await this.TeamsFor(guild, member);
+
+                if (!teams.length) throw new TeamError("Tryouts anlegen dürfen nur Captain, Co-Captain und Manager des Teams sowie das Server-Team.");
+
+                return void (await interaction.showModal(TryoutNewModal(teams.map((team) => ({ id: team.id, name: team.name })))));
+            }
+
+            case "modal": {
+                if (!interaction.isModalSubmit()) return;
+
+                const teamId = Number(interaction.fields.getStringSelectValues("team")[0]);
+                const target = interaction.fields.getSelectedMembers("user")?.first();
+
+                if (!target) throw new TeamError("Diese Person ist nicht auf dem Server.");
+
+                // Anlegen dauert (Kanal, Rechte, Thread, Mitglieder): erst antworten, dann arbeiten. Start prüft die Rechte noch einmal.
+                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+                const { thread, look } = await this.Start(guild, { teamId, target: target as GuildMember, staff: member });
+
+                return void (await interaction.editReply(this.Edit(TryoutCreatedMessage(look, thread.url)) as never));
+            }
+
+            case "list":
+                return void (await (interaction as ButtonInteraction).reply((await this.ListFor(guild, member)) as never));
+
+            case "absent":
+                if (!interaction.isButton() || !interaction.inCachedGuild()) return;
+
+                await this.Open(guild);
+
+                return await this.client.absenceService.Open(interaction);
+
+            case "matchups": {
+                if (!interaction.isButton()) return;
+
+                if (!(await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE)) throw new TeamError("Matchups sind auf diesem Server aus.");
+
+                return void (await interaction.reply((await this.client.matchupService.ListView(guild, member, Date.now())) as never));
+            }
+        }
+    }
+
     async Handle(interaction: TryoutInteraction): Promise<void> {
+        const quick = ReadTryoutQuick(interaction.customId);
         const listRef = ReadTryoutListId(interaction.customId);
-        const ref = listRef ? null : ReadTryoutId(interaction.customId);
+        const ref = listRef || quick ? null : ReadTryoutId(interaction.customId);
         const guild = interaction.guild;
         const member = interaction.member as GuildMember | null;
 
-        if ((!ref && !listRef) || !guild || !member || !("permissions" in member)) return;
+        if ((!ref && !listRef && !quick) || !guild || !member || !("permissions" in member)) return;
 
         const say = (text: string, tone: "ok" | "warn" | "info" = "info") => TryoutNote(text, tone);
 
         try {
+            if (quick) return await this.Quick(interaction, quick, guild, member);
             if (listRef) return await this.Listed(interaction, listRef, guild, member);
 
             if (!ref) return;
@@ -1342,7 +1533,7 @@ export default class TryoutService {
             const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
             const image = banner ? await this.Image(banner, kind === "thread" ? "thread" : "channel") : null;
 
-            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image)) as never));
+            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image, { matchups: (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE) })) as never));
         }
 
         if (ref.action === "reset" && interaction.isButton()) {

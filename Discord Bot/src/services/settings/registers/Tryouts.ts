@@ -16,12 +16,12 @@ const ARCHIVE_CHOICES: [string, string][] = TRYOUT_ARCHIVE_MINUTES.map((minutes)
  */
 export const TryoutsPanel: IPanelModule<S> = {
     id: "tryouts",
-    // Die Tryouts hängen am Teams-Modul (eigener Schalter ist „Tryouts“ unten): kein zweiter Knopf, der das ganze Modul ausschaltet.
-    module: "teams",
+    // J-0055: Tryouts sind ein eigenes Modul (wirkt nur mit „teams“; das Einschalten ohne Teams weist SetModule ab).
+    module: "tryouts",
     name: "Tryouts",
     emoji: "🎯",
     color: "#ff1e2d",
-    permanent: true,
+    permanent: false,
     dashOnly: ["Aufbau und Bilder der Nachrichten", "Abschluss beim Beenden (closing)", "Laufende Tryouts beenden"],
     tools: [{ key: "texts", label: "Texte & Kanäle", emoji: "✏️" }],
     sections: [

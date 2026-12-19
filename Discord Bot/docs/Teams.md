@@ -498,3 +498,9 @@ npm run check:epicname # Epic-Name geaendert: erkennen, selbst holen, Fall und D
 ```
 
 Ob Prime antwortet, sieht nur ein echter Server.
+
+## Tryouts als eigenes Modul (J-0055)
+
+- „Tryouts“ ist ein eigenes Modul (`tryouts`) und wirkt nur zusammen mit „teams“. Einschalten ohne „teams“ weisen die Schalter-Route, `/module` und `/einstellungen` ab; wird „teams“ ausgeschaltet, ist Tryout effektiv aus (`TryoutsOn`). Migration 065 hängt `tryouts` bei allen Servern an, die `teams` haben.
+- Im Tryout-Hauptkanal dürfen Kader und Server-Team senden (für Slash-Befehle), normale Nachrichten löscht der Bot (8-s-Hinweis, höchstens einer je Person und 30 s). Threads, Bot-Nachrichten und Slash-Antworten bleiben; der Pin-Hinweis wird ohne Hinweis gelöscht. Der Bot braucht im Kanal „Nachrichten verwalten“ und „Nachrichten anpinnen“; bestehende Kanäle zieht `EnsureGuild`/`UpdateChannels` nach.
+- Die angepinnte Info hat nach dem Studio-Teil einen festen Teil (Regel, Befehle, „Wer darf was“, Schnellknöpfe `tryout:new`, `tryout:list`, `tryout:absent`, `tryout:matchups`), erzeugt aus `TRYOUT_COMMAND_RIGHTS`.

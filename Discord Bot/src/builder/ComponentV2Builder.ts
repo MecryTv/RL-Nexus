@@ -279,6 +279,25 @@ export default class ComponentV2Builder {
         return this;
     }
 
+    /**
+     * Hält Zeichen vom Textbudget (4000 je Nachricht) zurück, damit Text, der erst später kommt, nicht gekürzt wird.
+     * Mit releaseText gibt man sie wieder frei, bevor dieser Text angehängt wird.
+     */
+    public holdText(chars: number): this {
+        this.textBudget -= chars;
+        return this;
+    }
+
+    /** Wie viele Zeichen Text noch Platz haben (4000 je Nachricht). */
+    public get textLeft(): number {
+        return this.textBudget;
+    }
+
+    public releaseText(chars: number): this {
+        this.textBudget += chars;
+        return this;
+    }
+
     public build(): ContainerBuilder {
         return this.container;
     }

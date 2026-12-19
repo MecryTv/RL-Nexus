@@ -578,13 +578,13 @@ export const HELP_CATALOG: HelpCatalog = {
     tryout: {
         emoji: "🎯",
         area: "rocket-league",
-        module: "teams",
-        what: "Probetraining bei einem Team. Jedes Team hat einen Kanal „tryouts“, in dem nur der Bot schreibt, jedes Tryout einen eigenen privaten Thread darin. Wer das Tryout macht, sieht nur diesen Kanal, nicht den Team-Chat. Texte, Namen, Pings und das Server-Team stellst du in /einstellungen unter „Tryouts“ ein: Die Felder dort sind Server-Team-Rollen, an/aus, Pings, Archivzeit, Verhalten beim Ende und die Namensvorlagen; hinter „Texte & Kanäle“ bearbeitest du die Texte (Bildtitel, Untertitel, Text bis 400, Fußzeile bis 120 Zeichen) der Kanal- und Thread-Nachricht mit Vorschau, setzt sie zurück und stellst mit „Namen“ die Vorlagen ein (mit {team} {server}, im Thread auch {user}; „Namen bearbeiten“ benennt bestehende Kanäle und offene Threads um). „Kanäle aktualisieren“ bringt vorhandene Tryout-Kanäle auf den Stand der Vorlagen (Name, Thema, Info-Nachricht, offene Threads), legt nie einen zweiten Kanal an und zeigt je Team, was geklappt hat. Platzhalter: {team} {server} {active_count}, im Thread zusätzlich {user} {staff} {members} {since} {thread}.",
+        module: "tryouts",
+        what: "Probetraining bei einem Team (eigenes Modul „Tryouts“, läuft nur mit der RL Team-Übersicht). Jedes Team hat einen Kanal „tryouts“: Kader und Server-Team sehen ihn und nutzen dort Slash-Befehle, normale Nachrichten löscht der Bot; jedes Tryout hat einen eigenen privaten Thread darin. Oben angepinnt stehen Befehle, Rechte und Schnellknöpfe. Wer das Tryout macht, sieht nur diesen Kanal, nicht den Team-Chat. Texte, Namen, Pings und das Server-Team stellst du in /einstellungen unter „Tryouts“ ein: Die Felder dort sind Server-Team-Rollen, an/aus, Pings, Archivzeit, Verhalten beim Ende und die Namensvorlagen; hinter „Texte & Kanäle“ bearbeitest du die Texte (Bildtitel, Untertitel, Text bis 400, Fußzeile bis 120 Zeichen) der Kanal- und Thread-Nachricht mit Vorschau, setzt sie zurück und stellst mit „Namen“ die Vorlagen ein (mit {team} {server}, im Thread auch {user}; „Namen bearbeiten“ benennt bestehende Kanäle und offene Threads um). „Kanäle aktualisieren“ bringt vorhandene Tryout-Kanäle auf den Stand der Vorlagen (Name, Thema, Info-Nachricht, offene Threads), legt nie einen zweiten Kanal an und zeigt je Team, was geklappt hat. Platzhalter: {team} {server} {active_count}, im Thread zusätzlich {user} {staff} {members} {since} {thread}.",
         subs: {
             add: {
                 emoji: "➕",
                 area: "rocket-league",
-                module: "teams",
+                module: "tryouts",
                 who: "team",
                 whoText: "Captain, Co-Captain und Manager des Teams sowie das Server-Team (Besitzer, „Server verwalten“, Server-Team-Rollen)",
                 when: "Tryout anlegen",
@@ -596,7 +596,7 @@ export const HELP_CATALOG: HelpCatalog = {
             end: {
                 emoji: "🏁",
                 area: "rocket-league",
-                module: "teams",
+                module: "tryouts",
                 who: "team",
                 whoText: "Wer es eingetragen hat, Captain, Co-Captain und Manager des Teams sowie das Server-Team",
                 when: "Tryout beenden",
@@ -608,7 +608,7 @@ export const HELP_CATALOG: HelpCatalog = {
             list: {
                 emoji: "📋",
                 area: "rocket-league",
-                module: "teams",
+                module: "tryouts",
                 who: "team",
                 whoText: "Wie bei „Tryout beenden“",
                 when: "Was läuft?",
@@ -620,7 +620,7 @@ export const HELP_CATALOG: HelpCatalog = {
             invite: {
                 emoji: "📨",
                 area: "rocket-league",
-                module: "teams",
+                module: "tryouts",
                 who: "team",
                 whoText: "Wie bei „Tryout beenden“",
                 when: "Jemanden einladen",

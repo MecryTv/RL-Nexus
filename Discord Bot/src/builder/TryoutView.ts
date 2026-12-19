@@ -1,4 +1,4 @@
-import { AttachmentBuilder, HexColorString, LabelBuilder, MessageFlags, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { AttachmentBuilder, HexColorString, LabelBuilder, MessageFlags, ModalBuilder, StringSelectMenuBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder } from "discord.js";
 import type BotClient from "../client/BotClient";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { RenderDoc } from "./MessageDoc";
@@ -10,6 +10,9 @@ import {
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
+    TRYOUT_COMMAND_RIGHTS,
+    TRYOUT_QUICK,
+    TRYOUT_CHANNEL_RULE,
     TRYOUT_NAME_HINTS,
     TRYOUT_NAME_KINDS,
     TRYOUT_NAME_LABELS,
@@ -40,7 +43,7 @@ import {
 } from "../constants/Tryout";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind } from "../interfaces/services/teams/ITryout";
-import type { ITryoutMentions } from "../services/teams/Tryout";
+import { TRYOUT_LEADERS, type ITryoutMentions } from "../services/teams/Tryout";
 
 /**
  * Tryouts (J-0044): die Nachrichten im Kanal und im Thread (Banner-Bild plus Container, Entwurf
@@ -231,24 +234,75 @@ async function Card(client: BotClient, doc: IMessageDoc, accent: string, values:
     return { card, files };
 }
 
+/** Der feste Teil der Kanal-Nachricht (J-0055): Regel, Befehle, Tabelle „Wer darf was“ und die Schnellknöpfe. Nicht im Studio änderbar. */
+export interface ITryoutFixedPart {
+    /** Die beiden Textbausteine. */
+    commands: string;
+    rights: string;
+    /** Die Knöpfe der Reihe. */
+    buttons: { customId: string; label: string; tone: "primary" | "secondary" }[];
+    /** Wie viele Zeichen die Texte brauchen (so viel hält die Nachricht für sie frei). */
+    chars: number;
+    /** Wie viele Komponenten der Teil braucht: 3 Trenner, 2 Texte, die Reihe samt ihren Knöpfen. */
+    cost: number;
+}
+
+const LEADER_NAMES: Record<string, string> = { captain: "Captain", cocaptain: "Co-Captain", manager: "Manager" };
+
+/** Der Befehlsblock und die Tabelle entstehen aus TRYOUT_COMMAND_RIGHTS; /matchup und der Matchup-Knopf nur bei aktivem Modul „matchups“. */
+export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFixedPart {
+    const active = TRYOUT_COMMAND_RIGHTS.filter((entry) => !entry.module || (entry.module === "matchups" && options.matchups === true));
+    const code = (entries: typeof active) => entries.map((entry) => `\`${entry.command}\``).join(" ");
+    const own = active.filter((entry) => !entry.team);
+    const team = active.filter((entry) => entry.team);
+    const leaders = TRYOUT_LEADERS.map((role) => LEADER_NAMES[role]).join(", ").replace(/, ([^,]*)$/, " und $1");
+    const creators = active.filter((entry) => entry.creator);
+    const commands = [
+        `### Befehle\n**${TRYOUT_CHANNEL_RULE}**`,
+        ...own.map((entry) => `\`${entry.command}\` ${entry.text}`),
+        `Fürs Team: ${code(team)}`,
+    ].join("\n");
+    const rights = [
+        "### Wer darf was",
+        `✅ **Kader und Server-Team:** ${code(active.filter((entry) => !entry.lead))}`,
+        `🛡️ **Nur ${leaders} und Server-Team:** ${code(active.filter((entry) => entry.lead))}`,
+        `-# Kader: Spieler, Ersatz, Trial, Coach.${creators.length ? ` ${creators.map((entry) => `\`${entry.command}\``).join(" und ")} darf auch, wer das Tryout angelegt hat.` : ""}`,
+    ].join("\n");
+    const buttons: ITryoutFixedPart["buttons"] = [
+        { customId: TRYOUT_QUICK.new, label: "➕ Tryout anlegen", tone: "primary" },
+        { customId: TRYOUT_QUICK.list, label: "📋 Laufende Tryouts", tone: "secondary" },
+        { customId: TRYOUT_QUICK.absent, label: "🏖 Abmelden", tone: "secondary" },
+        ...(options.matchups ? [{ customId: TRYOUT_QUICK.matchups, label: "⚔ Matchups", tone: "secondary" as const }] : []),
+    ];
+
+    return { commands, rights, buttons, chars: commands.length + rights.length, cost: 3 + 2 + 1 + buttons.length };
+}
+
 /**
- * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio - ohne Knöpfe, ohne Ping.
- * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift.
+ * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio, danach der feste Teil (Regel, Befehle, Tabelle, Schnellknöpfe) - ohne Ping.
+ * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift. Der feste Teil hat Platz reserviert
+ * (Komponenten und Zeichen): was das Studio zu viel hat, fällt weg, nie der feste Teil. matchups: ist das Modul „matchups“ an.
  */
-export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false): Promise<ITryoutPayload> {
+export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
     const message = settings.messages.channel;
     const plain = ChannelValues(look, true);
+    const fixed = TryoutFixedPart(options);
     const { card, files } = await Card(
         client,
         message.doc,
         TRYOUT_ACCENTS.channel,
         ChannelValues(look, false),
         (head) => {
+            // Die Zeichen des festen Teils bleiben frei, auch wenn das Studio-Dokument sehr lang ist (Discord: 4000 je Nachricht).
+            head.holdText(fixed.chars);
+
             if (image) head.image(`attachment://${TRYOUT_CHANNEL_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryouts");
             else head.heading(FillTryout(message.imageTitle, plain) || "Tryouts", 3);
         },
-        0
+        fixed.cost
     );
+
+    card.releaseText(fixed.chars).separator().text(fixed.commands).separator().text(fixed.rights).separator().buttons(...fixed.buttons);
 
     return Payload(card, { ephemeral, image: { buffer: image, name: TRYOUT_CHANNEL_IMAGE }, files });
 }
@@ -639,13 +693,30 @@ export function TryoutTextProblem(fields: Record<string, unknown>): string | nul
 
 
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
-export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): Promise<ITryoutPayload> {
+export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
     const payload =
         kind === "channel"
-            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true)
+            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true, options)
             : kind === "thread"
               ? await TryoutThreadMessage(client, look, settings, image, { ping: false, ephemeral: true })
               : await TryoutClosingMessage(client, look, settings);
 
     return { ...payload, flags: payload.flags | MessageFlags.Ephemeral, allowedMentions: { users: [], roles: [], parse: [] } };
+}
+
+/** Das Fenster „Tryout anlegen“ (Schnellknopf, J-0055): Team und Person wählen. Höchstens 25 Teams passen in ein Auswahlfeld. */
+export function TryoutNewModal(teams: { id: number; name: string }[]): ModalBuilder {
+    return new ModalBuilder()
+        .setCustomId(TRYOUT_QUICK.modal)
+        .setTitle("Tryout anlegen")
+        .addLabelComponents(
+            new LabelBuilder()
+                .setLabel("Team")
+                .setDescription(teams.length > 25 ? "Die ersten 25 Teams, alle anderen legst du mit /tryout add an." : "Bei welchem Team ist das Probetraining?")
+                .setStringSelectMenuComponent(new StringSelectMenuBuilder().setCustomId("team").setPlaceholder("Team wählen").setRequired(true).addOptions(teams.slice(0, 25).map((team) => ({ label: Plain(team.name, 100), value: String(team.id) })))),
+            new LabelBuilder()
+                .setLabel("Person")
+                .setDescription("Wer macht das Tryout?")
+                .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId("user").setPlaceholder("Person wählen").setRequired(true).setMinValues(1).setMaxValues(1))
+        );
 }

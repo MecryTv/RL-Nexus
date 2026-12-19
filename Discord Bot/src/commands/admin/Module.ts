@@ -9,7 +9,7 @@ import BotClient from "../../client/BotClient";
 import Command from "../../structures/Command";
 import Category from "../../enums/Category";
 import ComponentV2Builder from "../../builder/ComponentV2Builder";
-import { IsModule, IsPermanent, MODULE_IDS } from "../../constants/Modules";
+import { IsModule, IsPermanent, MissingParent, MODULE_IDS } from "../../constants/Modules";
 import { ClosedText, ModuleOpen } from "../../utils/moduleFlags";
 
 /**
@@ -110,6 +110,15 @@ export default class Module extends Command {
         // W-0131-Rest: Im Admin abgeschaltet - einschalten geht erst, wenn es dort wieder an ist (wie im Dashboard).
         if (on && !ModuleOpen(moduleId, guildId)) {
             await this.Reply(interaction, "Yellow", "Gerade abgeschaltet", `\`${moduleId}\` hat RL Nexus gerade abgeschaltet. ${ClosedText(moduleId, guildId)}`);
+
+            return;
+        }
+
+        // J-0055: Tryouts brauchen die RL Team-Übersicht.
+        const parent = on ? MissingParent(moduleId, (await this.client.settings.Of(guildId)).modules) : null;
+
+        if (parent) {
+            await this.Reply(interaction, "Yellow", "Braucht ein anderes Modul", parent);
 
             return;
         }

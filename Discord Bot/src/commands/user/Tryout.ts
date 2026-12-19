@@ -2,7 +2,7 @@ import { AutocompleteInteraction, ChatInputCommandInteraction, GuildMember, Mess
 import BotClient from "../../client/BotClient";
 import Command from "../../structures/Command";
 import Category from "../../enums/Category";
-import { TEAMS_MODULE } from "../../constants/Teams";
+import { TRYOUTS_MODULE } from "../../constants/Tryout";
 import { TryoutCreatedMessage, TryoutNote } from "../../builder/TryoutView";
 import { TeamError } from "../../services/TeamService";
 import { Name } from "../../builder/TeamMoveView";
@@ -21,7 +21,7 @@ export default class Tryout extends Command {
             category: Category.User,
             cooldown: 3,
             developerOnly: false,
-            module: TEAMS_MODULE,
+            module: TRYOUTS_MODULE,
         });
 
         this.data = new SlashCommandBuilder()

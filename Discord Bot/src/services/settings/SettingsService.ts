@@ -13,6 +13,7 @@ import { WelcomeError } from "../WelcomeService";
 import { IsPanelModule, PANEL_MODULES } from "./registers";
 import { PANEL } from "./registers/Shared";
 import { IPanelField, PanelError, PanelModuleId, ParseStages, ShowValue } from "./SettingsModel";
+import { MissingParent, ModuleEffective } from "../../constants/Modules";
 
 /** Was ein Modul beim Speichern ablehnt, sagt es in einem Satz - der kommt so in die Antwort. */
 const MODULE_ERRORS = [ModerationError, TicketError, ApplyError, LevelError, WelcomeError, LogTargetError];
@@ -78,13 +79,13 @@ export default class SettingsService {
                 .map((field) => WarmLogTarget(guild, field.get(settings)))
         );
 
-        return { panel, settings, on: server.modules.includes(panel.module), guild, link: this.Link(guild, panel.id) };
+        return { panel, settings, on: ModuleEffective(panel.module, server.modules), guild, link: this.Link(guild, panel.id) };
     }
 
     async Overview(guild: Guild): Promise<{ panel: (typeof PANEL_MODULES)[PanelModuleId]; on: boolean }[]> {
         const { modules } = await this.client.settings.Of(guild.id);
 
-        return Object.values(PANEL_MODULES).map((panel) => ({ panel, on: modules.includes(panel.module) }));
+        return Object.values(PANEL_MODULES).map((panel) => ({ panel, on: ModuleEffective(panel.module, modules) }));
     }
 
     /** Die Eingabe aus Menü, Knopf oder Fenster als Wert des Felds - oder ein Satz, was nicht passt. */
@@ -190,6 +191,10 @@ export default class SettingsService {
         const panel = this.Panel(id);
 
         if (panel.permanent) throw new PanelError(`${panel.name} gehört fest dazu und lässt sich nicht ausschalten.`);
+
+        const parent = on ? MissingParent(panel.module, (await this.client.settings.Of(guild.id)).modules) : null;
+
+        if (parent) throw new PanelError(parent);
 
         await this.client.settings.Toggle(guild.id, panel.module, on);
     }

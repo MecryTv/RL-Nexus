@@ -7,6 +7,14 @@ import type { ITryoutBody, ITryoutChannelText, ITryoutNames, ITryoutPings, ITryo
  * deshalb ohne Node und discord.js. Siehe docs/Teams.md.
  */
 
+/** Das eigene Modul der Tryouts (J-0055). Es wirkt nur zusammen mit der RL Team-Übersicht: siehe TryoutsOn. */
+export const TRYOUTS_MODULE = "tryouts";
+
+/** Sind Tryouts auf diesem Server wirklich an? „tryouts“ und die RL Team-Übersicht („teams“) müssen beide an sein. */
+export function TryoutsOn(modules: readonly string[]): boolean {
+    return modules.includes(TRYOUTS_MODULE) && modules.includes("teams");
+}
+
 /** Der Anfang der Custom-IDs: tryout:<aktion>:<id>[:<art>]. */
 export const TRYOUT_PREFIX = "tryout";
 
@@ -598,3 +606,37 @@ export function TryoutListState<T extends ITryoutRow>(entries: T[], options: { p
 
     return { sorted, filtered, page, pages, shown: filtered.slice((page - 1) * TRYOUT_PAGE_SIZE, page * TRYOUT_PAGE_SIZE), teamId, teams: menu, longest: filtered[0] ?? null };
 }
+
+/** Die Schnellknöpfe der angepinnten Info-Nachricht (J-0055). Feste IDs ohne Nummer; sie kommen vor ReadTryoutId an die Reihe. */
+export const TRYOUT_QUICK = {
+    new: `${TRYOUT_PREFIX}:new`,
+    list: `${TRYOUT_PREFIX}:list`,
+    absent: `${TRYOUT_PREFIX}:absent`,
+    matchups: `${TRYOUT_PREFIX}:matchups`,
+    modal: `${TRYOUT_PREFIX}:newmodal`,
+} as const;
+
+export type TryoutQuick = keyof typeof TRYOUT_QUICK;
+
+export function ReadTryoutQuick(customId: string): TryoutQuick | null {
+    return (Object.keys(TRYOUT_QUICK) as TryoutQuick[]).find((key) => TRYOUT_QUICK[key] === customId) ?? null;
+}
+
+/**
+ * Wer welchen Befehl im Tryout-Kanal nutzen darf (J-0055) - Grundlage für den Befehlsblock und die Tabelle
+ * „Wer darf was“ in der angepinnten Info-Nachricht. lead: nur Führung (Captain, Co-Captain, Manager) und Server-Team,
+ * sonst der ganze Kader und das Server-Team. creator: darf auch, wer das Tryout angelegt hat. module: gibt es den Befehl
+ * nur bei diesem aktiven Modul. team: steht im Block unter „Fürs Team“. Die Rechte selbst setzen MayTryout und MayEnd durch.
+ */
+export const TRYOUT_COMMAND_RIGHTS: readonly { command: string; text: string; lead: boolean; creator?: boolean; module?: string; team?: boolean }[] = [
+    { command: "/tryout add", text: "Person eintragen", lead: true },
+    { command: "/tryout invite", text: "Person in einen Thread holen", lead: true, creator: true },
+    { command: "/tryout end", text: "Tryout beenden", lead: true, creator: true },
+    { command: "/tryout list", text: "laufende Tryouts", lead: false },
+    { command: "/abmelden", text: "für einen Zeitraum abmelden", lead: false, team: true },
+    { command: "/abmeldungen", text: "wer fehlt", lead: false, team: true },
+    { command: "/matchup", text: "Partien des Teams", lead: false, module: "matchups", team: true },
+];
+
+/** Die Regel, die oben im festen Teil steht. */
+export const TRYOUT_CHANNEL_RULE = "Hier nur Slash-Befehle, normale Nachrichten werden gelöscht.";
