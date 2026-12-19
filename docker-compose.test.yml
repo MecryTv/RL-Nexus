@@ -4,14 +4,13 @@
 #
 # Start:  docker compose -f docker-compose.test.yml up -d --wait
 # Abbau:  docker compose -f docker-compose.test.yml down -v
-#         (löscht nur das Test-Volume rlnexus-test-data)
+#         (löscht nur das Test-Volume rlnexus-test_rlnexus-test-data)
 
 name: rlnexus-test
 
 services:
   mariadb:
     image: mariadb:11.4
-    container_name: rlnexus-test-mariadb
     restart: "no"
     environment:
       MARIADB_DATABASE: rlnexus_test
