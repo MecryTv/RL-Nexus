@@ -1,6 +1,6 @@
 # Logging System
 
-Was auf dem Server passiert, landet in den Kanälen, die ihr festlegt — **je Ereignis frei wählbar**, als Textkanal oder als Beitrag in einem Forum. **38 Ereignisse** in fünf Gruppen, jedes einzeln an- und abschaltbar.
+Was auf dem Server passiert, landet in den Kanälen, die ihr festlegt — **je Ereignis frei wählbar**, als Textkanal oder als Beitrag in einem Forum. **39 Ereignisse** in fünf Gruppen, jedes einzeln an- und abschaltbar.
 
 Das Modul heißt `logging` und wird unter *Module* eingeschaltet (oder `/module an modul:logging`).
 
@@ -48,6 +48,7 @@ Das Modul heißt `logging` und wird unter *Module* eingeschaltet (oder `/module 
 | Integrations | Bots und Apps kommen dazu oder gehen |
 | Scheduled Events | Server-Events angelegt, verschoben, abgesagt |
 | Stage Instances | Eine Bühne geht auf oder zu |
+| Tryouts | Tryout gestartet, beendet (mit Ergebnis, Grund und wer) und jemand eingeladen |
 
 ### Sprache
 

@@ -579,7 +579,7 @@ export const HELP_CATALOG: HelpCatalog = {
         emoji: "🎯",
         area: "rocket-league",
         module: "tryouts",
-        what: "Probetraining bei einem Team (eigenes Modul „Tryouts“, läuft nur mit der RL Team-Übersicht). Jedes Team hat einen Kanal „tryouts“: Kader und Server-Team sehen ihn und nutzen dort Slash-Befehle, normale Nachrichten löscht der Bot; jedes Tryout hat einen eigenen privaten Thread darin. Oben angepinnt stehen Befehle, Rechte und Schnellknöpfe. Wer das Tryout macht, sieht nur diesen Kanal, nicht den Team-Chat. Texte, Namen, Pings und das Server-Team stellst du in /einstellungen unter „Tryouts“ ein: Die Felder dort sind Server-Team-Rollen, an/aus, Pings, Archivzeit, Verhalten beim Ende und die Namensvorlagen; hinter „Texte & Kanäle“ bearbeitest du die Texte (Bildtitel, Untertitel, Text bis 400, Fußzeile bis 120 Zeichen) der Kanal- und Thread-Nachricht mit Vorschau, setzt sie zurück und stellst mit „Namen“ die Vorlagen ein (mit {team} {server}, im Thread auch {user}; „Namen bearbeiten“ benennt bestehende Kanäle und offene Threads um). „Kanäle aktualisieren“ bringt vorhandene Tryout-Kanäle auf den Stand der Vorlagen (Name, Thema, Info-Nachricht, offene Threads), legt nie einen zweiten Kanal an und zeigt je Team, was geklappt hat. Platzhalter: {team} {server} {active_count}, im Thread zusätzlich {user} {staff} {members} {since} {thread}.",
+        what: "Probetraining bei einem Team (eigenes Modul „Tryouts“, läuft nur mit der RL Team-Übersicht). Jedes Team hat einen Kanal „tryouts“: Kader und Server-Team sehen ihn und nutzen dort Slash-Befehle, normale Nachrichten löscht der Bot; jedes Tryout hat einen eigenen privaten Thread darin. Oben angepinnt stehen Befehle, Rechte und Schnellknöpfe. Wer das Tryout macht, sieht nur diesen Kanal, nicht den Team-Chat. Texte, Namen, Pings und das Server-Team stellst du in /einstellungen unter „Tryouts“ ein: Die Felder dort sind Server-Team-Rollen, an/aus, Pings, Archivzeit, Verhalten beim Ende und die Namensvorlagen; hinter „Texte & Kanäle“ bearbeitest du die Texte (Bildtitel, Untertitel, Text bis 400, Fußzeile bis 120 Zeichen) der Kanal- und Thread-Nachricht mit Vorschau, setzt sie zurück und stellst mit „Namen“ die Vorlagen ein (mit {team} {server}, im Thread auch {user}; „Namen bearbeiten“ benennt bestehende Kanäle und offene Threads um). „Kanäle aktualisieren“ bringt vorhandene Tryout-Kanäle auf den Stand der Vorlagen (Name, Thema, Info-Nachricht, offene Threads), legt nie einen zweiten Kanal an und zeigt je Team, was geklappt hat. Platzhalter: {team} {server} {active_count}, im Thread zusätzlich {user} {staff} {members} {since} {thread}, im Abschluss {result} (Übernommen, Abgelehnt, Abgebrochen) und {reason} (der Grund, nur wenn er im Studio für den Thread freigegeben ist). Beim Beenden fragt der Bot nach dem Ergebnis; bei „Übernommen“ kann die Führung die Person gleich in den Kader eintragen. /tryout history zeigt beendete Tryouts mit Ergebnis, in /einstellungen › Log gibt es dafür das Ereignis „Tryouts“.",
         subs: {
             add: {
                 emoji: "➕",
@@ -600,10 +600,28 @@ export const HELP_CATALOG: HelpCatalog = {
                 who: "team",
                 whoText: "Wer es eingetragen hat, Captain, Co-Captain und Manager des Teams sowie das Server-Team",
                 when: "Tryout beenden",
-                what: "Beendet ein Tryout: Der Zugang zum Kanal fällt weg, der Thread wird laut Einstellung archiviert und gesperrt oder gelöscht.",
-                examples: [{ code: "/tryout end tryout:Max · Team Phoenix", text: "Das Tryout von Max endet" }],
-                fields: { tryout: "Welches Tryout. Beim Tippen schlägt der Bot die laufenden vor." },
-                after: ["Nur du siehst die Antwort"],
+                what: "Beendet ein Tryout: Ohne Angabe des Ergebnisses öffnet sich ein Fenster, in dem du das Ergebnis (Übernommen, Abgelehnt, Abgebrochen) wählst und optional einen Grund (bis 500 Zeichen) einträgst. Dann fällt der Zugang zum Kanal weg, und der Thread wird laut Einstellung archiviert und gesperrt oder gelöscht. Bei „Übernommen“ bekommst du, wenn du Captain, Co-Captain, Manager oder im Server-Team bist, ein Panel, das die Person als Trial, Spieler, Ersatz oder Coach in den Kader einträgt.",
+                examples: [
+                    { code: "/tryout end tryout:Max · Team Phoenix", text: "Das Fenster fragt nach Ergebnis und Grund" },
+                    { code: "/tryout end tryout:Max · Team Phoenix result:Abgelehnt reason:zu selten online", text: "Ohne Fenster, direkt mit Ergebnis und Grund" },
+                ],
+                fields: { tryout: "Welches Tryout. Beim Tippen schlägt der Bot die laufenden vor.", result: "Wie es ausging. Leer: ein Fenster fragt danach.", reason: "Ein Grund bis 500 Zeichen, nur mit result." },
+                after: ["Nur du siehst die Antwort", "Der Grund steht im Verlauf (Führung und Server-Team) und im Log, im Thread nur wenn das Studio es freigibt"],
+            },
+            history: {
+                emoji: "📜",
+                area: "rocket-league",
+                module: "tryouts",
+                who: "alle",
+                whoText: "Wer im Kader eines Teams steht, sowie das Server-Team (sie sehen alle Teams)",
+                when: "Wie liefen frühere Tryouts?",
+                what: "Zeigt beendete Tryouts mit Ergebnis (✅ Übernommen, ❌ Abgelehnt, ⚪ Abgebrochen), Zeitraum, Dauer und wer beendet hat, die neuesten zuerst, 10 je Seite. Du siehst die Teams, in denen du im Kader stehst. Den Grund sehen nur Captain, Co-Captain, Manager des Teams und das Server-Team, für alle anderen bleibt dort ein Strich stehen.",
+                examples: [
+                    { code: "/tryout history", text: "Der Verlauf deiner Teams" },
+                    { code: "/tryout history user:@Max team:Team Phoenix", text: "Nur Max bei Team Phoenix" },
+                ],
+                fields: { user: "Nur Tryouts dieser Person.", team: "Nur dieses Team. Beim Tippen schlägt der Bot deine Teams vor." },
+                after: ["Nur du siehst die Antwort, nur du kannst sie umblättern", "Beim Anlegen warnt der Bot die Führung, wenn die Person schon ein Tryout bei dem Team hatte"],
             },
             list: {
                 emoji: "📋",

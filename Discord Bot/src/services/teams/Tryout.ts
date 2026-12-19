@@ -146,6 +146,55 @@ export function MayTryout(team: Pick<ITeam, "players">, userId: string, serverTe
     return team.players.some((player) => player.discordId === userId && TRYOUT_LEADERS.includes(player.role));
 }
 
+/**
+ * Darf diese Person ein beendetes Tryout in den Kader übernehmen? Wie beim Anlegen: Captain, Co-Captain und Manager des
+ * Teams sowie das Server-Team - wer das Tryout nur angelegt hat, nicht (J-0055). Der Server prüft das bei jedem Klick neu.
+ */
+export function MayTakeOver(team: Pick<ITeam, "players">, userId: string, serverTeam: boolean): boolean {
+    return MayTryout(team, userId, serverTeam);
+}
+
+/** Wessen Verlauf darf diese Person sehen: das Server-Team alle Teams, alle anderen die Teams, in deren Kader sie steht. */
+export function HistoryTeams<T extends Pick<ITeam, "players">>(teams: readonly T[], userId: string, serverTeam: boolean): T[] {
+    return teams.filter((team) => serverTeam || team.players.some((player) => player.discordId === userId));
+}
+
+/** Den Grund eines Tryouts sehen nur die Führung dieses Teams und das Server-Team; Spieler, Ersatz, Trial und Coach nicht. */
+export function MaySeeReason(team: Pick<ITeam, "players"> | undefined, userId: string, serverTeam: boolean): boolean {
+    return serverTeam || (!!team && MayTryout(team, userId, false));
+}
+
+/** So viele Teams passen in das Auswahlfeld des Fensters „Tryout anlegen“ (Discord: 25 Einträge). */
+export const TRYOUT_MODAL_TEAMS = 25;
+
+/**
+ * Welche Teams das Fenster „Tryout anlegen“ anbietet. Bis 25 alle. Darüber: das Team, in dessen Kanal der Knopf steht,
+ * dann die Teams, die die Person selbst führt, dann (nur zum Auffüllen) die übrigen - nie mehr als 25. more: es fehlen Teams,
+ * das Fenster verweist dann auf /tryout add.
+ */
+export function ModalTeams<T extends Pick<ITeam, "players" | "channels"> & { id: number }>(teams: readonly T[], who: { userId: string; channelId?: string | null }): { teams: T[]; more: boolean } {
+    if (teams.length <= TRYOUT_MODAL_TEAMS) return { teams: [...teams], more: false };
+
+    const here = teams.filter((team) => !!who.channelId && team.channels.tryoutChannelId === who.channelId);
+    const own = teams.filter((team) => !here.includes(team) && MayTryout(team, who.userId, false));
+    const rest = teams.filter((team) => !here.includes(team) && !own.includes(team));
+
+    return { teams: [...here, ...own, ...rest].slice(0, TRYOUT_MODAL_TEAMS), more: true };
+}
+
+/**
+ * Ist das ein Eintrag, den der Bot für ein Server-Team gesetzt hat und der nicht mehr gewollt ist (Rolle aus staffRoles
+ * entfernt)? Erkannt an der Form: Rolle, nicht @everyone und nicht in wantedRoles, mit genau den Rechten des Teams (alle aus
+ * TRYOUT_TEAM_ALLOW erlaubt, alle aus TRYOUT_NO_WRITING verweigert). Fremde Einträge anderer Form (Moderation, Hand-Rechte) bleiben.
+ */
+export function StaleStaffOverwrite(
+    entry: { id: string; type: OverwriteType; allow: { has(flag: bigint): boolean }; deny: { has(flag: bigint): boolean } },
+    everyoneId: string,
+    wantedRoles: readonly string[]
+): boolean {
+    return entry.type === OverwriteType.Role && entry.id !== everyoneId && !wantedRoles.includes(entry.id) && OverwriteHolds(entry, { allow: [...TRYOUT_TEAM_ALLOW], deny: [...TRYOUT_NO_WRITING] });
+}
+
 /** Wen eine Thread-Nachricht erwähnt: das Ergebnis der Ping-Einstellungen, schon auf höchstens 25 gekürzt. */
 export interface ITryoutMentions {
     /** Personen, die gepingt werden (allowedMentions.users): die Person im Tryout und Teammitglieder. */

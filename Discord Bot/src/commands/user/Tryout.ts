@@ -2,14 +2,14 @@ import { AutocompleteInteraction, ChatInputCommandInteraction, GuildMember, Mess
 import BotClient from "../../client/BotClient";
 import Command from "../../structures/Command";
 import Category from "../../enums/Category";
-import { TRYOUTS_MODULE } from "../../constants/Tryout";
+import { TRYOUTS_MODULE, TRYOUT_REASON_MAX, TRYOUT_RESULTS, TRYOUT_RESULT_LABELS, ReadTryoutResult } from "../../constants/Tryout";
 import { TryoutCreatedMessage, TryoutNote } from "../../builder/TryoutView";
 import { TeamError } from "../../services/TeamService";
 import { Name } from "../../builder/TeamMoveView";
 
 /**
- * /tryout (J-0044): Probetraining im Tryout-Kanal des Teams anlegen, beenden, auflisten
- * und jemanden einladen (J-0053). Dürfen: Captain, Co-Captain und Manager des Teams sowie das
+ * /tryout (J-0044): Probetraining im Tryout-Kanal des Teams anlegen, beenden (mit Ergebnis und Grund, J-0055),
+ * auflisten, den Verlauf zeigen (history, J-0055) und jemanden einladen (J-0053). Dürfen: Captain, Co-Captain und Manager des Teams sowie das
  * Server-Team (Besitzer, „Server verwalten“, Server-Team-Rollen aus /einstellungen → Tryouts).
  * Die Texte und Namen ändert man in /einstellungen. Siehe docs/Teams.md.
  */
@@ -38,10 +38,25 @@ export default class Tryout extends Command {
             .addSubcommand((sub) =>
                 sub
                     .setName("end")
-                    .setDescription("Beendet ein Tryout")
+                    .setDescription("Beendet ein Tryout: ohne Ergebnis fragt ein Fenster nach Ergebnis und Grund")
                     .addStringOption((option) => option.setName("tryout").setDescription("Welches Tryout").setRequired(true).setAutocomplete(true))
+                    .addStringOption((option) =>
+                        option
+                            .setName("result")
+                            .setDescription("Wie es ausging (ohne Angabe fragt ein Fenster)")
+                            .setRequired(false)
+                            .addChoices(...TRYOUT_RESULTS.map((result) => ({ name: TRYOUT_RESULT_LABELS[result], value: result })))
+                    )
+                    .addStringOption((option) => option.setName("reason").setDescription("Grund (optional)").setRequired(false).setMaxLength(TRYOUT_REASON_MAX))
             )
             .addSubcommand((sub) => sub.setName("list").setDescription("Zeigt die laufenden Tryouts"))
+            .addSubcommand((sub) =>
+                sub
+                    .setName("history")
+                    .setDescription("Zeigt beendete Tryouts mit Ergebnis")
+                    .addUserOption((option) => option.setName("user").setDescription("Nur Tryouts dieser Person").setRequired(false))
+                    .addStringOption((option) => option.setName("team").setDescription("Nur dieses Team").setRequired(false).setAutocomplete(true))
+            )
             .addSubcommand((sub) =>
                 sub
                     .setName("invite")
@@ -72,27 +87,37 @@ export default class Tryout extends Command {
                     // Anlegen dauert (Kanal, Rechte, Thread, Mitglieder): erst antworten, dann arbeiten.
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-                    const { thread, look } = await service.Start(guild, { teamId, target, staff: member });
+                    const { thread, look, warning } = await service.Start(guild, { teamId, target, staff: member });
 
-                    return void (await interaction.editReply(TryoutCreatedMessage(look, thread.url) as never));
+                    return void (await interaction.editReply(TryoutCreatedMessage(look, thread.url, warning) as never));
                 }
 
                 case "end": {
+                    const id = Number(interaction.options.getString("tryout", true));
+                    const given = interaction.options.getString("result");
+                    const reason = interaction.options.getString("reason");
+
+                    // Ohne Ergebnis fragt das Fenster danach (es muss die erste Antwort sein; die Rechte prüft EndModalFor vorher).
+                    if (!given) return void (await interaction.showModal(await service.EndModalFor(guild, member, id, { reason })));
+
+                    if (!ReadTryoutResult(given)) throw new TeamError("Das Ergebnis kenne ich nicht.");
+
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-                    const id = Number(interaction.options.getString("tryout", true));
-                    const tryout = await this.client.teamTryouts.Get(id);
-
-                    if (!tryout || tryout.guildId !== guild.id || tryout.endedAt !== null) throw new TeamError("Dieses Tryout läuft nicht mehr.");
-                    if (!(await service.MayEnd(guild, tryout, member))) throw new TeamError("Dafür hast du kein Recht.");
-
-                    const { problems } = await service.End(guild, id);
-
-                    return void (await interaction.editReply(TryoutNote(problems.length ? `Das Tryout von <@${tryout.userId}> ist beendet. ${problems.join(" ")}` : `Das Tryout von <@${tryout.userId}> ist beendet.`, problems.length ? "warn" : "ok") as never));
+                    return void (await interaction.editReply({ ...(await service.EndWith(guild, member, { tryoutId: id, result: given, reason })), flags: MessageFlags.IsComponentsV2 } as never));
                 }
 
                 case "list": {
                     return void (await interaction.reply((await service.ListFor(guild, member)) as never));
+                }
+
+                case "history": {
+                    const user = interaction.options.getUser("user");
+                    const team = interaction.options.getString("team");
+
+                    if (team !== null && !/^\d{1,10}$/.test(team)) throw new TeamError("Dieses Team gibt es nicht.");
+
+                    return void (await interaction.reply((await service.History(guild, member, { teamId: team ? Number(team) : 0, userId: user?.id ?? "" })) as never));
                 }
 
                 case "invite": {

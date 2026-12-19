@@ -1,6 +1,7 @@
 import Model from "../structures/Model";
 import { TABLES, TableName } from "../constants/Database";
-import { ITryout } from "../interfaces/services/teams/ITryout";
+import { ITryout, ITryoutOutcome } from "../interfaces/services/teams/ITryout";
+import { ReadTryoutResult } from "../constants/Tryout";
 
 export interface ITeamTryoutRow {
     id: number;
@@ -12,6 +13,9 @@ export interface ITeamTryoutRow {
     staff_id: string;
     created_at: number | string;
     ended_at: number | string | null;
+    result?: string | null;
+    reason?: string | null;
+    ended_by?: string | null;
 }
 
 function ToTryout(row: ITeamTryoutRow): ITryout {
@@ -25,6 +29,9 @@ function ToTryout(row: ITeamTryoutRow): ITryout {
         staffId: row.staff_id,
         createdAt: Number(row.created_at),
         endedAt: row.ended_at === null || row.ended_at === undefined ? null : Number(row.ended_at),
+        result: ReadTryoutResult(row.result),
+        reason: row.reason ? String(row.reason) : null,
+        endedBy: row.ended_by ? String(row.ended_by) : null,
     };
 }
 
@@ -80,11 +87,67 @@ export default class TeamTryouts extends Model<ITeamTryoutRow> {
         return rows.map(ToTryout);
     }
 
-    /** Markiert als beendet. true: es lief noch (wer zuerst kommt, beendet). */
-    async End(id: number): Promise<boolean> {
-        const result = await this.db.Write(`UPDATE \`${this.Table}\` SET ended_at = ? WHERE id = ? AND ended_at IS NULL`, [Date.now(), id]);
+    /**
+     * Markiert als beendet, mit Ergebnis, Grund und wer beendet hat (J-0055; ohne Angabe bleiben sie NULL, etwa wenn der
+     * Kanal gelöscht wurde). true: es lief noch (wer zuerst kommt, beendet).
+     */
+    async End(id: number, outcome: Partial<ITryoutOutcome> = {}): Promise<boolean> {
+        const result = await this.db.Write(`UPDATE \`${this.Table}\` SET ended_at = ?, result = ?, reason = ?, ended_by = ? WHERE id = ? AND ended_at IS NULL`, [
+            Date.now(),
+            outcome.result ?? null,
+            outcome.reason ?? null,
+            outcome.endedBy ?? null,
+            id,
+        ]);
 
         return Number(result.affectedRows ?? 0) > 0;
+    }
+
+    /**
+     * Beendete Tryouts, das jüngste Ende zuerst (J-0055, /tryout history und die Warnung beim Anlegen). userId und
+     * teamIds schränken ein (teamIds: nur diese Teams; leer: keins); limit/offset für die Seiten.
+     */
+    async Ended(guildId: string, filter: { userId?: string; teamIds?: number[]; limit?: number; offset?: number } = {}): Promise<ITryout[]> {
+        if (filter.teamIds && !filter.teamIds.length) return [];
+
+        const where = ["guild_id = ?", "ended_at IS NOT NULL"];
+        const values: (string | number)[] = [guildId];
+
+        if (filter.userId) {
+            where.push("user_id = ?");
+            values.push(filter.userId);
+        }
+
+        if (filter.teamIds) {
+            where.push(`team_id IN (${filter.teamIds.map(() => "?").join(", ")})`);
+            values.push(...filter.teamIds);
+        }
+
+        const rows = await this.db.Query<ITeamTryoutRow>(`SELECT * FROM \`${this.Table}\` WHERE ${where.join(" AND ")} ORDER BY ended_at DESC, id DESC LIMIT ? OFFSET ?`, [...values, Math.max(1, filter.limit ?? 10), Math.max(0, filter.offset ?? 0)]);
+
+        return rows.map(ToTryout);
+    }
+
+    /** Wie viele beendete Tryouts es unter demselben Filter gibt (für die Seitenzahl). */
+    async CountEnded(guildId: string, filter: { userId?: string; teamIds?: number[] } = {}): Promise<number> {
+        if (filter.teamIds && !filter.teamIds.length) return 0;
+
+        const where = ["guild_id = ?", "ended_at IS NOT NULL"];
+        const values: (string | number)[] = [guildId];
+
+        if (filter.userId) {
+            where.push("user_id = ?");
+            values.push(filter.userId);
+        }
+
+        if (filter.teamIds) {
+            where.push(`team_id IN (${filter.teamIds.map(() => "?").join(", ")})`);
+            values.push(...filter.teamIds);
+        }
+
+        const row = await this.db.One<{ total: number | string | bigint }>(`SELECT COUNT(*) AS total FROM \`${this.Table}\` WHERE ${where.join(" AND ")}`, values);
+
+        return Number(row?.total ?? 0);
     }
 
     /** Das Team ist weg, der Eintrag geht per Cascade; hier nur für den Rückweg, falls das Anlegen scheitert. */

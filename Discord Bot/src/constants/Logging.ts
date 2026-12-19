@@ -61,6 +61,7 @@ export const LOG_EVENTS: readonly ILogEventInfo[] = [
     { key: "integrations", category: "server", name: "Integrations", hint: "Bots und Apps kommen dazu oder gehen", needs: "audit" },
     { key: "scheduled", category: "server", name: "Scheduled Events", hint: "Server-Events angelegt, geändert, abgesagt" },
     { key: "stage", category: "server", name: "Stage Instances", hint: "Eine Bühne geht auf oder zu" },
+    { key: "tryouts", category: "server", name: "Tryouts", hint: "Gestartet, beendet (mit Ergebnis) und Person in den Thread eingeladen" },
 
     // ---------- Sprache ----------
     { key: "voiceJoin", category: "voice", name: "Voice Join", hint: "" },

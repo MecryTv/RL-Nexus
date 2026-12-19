@@ -45,6 +45,8 @@ import {
 import { ILogSettings, LogCategoryId, LogTone } from "../interfaces/services/logging/ILogging";
 import { IsLogTarget, SendLog, WarmLogTarget } from "../utils/logtarget";
 import logger from "../utils/logger";
+import { TryoutDuration, TryoutResultText } from "../constants/Tryout";
+import type { TryoutResult } from "../interfaces/services/teams/ITryout";
 
 export class LogError extends Error {}
 
@@ -194,7 +196,8 @@ export default class LogService {
 
     /** Wohin ein Ereignis geht: sein eigenes Ziel, sonst das seiner Kategorie. */
     Target(settings: ILogSettings, key: string): string | null {
-        const event = settings.events[key];
+        // Ein Ereignis, das es beim Speichern der Einstellungen noch nicht gab (etwa „tryouts“), gilt als an ohne eigenen Kanal: das Ziel ist dann der Kanal der Kategorie.
+        const event = settings.events[key] ?? (LOG_EVENT_KEYS.includes(key) ? { on: true, channelId: null } : undefined);
 
         if (!event?.on) return null;
 
@@ -244,6 +247,34 @@ export default class LogService {
      */
     async Notice(guild: Guild, key: "integrations" | "memberJoin", title: string, lines: string[]): Promise<void> {
         await this.Post(guild, key, key === "memberJoin" ? "add" : "remove", title, lines).catch(() => undefined);
+    }
+
+    /**
+     * J-0055: Die Karten der Tryouts - gestartet, beendet (mit Ergebnis und Grund) und Person eingeladen - unter dem Ereignis
+     * „tryouts“. Der Grund steht hier, denn der Log-Kanal ist für das Server-Team; im Thread zeigt ihn nur das Studio. Wirft nie.
+     */
+    async Tryout(
+        guild: Guild,
+        kind: "started" | "ended" | "invited",
+        data: { userId: string; teamName: string; byId?: string | null; invitedId?: string; startedAt?: number; endedAt?: number; result?: TryoutResult | null; reason?: string | null; threadId?: string }
+    ): Promise<void> {
+        try {
+            const title = kind === "started" ? "🎯 Tryout gestartet" : kind === "ended" ? "🏁 Tryout beendet" : "📨 Person ins Tryout eingeladen";
+            const tone: LogTone = kind === "ended" ? "change" : "add";
+            const lines = [
+                `**Person** <@${data.userId}> · **Team** ${Shorten(data.teamName, 80)}`,
+                kind === "invited" && data.invitedId ? `**Eingeladen** <@${data.invitedId}>` : null,
+                kind === "ended" ? `**Ergebnis** ${TryoutResultText(data.result ?? null)}` : null,
+                data.byId ? `**${kind === "started" ? "Eingetragen von" : kind === "ended" ? "Beendet von" : "Eingeladen von"}** <@${data.byId}>` : kind === "ended" ? "**Beendet von** automatisch (Kanal gelöscht oder Dashboard)" : null,
+                kind === "ended" && data.reason ? `**Grund** ${Shorten(data.reason, 400)}` : null,
+                kind === "ended" && data.startedAt && data.endedAt ? `-# Dauer ${TryoutDuration(data.startedAt, data.endedAt)}` : null,
+                data.threadId ? `-# Thread <#${data.threadId}>` : null,
+            ];
+
+            await this.Post(guild, "tryouts", tone, title, lines);
+        } catch {
+            // Ein Log-Eintrag über einen fehlgeschlagenen Log-Eintrag hilft niemandem.
+        }
     }
 
     /**

@@ -54,6 +54,9 @@ import {
     TRYOUT_NAME_LABELS,
     TRYOUT_NAME_PLACEHOLDERS,
     TRYOUT_NAME_TEMPLATE_MAX,
+    TRYOUT_REASON_MAX,
+    CleanTryoutReason,
+    ReadTryoutResult,
     UnknownNamePlaceholders,
 } from "../constants/Tryout";
 import { MissingTryoutRights } from "../services/teams/Tryout";
@@ -70,6 +73,9 @@ import { GuildResources, IManageAccess, ManageGate } from "../utils/managegate";
 
 interface IBody {
     action?: unknown;
+    /** tryout.end (J-0055): Ergebnis (accepted, rejected, cancelled) und Grund, beide optional. */
+    result?: unknown;
+    reason?: unknown;
     /** categories.save: false, wenn im selben Speichern noch ein Team folgt (W-0026). */
     publish?: unknown;
     id?: unknown;
@@ -282,8 +288,8 @@ export function CheckTryout(input: unknown, guildId?: string): void {
 
         if (fields.accent !== undefined && (typeof fields.accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(fields.accent))) throw new TeamError("Die Farbe einer Nachricht muss wie #ff1e2d aussehen.");
 
-        for (const key of ["showCount", "showAvatar"]) {
-            if (fields[key] !== undefined && typeof fields[key] !== "boolean") throw new TeamError("Zähler und Avatar sind entweder an oder aus.");
+        for (const key of ["showCount", "showAvatar", "showReason"]) {
+            if (fields[key] !== undefined && typeof fields[key] !== "boolean") throw new TeamError("Zähler, Avatar und Grund sind entweder an oder aus.");
         }
 
         if (doc === undefined) continue;
@@ -468,7 +474,13 @@ export default class DashboardApiTeams extends Route {
 
             // J-0044: ein Tryout beenden (id = Tryout-ID aus der Liste). problems: was in Discord nicht klappte, das Tryout ist trotzdem zu.
             case "tryout.end": {
-                const result = await this.client.tryoutService.End(guild, id);
+                // J-0055: Ergebnis und Grund sind optional (das Dashboard fragt sie noch nicht); ein unbekanntes Ergebnis oder ein zu langer Grund wird abgewiesen, nicht still geändert.
+                const asked = body.result === undefined || body.result === null || body.result === "" ? null : ReadTryoutResult(body.result);
+
+                if (body.result !== undefined && body.result !== null && body.result !== "" && !asked) throw new TeamError("Das Ergebnis kenne ich nicht.");
+                if (CleanTryoutReason(body.reason).tooLong) throw new TeamError(`Der Grund ist zu lang: höchstens ${TRYOUT_REASON_MAX} Zeichen.`);
+
+                const result = await this.client.tryoutService.End(guild, id, { result: asked ?? undefined, reason: CleanTryoutReason(body.reason).reason, endedBy: actor.id });
 
                 logger.user(`🎯 Tryout ${id} auf ${guild.id} beendet (von ${actor.id})`);
 

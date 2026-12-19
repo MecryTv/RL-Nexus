@@ -12,7 +12,7 @@ import { ChannelType, Collection, Guild, GuildMember, MessageFlags, MessageType,
 import { IsModule, MissingParent, ModuleEffective, MODULE_IDS, PERMANENT_MODULES } from "../constants/Modules";
 import { MODULES } from "../dashboard/client/constants/Modules";
 import BotClient from "../client/BotClient";
-import TeamService, { NormalizeTeamSettings, TextName } from "../services/TeamService";
+import TeamService, { NormalizeTeamSettings, TeamError, TextName } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
 import { CutName, DefaultTryout, DefaultTryoutNames, DefaultTryoutMessages, TRYOUT_NAME_TEMPLATE_MAX, TryoutName, TryoutNamesOf, TryoutNameSample, UnknownNamePlaceholders, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName, BANNER_GLYPHS, FitParts, Fit } from "../builder/TryoutCard";
@@ -27,9 +27,12 @@ import { AreaOf, IsPanelModule, PANEL_AREAS, PANEL_MODULES } from "../services/s
 import { MAX_SECTION_FIELDS, PanelId, ReadPanelId } from "../services/settings/SettingsModel";
 import { ITeam } from "../interfaces/services/teams/ITeams";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
-import type { ITryout, ITryoutEntry, ITryoutSettings } from "../interfaces/services/teams/ITryout";
+import type { ITryout, ITryoutEntry, ITryoutOutcome, ITryoutSettings } from "../interfaces/services/teams/ITryout";
 import { TryoutsOn, TRYOUT_LIST_IMAGE, TRYOUT_LONG_MS, TRYOUT_PAGE_SIZE, TryoutDuration, TryoutListState, TryoutStatus } from "../constants/Tryout";
 import { ReadTryoutListId, TryoutAnswerMessage, TryoutAskMessage, TryoutEndedText, TryoutKeptText, TryoutListBannerInput, TryoutListId, TryoutListMessage, Plain } from "../builder/TryoutView";
+import { CleanTryoutReason, ReadTryoutResult, TRYOUT_REASON_MAX, TRYOUT_TAKEOVER_MS, TryoutResultText } from "../constants/Tryout";
+import { ModalTeams } from "../services/teams/Tryout";
+import { ReadTryoutHistoryId, ReadTryoutTakeId, TryoutHistoryId, TryoutNewModal } from "../builder/TryoutView";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import TryoutCommand from "../commands/user/Tryout";
@@ -348,6 +351,15 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
         saveFail: false,
         dbReady: true,
         rendered: [] as ITryoutBannerInput[],
+        /** Was an den LogService ging (J-0055). */
+        logs: [] as { kind: string; [key: string]: unknown }[],
+        /** Aufrufe von TeamService.SaveTeam (Übernahme in den Kader). */
+        saved: [] as { id: number; input: { players: { discordId: string | null; role: string }[] }; actor: string }[],
+        maxPlayers: 12,
+        saveTeamFail: null as null | string,
+        saveHold: null as null | { reached: () => void; open: Promise<void> },
+        /** Wer wie oft die Modulliste gelesen hat: für die Prüfung „matchups umgeschaltet“. */
+        syncs: 0,
     };
     const client = {
         galleryService: GALLERY,
@@ -367,6 +379,28 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
                 return { tryout: state.tryout };
             },
             Teams: async () => state.teams,
+            SaveTeam: async (_guild: unknown, id: number, input: { players: { discordId: string | null; role: string }[] }, actor: GuildMember) => {
+                const team = state.teams.find((entry) => entry.id === id);
+
+                if (!team) throw new TeamError("Dieses Team gibt es nicht.");
+                if (state.saveTeamFail) throw new TeamError(state.saveTeamFail);
+                // Wie CleanPlayers: ein Kader darf nicht über die Grenze wachsen.
+                if (input.players.length > state.maxPlayers && input.players.length > team.players.length) throw new TeamError(`Ein Team hat auf diesem Server höchstens ${state.maxPlayers} Spieler.`);
+
+                if (state.saveHold) {
+                    // Nur der erste Aufruf wartet am Tor; ein zweiter läuft durch (und würde sonst doppelt eintragen).
+                    const hold = state.saveHold;
+
+                    state.saveHold = null;
+                    hold.reached();
+                    await hold.open;
+                }
+
+                state.saved.push({ id, input: structuredClone(input), actor: actor.id });
+                state.teams = state.teams.map((entry) => (entry.id === id ? ({ ...entry, players: structuredClone(input.players) } as ITeam) : entry));
+
+                return state.teams.find((entry) => entry.id === id)!;
+            },
             Team: async (_guild: string, id: number) => {
                 const team = state.teams.find((entry) => entry.id === id);
 
@@ -383,9 +417,12 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
                 state.teams = state.teams.map((team) => (team.id === id ? { ...team, ...structuredClone(patch) } : team));
             },
         },
+        logService: {
+            Tryout: async (_guild: unknown, kind: string, data: Record<string, unknown>) => void state.logs.push({ kind, ...data }),
+        },
         teamTryouts: {
-            Create: async (input: Omit<ITryout, "id" | "createdAt" | "endedAt">) => {
-                const row: ITryout = { ...input, id: state.rows.length + 1, createdAt: Date.now(), endedAt: null };
+            Create: async (input: Omit<ITryout, "id" | "createdAt" | "endedAt" | "result" | "reason" | "endedBy">) => {
+                const row: ITryout = { ...input, id: state.rows.length + 1, createdAt: Date.now(), endedAt: null, result: null, reason: null, endedBy: null };
 
                 state.rows.push(row);
 
@@ -395,15 +432,25 @@ function Setup(options: { rights?: boolean; settings?: Partial<ITryoutSettings>;
             Active: async (guildId: string, teamId: number, userId: string) => state.rows.find((row) => row.guildId === guildId && row.teamId === teamId && row.userId === userId && row.endedAt === null) ?? null,
             OfGuild: async () => state.rows.filter((row) => row.endedAt === null),
             OfTeam: async (teamId: number) => state.rows.filter((row) => row.teamId === teamId && row.endedAt === null),
-            End: async (id: number) => {
+            End: async (id: number, outcome: Partial<ITryoutOutcome> = {}) => {
                 const row = state.rows.find((entry) => entry.id === id);
 
                 if (!row || row.endedAt !== null) return false;
 
                 row.endedAt = Date.now();
+                row.result = outcome.result ?? null;
+                row.reason = outcome.reason ?? null;
+                row.endedBy = outcome.endedBy ?? null;
 
                 return true;
             },
+            Ended: async (guildId: string, filter: { userId?: string; teamIds?: number[]; limit?: number; offset?: number } = {}) =>
+                state.rows
+                    .filter((row) => row.guildId === guildId && row.endedAt !== null && (!filter.userId || row.userId === filter.userId) && (!filter.teamIds || filter.teamIds.includes(row.teamId)))
+                    .sort((a, b) => b.endedAt! - a.endedAt! || b.id - a.id)
+                    .slice(filter.offset ?? 0, (filter.offset ?? 0) + (filter.limit ?? 10)),
+            CountEnded: async (guildId: string, filter: { userId?: string; teamIds?: number[] } = {}) =>
+                state.rows.filter((row) => row.guildId === guildId && row.endedAt !== null && (!filter.userId || row.userId === filter.userId) && (!filter.teamIds || filter.teamIds.includes(row.teamId))).length,
         },
     } as unknown as BotClient;
 
@@ -1881,7 +1928,15 @@ async function checkButtons(): Promise<void> {
     check("Fremder klickt „Tryout beenden“: kein Recht, Tryout läuft weiter", (await click(JANA, TryoutId("end", tryout.id))).includes("kein Recht") && state.rows[0]!.endedAt === null);
     check("Der Tryout-User selbst kann sich nicht beenden", (await click(MAX, TryoutId("end", tryout.id))).includes("kein Recht") && state.rows[0]!.endedAt === null);
     check("Der alte Knopf „ask“ gibt es nicht mehr (ignoriert)", (await click(LEA, "tryout:ask:" + tryout.id)) === "[]" && state.rows[0]!.endedAt === null);
-    check("„Tryout beenden“ im Thread beendet", (await click(LEA, TryoutId("end", tryout.id))).includes("beendet") && state.rows[0]!.endedAt !== null);
+
+    const endWindow = await click(LEA, TryoutId("end", tryout.id));
+
+    check("„Tryout beenden“ im Thread öffnet das Fenster mit Ergebnis-Auswahl und Grund (bis 500 Zeichen), beendet noch nichts", endWindow.includes(`"custom_id":"tryout:endmodal:${tryout.id}"`) && endWindow.includes('"custom_id":"result"') && endWindow.includes('"custom_id":"reason"') && endWindow.includes('"max_length":500') && state.rows[0]!.endedAt === null, endWindow.slice(0, 300));
+
+    const endSubmit = (userId: string, id: number, result: string | undefined, reason = "") =>
+        click(userId, TryoutId("endmodal", id), { isButton: () => false, isModalSubmit: () => true, fields: { getStringSelectValues: () => (result === undefined ? [] : [result]), getTextInputValue: () => reason } });
+
+    check("Fenster absenden beendet mit Ergebnis, Grund und Name der beendenden Person", (await endSubmit(LEA, tryout.id, "rejected", "zu selten online")).includes("Abgelehnt") && state.rows[0]!.endedAt !== null && state.rows[0]!.result === "rejected" && state.rows[0]!.reason === "zu selten online" && state.rows[0]!.endedBy === LEA);
     check("Alter Knopf: „läuft nicht mehr“", (await click(LEA, TryoutId("end", tryout.id))).includes("nicht mehr"));
     check("Fremde Custom-ID wird ignoriert", (await click(LEA, "tmove:end:1")) === "[]");
 
@@ -2306,7 +2361,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 function Entry(id: number, userName: string, teamId: number, teamName: string, age: number, staffId = "1002", staffName = "Lea"): ITryoutEntry {
-    return { id, guildId: GUILD, teamId, userId: String(5000 + id), channelId: "1", threadId: String(7000 + id), staffId, createdAt: NOW - age, endedAt: null, teamName, userName, userAvatar: null, staffName, threadUrl: "x" };
+    return { id, guildId: GUILD, teamId, userId: String(5000 + id), channelId: "1", threadId: String(7000 + id), staffId, createdAt: NOW - age, endedAt: null, result: null, reason: null, endedBy: null, teamName, userName, userAvatar: null, staffName, threadUrl: "x" };
 }
 
 async function checkList(): Promise<void> {
@@ -2566,7 +2621,7 @@ async function checkList(): Promise<void> {
         state.rows[3]!.createdAt = Date.now() - 5 * HOUR;
 
         const replies: any[] = [];
-        const click = async (userId: string, customId: string, kind: "button" | "select", values: string[] = []) => {
+        const click = async (userId: string, customId: string, kind: "button" | "select" | "modal", values: string[] = [], extra: object = {}) => {
             replies.length = 0;
 
             const interaction: any = {
@@ -2577,13 +2632,16 @@ async function checkList(): Promise<void> {
                 replied: false,
                 values,
                 deferUpdate: async () => void (interaction.deferred = true),
+                deferReply: async () => void (interaction.deferred = true),
                 editReply: async (payload: unknown) => void replies.push(payload),
                 reply: async (payload: unknown) => void replies.push(payload),
                 update: async (payload: unknown) => void replies.push(payload),
+                showModal: async (modal: any) => void replies.push({ modal: modal.toJSON() }),
                 isStringSelectMenu: () => kind === "select",
                 isRoleSelectMenu: () => false,
                 isButton: () => kind === "button",
-                isModalSubmit: () => false,
+                isModalSubmit: () => kind === "modal",
+                ...extra,
             };
 
             await service.Handle(interaction);
@@ -2651,10 +2709,14 @@ async function checkList(): Promise<void> {
         state.teams[0]!.players = keep;
         state.rows[0]!.staffId = LEA;
 
-        const done = await click(LEA, idOf(ask1, "do"), "button");
+        // J-0055: [Beenden] öffnet das Fenster (Ergebnis, Grund); beendet wird erst mit dem Absenden.
+        const opened = await click(LEA, idOf(ask1, "do"), "button");
 
-        check("[Beenden]: Tryout beendet, Bestätigung wörtlich (ohne Liste)", state.rows[0]!.endedAt !== null && flat(done) === "✅ Das Tryout von **Max** (Team Phoenix) wurde beendet.", flat(done));
-        check("[Beenden]: Bestätigung ohne Banner und ohne Datei", noFile(replies[0]));
+        check("[Beenden]: öffnet das Fenster mit Ergebnis und Grund, beendet noch nichts", opened.includes('"custom_id":"result"') && opened.includes("tryout:endmodal:") && state.rows[0]!.endedAt === null, opened.slice(0, 200));
+
+        const done = await click(LEA, TryoutId("endmodal", state.rows[0]!.id), "modal", [], { fields: { getStringSelectValues: () => ["cancelled"], getTextInputValue: () => "" } });
+
+        check("Fenster absenden: Tryout beendet, Bestätigung nennt das Ergebnis", state.rows[0]!.endedAt !== null && state.rows[0]!.result === "cancelled" && flat(done).includes("Abgebrochen"), flat(done));
         check("Zweiter Klick auf [Beenden]: „läuft nicht mehr“, nichts passiert doppelt", flat(await click(LEA, idOf(ask1, "do"), "button")).includes("läuft nicht mehr"));
 
         // Banner-Zahl sinkt beim Beenden: 4 Tryouts in 3 Teams → zwei beenden → 4/3, 3/2, 2/2.
@@ -3125,7 +3187,7 @@ async function checkSeparateModule(): Promise<void> {
         const onText = text(on);
 
         check("Info: fester Teil mit Regel, Befehlsblock, Tabelle „Wer darf was“ und Knöpfen, nach den Studio-Bausteinen", ["Hier nur Slash-Befehle, normale Nachrichten werden gelöscht.", "/tryout add", "/tryout invite", "/tryout end", "/tryout list", "/abmelden", "/abmeldungen", "Wer darf was", "tryout:new", "tryout:list", "tryout:absent"].every((part) => offText.includes(part)) && offText.indexOf("Ablauf") < offText.indexOf("Hier nur Slash-Befehle"), offText.slice(-1500));
-        check("Info: /tryout history gibt es noch nicht und steht nirgends", !offText.includes("history") && !onText.includes("history"));
+        check("Info: /tryout history steht im Befehlsblock und in „Wer darf was“", offText.includes("/tryout history") && onText.includes("/tryout history"));
         check("Info: Matchup-Knopf und /matchup nur bei aktivem Modul „matchups“", !offText.includes("tryout:matchups") && !offText.includes("/matchup") && onText.includes("tryout:matchups") && onText.includes("/matchup"));
 
         const table = TextsOf(off.components.map((part: any) => part.toJSON())).find((entry) => entry.includes("Wer darf was")) ?? "";
@@ -3300,6 +3362,494 @@ async function checkSeparateModule(): Promise<void> {
     }
 }
 
+/* ----------------------------------------------------------
+   J-0055 Teil 2: Ergebnis beim Beenden, Übernahme, Verlauf, Log, Aufräumen
+   ---------------------------------------------------------- */
+
+/** Ein nachgebauter Klick oder Fenster-Absender für Service.Handle. */
+function Clicker(world: Built, service: TryoutService, channelId = "1") {
+    const replies: any[] = [];
+    const click = async (userId: string, customId: string, kind: "button" | "select" | "modal" = "button", extra: Record<string, unknown> = {}): Promise<string> => {
+        replies.length = 0;
+
+        const interaction: any = {
+            customId,
+            guild: world.guild,
+            member: world.members.get(userId),
+            user: { id: userId },
+            channelId,
+            deferred: false,
+            replied: false,
+            values: [],
+            deferReply: async () => void (interaction.deferred = true),
+            deferUpdate: async () => void (interaction.deferred = true),
+            editReply: async (payload: unknown) => void replies.push(payload),
+            reply: async (payload: unknown) => void replies.push(payload),
+            update: async (payload: unknown) => void replies.push(payload),
+            showModal: async (modal: any) => void replies.push({ modal: modal.toJSON() }),
+            followUp: async (payload: unknown) => void replies.push(payload),
+            isStringSelectMenu: () => kind === "select",
+            isRoleSelectMenu: () => false,
+            isButton: () => kind === "button",
+            isModalSubmit: () => kind === "modal",
+            isFromMessage: () => false,
+            ...extra,
+        };
+
+        await service.Handle(interaction);
+
+        return json(replies.map((payload) => ({ ...payload, components: payload.components?.map((part: any) => part.toJSON?.() ?? part) })));
+    };
+    const endWith = (userId: string, id: number, result: string | undefined, reason = "") =>
+        click(userId, TryoutId("endmodal", id), "modal", { fields: { getStringSelectValues: () => (result === undefined ? [] : [result]), getTextInputValue: () => reason } });
+
+    return { click, endWith, replies };
+}
+
+/** Eine fertige beendete Zeile für Verlauf und Warnung. */
+function Done(state: { rows: ITryout[] }, over: Partial<ITryout> & { id: number; userId: string }): ITryout {
+    const row: ITryout = { guildId: GUILD, teamId: 1, channelId: "1", threadId: String(900 + over.id), staffId: LEA, createdAt: Date.now() - 20 * 86_400_000, endedAt: Date.now() - 10 * 86_400_000, result: "accepted", reason: null, endedBy: LEA, ...over } as ITryout;
+
+    state.rows.push(row);
+
+    return row;
+}
+
+function world0(): Guild {
+    return { id: GUILD } as unknown as Guild;
+}
+
+function checkResultPure(): void {
+    console.log("\n  — Ergebnis, Grund, Platzhalter (J-0055, rein) —");
+
+    check("Ergebnis: nur accepted, rejected, cancelled sind gültig", ["accepted", "rejected", "cancelled"].every((value) => ReadTryoutResult(value) === value));
+    check("Gegenprobe: alles andere ist null (leer, falsche Schreibweise, Zahl, null)", [undefined, null, "", "Accepted", "accepted ", "übernommen", "done", 1, {}].every((value) => ReadTryoutResult(value) === null));
+    check("Ergebnis in Worten: Übernommen, Abgelehnt, Abgebrochen; ohne Ergebnis „Beendet“", TryoutResultText("accepted") === "Übernommen" && TryoutResultText("rejected") === "Abgelehnt" && TryoutResultText("cancelled") === "Abgebrochen" && TryoutResultText(null) === "Beendet");
+
+    const exact = CleanTryoutReason("a".repeat(TRYOUT_REASON_MAX));
+    const over = CleanTryoutReason("a".repeat(TRYOUT_REASON_MAX + 1));
+
+    check("Grund: genau 500 Zeichen sind in Ordnung", TRYOUT_REASON_MAX === 500 && exact.reason?.length === 500 && !exact.tooLong);
+    check("Gegenprobe: 501 Zeichen sind zu lang", over.tooLong && over.reason?.length === 500);
+    check("Grund: leer oder nur Leerzeichen ist null; Umbrüche werden vereinheitlicht und getrimmt", CleanTryoutReason("   ").reason === null && CleanTryoutReason(undefined).reason === null && CleanTryoutReason(" ab\r\ncd \r").reason === "ab\ncd");
+
+    const only = (key: string) => TRYOUT_PLACEHOLDERS.filter((entry) => entry.key === key);
+
+    check("Platzhalter {result} und {reason} gibt es nur im Abschluss", only("result").length > 0 && only("reason").length > 0 && [...only("result"), ...only("reason")].every((entry) => json(entry).includes("closing") && !json(entry).includes("thread") && !json(entry).includes("channel")), json([...only("result"), ...only("reason")]));
+    check("FillTryout kennt sie: bekannte Werte werden eingesetzt, ein unbekannter Platzhalter bleibt stehen", FillTryout("{result}: {reason} {nope}", { result: "Übernommen", reason: "gut" }) === "Übernommen: gut {nope}");
+    check("Abschluss: „Grund im Thread zeigen“ ist standardmäßig aus", DefaultTryoutMessages().closing.showReason === false);
+
+    const kept = TryoutMessagesOf({ closing: { showReason: true } }, undefined);
+    const again = TryoutMessagesOf({ closing: { doc: DefaultTryoutMessages().closing.doc } }, kept);
+    const junk = TryoutMessagesOf({ closing: { showReason: "ja" } }, kept);
+
+    check("showReason: gespeichert wird true, bleibt beim nächsten Speichern ohne Feld erhalten", kept.closing.showReason === true && again.closing.showReason === true);
+    check("Gegenprobe: ein Wert, der kein Boolean ist, ändert nichts", junk.closing.showReason === true && TryoutMessagesOf({ closing: { showReason: "ja" } }, undefined).closing.showReason === false);
+
+    const run = (showReason: unknown) => {
+        try {
+            CheckTryout({ messages: { closing: { showReason, doc: { blocks: [] } } } }, GUILD);
+
+            return "";
+        } catch (error) {
+            return (error as Error).message;
+        }
+    };
+
+    check("Dashboard-Prüfung: showReason muss ein Boolean sein", run("ja") !== "" && run("ja").includes("an oder aus"), run("ja"));
+    check("Gegenprobe: ein Boolean wird nicht wegen showReason abgewiesen", !run(true).includes("an oder aus"), run(true));
+}
+
+async function checkResultEnd(): Promise<void> {
+    console.log("\n  — Beenden mit Ergebnis (J-0055) —");
+
+    const { world, state, service } = Setup();
+    const { click, endWith } = Clicker(world, service);
+
+    await service.EnsureGuild(world.guild);
+
+    const start = async (userId: string) => (await service.Start(world.guild, { teamId: 1, target: who(world, userId), staff: who(world, LEA) })).tryout;
+
+    const first = await start(MAX);
+    const windowText = await click(LEA, TryoutId("end", first.id));
+
+    check("Fenster: Auswahl mit den drei Ergebnissen, Grund bis 500 Zeichen und nicht Pflicht", ["accepted", "rejected", "cancelled"].every((value) => windowText.includes(`"value":"${value}"`)) && windowText.includes('"max_length":500') && windowText.includes('"required":false'), windowText.slice(0, 400));
+
+    const row = state.rows.find((entry) => entry.id === first.id)!;
+
+    check("Ohne Ergebnis: Hinweis, Tryout läuft weiter", (await endWith(LEA, first.id, undefined)).includes("Wähle aus") && row.endedAt === null);
+    check("Gegenprobe: ein unbekanntes Ergebnis wird abgewiesen, nichts beendet", (await endWith(LEA, first.id, "gewonnen")).includes("Wähle aus") && (await endWith(LEA, first.id, "ACCEPTED")).includes("Wähle aus") && row.endedAt === null);
+    check("Grund mit 501 Zeichen: abgewiesen, Tryout läuft weiter", (await endWith(LEA, first.id, "rejected", "g".repeat(501))).includes("lang") && row.endedAt === null);
+    check("Fremde ohne Recht: abgewiesen, Tryout läuft weiter", (await endWith(JANA, first.id, "rejected")).includes("Recht") && row.endedAt === null);
+
+    const sent = await endWith(LEA, first.id, "rejected", `  ${"g".repeat(500)}  `);
+
+    check("Genau 500 Zeichen Grund gehen, mit Ergebnis gespeichert", row.result === "rejected" && row.reason === "g".repeat(500) && row.endedBy === LEA && row.endedAt !== null, sent.slice(0, 300));
+    check("Kein Übernahme-Panel bei „Abgelehnt“", !sent.includes("In Kader übernehmen"));
+
+    // Dienst-Ebene
+    const second = await start(JANA);
+
+    await service.End(world.guild, second.id);
+
+    const plain = state.rows.find((entry) => entry.id === second.id)!;
+
+    check("End ohne Ergebnis (Dashboard alt): result, reason, ended_by bleiben leer", plain.result === null && plain.reason === null && plain.endedBy === null && plain.endedAt !== null);
+
+    const third = await start(MAX);
+
+    await service.End(world.guild, third.id, { result: "bogus" as never, reason: "x".repeat(900), endedBy: LEA });
+
+    const cut = state.rows.find((entry) => entry.id === third.id)!;
+
+    check("Gegenprobe: End nimmt nie ein falsches Ergebnis oder einen Grund über 500 Zeichen in die Datenbank", cut.result === null && (cut.reason?.length ?? 0) <= 500, `${cut.result} / ${cut.reason?.length}`);
+
+    // Log
+    const ended = state.logs.filter((entry) => entry.kind === "ended");
+
+    check("Log: gestartet bei jedem Anlegen, beendet bei jedem Beenden (mit Ergebnis und wer)", state.logs.filter((entry) => entry.kind === "started").length === 3 && ended.length === 3 && ended[0]!.result === "rejected" && ended[1]!.result === null, json(state.logs));
+
+    // Platzhalter im Abschluss
+    const closingDoc = { blocks: [{ type: "text", body: "Ergebnis: {result} | Grund: [{reason}]" }] } as unknown as IMessageDoc;
+
+    for (const show of [false, true]) {
+        const fresh = Setup();
+
+        fresh.state.tryout = { ...fresh.state.tryout, messages: { ...fresh.state.tryout.messages, closing: { ...fresh.state.tryout.messages.closing, doc: closingDoc, showReason: show } } };
+
+        await fresh.service.EnsureGuild(fresh.world.guild);
+
+        const tryout = (await fresh.service.Start(fresh.world.guild, { teamId: 1, target: who(fresh.world, MAX), staff: who(fresh.world, LEA) })).tryout;
+
+        await fresh.service.End(fresh.world.guild, tryout.id, { result: "accepted", reason: "Starke Mechanik", endedBy: LEA });
+
+        const everything = json(fresh.world.channels.get(tryout.threadId) ?? "") + json([...fresh.world.channels.values()].map((channel: any) => channel.sent?.map((message: any) => message.text)));
+
+        check(show ? "Abschluss mit „Grund zeigen“ an: der Grund steht im Thread" : "Abschluss mit „Grund zeigen“ aus (Standard): der Grund steht nicht im Thread", show ? everything.includes("Grund: [Starke Mechanik]") : everything.includes("Ergebnis: Übernommen") && !everything.includes("Starke Mechanik"), everything.slice(0, 300));
+    }
+}
+
+async function checkTakeover(): Promise<void> {
+    console.log("\n  — In Kader übernehmen (J-0055) —");
+
+    const { world, state, service } = Setup();
+    const { click, endWith } = Clicker(world, service);
+
+    await service.EnsureGuild(world.guild);
+
+    const start = async (userId: string) => (await service.Start(world.guild, { teamId: 1, target: who(world, userId), staff: who(world, LEA) })).tryout;
+    const ids = (output: string) => [...output.matchAll(/"custom_id":"(tryout:take:[^"]+)"/g)].map((match) => match[1]!);
+
+    const one = await start(MAX);
+    const panel = await endWith(LEA, one.id, "accepted", "stark");
+
+    check("Übernommen (Captain): Panel mit Rollenauswahl und „In Kader übernehmen“", panel.includes("In Kader übernehmen") && panel.includes("Trial"), panel.slice(0, 400));
+    check("… das Tryout ist schon beendet, der Kader noch unverändert (erst beenden, dann SaveTeam)", state.rows[0]!.endedAt !== null && state.rows[0]!.result === "accepted" && state.saved.length === 0);
+
+    const two = await start(JANA);
+    const cancelled = await endWith(LEA, two.id, "cancelled");
+
+    check("Gegenprobe: bei Abgebrochen kein Panel", !cancelled.includes("tryout:take:"));
+
+    const three = await start(MAX);
+
+    state.rows.find((row) => row.id === three.id)!.staffId = TOM;
+
+    const forTom = await endWith(TOM, three.id, "accepted");
+
+    check("Stamm-Spieler (Tom) darf nicht beenden: kein Panel", !forTom.includes("tryout:take:"), forTom.slice(0, 300));
+
+    const adminPanel = await endWith(ADMIN, (await start(JANA)).id, "accepted");
+    const managerSeed = await start(MAX);
+    const managerPanel = await endWith(NICO, managerSeed.id, "accepted");
+
+    check("Server-Team (Admin) und Manager bekommen das Panel", adminPanel.includes("In Kader übernehmen") && managerPanel.includes("In Kader übernehmen"));
+
+    const doId = ids(panel).find((id) => id.startsWith("tryout:take:do:"))!;
+    const selId = ids(panel).find((id) => id.startsWith("tryout:take:sel:"))!;
+
+    check("Custom-IDs: take:do:<tryout>:<rolle>, Standard trial", doId === `tryout:take:do:${one.id}:trial` && selId === `tryout:take:sel:${one.id}:trial`, doId);
+    check("ReadTryoutTakeId: liest richtig, lehnt Unsinn und Führungsrollen ab", ReadTryoutTakeId(doId)?.role === "trial" && ReadTryoutTakeId("tryout:take:do:5:captain") === null && ReadTryoutTakeId("tryout:take:evil:5:trial") === null && ReadTryoutTakeId("tryout:take:do:x:trial") === null && ReadTryoutTakeId("tryout:end:5") === null);
+
+    check("Stamm-Spieler (Tom) mit der ID: kein Recht, nichts eingetragen", (await click(TOM, doId)).includes("Recht") && state.saved.length === 0);
+    check("Fremde (Jana) mit der ID: kein Recht, nichts eingetragen", (await click(JANA, doId)).includes("Recht") && state.saved.length === 0);
+    check("Direkt am Dienst: Tom darf nicht", (await fail(() => service.Takeover(world.guild, { tryoutId: one.id, role: "trial", staff: who(world, TOM) }))).includes("Recht") && state.saved.length === 0);
+
+    const picked = await click(LEA, selId, "select", { values: ["player"] });
+
+    check("Rolle wählen: der Knopf trägt die Rolle, noch nichts eingetragen", picked.includes(`tryout:take:do:${one.id}:player`) && state.saved.length === 0, picked.slice(0, 300));
+    check("Gegenprobe: eine unbekannte Rolle im Menü fällt auf die vorige zurück", (await click(LEA, selId, "select", { values: ["captain"] })).includes(`tryout:take:do:${one.id}:trial`));
+    check("Unbekannte Rolle direkt am Dienst: abgewiesen", (await fail(() => service.Takeover(world.guild, { tryoutId: one.id, role: "captain" as never, staff: who(world, LEA) }))) !== "" && state.saved.length === 0);
+
+    const running = await start(JANA);
+
+    check("Ein laufendes Tryout lässt sich nicht übernehmen", (await fail(() => service.Takeover(world.guild, { tryoutId: running.id, role: "trial", staff: who(world, LEA) }))) !== "" && state.saved.length === 0);
+    check("Auch ein mit „Abgebrochen“ beendetes nicht", (await fail(() => service.Takeover(world.guild, { tryoutId: two.id, role: "trial", staff: who(world, LEA) }))) !== "" && state.saved.length === 0);
+
+    const done = await click(LEA, `tryout:take:do:${one.id}:player`);
+
+    check("Übernehmen: SaveTeam bekommt den Kader plus die Person als Spieler (von Lea)", state.saved.length === 1 && state.saved[0]!.actor === LEA && state.saved[0]!.id === 1 && state.saved[0]!.input.players.some((player) => player.discordId === MAX && player.role === "player"), json(state.saved));
+    check("… die bisherigen Einträge bleiben dabei", [LEA, TOM, NICO].every((id) => state.saved[0]!.input.players.some((player) => player.discordId === id)));
+    check("… die Antwort ersetzt das Panel durch eine Bestätigung ohne Knöpfe", !done.includes("tryout:take:"), done.slice(0, 200));
+
+    check("Zweiter Klick: kein zweiter Eintrag", (await click(LEA, `tryout:take:do:${one.id}:trial`)) !== "" && state.saved.length === 1 && state.teams[0]!.players.filter((player) => player.discordId === MAX).length === 1);
+
+    // Gleichzeitig: der zweite Klick kommt, während der erste noch im Speichern steckt (Tor statt Wartezeit)
+    const racing = Setup();
+
+    await racing.service.EnsureGuild(racing.world.guild);
+
+    const raceStart = await racing.service.Start(racing.world.guild, { teamId: 1, target: who(racing.world, MAX), staff: who(racing.world, LEA) });
+
+    await racing.service.End(racing.world.guild, raceStart.tryout.id, { result: "accepted", endedBy: LEA });
+
+    let reach!: () => void;
+    let release!: () => void;
+    const reached = new Promise<void>((resolve) => (reach = resolve));
+    const open = new Promise<void>((resolve) => (release = resolve));
+
+    racing.state.saveHold = { reached: reach, open };
+
+    const firstClick = racing.service.Takeover(racing.world.guild, { tryoutId: raceStart.tryout.id, role: "trial", staff: who(racing.world, LEA) });
+
+    await reached;
+
+    const secondClick = await fail(() => racing.service.Takeover(racing.world.guild, { tryoutId: raceStart.tryout.id, role: "trial", staff: who(racing.world, LEA) }));
+
+    release();
+    await firstClick;
+
+    check("Zwei Klicks gleichzeitig: der zweite wird abgewiesen, der Kader bekommt genau einen Eintrag", secondClick !== "" && racing.state.saved.length === 1 && racing.state.teams[0]!.players.filter((player) => player.discordId === MAX).length === 1, secondClick);
+
+    // Limit
+    const limited = Setup();
+
+    await limited.service.EnsureGuild(limited.world.guild);
+
+    const limitStart = await limited.service.Start(limited.world.guild, { teamId: 1, target: who(limited.world, MAX), staff: who(limited.world, LEA) });
+
+    await limited.service.End(limited.world.guild, limitStart.tryout.id, { result: "accepted", endedBy: LEA });
+    limited.state.maxPlayers = limited.state.teams[0]!.players.length;
+
+    const limitMessage = await fail(() => limited.service.Takeover(limited.world.guild, { tryoutId: limitStart.tryout.id, role: "player", staff: who(limited.world, LEA) }));
+
+    check("Kaderlimit erreicht: klarer Hinweis, der Kader bleibt wie er war", limitMessage.includes("höchstens") && limited.state.saved.length === 0, limitMessage);
+
+    limited.state.maxPlayers = 12;
+    limited.state.saveTeamFail = "Dir fehlt die Rolle des Teams.";
+
+    check("Ein anderer Fehler von SaveTeam kommt als Hinweis an", (await fail(() => limited.service.Takeover(limited.world.guild, { tryoutId: limitStart.tryout.id, role: "player", staff: who(limited.world, LEA) }))).includes("Rolle des Teams") && limited.state.saved.length === 0);
+
+    limited.state.saveTeamFail = null;
+
+    await limited.service.Takeover(limited.world.guild, { tryoutId: limitStart.tryout.id, role: "player", staff: who(limited.world, LEA) });
+
+    check("… und danach, ohne Hindernis, geht es", limited.state.saved.length === 1);
+
+    // Frist
+    const late = Setup();
+
+    await late.service.EnsureGuild(late.world.guild);
+
+    const lateStart = await late.service.Start(late.world.guild, { teamId: 1, target: who(late.world, MAX), staff: who(late.world, LEA) });
+
+    await late.service.End(late.world.guild, lateStart.tryout.id, { result: "accepted", endedBy: LEA });
+    late.state.rows[0]!.endedAt = Date.now() - TRYOUT_TAKEOVER_MS - 60_000;
+
+    check("Zu lange her (über eine Stunde): nicht mehr über das Panel", (await fail(() => late.service.Takeover(late.world.guild, { tryoutId: lateStart.tryout.id, role: "trial", staff: who(late.world, LEA) }))) !== "" && late.state.saved.length === 0);
+
+    // Modul aus
+    state.modules = ["teams"];
+
+    check("Modul „Tryouts“ aus: auch das Übernehmen geht nicht", (await fail(() => service.Takeover(world.guild, { tryoutId: managerSeed.id, role: "trial", staff: who(world, NICO) }))) !== "");
+}
+
+async function checkHistory(): Promise<void> {
+    console.log("\n  — /tryout history und frühere Tryouts (J-0055) —");
+
+    const { world, state, service } = Setup();
+    const text = (payload: { components: unknown[] }) => json(payload.components.map((part: any) => part.toJSON()));
+
+    await service.EnsureGuild(world.guild);
+
+    const mika = world.person("3000", "Mika");
+    const jonas = world.person("3001", "Jonas");
+    const lea2 = world.person("3002", "Lea2");
+
+    state.teams.push(Team(3, "Team Nova2", { roleId: null, players: [{ discordId: NICO, role: "captain" }, { discordId: JANA, role: "player" }] as never }));
+    Done(state, { id: 1, userId: mika.id, result: "accepted", reason: "Starke Mechanik", endedBy: LEA });
+    Done(state, { id: 2, userId: jonas.id, result: "rejected", reason: "zu selten online", endedBy: NICO, endedAt: Date.now() - 12 * 86_400_000, createdAt: Date.now() - 17 * 86_400_000 });
+    Done(state, { id: 3, userId: lea2.id, result: "cancelled", reason: null, endedBy: LEA, endedAt: Date.now() - 14 * 86_400_000, createdAt: Date.now() - 16 * 86_400_000 });
+    Done(state, { id: 4, userId: mika.id, teamId: 3, result: "rejected", reason: "anderes Team, geheim", endedBy: NICO });
+
+    const lead = text(await service.History(world.guild, who(world, LEA)));
+
+    check("Captain: sieht die Tryouts seines Teams mit Ergebnis", lead.includes("Mika") && lead.includes("Jonas") && lead.includes("Lea2") && lead.includes("Übernommen") && lead.includes("Abgelehnt") && lead.includes("Abgebrochen"), lead.slice(0, 600));
+    check("… mit dem Grund (Führung)", lead.includes("zu selten online") && lead.includes("Starke Mechanik"));
+    check("Gegenprobe: Tryouts eines Teams, in dessen Kader Lea nicht steht, fehlen", !lead.includes("anderes Team") && !lead.includes("Nova2"));
+    check("Reihenfolge: neueste zuerst (Mika vor Jonas vor Lea2)", lead.indexOf("Mika") < lead.indexOf("Jonas") && lead.indexOf("Jonas") < lead.indexOf("Lea2"));
+
+    const squad = text(await service.History(world.guild, who(world, TOM)));
+
+    check("Stamm-Spieler (Tom): sieht den Verlauf, aber nie den Grund", squad.includes("Jonas") && !squad.includes("zu selten online") && !squad.includes("Starke Mechanik"), squad.slice(0, 600));
+
+    const both = text(await service.History(world.guild, who(world, NICO)));
+
+    check("Nico (Manager Team 1, Captain Nova2): sieht beide Teams samt Gründen", both.includes("anderes Team, geheim") && both.includes("zu selten online"));
+
+    const janaView = text(await service.History(world.guild, who(world, JANA)));
+
+    check("Jana (nur Spielerin in Nova2): sieht Nova2, den Grund dort nicht", janaView.includes("Mika") && !janaView.includes("geheim") && !janaView.includes("Jonas"));
+
+    const admin = text(await service.History(world.guild, who(world, ADMIN)));
+
+    check("Server-Team (Admin): sieht alle Teams samt Gründen", admin.includes("anderes Team, geheim") && admin.includes("zu selten online"));
+    check("Wer in keinem Kader steht (Max): abgewiesen", (await fail(() => service.History(world.guild, who(world, MAX)))) !== "");
+    check("Team-Filter auf ein fremdes Team: abgewiesen; auf das eigene geht", (await fail(() => service.History(world.guild, who(world, LEA), { teamId: 3 }))) !== "" && text(await service.History(world.guild, who(world, LEA), { teamId: 1 })).includes("Mika"));
+
+    const filtered = text(await service.History(world.guild, who(world, ADMIN), { userId: mika.id }));
+
+    check("Person-Filter: Mika hat zwei, Jonas fehlt", filtered.includes("Mika") && filtered.includes("Nova2") && !filtered.includes("Jonas"));
+
+    // Seiten
+    const paged = Setup();
+    const people = Array.from({ length: 23 }, (_value, index) => paged.world.person(String(4000 + index), `P${String(index).padStart(2, "0")}`));
+
+    await paged.service.EnsureGuild(paged.world.guild);
+
+    for (const [index, person] of people.entries()) Done(paged.state, { id: index + 1, userId: person.id, endedAt: Date.now() - (index + 1) * 3_600_000, createdAt: Date.now() - (index + 3) * 3_600_000 });
+
+    const pager = Clicker(paged.world, paged.service);
+    const page1 = text(await paged.service.History(paged.world.guild, who(paged.world, LEA)));
+    const idsOf = (output: string) => [...output.matchAll(/"custom_id":"(tryout:h:[^"]+)"/g)].map((match) => match[1]!);
+
+    check("Seiten: 23 beendete Tryouts → Seite 1 mit 10 Zeilen, P00 zuerst, P10 noch nicht", page1.includes("P00") && page1.includes("P09") && !page1.includes("P10"), page1.slice(0, 300));
+
+    const next = idsOf(page1).find((id) => id.split(":")[3] === "2");
+
+    check("Es gibt einen Knopf auf Seite 2", next !== undefined);
+
+    if (next) {
+        const second = await pager.click(LEA, next);
+
+        check("▶ führt auf Seite 2 (P10 bis P19)", second.includes("P10") && second.includes("P19") && !second.includes("P09"));
+        check("Fremde klicken in Leas Verlauf: abgewiesen", !(await pager.click(NICO, next)).includes("P10"));
+    }
+
+    check("ReadTryoutHistoryId: liest richtig, lehnt Unsinn ab", ReadTryoutHistoryId(TryoutHistoryId({ owner: LEA, page: 2, teamId: 3, userId: "55" }))?.userId === "55" && ReadTryoutHistoryId("tryout:h:x:1:1:1") === null && ReadTryoutHistoryId("tryout:l:page:1:1:1") === null);
+
+    state.modules = ["teams"];
+
+    check("Modul „Tryouts“ aus: kein Verlauf", (await fail(() => service.History(world.guild, who(world, LEA)))) !== "");
+
+    // Warnung beim Anlegen
+    const warn = Setup();
+
+    await warn.service.EnsureGuild(warn.world.guild);
+    Done(warn.state, { id: 1, userId: MAX, teamId: 1, result: "rejected", endedAt: Date.UTC(2026, 10, 25, 12) });
+    Done(warn.state, { id: 2, userId: JANA, teamId: 2, result: "accepted" });
+
+    const again = await warn.service.Start(warn.world.guild, { teamId: 1, target: who(warn.world, MAX), staff: who(warn.world, LEA) });
+
+    check("Anlegen mit früherem Tryout: Warnung mit Datum und Ergebnis, das Anlegen klappt trotzdem", String(again.warning).includes("25.11.2026") && String(again.warning).includes("Abgelehnt") && warn.state.rows.some((row) => row.id === again.tryout.id && row.endedAt === null), String(again.warning));
+
+    const clean = await warn.service.Start(warn.world.guild, { teamId: 1, target: who(warn.world, JANA), staff: who(warn.world, LEA) });
+
+    check("Gegenprobe: ohne früheres Tryout bei diesem Team keine Warnung", !clean.warning);
+
+    // Befehle
+    const command = new TryoutCommand({} as never).data.toJSON() as any;
+    const subs = Object.fromEntries(command.options.map((option: any) => [option.name, option]));
+    const optionNames = (name: string) => (subs[name]?.options ?? []).map((option: any) => `${option.name}${option.required ? "*" : ""}`).join(",");
+
+    check("/tryout history: Option user und team (beide frei)", optionNames("history") === "user,team", optionNames("history"));
+    check("/tryout end: tryout (Pflicht), result mit 3 Auswahlpunkten, reason bis 500 Zeichen", optionNames("end") === "tryout*,result,reason" && subs.end.options[1].choices.map((choice: any) => choice.value).join(",") === "accepted,rejected,cancelled" && subs.end.options[2].max_length === 500, optionNames("end"));
+}
+
+async function checkLogAndCleanup(): Promise<void> {
+    console.log("\n  — Tryout-Log, Aufräumen, Matchups, Fenster (J-0055) —");
+
+    // SyncRights: Rolle aus dem Server-Team nehmen
+    {
+        const { world, state, service } = Setup();
+
+        state.tryout = { ...state.tryout, staffRoles: [EXTRA, EXTRA2] };
+        world.guild.roles.cache.set(EXTRA2, { id: EXTRA2, name: "Scouts" } as never);
+
+        await service.EnsureGuild(world.guild);
+        await service.EnsureGuild(world.guild);
+
+        const channel = world.guild.channels.cache.get(state.teams[0]!.channels.tryoutChannelId!) as any;
+        const map: Map<string, Record<string, boolean>> = channel.permissionOverwrites.map;
+
+        check("Server-Team: beide Rollen stehen im Kanal", map.has(EXTRA) && map.has(EXTRA2));
+
+        state.tryout = { ...state.tryout, staffRoles: [EXTRA] };
+
+        await service.EnsureGuild(world.guild);
+
+        check("Rolle aus staffRoles entfernt: ihr Eintrag im Kanal ist weg", !map.has(EXTRA2));
+        check("Gegenprobe: die verbliebene Server-Team-Rolle, Team-Rolle und @everyone bleiben", map.has(EXTRA) && map.has(ROLE) && map.has(GUILD));
+    }
+
+    // Matchups umgeschaltet
+    {
+        const { world, state, service } = Setup();
+
+        await service.EnsureGuild(world.guild);
+
+        const infos = () => state.teams.map((team) => (world.guild.channels.cache.get(team.channels.tryoutChannelId!) as any).sent[0]);
+        const edits = () => infos().reduce((sum, message) => sum + (message?.edits ?? 0), 0);
+        const base = edits();
+
+        state.modules = ["teams", "tryouts", "matchups"];
+
+        const updated = await service.OnMatchupsToggled(GUILD);
+
+        check("Matchups eingeschaltet: die Info aller Teams wird neu geschrieben", updated === 2 && edits() === base + 2 && infos().every((message) => message.text.includes("tryout:matchups")), `${updated} / ${edits() - base}`);
+
+        state.modules = ["teams"];
+
+        const quiet = edits();
+
+        check("Gegenprobe: ist „Tryouts“ aus, bleibt alles stehen", (await service.OnMatchupsToggled(GUILD)) === 0 && edits() === quiet);
+    }
+
+    // Fenster „Tryout anlegen“ bei vielen Teams
+    {
+        const teams = Array.from({ length: 30 }, (_value, index) => Team(index + 1, `Team ${index + 1}`, { players: [{ discordId: index + 1 === 7 ? LEA : "5000", role: "captain" }] as never }));
+        const shown = ModalTeams(teams, { userId: LEA });
+
+        check("Über 25 Teams: nie mehr als 25, mit Hinweis (more)", shown.teams.length === 25 && shown.more);
+        check("… die eigenen Teams (7) zuerst", shown.teams[0]!.id === 7, shown.teams.slice(0, 3).map((team) => team.id).join(","));
+        check("Gegenprobe: bis 25 Teams alle, ohne Hinweis", ModalTeams(teams.slice(0, 25), { userId: LEA }).teams.length === 25 && !ModalTeams(teams.slice(0, 25), { userId: LEA }).more);
+
+        const withHint = JSON.stringify(TryoutNewModal(shown.teams.map((team) => ({ id: team.id, name: team.name })), true).toJSON());
+        const without = JSON.stringify(TryoutNewModal([{ id: 1, name: "Team 1" }], false).toJSON());
+
+        check("Fenster: mit more der Hinweis auf /tryout add, ohne nicht", withHint.includes("/tryout add") && !without.includes("/tryout add"));
+    }
+
+    // Migration 066
+    {
+        const dir = join(process.cwd(), "src", "database", "migrations");
+        const sql = readFileSync(join(dir, "066_tryout_result.sql"), "utf8");
+        const code = sql.replace(/^--.*$/gm, "");
+
+        check("Migration 066: result, reason (500) und ended_by auf team_tryouts, alle mit IF NOT EXISTS", /ALTER TABLE team_tryouts/.test(code) && /ADD COLUMN IF NOT EXISTS result\s+VARCHAR\(16\)[^,]*NULL/.test(code) && /ADD COLUMN IF NOT EXISTS reason\s+VARCHAR\(500\)[^,]*NULL/.test(code) && /ADD COLUMN IF NOT EXISTS ended_by\s+VARCHAR\(20\)[^,]*NULL/.test(code), code);
+        check("Migration 066: jedes ADD hat IF NOT EXISTS, nichts wird gelöscht oder überschrieben", (code.match(/\bADD\b/g) ?? []).length === (code.match(/ADD (COLUMN|KEY) IF NOT EXISTS/g) ?? []).length && !/DROP|DELETE|UPDATE|TRUNCATE|DEFAULT/i.test(code));
+        check(
+            "Gegenprobe zur Prüfung selbst: ein ADD ohne IF NOT EXISTS würde auffallen",
+            ((): boolean => {
+                const bad = "ALTER TABLE t ADD COLUMN IF NOT EXISTS a INT NULL, ADD COLUMN b INT NULL;";
+
+                return (bad.match(/\bADD\b/g) ?? []).length !== (bad.match(/ADD (COLUMN|KEY) IF NOT EXISTS/g) ?? []).length;
+            })()
+        );
+        check("Nur eine Migration 066, 065 existiert", existsSync(join(dir, "065_tryouts_module.sql")) && readdirSync(dir).filter((name) => name.startsWith("066")).length === 1);
+    }
+}
+
 async function main(): Promise<void> {
     checkPlaceholders();
     checkNamesPure();
@@ -3319,6 +3869,11 @@ async function main(): Promise<void> {
     await checkApi();
     await checkStudioFormat();
     await checkSeparateModule();
+    checkResultPure();
+    await checkResultEnd();
+    await checkTakeover();
+    await checkHistory();
+    await checkLogAndCleanup();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 
