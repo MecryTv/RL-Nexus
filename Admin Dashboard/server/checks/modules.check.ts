@@ -10,8 +10,8 @@ import { check, section } from "./harness.ts";
 export async function checkModules(): Promise<void> {
     section("Modul-Einstellungen");
 
-    await check("Die Liste hat die 25 Server-Module und RL Tracking, aber nicht das Dashboard", () => {
-        assert.equal(BOT_MODULE_IDS.length, 26);
+    await check("Die Liste hat die 26 Server-Module und RL Tracking, aber nicht das Dashboard", () => {
+        assert.equal(BOT_MODULE_IDS.length, 27);
         assert.ok(BOT_MODULE_IDS.includes("rl-tracking"));
         assert.ok(!(BOT_MODULE_IDS as readonly string[]).includes("dashboard"));
         assert.deepEqual([...PERMANENT_BOT_MODULES], ["gallery", "backups", "levels"]);
@@ -65,11 +65,11 @@ export async function checkModules(): Promise<void> {
     });
 
     // W-0133: Verzeichnis der Einstellungen und Werte je Server.
-    await check("Verzeichnis: 65 Werte in 24 Modulen (W-0137, W-0146, W-0156), jeder Standard liegt in seinen Grenzen", () => {
+    await check("Verzeichnis: 66 Werte in 24 Modulen (W-0137, W-0146, W-0156), jeder Standard liegt in seinen Grenzen", () => {
         const all = Object.values(MODULE_SETTINGS).flat();
 
         assert.equal(Object.keys(MODULE_SETTINGS).length, 24);
-        assert.equal(all.length, 65);
+        assert.equal(all.length, 66);
         // W-0156: mehrere Ticket-Systeme je Server.
         assert.deepEqual(MODULE_SETTINGS.tickets.find((def) => def.key === "maxSystems"), { key: "maxSystems", label: "Ticket-Systeme je Server", unit: null, standard: 3, min: 1, max: 10, server: true, askable: true });
         // W-0146: wie oft sich die gepostete Team-Übersicht selbst auffrischt, je Server änderbar.
