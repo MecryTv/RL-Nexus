@@ -355,7 +355,11 @@ export default class AbsenceService {
     /** absence:new, absence:return, absence:edit:<id>, absence:remove:<id> */
     async Button(interaction: ButtonInteraction<"cached">): Promise<void> {
         const [, action, id] = interaction.customId.split(":");
-        const update = (payload: { readonly components: readonly unknown[] }) => interaction.update({ components: [...payload.components] as never, flags: MessageFlags.IsComponentsV2 });
+        // Die Knöpfe der Team-Info (J-0063) sitzen auf einer öffentlichen Nachricht: Die darf nie überschrieben werden, die Antwort ist nur für den Klickenden.
+        const update = (payload: { readonly components: readonly unknown[] }) =>
+            interaction.message.flags.has(MessageFlags.Ephemeral)
+                ? interaction.update({ components: [...payload.components] as never, flags: MessageFlags.IsComponentsV2 })
+                : interaction.reply({ components: [...payload.components] as never, flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 
         try {
             if (action === "new") return await this.Open(interaction, true);
@@ -469,7 +473,7 @@ export default class AbsenceService {
     private day: string | null = null;
 
     /** Nach einer Änderung: Panels der Teams und Karten mit {team.available}/{team.absent} nachziehen. */
-    async Refresh(guildId: string, teamIds: number[]): Promise<void> {
+    async Refresh(guildId: string, teamIds: number[], withInfo = true): Promise<void> {
         const guild = this.client.guilds.cache.get(guildId);
 
         if (!guild) return;
@@ -479,10 +483,16 @@ export default class AbsenceService {
         const panel = settings.absences.enabled && settings.absences.panel;
 
         for (const team of teams) {
-            await this.Serial(team.id, () => (panel ? this.ShowPanel(guild, team) : this.DropPanel(guild, team.id))).catch((error) =>
+            // J-0063: Hat das Team einen Info-Kanal und ersetzt die Info-Nachricht das Panel, bleibt kein Panel stehen. Ohne Info-Kanal läuft es wie bisher.
+            const replaced = await this.client.teamInfoService.Replaces(guild, team.id).catch(() => false);
+
+            await this.Serial(team.id, () => (panel && !replaced ? this.ShowPanel(guild, team) : this.DropPanel(guild, team.id))).catch((error) =>
                 logger.warn(`🗓 Panel für Team ${team.id} nicht aktualisiert: ${String(error)}`)
             );
         }
+
+        // J-0063: Die Info-Nachricht zeigt dieselben Abmeldungen und zieht mit (gebündelt, im Hintergrund).
+        if (withInfo) this.client.teamInfoService.Request(guildId, teams.map((team) => team.id));
 
         // {team.available}/{team.absent} im Kanal: bei „Alle Teams einzeln“ die Karten der Teams, im Hub einmal der ganze Hub.
         const shown = AbsenceShown(settings);
@@ -502,15 +512,17 @@ export default class AbsenceService {
         if (!ids.length) return;
 
         void this.Settings(guildId)
-            .then((settings) => (settings.enabled && settings.panel ? this.Refresh(guildId, ids) : undefined))
+            // J-0063: Die Info-Nachricht zeigt die nächsten Matchups; sie zieht auch ohne Panel mit (Refresh stößt sie sonst selbst an).
+            .then((settings) => (settings.enabled && settings.panel ? this.Refresh(guildId, ids) : this.client.teamInfoService.Request(guildId, ids)))
             .catch((error) => logger.warn(`🗓 Panel nach Matchup auf ${guildId} nicht nachgezogen: ${String(error)}`));
     }
 
     /** Alle Teams eines Servers, etwa nach dem Speichern der Einstellungen. */
-    async RefreshAll(guildId: string): Promise<void> {
+    async RefreshAll(guildId: string, withInfo = true): Promise<void> {
         await this.Refresh(
             guildId,
-            (await this.client.teams.AllOfGuild(guildId)).map((team) => team.id)
+            (await this.client.teams.AllOfGuild(guildId)).map((team) => team.id),
+            withInfo
         );
     }
 
