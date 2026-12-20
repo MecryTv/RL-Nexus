@@ -1942,6 +1942,53 @@ function checkVoiceTabs(): void {
     check("Voice: Region", regionName("rotterdam", [["", "Automatisch"], ["rotterdam", "Rotterdam"]]) === "Rotterdam" && regionName(null, []) === "Automatisch" && regionName("", []) === "Automatisch" && regionName("mars", []) === "mars");
 }
 
+/** J-0064: die Live-Vorschau der Team-Kanäle rechnet im Client mit InfoName, wie der Bot es beim Anlegen und Umbenennen tut. */
+async function checkChannelPreview(): Promise<void> {
+    console.log("\n— Team-Kanäle: Live-Vorschau (J-0064) —");
+
+    const { pathToFileURL } = await import("node:url");
+    const { channelPreview } = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "core", "TeamChannelPreview.ts")).href)) as typeof import("../dashboard/client/core/TeamChannelPreview.js");
+    const { InfoNamesOfStyle, InfoName, ColorDot } = await import("../constants/TeamInfo.js");
+    const teams = [
+        { id: 1, name: "Nexus Prime", tag: "NP", color: "#ff1e2d", shared: false },
+        { id: 2, name: "Nexus Academy", tag: "", color: "#0a84ff", shared: true },
+    ];
+    const names = (group: ReturnType<typeof channelPreview>[number]): string => [group.category?.name ?? "-", ...group.channels.map((entry) => entry.name)].join(" | ");
+    const klar = channelPreview(teams, "RL Nexus", InfoNamesOfStyle("b1"));
+    const sport = channelPreview(teams, "RL Nexus", InfoNamesOfStyle("b2"));
+
+    check("Vorschau Klar: Kategorie, Info, Text, Voice", names(klar[0]!) === "🔴 Nexus Prime | 📌┃info | 💬┃chat | 🎧 Nexus Prime Lobby", names(klar[0]!));
+    check("Vorschau Klar, geteilte Kategorie: keine eigene Kategorie, Kürzel fällt auf den Teamnamen zurück", names(klar[1]!) === "- | 📌┃nexus-academy-info | 💬┃nexus-academy-chat | 🎧 Nexus Academy Lobby", names(klar[1]!));
+    check("Vorschau E-Sport", names(sport[0]!) === "━━ Nexus Prime ━━ | 📌・np-info | 💬・np-chat | 🎧 NP · Lobby", names(sport[0]!));
+    check("Vorschau = InfoName des Bots (jede Vorlage, jedes Team)", teams.every((team, at) => channelPreview([team], "RL Nexus", InfoNamesOfStyle("b2"))[0]!.channels[2]!.name === InfoName("voice", InfoNamesOfStyle("b2").voice, { team: team.name, server: "RL Nexus", tag: team.tag, dot: ColorDot(team.color) }) && at >= 0));
+
+    const own = { ...InfoNamesOfStyle("b1"), category: "{server} · {team} {dot}", text: "Chat {unbekannt}!", voice: "{tag}" };
+    const custom = channelPreview([teams[0]!], "RL Nexus", own)[0]!;
+
+    check("Vorschau eigene Vorlage: {server}, {team}, {dot}", custom.category?.name === "RL Nexus · Nexus Prime 🔴", custom.category?.name);
+    check("Vorschau: unbekannte Platzhalter werden leer, Text-Kanäle klein mit Bindestrich", custom.channels[1]!.name === "chat-", custom.channels[1]!.name);
+    check("Vorschau: Voice nur {tag}", custom.channels[2]!.name === "NP");
+    check("Vorschau: leere Vorlage fällt auf Klar zurück, nie leer", channelPreview([teams[0]!], "RL Nexus", { ...own, info: "" })[0]!.channels[0]!.name === "📌┃info");
+    check("Vorschau: Teamfarbe bestimmt den Farbkreis", channelPreview([{ ...teams[0]!, color: "#35e07f" }], "S", InfoNamesOfStyle("b1"))[0]!.category!.name.startsWith("🟢") && channelPreview([{ ...teams[0]!, color: null }], "S", InfoNamesOfStyle("b1"))[0]!.category!.name.startsWith("⚪"));
+    check("Vorschau: Namen höchstens 100 Zeichen", channelPreview([{ ...teams[0]!, name: "x".repeat(300) }], "S", InfoNamesOfStyle("b1"))[0]!.channels.every((entry) => entry.name.length <= 100));
+
+    const changed = channelPreview(teams, "RL Nexus", InfoNamesOfStyle("b2"), InfoNamesOfStyle("b1"));
+
+    check("Vorschau: geänderte Namen sind markiert", changed[0]!.category?.changed === true && changed[0]!.channels.every((entry) => entry.changed));
+    // J-0065/J-0064: der Stil gilt je Kanalart. Nur voice auf E-Sport: nur der Voice-Name ändert sich und ist markiert.
+    const { resolveNames } = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "core", "TeamChannelPreview.ts")).href)) as typeof import("../dashboard/client/core/TeamChannelPreview.js");
+    const { DefaultInfoStyles } = await import("../constants/TeamInfo.js");
+    const before = { styles: DefaultInfoStyles(), names: InfoNamesOfStyle("b1") };
+    const after = { styles: { ...before.styles, voice: "b2" as const }, names: before.names };
+    const onlyVoice = channelPreview([teams[0]!], "RL Nexus", resolveNames(after), resolveNames(before))[0]!;
+
+    check("Vorschau je Kanalart: Voice auf E-Sport, der Rest bleibt Klar", onlyVoice.category?.name === "🔴 Nexus Prime" && onlyVoice.channels.map((entry) => entry.name).join(" | ") === "📌┃info | 💬┃chat | 🎧 NP · Lobby", JSON.stringify(onlyVoice));
+    check("Vorschau je Kanalart: nur der Voice-Name ist als geändert markiert", onlyVoice.category?.changed === false && onlyVoice.channels.map((entry) => entry.changed).join() === "false,false,true", JSON.stringify(onlyVoice));
+    check("Vorschau je Kanalart: eigener Stil nimmt die eigene Vorlage, ein Stil überschreibt sie", resolveNames({ styles: { ...before.styles, text: "custom" }, names: { ...before.names, text: "x-{tag}" } }).text === "x-{tag}" && resolveNames({ styles: before.styles, names: { ...before.names, text: "x-{tag}" } }).text === "💬┃chat");
+    check("Vorschau: ohne Änderung nichts markiert", klar.every((group) => !group.category?.changed && group.channels.every((entry) => !entry.changed)));
+    check("Vorschau: Stand der gespeicherten Namen ändert sich nicht durch das Rechnen", JSON.stringify(own) === JSON.stringify({ ...InfoNamesOfStyle("b1"), category: "{server} · {team} {dot}", text: "Chat {unbekannt}!", voice: "{tag}" }));
+}
+
 /** J-0063: der Reiter „Team-Info“ im Team-Hub - das Bundle ist aktuell, und was der Reiter schickt, kommt unverändert zurück. */
 async function checkTeamInfoTab(): Promise<void> {
     console.log("\n— Team-Info: Reiter im Team-Hub (J-0063) —");
@@ -1955,8 +2002,9 @@ async function checkTeamInfoTab(): Promise<void> {
     const has = (text: string): boolean => source.includes(escaped(text));
 
     check("Team-Info: genau ein Teams-Bündel", teams.length === 1, teams.join(","));
-    check("Team-Info: das Bündel kennt den Reiter und die drei Aktionen", ["Team-Info", "info.preview", "info.publish", "info.channel", "Jetzt veröffentlichen"].every(has), "Bündel neu bauen: npm run build:dashboard");
-    check("Team-Info: das Bündel kennt die sechs Fächer", ["Bereiche", "Hintergrund", "Texte", "Knöpfe", "Vorlagen", "Kanal"].every((label) => has(`label:"${label}"`)));
+    check("Team-Info: das Bündel kennt den Reiter und die drei Aktionen", ["Team-Info & Kanäle", "info.preview", "info.publish", "info.channel", "Jetzt veröffentlichen"].every(has), "Bündel neu bauen: npm run build:dashboard");
+    check("Team-Info: das Studio kennt die fünf Fächer", ["Bereiche", "Hintergrund", "Texte", "Knöpfe", "Aussehen"].every((label) => has(`label:"${label}"`)));
+    check("Team-Info: der Reiter hat die drei Fächer und die Vorschau", ["Team-Info-Kanal", "Team-Info-Nachricht", "Design der Team-Kanäle", "Live-Vorschau"].every(has));
     check("Team-Info: Info-Kanal im Block „Einrichten“", /"Info-Kanal",\w+\.bot\.channels/.test(source) && source.includes("team.setup"));
     check("Team-Info: Bündel mit LF", !source.includes("\r"));
 
@@ -2863,6 +2911,7 @@ async function main(): Promise<void> {
     checkVoiceTabs();
     await checkLimitsMarkup();
     await checkTeamInfoTab();
+    await checkChannelPreview();
     await checkNavMemory();
 
     await client.server.Stop();

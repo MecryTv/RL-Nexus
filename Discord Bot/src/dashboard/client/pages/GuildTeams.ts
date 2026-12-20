@@ -15,6 +15,7 @@ import { toast } from "../core/Toast.js";
 import { api, button, card, channelPicker, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, row, select, stat, toggle } from "../core/Ui.js";
 import { bodyEditor, IBody, IEmbed } from "../layout/BodyEditor.js";
 import { ICardColumns, ICardDesign, teamCardEditor } from "../layout/TeamCardEditor.js";
+import { teamChannelsTab, type ITeamChannelsTab } from "../layout/TeamChannelsTab.js";
 import { IInfoChannelState, teamInfoEditor } from "../layout/TeamInfoEditor.js";
 import { galleryUrl, loadGallery, pickImage } from "../layout/ImagePicker.js";
 import { IEditorContext, IPlaceholderTree, markdown, placeholderPicker } from "../layout/MessageEditor.js";
@@ -285,12 +286,12 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     let data: IPayload | null = null;
     let openTeam: number | null = null;
     // Welcher Reiter der Anzeige offen ist - bleibt nach dem Speichern derselbe.
-    let boardTab: "where" | "messages" | "list" | "info" = "where";
+    let boardTab: "where" | "messages" | "list" | "channels" = "where";
     // Welcher Reiter von Team Move offen ist.
     let moveTab: "flow" | "messages" = "flow";
     // Welches Team im Karten-Editor dran ist - bleibt nach dem Speichern dasselbe.
     let cardTeam: number | null = null;
-    // Dasselbe im Reiter „Team-Info“.
+    // Dasselbe im Reiter „Team-Info & Kanäle“.
     let infoTeam: number | null = null;
 
     const reload = async (): Promise<void> => {
@@ -2791,7 +2792,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             },
         });
 
-        /* --- Der Reiter „Team-Info“ (J-0063, layout/TeamInfoEditor.ts) --- */
+        /* --- Der Reiter „Team-Info & Kanäle“ (J-0063/J-0064, layout/TeamInfoEditor.ts und TeamChannelsTab.ts) --- */
+        let channelsTab: ITeamChannelsTab | null = null;
+
         const infoEditor = teamInfoEditor({
             guildId,
             teams: () => orderedTeams(draft.order).map((team) => ({ id: team.id, name: team.name })),
@@ -2805,6 +2808,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 infoTeam = id;
             },
             touch,
+            onEdit: () => channelsTab?.light(),
+            onRepaint: () => channelsTab?.repaint(),
             pageSave: () => saves[0] ?? null,
             dirty: () => dirty,
             preview: async (id) => {
@@ -2855,13 +2860,21 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 return answer.teams;
             },
         });
-        const infoArea = el(
-            "div",
-            "tmdrawn",
-            bar("Team-Info"),
-            el("p", "hintline", "Der Info-Kanal je Team: eine Karte mit Kader, Abmeldungen und nächsten Matchups, die der Bot aktuell hält. So bauen und prüfen: Fächer links, Karte in der Mitte, Einstellungen rechts."),
-            infoEditor.node
-        );
+        channelsTab = teamChannelsTab({
+            editor: infoEditor,
+            draft,
+            saved: () => data!.settings.info,
+            server: () => data!.guild.name,
+            teams: () =>
+                orderedTeams(draft.order).map((team) => ({
+                    id: team.id,
+                    name: team.name,
+                    tag: team.tag,
+                    color: team.color,
+                    shared: data!.info.channels.some((entry) => entry.teamId === team.id && entry.shared),
+                })),
+        });
+        const infoArea = el("div", "tmdrawn", bar("Team-Info & Kanäle"), channelsTab.node);
 
         const hubArea = el(
             "div",
@@ -3034,11 +3047,11 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         );
 
         /* --- Die Reiter: gebaut wie bei der Moderation --- */
-        const boardTabs = (): ["where" | "messages" | "list" | "info", string, string][] => [
+        const boardTabs = (): ["where" | "messages" | "list" | "channels", string, string][] => [
             ["where", "#i-layout", "Kanal & Darstellung"],
             ["messages", "#i-message", "Nachrichten"],
             ...(hub() ? [["list", "#i-list-checks", "Zeile im Hub"] as ["list", string, string]] : []),
-            ["info", "#i-info", "Team-Info"],
+            ["channels", "#i-eye", "Team-Info & Kanäle"],
         ];
         const tabs = el("div", "tktabs");
         const pane = el("div", "tkpane");
@@ -3081,9 +3094,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             pane.setAttribute("aria-labelledby", `tmtab-${boardTab}`);
             // Die Editoren bleiben dieselben Knoten - ein Wechsel des Reiters verliert nichts.
             orderView = boardTab === "where" ? orderPane(draft, touch, saveButton) : null;
-            pane.replaceChildren(...(boardTab === "where" ? [where, orderView!.node] : boardTab === "messages" ? [texts] : boardTab === "info" ? [infoArea] : [hubLineCard]));
+            pane.replaceChildren(...(boardTab === "where" ? [where, orderView!.node] : boardTab === "messages" ? [texts] : boardTab === "channels" ? [infoArea] : [hubLineCard]));
 
-            if (boardTab === "info") infoEditor.redraw();
+            if (boardTab === "channels") channelsTab?.redraw();
 
             if (boardTab === "messages" || boardTab === "list") previewChannel();
         };
