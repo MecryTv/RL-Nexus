@@ -198,6 +198,29 @@ export const MODULE_DEFINITIONS: readonly IModuleDefinition[] = [
         ],
     },
     {
+        id: "tryouts",
+        name: "Tryouts",
+        tagline: "Probetraining im eigenen Kanal, mit Ergebnis und Verlauf.",
+        botText: "Probetraining je Team: ein privater Thread je Tryout, Ergebnis mit Grund, auf Wunsch direkt in den Kader. Braucht die RL Team-Übersicht.",
+        description:
+            "Jedes Team bekommt einen eigenen Tryout-Kanal, jedes Tryout darin einen privaten Thread. Beim Beenden " +
+            "hältst du Übernommen, Abgelehnt oder Abgebrochen fest, auf Wunsch mit Grund, und übernimmst die Person " +
+            "direkt in den Kader. Der Verlauf bleibt erhalten. Läuft nur zusammen mit der RL Team-Übersicht.",
+        category: ModuleCategory.RocketLeague,
+        status: ModuleStatus.Live,
+        icon: "user-search",
+        highlights: [
+            "Ein eigener Kanal je Team, ein privater Thread je Tryout",
+            "Ergebnis Übernommen, Abgelehnt oder Abgebrochen, mit Grund",
+            "Übernommen? Mit einem Knopf als Trial, Spieler, Ersatz oder Coach in den Kader",
+            "Verlauf aller beendeten Tryouts, auch je Person oder Team",
+            "Pings für Person, Team und eine Zusatzrolle, Namen per Vorlage",
+            "Banner, Texte und Abschluss im Studio gestaltet",
+            "Beenden mit Archivieren, Sperren oder Löschen, mit Log-Karten",
+        ],
+        commands: ["tryout add", "tryout end", "tryout list", "tryout invite", "tryout history"],
+    },
+    {
         id: "lft",
         name: "Looking for",
         tagline: "Spieler suchen Teams, Teams suchen Spieler.",
