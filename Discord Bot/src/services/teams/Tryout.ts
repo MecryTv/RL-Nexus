@@ -6,7 +6,7 @@
 import { GuildMember, MessageType, OverwriteType, PermissionFlagsBits } from "discord.js";
 import { ITeam, TeamRole } from "../../interfaces/services/teams/ITeams";
 import type { ITryoutPings, ITryoutSettings } from "../../interfaces/services/teams/ITryout";
-import { TRYOUT_MAX_PINGS } from "../../constants/Tryout";
+import { TRYOUT_CHANNEL_BUTTONS, TRYOUT_MAX_PINGS, TRYOUT_QUICK } from "../../constants/Tryout";
 
 const P = PermissionFlagsBits;
 
@@ -285,4 +285,34 @@ export function TryoutMessageRule(message: { inThread: boolean; authorBot: boole
     if (message.authorBot || message.system) return "keep";
 
     return message.type === MessageType.Default || message.type === MessageType.Reply ? "delete" : "keep";
+}
+
+/** Alle Custom-IDs in einer Nachricht (Knöpfe, Menüs), auch in Containern und Zeilen verschachtelt. Nimmt Discord-Komponenten oder rohes JSON. */
+export function ComponentIds(components: readonly unknown[] | null | undefined): string[] {
+    const ids: string[] = [];
+    const walk = (node: unknown): void => {
+        if (!node || typeof node !== "object") return;
+
+        const raw = (typeof (node as { toJSON?: unknown }).toJSON === "function" ? (node as { toJSON: () => unknown }).toJSON() : node) as Record<string, unknown>;
+        const id = raw.custom_id ?? raw.customId;
+
+        if (typeof id === "string") ids.push(id);
+        if (Array.isArray(raw.components)) raw.components.forEach(walk);
+        if (raw.accessory) walk(raw.accessory);
+    };
+
+    (components ?? []).forEach(walk);
+
+    return ids;
+}
+
+/**
+ * Ist die Kanal-Nachricht veraltet? Ja, wenn ihre Knöpfe nicht genau denen aus TRYOUT_CHANNEL_BUTTONS entsprechen
+ * (J-0062: alte Nachrichten tragen noch „Abmelden“ und „Matchups“). Reihenfolge ist egal.
+ */
+export function ChannelMessageStale(components: readonly unknown[] | null | undefined): boolean {
+    const want = TRYOUT_CHANNEL_BUTTONS.map((button) => TRYOUT_QUICK[button.quick]).sort();
+    const have = ComponentIds(components).sort();
+
+    return want.length !== have.length || want.some((id, index) => id !== have[index]);
 }

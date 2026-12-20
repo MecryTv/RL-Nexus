@@ -20,9 +20,9 @@ import { createCanvas } from "@napi-rs/canvas";
 import { RegisterFonts } from "../builder/RankCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { TRYOUT_CHANNEL_BUTTONS } from "../constants/Tryout";
+import { TRYOUT_CHANNEL_BUTTONS, TRYOUT_QUICK, TRYOUT_RETIRED_QUICK } from "../constants/Tryout";
 import { ChannelBanner, ClosingDoc, TryoutFixedPart, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
-import { IsServerTeam, MayTryout, TRYOUT_LEADERS, TryoutMessageRule, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
+import { ChannelMessageStale, IsServerTeam, MayTryout, TRYOUT_LEADERS, TryoutMessageRule, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { AreaOf, IsPanelModule, PANEL_AREAS, PANEL_MODULES } from "../services/settings/registers";
 import { MAX_SECTION_FIELDS, PanelId, ReadPanelId } from "../services/settings/SettingsModel";
@@ -236,11 +236,13 @@ function World(rights = true) {
                 },
                 unpin: async () => void (message.pinned = false),
                 text: json(payload.components.map((part: any) => part.toJSON())),
+                components: payload.components.map((part: any) => part.toJSON()),
                 lastEdit: null as any,
                 edit: async (next: any) => {
                     message.edits++;
                     message.lastEdit = next;
                     message.text = json(next.components.map((part: any) => part.toJSON()));
+                    message.components = next.components.map((part: any) => part.toJSON());
                 },
             };
 
@@ -1794,6 +1796,76 @@ async function checkSweep(): Promise<void> {
         check("Race: bei Team B ist das Tryout angelegt, bei Team A hängt das Löschen", has(b, MAX) && has(a, JANA) && (other.service as any).busy.size === 0);
         release();
         check("Race: das verwaiste Overwrite bei Team A fällt, das frisch angelegte bei Team B bleibt", (await sweep) === 1 && !has(a, JANA) && has(b, MAX) && other.state.rows.length === 1);
+    }
+}
+
+async function checkStaleChannel(): Promise<void> {
+    console.log("\n  — Veraltete Kanal-Nachrichten beim Start (J-0062) —");
+
+    const row = (...ids: string[]) => ({ type: 17, components: [{ type: 1, components: ids.map((id) => ({ type: 2, custom_id: id })) }] });
+    const current = [row(TRYOUT_QUICK.new, TRYOUT_QUICK.list)];
+    const old = [row(TRYOUT_QUICK.new, TRYOUT_QUICK.list, TRYOUT_RETIRED_QUICK.absent, TRYOUT_RETIRED_QUICK.matchups)];
+
+    check("Erkennung: aktuelle Knöpfe sind nicht veraltet (Reihenfolge egal)", !ChannelMessageStale(current) && !ChannelMessageStale([row(TRYOUT_QUICK.list, TRYOUT_QUICK.new)]));
+    check("Erkennung: Abmelden/Matchups machen die Nachricht veraltet", ChannelMessageStale(old) && ChannelMessageStale([row(TRYOUT_QUICK.new, TRYOUT_QUICK.list, TRYOUT_RETIRED_QUICK.absent)]));
+    check("Erkennung: fehlende Knöpfe oder keine Komponenten gelten als veraltet", ChannelMessageStale([row(TRYOUT_QUICK.new)]) && ChannelMessageStale([]) && ChannelMessageStale(null));
+
+    const { world, state, service } = Setup();
+
+    await service.EnsureGuild(world.guild);
+
+    const [phoenix, nova] = state.teams;
+    const a = world.channels.get(phoenix!.channels.tryoutChannelId!);
+    const b = world.channels.get(nova!.channels.tryoutChannelId!);
+
+    (service as any).client.guilds = { cache: new Collection([[world.guild.id, world.guild]]) };
+
+    check("Frisch angelegte Nachrichten sind aktuell (echte Kanal-Nachricht, nicht nur Testdaten)", !ChannelMessageStale(a.sent[0].components) && !ChannelMessageStale(b.sent[0].components));
+    check("Aktuelle Nachrichten bleiben unangetastet: nichts neu geschrieben, keine Edits", (await service.RefreshStale(0)) === 0 && a.sent[0].edits === 0 && b.sent[0].edits === 0);
+
+    a.sent[0].components = old;
+    check("Veraltete Nachricht wird neu geschrieben, die aktuelle des anderen Teams nicht", (await service.RefreshStale(0)) === 1 && a.sent[0].edits === 1 && b.sent[0].edits === 0 && !ChannelMessageStale(a.sent[0].components));
+    check("… ein zweiter Lauf findet nichts mehr", (await service.RefreshStale(0)) === 0 && a.sent.length === 1);
+
+    // Nachricht in Discord gelöscht: wird wie bei SyncInfo neu gesendet.
+    b.sent[0].gone = true;
+    check("Fehlt nur die Nachricht, wird sie neu gesendet und die ID gespeichert", (await service.RefreshStale(0)) === 1 && b.sent.length === 2 && state.teams[1]!.channels.tryoutMessageId === b.sent[1].id);
+
+    // Kanal fehlt: keine neue Nachricht, kein neuer Kanal.
+    a.sent[0].components = old;
+    world.channels.delete(a.id);
+    const created = world.log.created.length;
+    check("Fehlt der Kanal, passiert beim Start nichts (kein Kanal, keine Nachricht)", (await service.RefreshStale(0)) === 0 && world.log.created.length === created && a.sent.length === 1);
+
+    // Fehler bei einem Team bricht die anderen nicht ab.
+    {
+        const other = Setup();
+
+        await other.service.EnsureGuild(other.world.guild);
+
+        const [first, second] = other.state.teams.map((team) => other.world.channels.get(team.channels.tryoutChannelId!));
+
+        (other.service as any).client.guilds = { cache: new Collection([[other.world.guild.id, other.world.guild]]) };
+        first.sent[0].components = old;
+        second.sent[0].components = old;
+        first.sent[0].edit = async () => {
+            throw new Error("Missing Access");
+        };
+
+        let result = -1;
+        let thrown = false;
+
+        try {
+            result = await other.service.RefreshStale(0);
+        } catch {
+            thrown = true;
+        }
+
+        check("Ein Fehler bei Team 1 bricht nicht ab: Team 2 wird erneuert, nichts wirft", !thrown && result === 1 && second.sent[0].edits === 1 && !ChannelMessageStale(second.sent[0].components));
+
+        other.state.modules = [];
+        second.sent[0].components = old;
+        check("Modul aus: nichts wird angefasst", (await other.service.RefreshStale(0)) === 0 && second.sent[0].edits === 1);
     }
 }
 
@@ -4038,6 +4110,7 @@ async function main(): Promise<void> {
     await checkUpdate();
     await checkCatchup();
     await checkChannelDelete();
+    await checkStaleChannel();
     await checkStart();
     await checkEnd();
     await checkSweep();
