@@ -22,6 +22,7 @@
         "check:help": "tsx src/scripts/CheckHelp.ts",
         "check:antivillain": "tsx src/scripts/CheckAntiVillain.ts",
         "check:automod": "tsx src/scripts/CheckAutoMod.ts",
+        "check:bottest": "tsx src/scripts/CheckBotTest.ts",
         "check:card": "tsx src/scripts/CheckCard.ts",
         "check:clips": "tsx src/scripts/CheckClips.ts",
         "check:community": "tsx src/scripts/CheckCommunity.ts",

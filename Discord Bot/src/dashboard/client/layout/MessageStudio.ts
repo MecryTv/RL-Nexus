@@ -3,8 +3,10 @@
  * Teil 3, Entwurf studio-nachrichten.html). bodyEditor() gibt dieses Studio
  * zurück - Schnittstelle und Optionen bleiben, die Seiten ändern sich nicht.
  *
- * Oben die Art, links Vorlagen, Bausteine, Aufbau und Stil, in der Mitte die
- * Nachricht wie in Discord (ein Klick wählt einen Teil), rechts der Inspektor.
+ * Oben die Art, links untereinander Vorlagen, Aufbau und Bausteine, in der Mitte
+ * die Nachricht wie in Discord (ein Klick wählt einen Teil), rechts der Inspektor
+ * mit Platzhaltern, Farbe und Zeichenzähler (J-0064, Entwurf variante-a-nachrichten).
+ * Schmal stehen Vorschau, Inspektor und Vorlagen untereinander (style.css).
  * Alles ändert die Nachricht der Seite an Ort und Stelle; Rückgängig holt
  * frühere Stände über restore() in dasselbe Objekt zurück.
  */
@@ -18,7 +20,7 @@ import type { IBody, IBodyEditor, IBodyOptions, ICustomStage, IEmbed } from "./B
 import { embedPreview, imageUrl } from "./BodyEditor.js";
 import { emojiPicker } from "./EmojiPicker.js";
 import { pickImage } from "./ImagePicker.js";
-import { IMessageBlock, insertPlaceholder, markdown, placeholderMarks, placeholderPicker, placeholderTree, renderPreview, trackField } from "./MessageEditor.js";
+import { IMessageBlock, insertPlaceholder, markdown, placeholderMarks, placeholderTree, renderPreview, trackField } from "./MessageEditor.js";
 import { authorOf, BLOCK_BUDGET, canAddBlock, canDuplicate, docCost, duplicatePart, EMBED_MAX, MAX_FIELDS, messageLength, messageParts, movePart, removePart, restore, shownAccent, switchAccent } from "./MessageStudioCore.js";
 import { iconButton, pathIcon, studio } from "./Studio.js";
 import { History } from "./StudioCore.js";
@@ -33,6 +35,9 @@ const PATHS = {
     copy: "M8 8h13v13H8zM4 16V5a1 1 0 0 1 1-1h11",
     trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14",
 } as const;
+
+/** Feste Farben zum Antippen (wie im Entwurf): Rot, Blau, Grün, Gelb, Grau. */
+const SWATCHES: readonly (readonly [string, string])[] = [["#ff1e2d", "Rot"], ["#00afff", "Blau"], ["#35e07f", "Grün"], ["#ffc53d", "Gelb"], ["#80848e", "Grau"]];
 
 const NUMBER = new Intl.NumberFormat("de-DE");
 
@@ -99,9 +104,8 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
     const messagePanels = [
         ...(options.templates ? [{ id: "templates", label: "Vorlagen", icon: "#i-layout", render: paintTemplates }] : []),
-        { id: "blocks", label: "Bausteine", icon: "#i-plus", render: paintBlocks },
         { id: "structure", label: "Aufbau", icon: "#i-list", render: paintStructure },
-        { id: "style", label: "Stil", icon: "#i-contrast", render: paintStyle },
+        { id: "blocks", label: "Baustein hinzufügen", icon: "#i-plus", render: paintBlocks },
     ];
     // Welche Fächer links stehen: die der Nachricht oder die der eigenen Bühne.
     let railFor: "message" | "own" = "message";
@@ -110,6 +114,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         title: options.title ?? "Inhalt",
         head: kinds,
         panels: messagePanels,
+        stacked: true,
         pill: "Vorschau mit deinen Daten",
         onUndo: () => travel(history.undo(snapshot())),
         onRedo: () => travel(history.redo(snapshot())),
@@ -258,7 +263,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         apply();
         paintView();
 
-        if (s.panel() === "structure") s.refreshPanel();
+        refreshRail("structure");
 
         counter?.();
         dirty();
@@ -277,7 +282,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         paintInspector();
 
         // Die Vorlagen hängen nicht am Stand; neu gebaut verlöre ihre Leiste das „Zurück“.
-        if (s.panel() && s.panel() !== "templates") s.refreshPanel();
+        refreshRail("structure", "blocks");
 
         dirty();
     }
@@ -299,10 +304,16 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         selected = key;
         paintView();
         paintInspector();
-
-        if (s.panel() === "structure") s.refreshPanel();
+        refreshRail("structure");
 
         s.inspector.querySelector<HTMLElement>("textarea, input[type=text]")?.focus();
+    }
+
+    /** Die Fächer links neu füllen: gestapelt nur die genannten (ohne Vorlagen), sonst das offene Fach. */
+    function refreshRail(...ids: string[]): void {
+        if (railFor === "message") {
+            for (const id of ids) s.refreshPanel(id);
+        } else if (s.panel() && s.panel() !== "templates") s.refreshPanel();
     }
 
     function paintKinds(): void {
@@ -313,7 +324,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
         if (want !== railFor) {
             railFor = want;
-            s.setPanels(want === "own" ? ownStage().panels : messagePanels);
+            s.setPanels(want === "own" ? ownStage().panels : messagePanels, want === "message");
         }
     }
 
@@ -399,13 +410,40 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
     /** Platzhalter einfügen - dorthin, wo zuletzt die Schreibmarke im Inspektor stand. */
     function placeholderTools(): HTMLElement {
-        const pick = (value: string): void => {
-            if (!insertPlaceholder(value, s.inspector)) toast("info", "Kein Feld offen", "Klick erst in das Feld, in das der Platzhalter soll.");
+        const pick = (value: string): boolean => {
+            if (insertPlaceholder(value, s.inspector)) return true;
+
+            toast("info", "Kein Feld offen", "Klick erst in das Feld, in das der Platzhalter soll.");
+
+            return false;
         };
-        const tools = el("div", "stm-ph", placeholderPicker(context().placeholders ?? PLACEHOLDERS, pick));
+        const pills = el("div", "stm-pills");
+
+        pills.setAttribute("role", "group");
+        pills.setAttribute("aria-label", "Platzhalter einfügen");
+
+        for (const entry of context().placeholders ?? PLACEHOLDERS) {
+            const pill = button("stm-pill", `{${entry.key}}`);
+
+            pill.title = entry.label;
+            pill.setAttribute("aria-label", `Platzhalter ${entry.label} einfügen`);
+            pill.dataset.focus = `ph:${entry.group ?? ""}:${entry.key}`;
+            pill.addEventListener("click", () => {
+                if (!pick(`{${entry.key}}`)) return;
+
+                // Der Fokus bleibt auf der Pille (auch wenn der Inspektor dabei neu gebaut wurde).
+                const mark = pill.dataset.focus;
+                const again = pill.isConnected ? pill : Array.from(s.inspector.querySelectorAll<HTMLElement>("[data-focus]")).find((candidate) => candidate.dataset.focus === mark);
+
+                again?.focus();
+            });
+            pills.append(pill);
+        }
+
+        const tools = el("div", "stm-ph", el("p", "stm-ph__cap", "Platzhalter einfügen"), pills);
         const tree = context().tree;
 
-        if (tree?.branches.length) tools.append(placeholderTree(tree, pick));
+        if (tree?.branches.length) tools.append(placeholderTree(tree, (value) => void pick(value)));
 
         return tools;
     }
@@ -552,7 +590,25 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         return parts;
     }
 
+    /** Der Inspektor wird bei fast jeder Änderung neu gebaut - der Fokus soll dabei auf demselben Element bleiben (data-focus). */
     function paintInspector(): void {
+        const active = document.activeElement;
+        const mark = active instanceof HTMLElement && s.inspector.contains(active) ? (active.dataset.focus ?? null) : null;
+
+        buildInspector();
+
+        if (mark === null) return;
+
+        for (const candidate of s.inspector.querySelectorAll<HTMLElement>("[data-focus]")) {
+            if (candidate.dataset.focus === mark) {
+                candidate.focus();
+
+                break;
+            }
+        }
+    }
+
+    function buildInspector(): void {
         counter = null;
 
         if (staged()) {
@@ -576,7 +632,11 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         if (!parts.length) {
             selected = null;
             parts = wholeInspector();
-        } else parts.push(lengthGroup());
+        } else {
+            if (entry.kind !== "text") parts.push(group(entry.kind === "embed" ? "Farbe des Embeds" : "Farbe der Karte", ...styleControls()));
+
+            parts.push(lengthGroup());
+        }
 
         s.inspector.replaceChildren(...parts, ...hints());
     }
@@ -609,7 +669,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
                         selected = null;
                     }),
-            }, Object.keys(options.kinds)),
+            }, Object.keys(options.kinds), { stars: true }),
             el("p", "sto-note", "Eine Vorlage ersetzt die Nachricht. „Zurück“ oder Strg+Z holt den Stand davor.")
         );
     }
@@ -721,42 +781,57 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         fly.replaceChildren(el("p", "sto-h", "Aufbau"), ...(rows.length ? [el("div", "sto-layers", ...rows)] : [el("p", "sto-note", isCustom() ? "Diese Art hat keine Teile." : "Noch leer.")]));
     }
 
+    /** J-0064: ein paar feste Farben zum Antippen, dazu die freie Wahl. */
+    function colorField(value: string, enabled: boolean, apply: (value: string) => void, key: string, aria: string): HTMLElement {
+        const input = el("input", "");
+        const swatches = el("div", "stm-swatches");
+
+        input.type = "color";
+        input.value = value;
+        input.disabled = !enabled;
+        input.setAttribute("aria-label", aria);
+        input.dataset.focus = `color:${key}:free`;
+        input.addEventListener("input", () => typed(key, () => apply(input.value)));
+        swatches.setAttribute("role", "group");
+        swatches.setAttribute("aria-label", `${aria}: Vorschläge`);
+
+        for (const [hex, name] of SWATCHES) {
+            const pick = button("stm-swatch", "");
+
+            pick.style.setProperty("--swatch", hex);
+            pick.title = name;
+            pick.setAttribute("aria-label", `${aria}: ${name}`);
+            pick.setAttribute("aria-pressed", String(value.toLowerCase() === hex));
+            pick.disabled = !enabled;
+            pick.dataset.focus = `color:${key}:${hex}`;
+            pick.addEventListener("click", () => change(() => apply(hex)));
+            swatches.append(pick);
+        }
+
+        return el("div", "stm-color", swatches, el("label", "sto-field", "Eigene Farbe", input));
+    }
+
     /** Karte: Akzent an/aus und Farbe; Embed: Farbe und Zeitstempel. */
     function styleControls(): HTMLElement[] {
         if (entry.kind === "v2") {
-            const color = el("input", "");
             // Je Seite und Editor - so findet der neu gebaute Editor nach dem Speichern die alte Farbe (W-0080).
             const key = `${location.pathname}|${options.title ?? ""}`;
 
-            color.type = "color";
-            color.value = shownAccent(entry.doc.accent, key);
-            color.disabled = !entry.doc.accent;
-            color.setAttribute("aria-label", "Akzentfarbe");
-            color.addEventListener("input", () => typed("accent", () => (entry.doc.accent = color.value)));
+            const doc = entry.doc;
 
             return [
-                el("label", "sto-check", toggle(Boolean(entry.doc.accent), "Farbiger Rand", (on) => change(() => switchAccent(entry.doc, on, key))), "Farbiger Rand"),
-                label("Akzent", color),
+                el("label", "sto-check", toggle(Boolean(doc.accent), "Farbiger Rand", (on) => change(() => switchAccent(doc, on, key))), "Farbiger Rand"),
+                colorField(shownAccent(doc.accent, key), Boolean(doc.accent), (value) => (doc.accent = value), "accent", "Akzentfarbe"),
             ];
         }
 
         if (entry.kind === "embed" && entry.embed) {
             const embed = entry.embed;
-            const color = el("input", "");
 
-            color.type = "color";
-            color.value = embed.color ?? "#00afff";
-            color.setAttribute("aria-label", "Farbe des Embeds");
-            color.addEventListener("input", () => typed("color", () => (embed.color = color.value)));
-
-            return [label("Farbe", color), el("label", "sto-check", toggle(embed.timestamp, "Zeitstempel", (on) => change(() => (embed.timestamp = on))), "Zeitstempel unten")];
+            return [colorField(embed.color ?? "#00afff", true, (value) => (embed.color = value), "color", "Farbe des Embeds"), el("label", "sto-check", toggle(embed.timestamp, "Zeitstempel", (on) => change(() => (embed.timestamp = on))), "Zeitstempel unten")];
         }
 
         return [el("p", "sto-note", "Eine normale Nachricht hat keinen eigenen Stil.")];
-    }
-
-    function paintStyle(fly: HTMLElement): void {
-        fly.replaceChildren(el("p", "sto-h", "Stil"), ...styleControls());
     }
 
     /* ------------------------------------------------------------
@@ -780,7 +855,8 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
             paintView();
             paintInspector();
 
-            if (s.panel()) s.refreshPanel();
+            if (railFor === "message") s.refreshPanel();
+            else if (s.panel()) s.refreshPanel();
         },
     };
 }

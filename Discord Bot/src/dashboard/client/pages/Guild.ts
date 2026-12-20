@@ -8,11 +8,12 @@ import { monthOf, numbers } from "../core/Format.js";
 import { ROLE_ICONS, ROLE_LABELS } from "../constants/Groups.js";
 import { CATEGORIES, IModulePart, MODULES } from "../constants/Modules.js";
 import { clickSound } from "../core/Sound.js";
-import { moduleState } from "../core/ModuleState.js";
+import { moduleState, moduleStatus } from "../core/ModuleState.js";
 import { BASE } from "../core/Base.js";
 import { debounce, onPulse } from "../core/Pulse.js";
 import { ActivityResult, fetchActivity, renderOverview } from "./GuildOverview.js";
-import { bindNav, INav } from "./GuildNav.js";
+import { bindNav, INav, IModuleStatus } from "./GuildNav.js";
+import { bindSaveBar } from "../layout/SaveBar.js";
 import { bindNavSearch } from "./GuildSearch.js";
 import { bindLimitsTab } from "./GuildLimits.js";
 import { limitsHref } from "../constants/Limits.js";
@@ -208,10 +209,11 @@ export function renderGuild(data: IPayload): void {
 
     // Erst die Leiste mit dem Stand aus /api/me, dann die Abschnitte: sonst
     // landete eine Adresse auf einem ausgeschalteten Modul auf dessen Karte.
-    const nav = bindNav();
+    const nav = bindNav(guild.id);
     const loadModules = bindModules(guild, only, nav);
 
     bindNavSearch(guild.canManage && only === null, nav);
+    bindSaveBar();
     const show = bindSections(guild.id, supportOnly ? (guild.canSupport ? "live-tickets" : guild.canRoulette ? "rocket-roulette" : "uebersicht") : "uebersicht");
 
     const user = { id: data.user.id, name: data.user.name, avatar: data.user.avatar };
@@ -681,6 +683,17 @@ function bindModules(guild: IGuild, only: Set<string> | null, side: INav): (modu
             showNotice(document.getElementById(id), "modbanner", notice, closed, true);
             if (guild.canManage) showLimits(document.getElementById(id), id, limits[id]);
         }
+
+        // J-0064: Statuspunkt je Modul, nur aus dem, was schon geladen ist.
+        const status: Record<string, IModuleStatus> = {};
+
+        for (const [id, entry] of entries) {
+            const { checked } = moduleState(id, saved, shown, entry.always, pinned.has(id));
+
+            status[id] = moduleStatus(checked, notices[id]);
+        }
+
+        side.status(status);
 
         // Bereiche ohne Modul verschwinden, die Zahlen folgen.
         side.refresh();

@@ -466,12 +466,22 @@ export function renderTeamTryout(guildId: string): void {
             input.maxLength = max;
             input.value = value;
             input.setAttribute("aria-label", label);
+
+            // J-0064: Zeichenzähler wie im Entwurf („7 / 24“); er liest die Länge nach jeder Eingabe.
+            const count = el("span", "tmtry__count");
+            const update = (): void => {
+                count.textContent = `${input.value.length} / ${max}`;
+                count.classList.toggle("is-full", input.value.length >= max);
+            };
+
+            update();
             input.addEventListener("input", () => {
                 onInput(input.value);
+                update();
                 touch();
             });
 
-            return el("label", "tmtry__field", el("span", "", label), input);
+            return el("label", "tmtry__field", el("span", "tmtry__label", el("span", "", label), count), input);
         };
 
         /**
