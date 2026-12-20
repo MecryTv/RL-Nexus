@@ -8,6 +8,7 @@ import { REST, Routes } from "discord.js";
 import logger from "../utils/logger";
 import Event from "../structures/Event";
 import { Admitted } from "../utils/security";
+import { TestMode } from "../utils/botTest";
 
 export default class ConstructionHandler implements IConstructionHandler {
     client: BotClient;
@@ -84,6 +85,10 @@ export default class ConstructionHandler implements IConstructionHandler {
 
             this.client.commands.set(command.name, command);
         }
+
+        // W-0186: Im Testmodus meldet der Bot keine Befehle bei Discord an. Der Tester ruft sie als
+        // „!t /…“ auf (utils/botTest.ts), und eine Application-ID des Test-Bots gibt es dort nicht.
+        if (TestMode()) return void logger.info(`🧪  ${this.client.commands.size} Commands geladen, im Testmodus nicht bei Discord angemeldet`);
 
         const { developerMode, config } = this.client;
         const clientId = developerMode ? config.DEV_CLIENT_ID : config.CLIENT_ID;
