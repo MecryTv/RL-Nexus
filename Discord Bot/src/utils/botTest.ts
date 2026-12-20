@@ -410,6 +410,9 @@ export function MayUse(permissions: Readonly<PermissionsBitField> | null, needed
 export async function HandleTestMessage(client: BotClient, message: Message, config: IBotTestConfig, handler: Pick<CommandHandler, "Execute">): Promise<void> {
     if (!ForTest(message, config) || !message.inGuild()) return;
 
+    // Marke für Werkhaus: Es schneidet das Protokoll je Befehl an diesen Zeilen zu, nicht nach Uhrzeit (die Uhr in Docker kann abweichen).
+    logger.info(`🧪 Test-Befehl ${message.content.slice(2).replace(/\s+/g, " ").trim().slice(0, 200)}`);
+
     const call = ParseTestCommand(message.content);
 
     if (typeof call === "string") return void (await Note(message, call));
