@@ -9,3 +9,17 @@ export function moduleState(id: string, saved: ReadonlySet<string>, shown: Reado
     // pinned: aus, aber die Seite wird noch gebraucht (Anti Villain mit Festgehaltenen, Plan 31).
     return { checked: always || shown.has(id), linked: always || saved.has(id) || pinned };
 }
+
+export type ModuleStatusState = "on" | "off" | "notice";
+
+/**
+ * Der Statuspunkt eines Moduls in Leiste und Seitenkopf. Nur aus Daten, die
+ * schon geladen sind: Schalter (checked) und Hinweis aus dem Admin Dashboard.
+ * Die Farbe ist nie allein: label steht immer als Text daneben.
+ */
+export function moduleStatus(checked: boolean, notice?: { text?: string | null; open?: boolean }): { state: ModuleStatusState; label: string } {
+    if (notice?.open === false) return { state: "notice", label: "Gerade abgeschaltet" };
+    if (notice?.text) return { state: "notice", label: "Hinweis" };
+
+    return checked ? { state: "on", label: "An" } : { state: "off", label: "Aus" };
+}

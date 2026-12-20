@@ -9,6 +9,8 @@
 import { CATEGORIES, IModule, MODULES } from "../constants/Modules.js";
 import { icon, need } from "../core/Dom.js";
 import { areaLine } from "../core/NavSearch.js";
+import { INavMemory, navKey, readMemory, shownRecent, togglePin, touchRecent } from "../core/NavPins.js";
+import { ModuleStatusState } from "../core/ModuleState.js";
 import { clickSound } from "../core/Sound.js";
 
 /** Kurz genug für die schmale Bereichsleiste. Der volle Name steht im Tooltip. */
@@ -51,18 +53,52 @@ export interface INav {
     refresh(): void;
     /** Der gewählte Bereich, null solange keiner Module hat. */
     area(): string | null;
+    /** Status je Modul (Punkt in der Leiste, Chip im Seitenkopf), nur aus schon geladenen Daten. */
+    status(next: Record<string, IModuleStatus>): void;
 }
 
-export function bindNav(): INav {
+export interface IModuleStatus {
+    state: ModuleStatusState;
+    label: string;
+}
+
+export function bindNav(guildId: string): INav {
     const rail = need<HTMLElement>("#setRail");
     const nav = need<HTMLElement>("#setNav");
     const head = need<HTMLElement>("#navHead");
     const tabs = need<HTMLElement>("#modTabs");
     const cards = need<HTMLElement>("#moduleCards");
+    const pinsBox = need<HTMLElement>("#navPins");
     const buttons = new Map<string, HTMLButtonElement>();
     let chosen: string | null = null;
     let section = "";
     let drawn = "";
+    let states: Record<string, IModuleStatus> = {};
+    // J-0064: angepinnte und zuletzt geöffnete Module, je Server im Browser.
+    let memory: INavMemory = loadMemory();
+
+    function loadMemory(): INavMemory {
+        try {
+            return readMemory(localStorage.getItem(navKey(guildId)));
+        } catch {
+            return readMemory(null);
+        }
+    }
+
+    function storeMemory(): void {
+        try {
+            localStorage.setItem(navKey(guildId), JSON.stringify(memory));
+        } catch {
+            // Ohne Speicher gilt es nur für diese Sitzung.
+        }
+    }
+
+    /** Der Link eines Moduls in der Spalte, solange man es sehen darf. */
+    const moduleLink = (id: string): HTMLAnchorElement | null => {
+        const link = nav.querySelector<HTMLAnchorElement>(`a[data-section="${id}"]:not(.is-sub)`);
+
+        return link && !link.hidden ? link : null;
+    };
 
     const group = (area: string): HTMLElement | null => nav.querySelector<HTMLElement>(`.setnav__group[data-area="${area}"]`);
     const visible = (area: string, selector: string): number => [...(group(area)?.querySelectorAll<HTMLAnchorElement>(selector) ?? [])].filter((link) => !link.hidden).length;
@@ -146,11 +182,163 @@ export function bindNav(): INav {
         reveal(nav, nav.querySelector("a[aria-current]"));
     }
 
+    /* ------------------------------------------------------------
+       J-0064: Statuspunkt, Anpinnen, Angepinnt und Zuletzt
+       ------------------------------------------------------------ */
+    function dotFor(id: string): HTMLElement {
+        const dot = document.createElement("i");
+        const spoken = document.createElement("span");
+
+        dot.className = "navdot";
+        dot.dataset.id = id;
+        dot.setAttribute("aria-hidden", "true");
+        spoken.className = "sr";
+        spoken.dataset.statusFor = id;
+
+        const wrap = document.createElement("span");
+
+        wrap.className = "navdot__wrap";
+        wrap.append(dot, spoken);
+
+        return wrap;
+    }
+
+    function pinButton(id: string): HTMLButtonElement {
+        const pin = document.createElement("button");
+
+        pin.type = "button";
+        pin.className = "setnav__pin";
+        pin.dataset.pin = id;
+        pin.append(icon("#i-star"));
+        pin.addEventListener("click", () => {
+            memory = togglePin(memory, id);
+            storeMemory();
+            clickSound("primary");
+            drawPins();
+        });
+
+        return pin;
+    }
+
+    /** Alle Knöpfe zu einem Modul tragen denselben Zustand: gedrückt heißt angepinnt. */
+    function syncPins(): void {
+        for (const pin of document.querySelectorAll<HTMLButtonElement>("#setSide .setnav__pin[data-pin], #modTabs .setnav__pin[data-pin]")) {
+            const id = pin.dataset.pin ?? "";
+            const name = MODULES.find((module) => module.id === id)?.name ?? id;
+            const on = memory.pinned.includes(id);
+
+            pin.setAttribute("aria-pressed", String(on));
+            pin.setAttribute("aria-label", on ? `${name}: Anpinnen aufheben` : `${name} anpinnen`);
+            pin.title = on ? "Anpinnen aufheben" : "Oben anpinnen";
+        }
+    }
+
+    function applyStatus(): void {
+        for (const dot of document.querySelectorAll<HTMLElement>("#setSide .navdot[data-id], #modTabs .navdot[data-id]")) {
+            const status = states[dot.dataset.id ?? ""];
+
+            dot.dataset.state = status?.state ?? "";
+            dot.parentElement!.hidden = !status;
+            dot.parentElement!.querySelector(".sr")!.textContent = status ? `, ${status.label}` : "";
+            dot.parentElement!.title = status?.label ?? "";
+        }
+
+        for (const chip of document.querySelectorAll<HTMLElement>("#modTabs .modstate[data-id]")) {
+            const status = states[chip.dataset.id ?? ""];
+
+            chip.dataset.state = status?.state ?? "";
+            chip.hidden = !status;
+            chip.querySelector("b")!.textContent = status?.label ?? "";
+        }
+    }
+
+    /** Je Modul in der Spalte: eine Zeile mit Link, Anpinn-Knopf und Statuspunkt. Der Link bleibt, was er war. */
+    function decorate(): void {
+        for (const link of nav.querySelectorAll<HTMLAnchorElement>("a[data-section]:not(.is-sub)")) {
+            const id = link.dataset.section ?? "";
+            let row = link.parentElement;
+
+            if (!row?.classList.contains("setnav__row")) {
+                row = document.createElement("div");
+                row.className = "setnav__row";
+                link.replaceWith(row);
+                link.append(dotFor(id));
+                row.append(link, pinButton(id));
+            }
+
+            row.hidden = link.hidden;
+        }
+    }
+
+    function drawPins(): void {
+        const active = document.activeElement as HTMLElement | null;
+        const had = active && pinsBox.contains(active) ? { id: active.dataset.pin ?? active.dataset.section ?? "", pin: active.classList.contains("setnav__pin") } : null;
+        const owner = ownerOf(section);
+        const usable = (id: string): boolean => moduleLink(id) !== null;
+        const groups: [string, string[]][] = [
+            ["Angepinnt", memory.pinned.filter(usable)],
+            ["Zuletzt", shownRecent(memory, usable)],
+        ];
+
+        pinsBox.replaceChildren();
+
+        for (const [title, list] of groups) {
+            if (list.length === 0) continue;
+
+            const box = document.createElement("div");
+            const head = document.createElement("h3");
+            const body = document.createElement("div");
+
+            box.className = "navpins__group";
+            head.className = "navpins__title";
+            head.id = `navpins-${title}`;
+            head.textContent = title;
+            body.setAttribute("role", "group");
+            body.setAttribute("aria-labelledby", head.id);
+            body.className = "navpins__list";
+
+            for (const id of list) {
+                const module = MODULES.find((entry) => entry.id === id);
+                const link = moduleLink(id);
+
+                if (!module || !link) continue;
+
+                const row = document.createElement("div");
+                const anchor = document.createElement("a");
+
+                row.className = "setnav__row";
+                anchor.href = link.href;
+                anchor.dataset.section = id;
+                anchor.append(icon(module.icon), module.name, dotFor(id));
+
+                if (id === section) anchor.setAttribute("aria-current", "page");
+                else if (id === owner?.id) anchor.setAttribute("aria-current", "true");
+
+                row.append(anchor, pinButton(id));
+                body.append(row);
+            }
+
+            box.append(head, body);
+            pinsBox.append(box);
+        }
+
+        pinsBox.hidden = pinsBox.childElementCount === 0;
+        syncPins();
+        applyStatus();
+
+        // Der Knopf, der den Fokus hatte, ist neu gebaut: dasselbe Ziel wieder anfassen.
+        if (had) {
+            const same = had.pin ? `.setnav__pin[data-pin="${had.id}"]` : `a[data-section="${had.id}"]`;
+
+            (pinsBox.querySelector<HTMLElement>(same) ?? nav.querySelector<HTMLElement>(`.setnav__pin[data-pin="${had.id}"]`))?.focus();
+        }
+    }
+
     /**
-     * Reiter über der Seite: das Modul („Einstellungen“) und seine Teile, soweit
-     * ihr Link in der Leiste nicht versteckt ist. Unter zwei Reitern keine Zeile.
-     * Bleibt es dasselbe Modul, wandert nur die Markierung - der Fokus bleibt
-     * auf dem Reiter, den man gerade gedrückt hat.
+     * Seitenkopf aller Modulseiten (J-0064): Name, Status, Anpinnen und, wo es
+     * Teile gibt, die Reiter („Einstellungen | Nachrichten“). Hat ein Modul
+     * nur einen sichtbaren Teil, steht der hinter dem Namen. Bleibt es dasselbe
+     * Modul, wandert nur die Markierung - der Fokus bleibt auf dem Reiter.
      */
     function paintTabs(): void {
         const owner = ownerOf(section);
@@ -160,7 +348,9 @@ export function bindNav(): INav {
 
             return link && !link.hidden ? [{ item, href: link.href }] : [];
         });
-        const key = open.length > 1 ? open.map(({ item }) => item.id).join(",") : "";
+        const tabbed = open.length > 1;
+        const part = !tabbed && owner && section !== owner.id ? (owner.parts?.find((entry) => entry.id === section)?.name ?? "") : "";
+        const key = owner ? [owner.id, tabbed ? open.map(({ item }) => item.id).join(",") : "", part].join("|") : "";
 
         tabs.hidden = !key;
         cards.classList.toggle("is-tabbed", Boolean(key));
@@ -169,26 +359,57 @@ export function bindNav(): INav {
             drawn = key;
             tabs.replaceChildren();
 
-            if (owner && key) {
+            if (owner) {
+                const bar = document.createElement("div");
                 const title = document.createElement("h2");
-                const row = document.createElement("nav");
+                const chip = document.createElement("span");
+                const mark = document.createElement("b");
 
+                bar.className = "modbar";
                 title.className = "modhead";
+                title.tabIndex = -1;
                 title.append(icon(owner.icon), owner.name);
-                row.className = "modtabs__row";
-                row.setAttribute("aria-label", `${owner.name}: Seiten`);
 
-                for (const { item, href } of open) {
-                    const tab = document.createElement("a");
+                if (part) {
+                    const sub = document.createElement("span");
 
-                    tab.href = href;
-                    tab.dataset.section = item.id;
-                    tab.append(icon(item.icon), item.name);
-                    row.append(tab);
+                    sub.className = "modhead__part";
+                    sub.textContent = `· ${part}`;
+                    title.append(sub);
                 }
 
-                tabs.append(title, row);
+                chip.className = "modstate";
+                chip.dataset.id = owner.id;
+                chip.hidden = true;
+                chip.append(document.createElement("i"), mark);
+                chip.firstElementChild!.setAttribute("aria-hidden", "true");
+                chip.firstElementChild!.className = "navdot";
+                chip.setAttribute("role", "status");
+
+                bar.append(title, chip, pinButton(owner.id));
+                tabs.append(bar);
+
+                if (tabbed) {
+                    const row = document.createElement("nav");
+
+                    row.className = "modtabs__row";
+                    row.setAttribute("aria-label", `${owner.name}: Seiten`);
+
+                    for (const { item, href } of open) {
+                        const tab = document.createElement("a");
+
+                        tab.href = href;
+                        tab.dataset.section = item.id;
+                        tab.append(icon(item.icon), item.name);
+                        row.append(tab);
+                    }
+
+                    tabs.append(row);
+                }
             }
+
+            syncPins();
+            applyStatus();
         }
 
         for (const tab of tabs.querySelectorAll<HTMLAnchorElement>("a[data-section]")) {
@@ -205,6 +426,8 @@ export function bindNav(): INav {
     }
 
     function refresh(): void {
+        decorate();
+
         // Ein Moderator mit only sieht etwa Live Tickets, aber nicht das Ticket System:
         // dann steht der Teil selbst in der Spalte, sonst käme er nirgends hin.
         for (const sub of nav.querySelectorAll<HTMLAnchorElement>("a.is-sub:not([data-liste])")) {
@@ -230,16 +453,35 @@ export function bindNav(): INav {
         select(pick(chosen, ownerOf(section)?.category));
         mark();
         paintTabs();
+        drawPins();
     }
 
     // Nach jedem Seitenwechsel steht der Bereich der offenen Seite. Auf Übersicht,
     // Module und Moderatoren bleibt der zuletzt gewählte.
     window.addEventListener("guild:shown", (event) => {
         section = (event as CustomEvent<string>).detail;
+
+        // Zuletzt: das Modul der offenen Seite (nicht Übersicht, Module, Moderatoren).
+        const owner = ownerOf(section);
+
+        if (owner) {
+            memory = touchRecent(memory, owner.id);
+            storeMemory();
+        }
+
+        decorate();
         select(pick(ownerOf(section)?.category, chosen));
         mark();
         paintTabs();
+        drawPins();
     });
 
-    return { refresh, area: () => chosen };
+    return {
+        refresh,
+        area: () => chosen,
+        status(next) {
+            states = next;
+            applyStatus();
+        },
+    };
 }

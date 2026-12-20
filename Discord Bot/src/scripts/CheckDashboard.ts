@@ -1988,6 +1988,73 @@ async function checkTeamInfoTab(): Promise<void> {
     check("Team-Info: eigene Änderungen kommen unverändert zurück", JSON.stringify(TeamInfoOf(JSON.parse(JSON.stringify(edited)), base)) === JSON.stringify(edited));
 }
 
+/**
+ * J-0064: Angepinnt und Zuletzt, Statuspunkt, Speicherleiste. Ohne DOM.
+ */
+async function checkNavMemory(): Promise<void> {
+    console.log("\n  — Leiste und Speicherleiste (J-0064) —");
+
+    const { pathToFileURL } = await import("node:url");
+    const core = (name: string): string => pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "core", name)).href;
+    const pins = (await import(core("NavPins.ts"))) as typeof import("../dashboard/client/core/NavPins.js");
+    const state = (await import(core("ModuleState.ts"))) as typeof import("../dashboard/client/core/ModuleState.js");
+    const bar = (await import(core("SaveBar.ts"))) as typeof import("../dashboard/client/core/SaveBar.js");
+
+    let memory = pins.readMemory(null);
+
+    check("Leer: nichts angepinnt, nichts zuletzt", memory.pinned.length === 0 && memory.recent.length === 0);
+
+    memory = pins.togglePin(memory, "tryouts");
+    check("Anpinnen", memory.pinned.join() === "tryouts");
+    check("Zweimal drücken löst den Pin", pins.togglePin(memory, "tryouts").pinned.length === 0);
+
+    const again = pins.readMemory(JSON.stringify(memory));
+
+    check("Übersteht einen Reload (Speichern und Lesen)", again.pinned.join() === "tryouts");
+    check("Kaputter Speicher gibt eine leere Liste", pins.readMemory("{kaputt").pinned.length === 0 && pins.readMemory("[1,2]").pinned.length === 0);
+    check("Fremde Einträge (Zahlen, doppelt) fliegen raus", pins.readMemory(JSON.stringify({ pinned: ["a", 3, "a", ""], recent: [null] })).pinned.join() === "a");
+
+    let seen = pins.readMemory(null);
+
+    for (const id of ["a", "b", "c", "a", "d", "e"]) seen = pins.touchRecent(seen, id);
+
+    check("Zuletzt: neuestes vorn, jedes einmal", seen.recent.slice(0, 5).join() === "e,d,a,c,b");
+    check("Zuletzt zeigt höchstens " + pins.RECENT_MAX, pins.shownRecent(seen, () => true).length === pins.RECENT_MAX);
+    check("Zuletzt lässt Angepinntes und Unsichtbares aus", pins.shownRecent({ pinned: ["d"], recent: ["e", "d", "a", "c"] }, (id) => id !== "a").join() === "e,c");
+    check("Schlüssel je Server", pins.navKey("1") !== pins.navKey("2"));
+
+    check("Status: an", state.moduleStatus(true).state === "on" && state.moduleStatus(true).label === "An");
+    check("Status: aus", state.moduleStatus(false).state === "off");
+    check("Status: Hinweis", state.moduleStatus(true, { text: "Wartung" }).state === "notice");
+    check("Status: gerade abgeschaltet (Admin) ist ein Hinweis, mit Text", state.moduleStatus(true, { open: false }).label === "Gerade abgeschaltet");
+
+    check("Speichern-Knopf erkannt", bar.isSaveLabel("Speichern") && bar.isSaveLabel("Einstellungen speichern") && bar.isSaveLabel(" speichern "));
+    check("Andere Knöpfe nicht", !bar.isSaveLabel("Speichern und veröffentlichen") && !bar.isSaveLabel("Anlegen") && !bar.isSaveLabel("Verwerfen"));
+
+    const idle = [{ disabled: true, busy: false }];
+    const free = [{ disabled: false, busy: false }];
+    const first = bar.isDirty(idle, false);
+
+    check("Gesperrter Knopf: keine Leiste, aber scharf", !first.dirty && first.armed);
+    check("Knopf wird frei: Leiste", bar.isDirty(free, first.armed).dirty);
+    check("Beim Speichern (gesperrt, beschäftigt): Leiste weg", !bar.isDirty([{ disabled: true, busy: true }], true).dirty);
+    check("Knopf, der nie gesperrt war: nie eine Leiste", !bar.isDirty(free, false).dirty);
+    check("Neu gebauter, freier Knopf nach Gesperrt-Sehen: Leiste bleibt", bar.isDirty(free, true).dirty);
+
+    // Kontrast: --text-3 gegen die dunkelsten und hellsten Flächen der Seite mindestens 4,5:1.
+    const css = await readFile(path.join(process.cwd(), "src", "dashboard", "client", "style.css"), "utf8");
+    const hex = /--text-3:\s*(#[0-9a-f]{6})/i.exec(css)?.[1] ?? "#000000";
+    const lum = (value: string): number => {
+        const [r, g, b] = [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const ratio = (a: string, b: string): number => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+    check("--text-3 auf Hintergrund mindestens 4,5:1", ratio(hex, "#050608") >= 4.5, hex);
+    check("--text-3 auf Fläche mit Glas-Schimmer mindestens 4,5:1", ratio(hex, "#262c33") >= 4.5, hex);
+}
+
 async function main(): Promise<void> {
     const client = new BotClient();
 
@@ -2757,6 +2824,7 @@ async function main(): Promise<void> {
     checkVoiceTabs();
     await checkLimitsMarkup();
     await checkTeamInfoTab();
+    await checkNavMemory();
 
     await client.server.Stop();
 
