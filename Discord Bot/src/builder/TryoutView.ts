@@ -10,6 +10,7 @@ import {
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
+    TRYOUT_CHANNEL_BUTTONS,
     TRYOUT_CHANNEL_KICKER,
     TRYOUT_QUICK,
     TRYOUT_NAME_HINTS,
@@ -260,14 +261,9 @@ export interface ITryoutFixedPart {
     cost: number;
 }
 
-/** Die Knopfreihe: Tryout anlegen, Laufende Tryouts, Abmelden; der Matchup-Knopf nur bei aktivem Modul „matchups“. */
-export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFixedPart {
-    const buttons: ITryoutFixedPart["buttons"] = [
-        { customId: TRYOUT_QUICK.new, label: "➕ Tryout anlegen", tone: "primary" },
-        { customId: TRYOUT_QUICK.list, label: "📋 Laufende Tryouts", tone: "secondary" },
-        { customId: TRYOUT_QUICK.absent, label: "🏖 Abmelden", tone: "secondary" },
-        ...(options.matchups ? [{ customId: TRYOUT_QUICK.matchups, label: "⚔ Matchups", tone: "secondary" as const }] : []),
-    ];
+/** Die Knopfreihe: Tryout anlegen und Laufende Tryouts - immer dieselbe, auch bei aktivem Modul „matchups“. */
+export function TryoutFixedPart(): ITryoutFixedPart {
+    const buttons: ITryoutFixedPart["buttons"] = TRYOUT_CHANNEL_BUTTONS.map((button) => ({ customId: TRYOUT_QUICK[button.quick], label: button.label, tone: button.tone }));
 
     return { buttons, cost: 1 + buttons.length };
 }
@@ -275,12 +271,12 @@ export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFi
 /**
  * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio, danach nur die Schnellknöpfe - ohne Ping.
  * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift. Die Knopfreihe hat Platz reserviert:
- * was das Studio zu viel hat, fällt weg, nie die Knöpfe. matchups: ist das Modul „matchups“ an.
+ * was das Studio zu viel hat, fällt weg, nie die Knöpfe.
  */
-export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
+export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false): Promise<ITryoutPayload> {
     const message = settings.messages.channel;
     const plain = ChannelValues(look, true);
-    const fixed = TryoutFixedPart(options);
+    const fixed = TryoutFixedPart();
     const { card, files } = await Card(
         client,
         message.doc,
@@ -699,10 +695,10 @@ export function TryoutTextProblem(fields: Record<string, unknown>): string | nul
 
 
 /** Die Vorschau: wie die Nachricht mit Beispielwerten aussieht, ohne zu pingen. */
-export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
+export async function TryoutPreviewMessage(client: BotClient, settings: Pick<ITryoutSettings, "messages">, kind: TryoutMessageKind, look: ITryoutLook, image: Buffer | null): Promise<ITryoutPayload> {
     const payload =
         kind === "channel"
-            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true, options)
+            ? await TryoutChannelMessage(client, { teamName: look.teamName, server: look.server, activeCount: look.activeCount }, settings, image, true)
             : kind === "thread"
               ? await TryoutThreadMessage(client, look, settings, image, { ping: false, ephemeral: true })
               : await TryoutClosingMessage(client, look, settings);

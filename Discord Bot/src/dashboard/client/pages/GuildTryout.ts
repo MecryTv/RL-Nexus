@@ -25,6 +25,7 @@ import {
     DefaultTryoutMessages,
     FillTryout,
     TRYOUT_ACCENTS,
+    TRYOUT_CHANNEL_BUTTONS,
     TRYOUT_ARCHIVE_MINUTES,
     TRYOUT_ENDING_LABELS,
     TRYOUT_ENDINGS,
@@ -454,6 +455,8 @@ export function renderTeamTryout(guildId: string): void {
         });
 
         const buttonPreview = el("div", "tmmove__buttons", el("span", "tmmove__button tmmove__button--no", "Tryout beenden"));
+        // Die Knopfreihe der Kanal-Nachricht: dieselben Beschriftungen wie beim Bot (TRYOUT_CHANNEL_BUTTONS).
+        const channelButtons = el("div", "tmmove__buttons", ...TRYOUT_CHANNEL_BUTTONS.map((entry) => el("span", `tmmove__button tmmove__button--${entry.tone}`, entry.label)));
 
         /** Ein Textfeld für Bildtitel und Bild-Untertitel des Banners. */
         const field = (label: string, value: string, max: number, onInput: (value: string) => void): HTMLElement => {
@@ -641,10 +644,11 @@ export function renderTeamTryout(guildId: string): void {
                 title: TRYOUT_KIND_LABELS[which],
                 hint:
                     which === "channel"
-                        ? "Die feste Nachricht im Kanal „tryouts“ jedes Teams. Das Banner oben ist fest."
+                        ? "Die feste Nachricht im Kanal „tryouts“ jedes Teams. Das Banner oben und die Knöpfe unten sind fest."
                         : "Die erste Nachricht in jedem privaten Thread. Banner oben und „Tryout beenden“ unten sind fest.",
                 lead,
-                ...(which === "thread" ? { extras: () => buttonPreview.cloneNode(true), above } : {}),
+                extras: () => (which === "thread" ? buttonPreview : channelButtons).cloneNode(true),
+                ...(which === "thread" ? { above } : {}),
             });
 
             const parts: HTMLElement[] = [];

@@ -3,7 +3,6 @@ import { OrNull, TABLES, TableName, Unpack } from "../constants/Database";
 import { ModuleId, PERMANENT_MODULES } from "../constants/Modules";
 import { ITicketModerators } from "../interfaces/services/tickets/ITicket";
 import { ActiveModules } from "../utils/moduleFlags";
-import { MATCHUPS_MODULE } from "../constants/Matchups";
 
 /** Eine Zeile aus guild_settings, so wie MariaDB sie liefert. */
 export interface IGuildSettingsRow {
@@ -117,9 +116,6 @@ export default class GuildSettings extends Model<IGuildSettingsRow> {
         const next = NextModules(raw, module, on);
 
         await this.Save({ ...settings, modules: next });
-
-        // J-0055: Die Tryout-Info in den Team-Kanälen zeigt den Matchup-Knopf und die Zeile /matchup nur bei aktivem Modul: wer es umschaltet, zieht sie neu.
-        if (module === MATCHUPS_MODULE && next.includes(module) !== raw.includes(module)) void this.client.tryoutService?.OnMatchupsToggled(guildId).catch(() => undefined);
 
         return ActiveModules(guildId, WithPermanent(next));
     }
