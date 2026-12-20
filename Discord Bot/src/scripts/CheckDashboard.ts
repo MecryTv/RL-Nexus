@@ -2012,7 +2012,13 @@ async function checkNavMemory(): Promise<void> {
 
     check("Übersteht einen Reload (Speichern und Lesen)", again.pinned.join() === "tryouts");
     check("Kaputter Speicher gibt eine leere Liste", pins.readMemory("{kaputt").pinned.length === 0 && pins.readMemory("[1,2]").pinned.length === 0);
-    check("Fremde Einträge (Zahlen, doppelt) fliegen raus", pins.readMemory(JSON.stringify({ pinned: ["a", 3, "a", ""], recent: [null] })).pinned.join() === "a");
+    check("Fremde Einträge (Zahlen, doppelt) fliegen raus", pins.readMemory(JSON.stringify({ pinned: ["tryouts", 3, "tryouts", ""], recent: [null] })).pinned.join() === "tryouts");
+    // J-0064: nur Modul-IDs, die es gibt - ein manipulierter Speicher darf nichts anrichten.
+    const forged = pins.readMemory(JSON.stringify({ pinned: ["tryouts", "<img src=x onerror=alert(1)>", "__proto__", "gibt-es-nicht", "constructor"], recent: ["lft", "x".repeat(5000), "toString", "teams"] }));
+
+    check("Unbekannte Modul-IDs fliegen raus (angepinnt)", forged.pinned.join() === "tryouts");
+    check("Unbekannte Modul-IDs fliegen raus (zuletzt)", forged.recent.join() === "lft,teams");
+    check("Teil-IDs und Kategorien sind keine Module", pins.readMemory(JSON.stringify({ pinned: ["sixmans-live", "rocket-league"], recent: [] })).pinned.length === 0);
 
     let seen = pins.readMemory(null);
 

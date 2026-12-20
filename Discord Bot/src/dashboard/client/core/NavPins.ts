@@ -3,6 +3,8 @@
  * Browser (localStorage). Ohne DOM, damit npm run check:dashboard es prüfen kann.
  */
 
+import { MODULES } from "../constants/Modules.js";
+
 export interface INavMemory {
     pinned: string[];
     recent: string[];
@@ -15,13 +17,16 @@ export function navKey(guildId: string): string {
     return `rlnexus.nav.${guildId}`;
 }
 
+/** Nur Kennungen, die es als Modul gibt: ein manipulierter Browser-Speicher richtet nichts an. */
+const KNOWN = new Set<string>(MODULES.map((module) => module.id));
+
 function ids(value: unknown, max: number): string[] {
     if (!Array.isArray(value)) return [];
 
-    return [...new Set(value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0))].slice(0, max);
+    return [...new Set(value.filter((entry): entry is string => typeof entry === "string" && KNOWN.has(entry)))].slice(0, max);
 }
 
-/** Tolerant: kaputter oder fremder Inhalt gibt eine leere Erinnerung. */
+/** Tolerant: kaputter oder fremder Inhalt gibt eine leere Erinnerung; unbekannte Modul-IDs fallen heraus. */
 export function readMemory(raw: string | null): INavMemory {
     try {
         const data = raw ? (JSON.parse(raw) as Partial<INavMemory> | null) : null;
