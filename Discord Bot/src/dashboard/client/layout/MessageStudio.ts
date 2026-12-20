@@ -20,7 +20,7 @@ import type { IBody, IBodyEditor, IBodyOptions, ICustomStage, IEmbed } from "./B
 import { embedPreview, imageUrl } from "./BodyEditor.js";
 import { emojiPicker } from "./EmojiPicker.js";
 import { pickImage } from "./ImagePicker.js";
-import { IMessageBlock, insertPlaceholder, markdown, placeholderMarks, placeholderPicker, placeholderTree, renderPreview, trackField } from "./MessageEditor.js";
+import { IMessageBlock, insertPlaceholder, markdown, placeholderMarks, placeholderTree, renderPreview, trackField } from "./MessageEditor.js";
 import { authorOf, BLOCK_BUDGET, canAddBlock, canDuplicate, docCost, duplicatePart, EMBED_MAX, MAX_FIELDS, messageLength, messageParts, movePart, removePart, restore, shownAccent, switchAccent } from "./MessageStudioCore.js";
 import { iconButton, pathIcon, studio } from "./Studio.js";
 import { History } from "./StudioCore.js";
@@ -410,13 +410,40 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
     /** Platzhalter einfügen - dorthin, wo zuletzt die Schreibmarke im Inspektor stand. */
     function placeholderTools(): HTMLElement {
-        const pick = (value: string): void => {
-            if (!insertPlaceholder(value, s.inspector)) toast("info", "Kein Feld offen", "Klick erst in das Feld, in das der Platzhalter soll.");
+        const pick = (value: string): boolean => {
+            if (insertPlaceholder(value, s.inspector)) return true;
+
+            toast("info", "Kein Feld offen", "Klick erst in das Feld, in das der Platzhalter soll.");
+
+            return false;
         };
-        const tools = el("div", "stm-ph", placeholderPicker(context().placeholders ?? PLACEHOLDERS, pick));
+        const pills = el("div", "stm-pills");
+
+        pills.setAttribute("role", "group");
+        pills.setAttribute("aria-label", "Platzhalter einfügen");
+
+        for (const entry of context().placeholders ?? PLACEHOLDERS) {
+            const pill = button("stm-pill", `{${entry.key}}`);
+
+            pill.title = entry.label;
+            pill.setAttribute("aria-label", `Platzhalter ${entry.label} einfügen`);
+            pill.dataset.focus = `ph:${entry.group ?? ""}:${entry.key}`;
+            pill.addEventListener("click", () => {
+                if (!pick(`{${entry.key}}`)) return;
+
+                // Der Fokus bleibt auf der Pille (auch wenn der Inspektor dabei neu gebaut wurde).
+                const mark = pill.dataset.focus;
+                const again = pill.isConnected ? pill : Array.from(s.inspector.querySelectorAll<HTMLElement>("[data-focus]")).find((candidate) => candidate.dataset.focus === mark);
+
+                again?.focus();
+            });
+            pills.append(pill);
+        }
+
+        const tools = el("div", "stm-ph", el("p", "stm-ph__cap", "Platzhalter einfügen"), pills);
         const tree = context().tree;
 
-        if (tree?.branches.length) tools.append(placeholderTree(tree, pick));
+        if (tree?.branches.length) tools.append(placeholderTree(tree, (value) => void pick(value)));
 
         return tools;
     }
@@ -563,7 +590,25 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         return parts;
     }
 
+    /** Der Inspektor wird bei fast jeder Änderung neu gebaut - der Fokus soll dabei auf demselben Element bleiben (data-focus). */
     function paintInspector(): void {
+        const active = document.activeElement;
+        const mark = active instanceof HTMLElement && s.inspector.contains(active) ? (active.dataset.focus ?? null) : null;
+
+        buildInspector();
+
+        if (mark === null) return;
+
+        for (const candidate of s.inspector.querySelectorAll<HTMLElement>("[data-focus]")) {
+            if (candidate.dataset.focus === mark) {
+                candidate.focus();
+
+                break;
+            }
+        }
+    }
+
+    function buildInspector(): void {
         counter = null;
 
         if (staged()) {
@@ -624,7 +669,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
 
                         selected = null;
                     }),
-            }, Object.keys(options.kinds)),
+            }, Object.keys(options.kinds), { stars: true }),
             el("p", "sto-note", "Eine Vorlage ersetzt die Nachricht. „Zurück“ oder Strg+Z holt den Stand davor.")
         );
     }
@@ -745,6 +790,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
         input.value = value;
         input.disabled = !enabled;
         input.setAttribute("aria-label", aria);
+        input.dataset.focus = `color:${key}:free`;
         input.addEventListener("input", () => typed(key, () => apply(input.value)));
         swatches.setAttribute("role", "group");
         swatches.setAttribute("aria-label", `${aria}: Vorschläge`);
@@ -757,6 +803,7 @@ export function messageStudio(entry: IBody, options: IBodyOptions): IBodyEditor 
             pick.setAttribute("aria-label", `${aria}: ${name}`);
             pick.setAttribute("aria-pressed", String(value.toLowerCase() === hex));
             pick.disabled = !enabled;
+            pick.dataset.focus = `color:${key}:${hex}`;
             pick.addEventListener("click", () => change(() => apply(hex)));
             swatches.append(pick);
         }

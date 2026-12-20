@@ -14,7 +14,7 @@ import { isDirty, isSaveLabel } from "../core/SaveBar.js";
 import { clickSound } from "../core/Sound.js";
 import { ownerOf } from "../pages/GuildNav.js";
 
-const SAVE = ".mcsave .btn--primary, .lvsave .btn--primary, .sto-bt--primary";
+const SAVE = ".mcsave .btn--primary, .lvsave .btn--primary, .rrsave .btn--primary, .sto-bt--primary";
 
 function label(section: string): string {
     const owner = ownerOf(section);

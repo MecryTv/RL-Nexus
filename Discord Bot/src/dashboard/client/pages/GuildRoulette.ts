@@ -573,15 +573,23 @@ export function renderRoulette(guildId: string): void {
             step++;
             paint();
         });
+        // J-0064: im Ruhezustand gesperrt, erst bei Änderungen frei - so greift die Speicherleiste.
+        const sync = (): void => {
+            save.disabled = JSON.stringify(draft) === JSON.stringify(data!.settings);
+        };
+
+        sync();
         save.addEventListener("click", async () => {
             save.disabled = true;
 
             if (await act({ action: "settings", settings: draft })) draft = structuredClone(data!.settings);
 
-            save.disabled = false;
+            sync();
         });
 
-        box.append(el("div", "rrbox", wizard, content, el("div", "rrrow rrrow--split", back, el("div", "rrrow", forward, save))));
+        box.append(el("div", "rrbox", wizard, content, el("div", "rrrow rrrow--split", back, el("div", "rrrow rrsave", forward, save))));
+        // Auswahlfelder ändern den Entwurf, ohne neu zu zeichnen: nach jeder Eingabe neu vergleichen.
+        for (const type of ["input", "change", "click"]) box.addEventListener(type, () => queueMicrotask(sync));
 
         return box;
     }
