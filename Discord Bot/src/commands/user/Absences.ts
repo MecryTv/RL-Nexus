@@ -1,9 +1,9 @@
-import { AutocompleteInteraction, ChatInputCommandInteraction, SlashCommandBuilder } from "discord.js";
+import { AutocompleteInteraction, ChatInputCommandInteraction, MessageFlags, SlashCommandBuilder } from "discord.js";
 import BotClient from "../../client/BotClient";
 import Command from "../../structures/Command";
 import Category from "../../enums/Category";
 import { TEAMS_MODULE } from "../../constants/Teams";
-import { AbsenceNote } from "../../builder/AbsenceView";
+import { AbsenceNote, Edited } from "../../builder/AbsenceView";
 
 /**
  * /abmeldungen (W-0095): wer im Team fehlt, als Bild, nur für den Fragenden.
@@ -38,10 +38,14 @@ export default class Absences extends Command {
     }
 
     async Execute(interaction: ChatInputCommandInteraction): Promise<void> {
-        if (!interaction.inCachedGuild()) return;
+        // Nie still bleiben: Ohne Server im Cache gab es hier früher gar keine Antwort.
+        if (!interaction.inCachedGuild()) return void (await interaction.reply(AbsenceNote("Diesen Befehl kannst du nur auf einem Server nutzen.", "error")));
+
+        // Zuerst annehmen, dann lesen: Fehler im Folgenden antwortet der Guardian per followUp auf diese Antwort.
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
         if (!(await this.client.settings.Of(interaction.guildId)).modules.includes(TEAMS_MODULE)) {
-            return void (await interaction.reply(AbsenceNote("Die RL Team-Übersicht ist auf diesem Server aus.")));
+            return void (await interaction.editReply(Edited(AbsenceNote("Die RL Team-Übersicht ist auf diesem Server aus."))));
         }
 
         await this.client.absenceService.List(interaction, await this.TeamId(interaction.guildId, interaction.options.getString("team")));

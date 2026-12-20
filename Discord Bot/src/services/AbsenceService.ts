@@ -19,7 +19,7 @@ import { IAbsenceSettings, IAbsenceStatus, ITeamAbsence } from "../interfaces/se
 import { ITeam, ITeamPlayer } from "../interfaces/services/teams/ITeams";
 import { AbsenceStatus, CheckAbsence, IAbsenceInput, MergeAbsence, ReturnPlan, WarningText } from "./teams/Absences";
 import { IAbsenceCardData, IAbsenceCardRow, RenderAbsenceCard } from "../builder/AbsenceCard";
-import { ALL_TEAMS, AbsenceModal, AbsenceNote, AddedReply, MineReply, Period, TeamPicker } from "../builder/AbsenceView";
+import { ALL_TEAMS, AbsenceModal, AbsenceNote, AddedReply, Edited, MineReply, Period, TeamPicker } from "../builder/AbsenceView";
 import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { Usable } from "./TeamService";
 import logger from "../utils/logger";
@@ -391,18 +391,21 @@ export default class AbsenceService {
         }
     }
 
-    /** /abmeldungen: mit team das Team, sonst das eine oder eine Auswahl. */
+    /**
+     * /abmeldungen: mit team das Team, sonst das eine oder eine Auswahl.
+     * Der Aufrufer hat die Antwort schon mit deferReply (ephemeral) angenommen:
+     * Kader und Einstellungen kommen aus der Datenbank, und wer erst danach
+     * antwortet, verpasst bei langsamer Abfrage die 3 Sekunden von Discord.
+     */
     async List(interaction: ChatInputCommandInteraction<"cached">, teamId: number | null): Promise<void> {
         const viewable = await this.Viewable(interaction.guild, interaction.member);
 
-        if (!viewable.length) return void (await interaction.reply(AbsenceNote("Du stehst in keinem Team-Kader auf diesem Server.")));
+        if (!viewable.length) return void (await interaction.editReply(Edited(AbsenceNote("Du stehst in keinem Team-Kader auf diesem Server."))));
 
         const chosen = teamId !== null ? viewable.find((entry) => entry.team.id === teamId) : viewable.length === 1 ? viewable[0] : undefined;
 
-        if (teamId !== null && !chosen) return void (await interaction.reply(AbsenceNote("Dieses Team kannst du dir nicht ansehen.", "error")));
-        if (!chosen) return void (await interaction.reply(TeamPicker(viewable.map((entry) => entry.team))));
-
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (teamId !== null && !chosen) return void (await interaction.editReply(Edited(AbsenceNote("Dieses Team kannst du dir nicht ansehen.", "error"))));
+        if (!chosen) return void (await interaction.editReply(Edited(TeamPicker(viewable.map((entry) => entry.team)))));
 
         const view = await this.ListView(interaction.guild, chosen.team, chosen.reasons);
 
