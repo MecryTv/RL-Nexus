@@ -22,5 +22,8 @@ export default class TryoutReady extends Event {
         }
 
         await this.client.tryoutService.EnsureAll();
+
+        // J-0062: alte Kanal-Nachrichten mit veralteten Knöpfen neu schreiben; ein Fehler hier darf den Start nie stören.
+        await this.client.tryoutService.RefreshStale().catch((error) => logger.warn(`🎯 Veraltete Kanal-Nachrichten nicht erneuert: ${String(error)}`));
     }
 }

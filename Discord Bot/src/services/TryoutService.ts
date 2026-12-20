@@ -85,7 +85,7 @@ import {
     TryoutThreadMessage,
 } from "../builder/TryoutView";
 import { Name } from "../builder/TeamMoveView";
-import { EndingOf, HistoryTeams, IsServerTeam, MayTakeOver, MayTryout, MaySeeReason, MissingChannelRights, MissingTryoutRights, ModalTeams, OverwriteFlags, OverwriteHolds, StaleStaffOverwrite, TryoutMessageRule, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
+import { ChannelMessageStale, EndingOf, HistoryTeams, IsServerTeam, MayTakeOver, MayTryout, MaySeeReason, MissingChannelRights, MissingTryoutRights, ModalTeams, OverwriteFlags, OverwriteHolds, StaleStaffOverwrite, TryoutMessageRule, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError } from "./TeamService";
 import logger from "../utils/logger";
 
@@ -104,6 +104,8 @@ const RETRY_MS = 60 * 60_000;
 const RENAME_WAIT_MS = 15_000;
 /** Pause zwischen zwei angelegten Kanälen auf demselben Server. */
 const CREATE_PAUSE_MS = 2_000;
+/** Pause zwischen zwei neu geschriebenen Kanal-Nachrichten beim Start (Rate-Limits). */
+const STALE_PAUSE_MS = 1_500;
 /** Höchstens so lange wartet das Anlegen auf ein Rate-Limit (retry_after), danach bleibt der Rest für den nächsten Lauf. */
 const RATE_WAIT_MAX_MS = 30_000;
 
@@ -904,6 +906,50 @@ export default class TryoutService {
         }
 
         return made;
+    }
+
+    /**
+     * Beim Start (J-0062): schreibt veraltete Kanal-Nachrichten neu (alte Knöpfe wie „Abmelden“/„Matchups“), aktuelle bleiben unberührt.
+     * Nur Teams mit aktivem Modul und noch vorhandenem Kanal; fehlt der Kanal, wird nichts angelegt oder gesendet (das macht EnsureAll).
+     * Fehlt nur die Nachricht, schreibt SyncInfo sie neu. Nacheinander mit Pause; Fehler je Team werden geloggt und brechen nichts ab.
+     * Gibt zurück, wie viele Nachrichten neu geschrieben wurden.
+     */
+    async RefreshStale(pause = STALE_PAUSE_MS): Promise<number> {
+        if (!this.client.databaseService.Ready) return 0;
+
+        let rewritten = 0;
+
+        for (const guild of this.client.guilds.cache.values()) {
+            try {
+                if (!TryoutsOn((await this.client.settings.Of(guild.id)).modules)) continue;
+                if (!(await this.client.teamService.Settings(guild.id)).tryout.enabled) continue;
+
+                for (const team of await this.client.teamService.Teams(guild.id)) {
+                    try {
+                        const channel = this.ChannelOf(guild, team);
+                        const messageId = team.channels.tryoutMessageId;
+
+                        if (!channel) continue;
+
+                        const old = messageId ? await channel.messages.fetch(messageId).catch(() => null) : null;
+
+                        if (old && !ChannelMessageStale(old.components)) continue;
+
+                        if (await this.SyncInfo(guild, channel, await this.client.teamService.Team(guild.id, team.id))) rewritten++;
+
+                        await Sleep(pause);
+                    } catch (error) {
+                        logger.warn(`🎯 Veraltete Kanal-Nachricht von ${team.name} auf ${guild.id} nicht erneuert: ${String(error)}`);
+                    }
+                }
+            } catch (error) {
+                logger.warn(`🎯 Veraltete Kanal-Nachrichten auf ${guild.id} nicht geprüft: ${String(error)}`);
+            }
+        }
+
+        if (rewritten) logger.user(`🎯 ${rewritten} veraltete Tryout-Kanal-${rewritten === 1 ? "Nachricht" : "Nachrichten"} neu geschrieben`);
+
+        return rewritten;
     }
 
     /** Nach dem Start und alle paar Minuten: alle Server. */
