@@ -18,7 +18,9 @@ import { ITeamAbsence } from "../interfaces/services/teams/IAbsences";
 import { ITeamPlayer } from "../interfaces/services/teams/ITeams";
 import BotClient from "../client/BotClient";
 import { RenderAbsenceCard } from "../builder/AbsenceCard";
-import { AbsenceError } from "../services/AbsenceService";
+import AbsenceService, { AbsenceError } from "../services/AbsenceService";
+import Absences from "../commands/user/Absences";
+import { MessageFlags } from "discord.js";
 
 const GUILD = "90071992547413001";
 const NICO = "90071992547413002";
@@ -265,6 +267,109 @@ async function checkImage(): Promise<void> {
     check("Viele Zeilen: höchstens 10, Rest als „weitere“", webp(await RenderAbsenceCard({ ...base, rows: many, reasons: true })));
 }
 
+/** Text aller Textteile einer Antwort (Components V2). */
+function textOf(payload: unknown): string {
+    return JSON.stringify(payload ?? "");
+}
+
+interface IFake {
+    interaction: Record<string, unknown>;
+    log: string[];
+    payloads: unknown[];
+}
+
+/** Eine /abmeldungen-Eingabe ohne Discord: hält fest, in welcher Reihenfolge was geantwortet wird. */
+function fakeInteraction(cached = true, member = true): IFake {
+    const log: string[] = [];
+    const payloads: unknown[] = [];
+    const state = { deferred: false, replied: false };
+    const interaction = {
+        inCachedGuild: () => cached,
+        guildId: GUILD,
+        guild: { id: GUILD },
+        member: { id: NICO, permissions: { has: () => member } },
+        user: { id: NICO },
+        options: { getString: () => null },
+        get deferred() {
+            return state.deferred;
+        },
+        get replied() {
+            return state.replied;
+        },
+        deferReply: async (options: { flags?: number }) => {
+            state.deferred = true;
+            log.push(`defer${options?.flags === MessageFlags.Ephemeral ? ":ephemeral" : ""}`);
+        },
+        reply: async (payload: unknown) => {
+            state.replied = true;
+            log.push("reply");
+            payloads.push(payload);
+        },
+        editReply: async (payload: unknown) => {
+            log.push("edit");
+            payloads.push(payload);
+        },
+    };
+
+    return { interaction, log, payloads };
+}
+
+/** Der Befehl mit einem Bot-Attrappe: Module, Einstellungen und Teams sind frei wählbar, dazwischen kann ein Tor stehen. */
+function fakeCommand(options: { modules?: string[]; teams?: () => Promise<unknown[]>; gate?: Promise<void> } = {}): Absences {
+    const client = {
+        settings: { Of: async () => { await options.gate; return { modules: options.modules ?? ["teams"] }; } },
+        teamService: { Settings: async () => NormalizeTeamSettings(null) },
+        teams: { AllOfGuild: options.teams ?? (async () => []) },
+    } as unknown as BotClient & { absenceService: AbsenceService };
+
+    client.absenceService = new AbsenceService(client);
+
+    return new Absences(client);
+}
+
+async function checkCommand(): Promise<void> {
+    console.log("\n  — /abmeldungen ohne Discord —");
+
+    const MISSING = "Du stehst in keinem Team-Kader auf diesem Server";
+
+    // Kein Kader: genau dieser Satz, nur für den Fragenden, über die schon angenommene Antwort.
+    const none = fakeInteraction();
+
+    await fakeCommand().Execute(none.interaction as never);
+    check("Kein Kader: zuerst ephemeral angenommen, dann genau eine Antwort", none.log.join(",") === "defer:ephemeral,edit", none.log.join(","));
+    check("Kein Kader: Wortlaut „Du stehst in keinem Team-Kader auf diesem Server.“", textOf(none.payloads[0]).includes(`${MISSING}.`), textOf(none.payloads[0]));
+    check("Kein Kader: kein Flag Ephemeral im editReply (nimmt Discord nicht an)", ((none.payloads[0] as { flags: number }).flags & MessageFlags.Ephemeral) === 0);
+
+    // Ursachen-Fall: Die Datenbank antwortet langsam. Die Annahme muss vorher raus sein, sonst läuft Discords 3-Sekunden-Frist ab.
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const slow = fakeInteraction();
+    const running = fakeCommand({ gate }).Execute(slow.interaction as never);
+
+    await new Promise((resolve) => setImmediate(resolve));
+    check("Langsame Datenbank: Befehl ist angenommen, bevor die Abfrage fertig ist", slow.log.join(",") === "defer:ephemeral", slow.log.join(","));
+    open();
+    await running;
+    check("Langsame Datenbank: danach kommt die Antwort", slow.log.join(",") === "defer:ephemeral,edit" && textOf(slow.payloads[0]).includes(MISSING));
+
+    // Fehler: erst angenommen, dann Ausnahme nach oben - der Guardian antwortet bei deferred per followUp.
+    const broken = fakeInteraction();
+    let thrown = "";
+
+    await fakeCommand({ teams: async () => { throw new Error("Tabelle fehlt"); } }).Execute(broken.interaction as never).catch((error: Error) => (thrown = error.message));
+    check("Fehler im Handler: Ausnahme geht zum Guardian, Antwort steht schon als deferred", thrown === "Tabelle fehlt" && (broken.interaction.deferred as boolean) === true, `${thrown} / ${broken.log.join(",")}`);
+
+    const off = fakeInteraction();
+
+    await fakeCommand({ modules: [] }).Execute(off.interaction as never);
+    check("Modul aus: Hinweis statt Stille", off.log.join(",") === "defer:ephemeral,edit" && textOf(off.payloads[0]).includes("auf diesem Server aus"));
+
+    const outside = fakeInteraction(false);
+
+    await fakeCommand().Execute(outside.interaction as never);
+    check("Ohne Server im Cache: Hinweis statt Stille", outside.log.join(",") === "reply" && textOf(outside.payloads[0]).includes("nur auf einem Server"), outside.log.join(","));
+}
+
 async function main(): Promise<void> {
     console.log("\n🗓 Abmeldungen\n");
 
@@ -272,6 +377,7 @@ async function main(): Promise<void> {
     checkSettings();
     checkRules();
     await checkImage();
+    await checkCommand();
 
     const client = new BotClient();
 

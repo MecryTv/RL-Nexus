@@ -89,6 +89,11 @@ function Ephemeral(card: ComponentV2Builder) {
     return { components: [card.build()], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
 }
 
+/** Dieselbe Karte für editReply nach deferReply: Das „nur für mich“ steckt dann schon im Defer, editReply nimmt das Flag nicht. */
+export function Edited(payload: { readonly components: readonly unknown[] }) {
+    return { components: [...payload.components] as never, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } } as const;
+}
+
 /** Nach dem Absenden: grüne Bestätigung mit „Zurückmelden“ und „Ändern“. */
 export function AddedReply(saved: ITeamAbsence[], names: Map<number, string>, today: Day) {
     const first = saved[0]!;
