@@ -2029,6 +2029,20 @@ async function checkNavMemory(): Promise<void> {
     check("Zuletzt lässt Angepinntes und Unsichtbares aus", pins.shownRecent({ pinned: ["d"], recent: ["e", "d", "a", "c"] }, (id) => id !== "a").join() === "e,c");
     check("Schlüssel je Server", pins.navKey("1") !== pins.navKey("2"));
 
+    // J-0064 Härtung: Favoriten-Sterne und Doppelklick auf „Speichern".
+    const { cleanStars } = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "layout", "Templates.ts")).href)) as typeof import("../dashboard/client/layout/Templates.js");
+    const known = ["Willkommen", "Regeln"];
+
+    check("Sterne: nur bekannte Vorlagen bleiben", [...cleanStars(["Regeln", "gibt-es-nicht", "<img>", 3, null, "Regeln"], known)].join() === "Regeln");
+    check("Sterne: kaputte Daten ergeben eine leere Liste", cleanStars({ a: 1 }, known).size === 0 && cleanStars("Regeln", known).size === 0 && cleanStars(null, known).size === 0);
+    check("Sterne: Namen wie __proto__ zählen nicht", cleanStars(["__proto__", "constructor", "toString"], known).size === 0);
+    check("Sterne: lange Namen fliegen raus", cleanStars(["x".repeat(5000)], ["x".repeat(5000)]).size === 0);
+
+    const { readFileSync } = await import("node:fs");
+    const saveSource = readFileSync(path.join(process.cwd(), "src", "dashboard", "client", "layout", "SaveBar.ts"), "utf8");
+
+    check("Speichern-Klick ignoriert gesperrte und beschäftigte Knöpfe", /!entry\.disabled && !entry\.classList\.contains\("is-busy"\)/.test(saveSource) && /buttons\.some\(\(entry\) => entry\.classList\.contains\("is-busy"\)\)/.test(saveSource));
+
     check("Status: an", state.moduleStatus(true).state === "on" && state.moduleStatus(true).label === "An");
     check("Status: aus", state.moduleStatus(false).state === "off");
     check("Status: Hinweis", state.moduleStatus(true, { text: "Wartung" }).state === "notice");

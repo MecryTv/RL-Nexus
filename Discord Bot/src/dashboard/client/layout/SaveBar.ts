@@ -106,9 +106,11 @@ export function bindSaveBar(): void {
     }
 
     save.addEventListener("click", () => {
-        const button = saveButtons().find((entry) => !entry.disabled);
+        const buttons = saveButtons();
+        const button = buttons.find((entry) => !entry.disabled && !entry.classList.contains("is-busy"));
 
-        if (!button) return evaluate();
+        // Läuft schon ein Speichern (ein Knopf ist beschäftigt), wird nicht noch einmal ausgelöst.
+        if (!button || buttons.some((entry) => entry.classList.contains("is-busy"))) return evaluate();
 
         clickSound("primary");
         button.click();

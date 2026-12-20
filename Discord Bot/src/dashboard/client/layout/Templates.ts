@@ -32,11 +32,26 @@ export interface ITemplateView {
     memory?: string;
 }
 
-function loadStars(memory: string | undefined): Set<string> {
-    try {
-        const raw = memory ? JSON.parse(localStorage.getItem(memory) ?? "[]") : [];
+const STAR_MAX = 200;
+const STAR_NAME_MAX = 120;
 
-        return new Set(Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === "string") : []);
+/** Aus gespeicherten Daten nur Namen behalten, die es als Vorlage gibt. Kaputtes ergibt eine leere Liste. */
+export function cleanStars(raw: unknown, known: readonly string[]): Set<string> {
+    if (!Array.isArray(raw)) return new Set();
+
+    const valid = new Set(known);
+    const out = new Set<string>();
+
+    for (const entry of raw.slice(0, STAR_MAX)) {
+        if (typeof entry === "string" && entry.length <= STAR_NAME_MAX && valid.has(entry)) out.add(entry);
+    }
+
+    return out;
+}
+
+function loadStars(memory: string | undefined, known: readonly string[]): Set<string> {
+    try {
+        return cleanStars(memory ? JSON.parse(localStorage.getItem(memory) ?? "[]") : [], known);
     } catch {
         return new Set();
     }
@@ -53,7 +68,7 @@ function saveStars(memory: string | undefined, stars: Set<string>): void {
 /** Dieselbe Leiste für alles, was einen Namen und einen Satz dazu hat - etwa die Vorlagen der Teams-Liste. */
 export function presetBar<T, P extends { name: string; hint: string }>(list: P[], handlers: ITemplateHandlers<T, P>, view: ITemplateView = {}): HTMLElement {
     const box = el("div", view.stars ? "tplbar tplbar--stars" : "tplbar");
-    const stars = view.stars ? loadStars(view.memory) : new Set<string>();
+    const stars = view.stars ? loadStars(view.memory, list.map((template) => template.name)) : new Set<string>();
     let previous: T | null = null;
 
     const draw = (refocus?: string): void => {
