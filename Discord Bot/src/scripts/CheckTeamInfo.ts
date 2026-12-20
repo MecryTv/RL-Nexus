@@ -35,7 +35,7 @@ import { MATCHUP_NO_RIGHT } from "../constants/Matchups";
 import { ENTRY_ROLES } from "../constants/Matchups";
 import { InfoOverwrites, NormalizeTeamSettings, TeamError } from "../services/TeamService";
 import DashboardApiTeams from "../routes/DashboardApiTeams";
-import { RenderTeamInfoCard, TeamInfoCardHeight, ITeamInfoCardData } from "../builder/TeamInfoCard";
+import { FitChips, RenderTeamInfoCard, TeamInfoCardHeight, ITeamInfoCardData } from "../builder/TeamInfoCard";
 import type { ITeamAbsence } from "../interfaces/services/teams/IAbsences";
 import type { ITeam, ITeamPlayer, ITeamSettings, TeamRole } from "../interfaces/services/teams/ITeams";
 import { Today } from "../constants/Absences";
@@ -369,6 +369,24 @@ async function checkImage(): Promise<void> {
     check("Leer (niemand, nichts): rendert", (await RenderTeamInfoCard(CardData({ people: [], absences: [], matchups: [], here: 0, of: 0, chips: [] }))).length > 500);
     check("Ohne Hintergrund, schlicht, ohne Kopf und Fuß: rendert", (await RenderTeamInfoCard(CardData({ backgroundMode: "none", sections: { head: false, roster: true, absences: true, matchups: false, foot: false } }))).length > 500);
     check("Kaputte Akzentfarbe: rendert mit Ersatz", (await RenderTeamInfoCard(CardData({ accent: "kaputt" }))).length > 500);
+
+    // Chips im Kopf gegen die Breite (Review J-0063): nichts läuft über, auch neben einem breiten „12/15“.
+    const wide = (text: string): number => text.length * 7 + 14;
+    const cutTo = (text: string, max: number): string => (text.length * 7 + 14 <= max ? text : `${text.slice(0, Math.max(1, Math.floor((max - 14) / 7) - 1))}…`);
+    const sample = [{ text: "NP", accent: true }, { text: "Pro" }, { text: "EU" }, { text: "Champion II" }];
+    const usedWidth = (list: { text: string }[]): number => list.reduce((sum, chip) => sum + wide(chip.text) + 6, 0) - (list.length ? 6 : 0);
+
+    for (const max of [400, 200, 120, 80, 40, 20]) {
+        const fits = FitChips(sample, max, wide, cutTo);
+
+        check(`Chips: bei ${max} px Platz läuft nichts über`, usedWidth(fits) <= max || fits.length === 1, `${usedWidth(fits)} von ${max}`);
+    }
+
+    check("Chips: genug Platz, alle vier stehen da, unverändert", FitChips(sample, 400, wide, cutTo).map((chip) => chip.text).join("|") === "NP|Pro|EU|Champion II");
+    check("Chips: wenig Platz, die hinteren fallen weg, die Reihenfolge bleibt", FitChips(sample, 80, wide, cutTo).map((chip) => chip.text).join("|") === "NP|Pro");
+    check("Chips: ein überlanger erster wird gekürzt statt zu fehlen", FitChips([{ text: "Ein sehr langer Name" }], 100, wide, cutTo)[0]?.text.endsWith("…") === true);
+    check("Chips: der Akzent bleibt am Chip", FitChips(sample, 400, wide, cutTo)[0]?.accent === true);
+    check("Chips: sehr breites „12/15“ (Platz 60): das Bild rendert", (await RenderTeamInfoCard(CardData({ here: 12, of: 15, chips: [{ text: "Ein langer Chip", accent: true }, { text: "Champion III" }] }))).length > 500);
 
     // Karten-Daten aus dem Dienst: Abmeldungen nur mit Name und Frist, nie mit Grund oder Notiz (Entscheidung J-0063).
     const fixture = Fixture();

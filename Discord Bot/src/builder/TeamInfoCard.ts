@@ -115,10 +115,36 @@ function Box(ctx: SKRSContext2D, x: number, y: number, w: number, h: number, tit
     }
 }
 
-function Pill(ctx: SKRSContext2D, text: string, x: number, y: number, accent: string | null, size = 12): number {
+/** Breite eines Chips samt Rand - gemessen, bevor er gezeichnet wird. */
+function PillWidth(ctx: SKRSContext2D, text: string, size = 12): number {
     ctx.font = `700 ${size}px Rajdhani`;
 
-    const w = ctx.measureText(text).width + 14;
+    return ctx.measureText(text).width + 14;
+}
+
+/**
+ * Welche Chips in die Breite passen (Abstand 6 px). Der erste wird bei Bedarf gekürzt, damit nie gar keiner dasteht;
+ * ein Chip, der nicht mehr passt (etwa neben einem breiten „12/15“), bleibt samt allen danach weg. Rein rechnend, damit
+ * es sich ohne Zeichenfläche prüfen lässt: width liefert die Breite des Textes samt Rand, cut kürzt einen Text auf eine Breite.
+ */
+export function FitChips<T extends { text: string }>(chips: readonly T[], max: number, width: (text: string) => number, cut: (text: string, max: number) => string): T[] {
+    const shown: T[] = [];
+    let used = 0;
+
+    for (const [index, chip] of chips.entries()) {
+        const text = index === 0 ? cut(chip.text, Math.max(20, max - 14)) : chip.text;
+
+        if (used + width(text) > max) break;
+
+        used += width(text) + 6;
+        shown.push({ ...chip, text });
+    }
+
+    return shown;
+}
+
+function Pill(ctx: SKRSContext2D, text: string, x: number, y: number, accent: string | null, size = 12): number {
+    const w = PillWidth(ctx, text, size);
 
     Round(ctx, x, y, w, size + 8, (size + 8) / 2);
     ctx.fillStyle = accent ?? "rgba(255,255,255,0.1)";
@@ -421,13 +447,10 @@ async function DrawHead(ctx: SKRSContext2D, data: ITeamInfoCardData, accent: str
     }
 
     if (x >= 0) {
-        for (const chip of data.chips) {
-            const w = Pill(ctx, chip.text, x, y + 52, chip.accent ? accent : null, 12);
+        // Erst messen, dann zeichnen: nur was in die Breite passt, wird gezeichnet.
+        ctx.font = "700 12px Rajdhani";
 
-            x += w + 6;
-
-            if (x > left + max) break;
-        }
+        for (const chip of FitChips(data.chips, max, (text) => PillWidth(ctx, text, 12), (text, width) => Fit(ctx, text, width))) x += Pill(ctx, chip.text, x, y + 52, chip.accent ? accent : null, 12) + 6;
     }
 
     return y + size + 16;

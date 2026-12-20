@@ -4,7 +4,8 @@
  * Säubern stehen in constants/TeamInfo.ts. Siehe docs/Teams.md.
  */
 
-import type { TeamRole } from "./ITeams.js";
+/** Dieselben Aufgaben wie TeamRole in ITeams.ts. Eigene Kopie: das Dashboard bündelt diese Datei, und ITeams.ts zöge Node-Importe mit. */
+export type InfoRole = "captain" | "cocaptain" | "player" | "sub" | "trial" | "manager" | "coach";
 
 /** Die Bereiche, die sich ein- und ausschalten lassen. Kopf und Fuß stehen fest oben und unten. */
 export type InfoSection = "head" | "roster" | "absences" | "matchups" | "foot";
@@ -60,7 +61,7 @@ export interface IInfoChips {
 /** Der Kader-Bereich. */
 export interface IInfoRoster {
     /** Welche Aufgaben vorkommen, in der Reihenfolge, in der sie stehen. */
-    roles: TeamRole[];
+    roles: InfoRole[];
     /** Rang-Chip je Person (aus dem Stand von Prime). */
     ranks: boolean;
     /** Punkt grün (da), gelb (bald weg), rot (weg). */
@@ -118,7 +119,7 @@ export interface ITeamInfoSettings {
 /** Die Bildkarte, wie der Bot sie für ein Team zeichnet (Daten, schon aufgelöst). */
 export interface IInfoCardPerson {
     name: string;
-    role: TeamRole;
+    role: InfoRole;
     roleLabel: string;
     /** "here" da, "soon" bald weg, "away" weg; null: ohne Statuspunkt. */
     status: "here" | "soon" | "away" | null;

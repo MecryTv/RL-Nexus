@@ -6037,3 +6037,20 @@ body.sg-locked{overflow:hidden}
 .tmtry__kicker{color:var(--accent);font-weight:700;letter-spacing:.04em}
 .tmtry__side{display:grid;gap:2px;justify-items:center;text-align:center;color:#a8b0bc}
 .tmtry__side b{color:#fff;font:800 26px/1 var(--f-display)}
+
+/* J-0063: Reiter „Team-Info“ (layout/TeamInfoEditor.ts) */
+.tinfo-stage{display:grid;gap:10px;width:100%;max-width:720px}
+.tinfo-buttons{display:grid;gap:6px}
+.tinfo-btnrow{display:flex;flex-wrap:wrap;gap:8px}
+.tinfo-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:4px;font-size:14px;font-weight:500;color:#fff;background:#4e5058;max-width:100%;overflow-wrap:anywhere}
+.tinfo-btn--primary{background:#5865f2}
+.tinfo-btn--success{background:#248046}
+.tinfo-btn--danger{background:#da373c}
+.tinfo-order{display:grid;gap:4px}
+.tinfo-order__item{display:flex;align-items:center;gap:6px}
+.tinfo-order__item > span{flex:1;min-width:0}
+.tinfo-num{width:84px;text-align:center}
+.tinfo-emoji{width:64px;text-align:center}
+.tinfo-btnedit{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tinfo-btnedit .text{flex:1 1 140px;min-width:0}
+.tinfo-names{display:grid;gap:2px}

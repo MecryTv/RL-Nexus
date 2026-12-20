@@ -6,11 +6,11 @@ import type {
     InfoButtonStyle,
     InfoNameKind,
     InfoNameStyle,
+    InfoRole,
     InfoSection,
     InfoTemplate,
     ITeamInfoSettings,
 } from "../interfaces/services/teams/ITeamInfo.js";
-import type { TeamRole } from "../interfaces/services/teams/ITeams.js";
 import { CutName } from "./Tryout";
 
 /**
@@ -34,7 +34,7 @@ export const INFO_TEMPLATES: readonly InfoTemplate[] = ["standard", "schlicht", 
 export const INFO_TEMPLATE_LABELS: Record<InfoTemplate, string> = { standard: "Standard", schlicht: "Schlicht", matchday: "Matchday" };
 
 /** Aufgaben in der Reihenfolge des Kaders im Bild. */
-export const INFO_ROLE_ORDER: readonly TeamRole[] = ["captain", "cocaptain", "manager", "coach", "player", "sub", "trial"];
+export const INFO_ROLE_ORDER: readonly InfoRole[] = ["captain", "cocaptain", "manager", "coach", "player", "sub", "trial"];
 
 export const INFO_ROWS = [3, 15] as const;
 export const INFO_MATCHUPS = [1, 4] as const;
@@ -304,10 +304,10 @@ export function InfoTemplateApply(name: InfoTemplate, current: ITeamInfoSettings
     return { ...InfoTemplateOf(name), enabled: current.enabled, replacePanel: current.replacePanel, channel: current.channel };
 }
 
-function RolesOf(input: unknown, previous: TeamRole[]): TeamRole[] {
+function RolesOf(input: unknown, previous: InfoRole[]): InfoRole[] {
     if (!Array.isArray(input)) return previous;
 
-    const wanted = new Set(input.filter((role): role is TeamRole => INFO_ROLE_ORDER.includes(role as TeamRole)));
+    const wanted = new Set(input.filter((role): role is InfoRole => INFO_ROLE_ORDER.includes(role as InfoRole)));
 
     // Die Reihenfolge im Bild ist fest (Führung zuerst), der Schalter wählt nur aus.
     return INFO_ROLE_ORDER.filter((role) => wanted.has(role));
