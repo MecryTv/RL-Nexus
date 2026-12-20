@@ -1058,9 +1058,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const list = el("div", "tmlinks");
         const draw = (): void => {
             const rows = draft.links.map((link, index) => {
-                const label = el("input", "text tmlinks__label");
-                const address = el("input", "text");
-                const remove = button("btn btn--quiet btn--icon", icon("#i-x"));
+                const label = el("input", "text tmlink__label");
+                const address = el("input", "text tmlink__url");
+                const remove = button("btn btn--quiet btn--icon tmlink__remove", icon("#i-x"));
 
                 label.type = "text";
                 label.value = link.label;
@@ -1090,7 +1090,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     draw();
                 });
 
-                return el("div", "tmlinks__row", label, address, remove);
+                return el("div", "tmlink", label, address, remove);
             });
 
             const add = button("btn btn--quiet", icon("#i-plus"), "Liga-Link hinzufügen");
@@ -1100,7 +1100,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 draft.links.push({ label: "", url: "" });
                 touch();
                 draw();
-                list.querySelector<HTMLInputElement>(".tmlinks__row:last-of-type .tmlinks__label")?.focus();
+                list.querySelector<HTMLInputElement>(".tmlink:last-of-type .tmlink__label")?.focus();
             });
 
             list.replaceChildren(...rows, add);
