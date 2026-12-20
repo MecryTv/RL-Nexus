@@ -20,12 +20,16 @@ import { DefaultTeamSettings } from "../constants/Teams";
 import {
     ColorDot,
     DefaultInfoNames,
+    DefaultInfoStyles,
     DefaultTeamInfo,
     INFO_ACTIONS,
+    INFO_ART_KINDS,
+    INFO_NAME_ARTS,
     INFO_NAME_KINDS,
     INFO_TEMPLATES,
     InfoName,
     InfoNamesOfStyle,
+    InfoNamesOfStyles,
     InfoTemplateApply,
     InfoTemplateOf,
     TeamInfoOf,
@@ -232,7 +236,7 @@ function checkSettings(): void {
     const d = DefaultTeamInfo();
 
     check("Vorgabe: aus, Panel ersetzen an, alle Bereiche an, Reihenfolge Kader · Abmeldungen · Matchups", !d.enabled && d.replacePanel && Object.values(d.sections).every(Boolean) && d.order.join() === "roster,absences,matchups");
-    check("Vorgabe: alle sieben Aufgaben, Stil B1", d.roster.roles.length === 7 && d.channel.style === "b1");
+    check("Vorgabe: alle sieben Aufgaben, Stil B1", d.roster.roles.length === 7 && Object.values(d.channel.styles).every((style) => style === "b1"));
     check("Wer nichts speichert, hat die Vorgabe (NormalizeTeamSettings)", UNIT(NormalizeTeamSettings(null).info) === UNIT(d) && UNIT(NormalizeTeamSettings({ layout: "hub" }).info) === UNIT(d));
     check("Vorgabe, durch TeamInfoOf geschickt, bleibt gleich", UNIT(TeamInfoOf(d)) === UNIT(d) && UNIT(TeamInfoOf(JSON.parse(JSON.stringify(d)))) === UNIT(d));
     check("Kein Objekt: der alte Wert", TeamInfoOf("x", d) === d && TeamInfoOf(null, d) === d && TeamInfoOf([1], d) === d);
@@ -265,9 +269,9 @@ function checkSettings(): void {
     check("Emoji darf leer sein", TeamInfoOf({ buttons: { list: { emoji: "" } } }).buttons.list.emoji === "");
 
     for (const name of INFO_TEMPLATES) {
-        const applied = InfoTemplateApply(name, { ...d, enabled: true, replacePanel: false, channel: { style: "b2", names: InfoNamesOfStyle("b2") } });
+        const applied = InfoTemplateApply(name, { ...d, enabled: true, replacePanel: false, channel: { styles: DefaultInfoStyles("b2"), names: InfoNamesOfStyle("b2") } });
 
-        check(`Vorlage „${name}“: Aussehen neu, an/aus, Panel und Kanal bleiben`, applied.enabled && !applied.replacePanel && applied.channel.style === "b2" && applied.template === name);
+        check(`Vorlage „${name}“: Aussehen neu, an/aus, Panel und Kanal bleiben`, applied.enabled && !applied.replacePanel && applied.channel.styles.info === "b2" && applied.template === name);
         check(`Vorlage „${name}“ übersteht die Bereinigung unverändert`, UNIT(TeamInfoOf(applied)) === UNIT(applied));
     }
 
@@ -309,6 +313,43 @@ function checkNames(): void {
     check("Farbkreis: Rot, Orange, Gelb, Grün, Blau, Violett, ohne Farbe weiß", ["#ff0000", "#ff8800", "#ffee00", "#00cc44", "#00afff", "#8844ff"].map(ColorDot).join("") === "🔴🟠🟡🟢🔵🟣" && ColorDot(null) === "⚪" && ColorDot("#808080") === "⚪");
     check("Stil B1/B2 setzt die Vorlagen, eigene Namen nur bei „custom“", UNIT(TeamInfoOf({ channel: { style: "b2", names: { info: "x" } } }).channel.names) === UNIT(b2) && TeamInfoOf({ channel: { style: "custom", names: { info: "📍{tag}" } } }).channel.names.info === "📍{tag}");
     check("Zurück von „custom“ zu B1 überschreibt die eigenen", UNIT(TeamInfoOf({ channel: { style: "b1" } }, TeamInfoOf({ channel: { style: "custom", names: { info: "x" } } })).channel.names) === UNIT(DefaultInfoNames()));
+}
+
+/* ----------------------------------------------------------
+   Stil je Kanalart (J-0065)
+   ---------------------------------------------------------- */
+function checkStyles(): void {
+    console.log("\n  — Stil je Kanalart (J-0065) —");
+
+    const values = { team: "Nexus Prime", server: "RL Nexus", tag: "NP", dot: ColorDot("#ff3b4a") };
+    const b1 = InfoNamesOfStyle("b1");
+    const b2 = InfoNamesOfStyle("b2");
+    const legacy = TeamInfoOf({ channel: { style: "b2" } });
+
+    check("Alter Wert „style“ gilt für alle vier Kanalarten", INFO_NAME_ARTS.every((art) => legacy.channel.styles[art] === "b2") && UNIT(legacy.channel.names) === UNIT(b2));
+    check("Alter Wert „style“ mit eigenen Namen: alle vier „custom“, die Namen bleiben", (() => {
+        const old = TeamInfoOf({ channel: { style: "custom", names: { info: "📍{tag}", voice: "V {team}" } } });
+
+        return INFO_NAME_ARTS.every((art) => old.channel.styles[art] === "custom") && old.channel.names.info === "📍{tag}" && old.channel.names.voice === "V {team}";
+    })());
+    check("Gespeicherter alter Stand (nur „style“) wird beim Lesen übernommen: dieselben Vorlagen wie vorher", UNIT(TeamInfoOf({ ...JSON.parse(JSON.stringify(DefaultTeamInfo())), channel: { style: "b1", names: b1 } }).channel) === UNIT(DefaultTeamInfo().channel));
+
+    const mixed = TeamInfoOf({ channel: { styles: { category: "b2", text: "b1", info: "custom", voice: "b2" }, names: { info: "📍{tag}-i", infoShared: "📍{tag}-gi", text: "ignoriert", voice: "ignoriert" } } });
+
+    check("Stile je Art unterschiedlich", mixed.channel.styles.category === "b2" && mixed.channel.styles.text === "b1" && mixed.channel.styles.info === "custom" && mixed.channel.styles.voice === "b2");
+    check("Namen je Art aus dem jeweiligen Stil", mixed.channel.names.category === b2.category && mixed.channel.names.voice === b2.voice && mixed.channel.names.text === b1.text && mixed.channel.names.textShared === b1.textShared);
+    check("Eigene Vorlagen gelten nur für die Art auf „custom“ (info und infoShared)", mixed.channel.names.info === "📍{tag}-i" && mixed.channel.names.infoShared === "📍{tag}-gi");
+    check("Eigene Namen einer Art, die nicht „custom“ ist, werden ignoriert", mixed.channel.names.text !== "ignoriert" && mixed.channel.names.voice !== "ignoriert");
+    check("Fertige Namen: Kategorie E-Sport, Text Klar, Info eigen, Voice E-Sport", [InfoName("category", mixed.channel.names.category, values), InfoName("text", mixed.channel.names.text, values), InfoName("info", mixed.channel.names.info, values), InfoName("voice", mixed.channel.names.voice, values)].join("|") === "━━ Nexus Prime ━━|💬┃chat|📍np-i|🎧 NP · Lobby", [InfoName("category", mixed.channel.names.category, values), InfoName("text", mixed.channel.names.text, values), InfoName("info", mixed.channel.names.info, values), InfoName("voice", mixed.channel.names.voice, values)].join("|"));
+    check("Eine Art ändern lässt die anderen stehen", (() => {
+        const next = TeamInfoOf({ channel: { styles: { voice: "b1" } } }, mixed);
+
+        return next.channel.styles.category === "b2" && next.channel.styles.info === "custom" && next.channel.styles.voice === "b1" && next.channel.names.voice === b1.voice && next.channel.names.info === "📍{tag}-i";
+    })());
+    check("Von b2 auf „custom“ ohne neue Namen: die bisherigen Vorlagen bleiben als Start", TeamInfoOf({ channel: { styles: { text: "custom" } } }, TeamInfoOf({ channel: { style: "b2" } })).channel.names.text === b2.text);
+    check("Unbekannter Stil bleibt beim alten", TeamInfoOf({ channel: { styles: { info: "bunt" } } }, mixed).channel.styles.info === "custom");
+    check("Vorgabe und gemischte Stile überstehen das Säubern unverändert", UNIT(TeamInfoOf(JSON.parse(JSON.stringify(mixed)), DefaultTeamInfo()).channel) === UNIT(mixed.channel) && UNIT(INFO_ART_KINDS.info) === UNIT(["info", "infoShared"]));
+    check("InfoNamesOfStyles: alle b1 = B1-Vorgabe", UNIT(InfoNamesOfStyles(DefaultInfoStyles(), b2)) === UNIT(b1));
 }
 
 /* ----------------------------------------------------------
@@ -934,6 +975,260 @@ async function checkSetup(): Promise<void> {
 }
 
 /* ----------------------------------------------------------
+   Angleichen der Info-Kanäle (J-0065): SyncInfoChannels
+   ---------------------------------------------------------- */
+async function checkSync(): Promise<void> {
+    console.log("\n  — Kanäle angleichen (J-0065) —");
+
+    /** Zwei Teams ohne Kanäle, ein Discord, das Kanäle anlegt und Umbenennungen zählt. */
+    const build = (over: { info?: Partial<ITeamSettings["info"]>; teams?: Partial<ITeam>[] } = {}) => {
+        const f = Fixture({ info: { enabled: true, ...over.info } });
+        const first = f.team;
+        const second = Team({ id: 2, name: "Nexus Academy", tag: "NA", players: [] });
+
+        for (const [index, patch] of (over.teams ?? []).entries()) Object.assign(index === 0 ? first : second, patch);
+
+        f.teams = [first, second];
+
+        const panels = new Map<number, { channelId: string | null; messageId: string | null }>();
+        const created: string[] = [];
+        const renamed: string[] = [];
+        const fail: { when: (name: string) => boolean } = { when: () => false };
+        let counter = 200;
+        const make = (name: string, type: ChannelType, parentId: string | null = null) => {
+            const id = `9007199254743${String(counter++).padStart(4, "0")}`;
+            let n = 0;
+            const channel = {
+                id,
+                name,
+                type,
+                parentId,
+                isTextBased: () => type === ChannelType.GuildText,
+                setName: async (value: string) => {
+                    renamed.push(value);
+                    channel.name = value;
+                },
+                send: async () => ({ id: `${id}-m${++n}`, edit: async () => undefined }),
+                messages: { fetch: async () => ({ edit: async () => undefined }), delete: async () => undefined },
+            };
+
+            f.channels.set(id, channel);
+
+            return channel;
+        };
+
+        (f.guild.channels as unknown as { create: unknown }).create = async (options: { name: string; type: ChannelType; parent?: string | null }) => {
+            if (fail.when(options.name)) throw new Error("Missing Permissions");
+
+            created.push(options.name);
+
+            return make(options.name, options.type, options.parent ?? null);
+        };
+        Object.assign(f.client.teams, {
+            Full: async (id: number) => f.teams.find((team) => team.id === id),
+            Save: async (id: number, patch: Partial<ITeam>) => void Object.assign(f.teams.find((team) => team.id === id)!, patch),
+            InfoPanel: async (id: number) => ({ ...(panels.get(id) ?? { channelId: null, messageId: null }) }),
+            SetInfoPanel: async (id: number, channelId: string | null, messageId: string | null) => void panels.set(id, { channelId, messageId }),
+        });
+        f.client.teamService.InfoSyncPause = 0;
+        Object.defineProperty(f.client.databaseService, "Ready", { get: () => true });
+
+        return { f, created, renamed, panels, make, fail, first, second };
+    };
+
+    {
+        const { f, created, panels } = build();
+        const result = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Team-Info an: jedes Team ohne Info-Kanal bekommt einen", created.join() === "📌┃np-info,📌┃na-info" && result.created === 2 && result.teams.every((entry) => entry.status === "created"), `${created.join()} / ${result.teams.map((entry) => entry.status).join()}`);
+        check("Der Info-Kanal ist gemerkt und gehört dem Bot", panels.get(1)?.channelId !== null && f.teams[0]!.created.infoChannelId === panels.get(1)?.channelId && f.teams[1]!.created.infoChannelId === panels.get(2)?.channelId);
+        check("Danach steht die Info-Nachricht im Kanal", Boolean(panels.get(1)?.messageId) && Boolean(panels.get(2)?.messageId));
+
+        const again = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Zweiter Lauf: nichts doppelt, nichts umbenannt, alles „unverändert“", created.length === 2 && again.created === 0 && again.renamed === 0 && again.teams.every((entry) => entry.status === "unchanged") && again.problems.length === 0, `${created.length}/${again.teams.map((entry) => entry.status).join()}`);
+
+        const only = await f.client.teamService.SyncInfoChannels(f.guild, [2]);
+
+        check("Nur ein Team (teamIds): nur dieses steht im Ergebnis", only.teams.length === 1 && only.teams[0]!.teamId === 2);
+    }
+
+    {
+        const { f, created, first } = build();
+
+        f.settings.info = { ...f.settings.info, enabled: false };
+
+        const off = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Team-Info aus: nichts angelegt, leeres Ergebnis", created.length === 0 && off.teams.length === 0 && first.created.infoChannelId === undefined);
+    }
+
+    {
+        const { f, created, renamed, make, first, second } = build();
+        const category = make("Nexus Prime", ChannelType.GuildCategory);
+        const text = make("nexus-prime", ChannelType.GuildText, category.id);
+        const voice = make("Nexus Prime", ChannelType.GuildVoice, category.id);
+        const own = make("unser-treffpunkt", ChannelType.GuildText, category.id);
+
+        first.channels = { kind: "channels", categoryId: category.id, textIds: [text.id, own.id], voiceIds: [voice.id] };
+        first.created = { roleId: null, categoryId: category.id, textIds: [text.id], voiceIds: [voice.id] };
+
+        const own2 = make("unsere-lobby", ChannelType.GuildVoice);
+
+        second.channels = { kind: "channels", categoryId: null, textIds: [], voiceIds: [own2.id] };
+        second.created = { roleId: null, categoryId: null, textIds: [], voiceIds: [] };
+
+        const result = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Bot-Kanäle (Kategorie, Text, Voice) werden nach den Vorlagen umbenannt, der Info-Kanal kommt dazu", category.name === "🔴 Nexus Prime" && text.name === "💬┃chat" && voice.name === "🎧 Nexus Prime Lobby" && created.includes("📌┃info"), `${category.name}|${text.name}|${voice.name}|${created.join()}`);
+        check("Eigene Kanäle (nicht vom Bot angelegt) bleiben unberührt", own.name === "unser-treffpunkt" && own2.name === "unsere-lobby" && !renamed.includes("unser-treffpunkt"));
+        check("Das Ergebnis nennt je Team den Stand", result.teams[0]!.status === "created" && result.teams[1]!.status === "created" && renamed.length === 3, `${result.teams.map((entry) => entry.status).join()} ${renamed.join()}`);
+
+        // Das Team wird umbenannt: die Namen ziehen nach, und zwar nur bei Abweichung.
+        first.name = "Nexus Titan";
+        first.tag = "NT";
+        renamed.length = 0;
+
+        const after = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
+
+        check("Umbenennung von Team und Kürzel: die Namen der Bot-Kanäle folgen", category.name === "🔴 Nexus Titan" && voice.name === "🎧 Nexus Titan Lobby" && after.teams[0]!.status === "renamed" && after.renamed >= 2, `${category.name}|${voice.name}|${after.teams[0]!.status}`);
+        check("Der Text-Kanal heißt gleich (B1, eigene Kategorie): nicht erneut umbenannt", !renamed.includes("💬┃chat"));
+
+        renamed.length = 0;
+
+        const quiet = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
+
+        check("Danach nichts mehr zu tun: kein Umbenennen, „unverändert“", renamed.length === 0 && quiet.teams[0]!.status === "unchanged");
+
+        // Anderer Stil für eine Art: nur diese Namen ändern sich.
+        f.settings.info = { ...f.settings.info, channel: { styles: { ...f.settings.info.channel.styles, voice: "b2" }, names: InfoNamesOfStyles({ ...f.settings.info.channel.styles, voice: "b2" }, f.settings.info.channel.names) } };
+
+        const styled = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
+
+        check("Stil je Art: nur der Voice-Kanal wird umbenannt (E-Sport), Kategorie und Text bleiben", voice.name === "🎧 NT · Lobby" && category.name === "🔴 Nexus Titan" && renamed.join() === "🎧 NT · Lobby" && styled.teams[0]!.status === "renamed", `${voice.name}|${renamed.join()}`);
+    }
+
+    {
+        const { f, created, make, panels, first } = build();
+        const mine = make("📌┃team-intern", ChannelType.GuildText);
+
+        panels.set(1, { channelId: mine.id, messageId: null });
+
+        const result = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
+
+        check("Ein selbst verknüpfter Info-Kanal wird weder umbenannt noch doppelt angelegt", created.length === 0 && mine.name === "📌┃team-intern" && panels.get(1)?.channelId === mine.id && first.created.infoChannelId === undefined && result.teams[0]!.status === "unchanged", `${created.join()}/${mine.name}/${result.teams[0]!.status}`);
+        check("Seine Nachricht wird trotzdem gezeichnet", Boolean(panels.get(1)?.messageId));
+    }
+
+    {
+        const { f, created, fail } = build();
+
+        fail.when = (name) => name.includes("np");
+
+        const result = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Ein Fehler bei einem Team stoppt die anderen nicht", result.teams[0]!.status === "error" && result.teams[1]!.status === "created" && created.join() === "📌┃na-info", result.teams.map((entry) => entry.status).join());
+        check("Der Fehler steht mit Team und Grund im Ergebnis", result.problems.length === 1 && result.problems[0]!.startsWith("Nexus Prime:") && result.problems[0]!.includes("abgelehnt"), result.problems.join());
+
+        fail.when = () => false;
+
+        const retry = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Nächster Lauf holt das Team nach, das andere bleibt stehen", retry.teams[0]!.status === "created" && retry.teams[1]!.status === "unchanged" && created.length === 2);
+    }
+
+    {
+        const { f, created } = build();
+
+        (f.guild.members as unknown as { me: unknown }).me = { id: ME, permissions: { has: () => false } };
+
+        const result = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Ohne „Kanäle verwalten“: je Team ein Fehler im Ergebnis, nichts angelegt, kein Absturz", result.teams.length === 2 && result.teams.every((entry) => entry.status === "error" && entry.detail.includes("Kanäle verwalten")) && created.length === 0, result.teams.map((entry) => entry.detail).join());
+    }
+
+    {
+        const { f, created } = build({ teams: [{ roleId: null }] });
+        const result = await f.client.teamService.SyncInfoChannels(f.guild);
+
+        check("Team ohne Rolle: Fehler mit Hinweis (kein offener Info-Kanal), das andere läuft", result.teams[0]!.status === "error" && result.teams[0]!.detail.includes("keine Rolle") && result.teams[1]!.status === "created" && created.length === 1);
+    }
+
+    {
+        const { f, created, renamed } = build();
+        const order: string[] = [];
+        const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        // Je Server nacheinander: zwei Läufe gleichzeitig legen nichts doppelt an.
+        const [one, two] = await Promise.all([f.client.teamService.SyncInfoChannels(f.guild), f.client.teamService.SyncInfoChannels(f.guild)]);
+
+        order.push(one.teams.map((entry) => entry.status).join(), two.teams.map((entry) => entry.status).join());
+        await pause(0);
+        check("Zwei Läufe gleichzeitig: nacheinander, nichts doppelt", created.length === 2 && order[0] === "created,created" && order[1] === "unchanged,unchanged" && renamed.length === 0, `${created.length}/${order.join(" | ")}`);
+    }
+}
+
+/* ----------------------------------------------------------
+   Auslöser im Hintergrund: Speichern von Team-Info, neues Team, Umbenennung
+   ---------------------------------------------------------- */
+async function checkTriggers(): Promise<void> {
+    console.log("\n  — Auslöser (J-0065) —");
+
+    const f = Fixture({ info: { enabled: false } });
+    const calls: (number[] | undefined)[] = [];
+    let wake: (() => void) | null = null;
+    const next = () => new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 400);
+
+        wake = () => (clearTimeout(timer), resolve(true));
+    });
+
+    Object.assign(f.client.moduleSettings, { Save: async (_guild: string, _module: string, config: ITeamSettings) => void (f.settings = config) });
+    Object.assign(f.client.absenceService, { RefreshAll: async () => undefined, Refresh: async () => undefined });
+    Object.assign(f.client.teamInfoService, { RefreshAll: async () => undefined });
+    Object.assign(f.client.teamService, {
+        CheckActor: () => undefined,
+        SyncBadges: async (_g: unknown, _p: unknown, value: unknown) => value,
+        SyncInfoChannels: async (_guild: unknown, ids?: number[]) => {
+            calls.push(ids);
+            wake?.();
+
+            return { created: 0, renamed: 0, problems: [], teams: [] };
+        },
+    });
+
+    const save = (info: Record<string, unknown>) => f.client.teamService.SaveSettings(f.guild, { info }, Member("90071992547419990", true));
+
+    let waiting = next();
+
+    await save({ enabled: true });
+    check("Team-Info aus → an beim Speichern: die Kanäle werden angeglichen (alle Teams)", (await waiting) && calls.length === 1 && calls[0] === undefined);
+
+    await save({ enabled: true, texts: { title: "Neu {team.name}" } });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    check("Nur das Aussehen geändert: kein Angleichen", calls.length === 1);
+
+    waiting = next();
+    await save({ channel: { styles: { voice: "b2" } } });
+    check("Stil einer Kanalart geändert: Angleichen", (await waiting) && calls.length === 2);
+
+    waiting = next();
+    await save({ channel: { styles: { info: "custom" }, names: { info: "📍{tag}" } } });
+    check("Eigene Vorlage geändert: Angleichen", (await waiting) && calls.length === 3);
+
+    await save({ enabled: false });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    check("Team-Info ausgeschaltet: kein Angleichen", calls.length === 3);
+
+    const source = readFileSync(join(__dirname, "..", "services", "TeamService.ts"), "utf8");
+    const create = source.slice(source.indexOf("async CreateTeam("), source.indexOf("async SaveTeam("));
+    const saveTeam = source.slice(source.indexOf("async SaveTeam("), source.indexOf("async DraftTeam("));
+
+    check("CreateTeam: bei aktiver Team-Info im Hintergrund nur für das neue Team", /settings\.info\.enabled\) this\.SyncInfoInBackground\(guild, \[team\.id\]\)/.test(create));
+    check("SaveTeam: nur bei geändertem Namen oder Kürzel, nur dieses Team", /settings\.info\.enabled && \(previous\.name !== team\.name \|\| previous\.tag !== team\.tag\)\) this\.SyncInfoInBackground\(guild, \[team\.id\]\)/.test(saveTeam));
+}
+
+/* ----------------------------------------------------------
    Einstellungen speichern und die API
    ---------------------------------------------------------- */
 async function checkApi(): Promise<void> {
@@ -1035,12 +1330,15 @@ async function main(): Promise<void> {
 
     checkSettings();
     checkNames();
+    checkStyles();
     checkMigration();
     await checkImage();
     await checkButtons();
     await checkPanel();
     await checkMessage();
     await checkSetup();
+    await checkSync();
+    await checkTriggers();
     await checkApi();
 
     finished = true;

@@ -14,7 +14,9 @@ import {
     INFO_DIM,
     INFO_LABEL_MAX,
     INFO_MATCHUPS,
-    INFO_NAME_KINDS,
+    INFO_ART_KINDS,
+    INFO_NAME_ART_LABELS,
+    INFO_NAME_ARTS,
     INFO_NAME_LABELS,
     INFO_NAME_PLACEHOLDERS,
     INFO_NAME_STYLES,
@@ -26,9 +28,10 @@ import {
     INFO_TEMPLATE_LABELS,
     INFO_TEMPLATES,
     INFO_TEXT_MAX,
-    InfoNamesOfStyle,
+    InfoName,
+    InfoNamesOfStyles,
 } from "../../../constants/TeamInfo.js";
-import type { IInfoButton, InfoBodySection, InfoButtonStyle, InfoNameStyle, InfoTemplate, ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
+import type { IInfoButton, IInfoSyncTeam, InfoBodySection, InfoButtonStyle, InfoNameArt, InfoNameStyle, InfoTemplate, ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
 import { galleryUrl, pickImage } from "./ImagePicker.js";
 import { placeholderPicker } from "./MessageEditor.js";
 import { ISettingsStudio, settingsStudio } from "./SettingsStudio.js";
@@ -66,7 +69,14 @@ export interface IInfoEditorOptions {
     publish: (id: number) => Promise<void>;
     setChannel: (id: number, channelId: string | null) => Promise<void>;
     create: (id: number) => Promise<void>;
+    /** „Kanäle angleichen“ (J-0065): speichert zuerst, falls nötig; liefert das Ergebnis je Team (null: nicht gelaufen). */
+    sync: () => Promise<IInfoSyncTeam[] | null>;
 }
+
+/** Was „Kanäle angleichen“ zuletzt je Team gemeldet hat; überlebt den Neuaufbau nach dem Neuladen. */
+const lastSync = new Map<number, IInfoSyncTeam>();
+
+const SYNC_LABELS: Record<IInfoSyncTeam["status"], string> = { created: "✅ angelegt", renamed: "✅ umbenannt", unchanged: "✔ unverändert", error: "⚠ Fehler" };
 
 /** Welches Fach offen ist, bleibt beim Neuaufbau nach dem Speichern. */
 let openPanel = "sections";
@@ -91,7 +101,12 @@ const ROLE_LABELS: Record<string, string> = { captain: "Captain", cocaptain: "Co
 
 const STYLE_NAMES: Record<InfoNameStyle, string> = { b1: "Klar", b2: "E-Sport", custom: "Eigene" };
 
-const NAME_EXAMPLE: Record<InfoNameStyle, string> = { b1: "🔴 Nexus Prime · 📌┃info · 💬┃chat", b2: "━━ Nexus Prime ━━ · 📌・np-info · 💬・np-chat", custom: "Eigene Vorlagen, siehe unten" };
+/** Beispielwerte für die Vorschau der Kanalnamen. */
+const NAME_SAMPLE = Object.fromEntries(INFO_NAME_PLACEHOLDERS.map((entry) => [entry.key, entry.sample])) as { team: string; server: string; tag: string; dot: string };
+
+/** So heißt die Kanalart mit ihren Vorlagen bei einem Beispielteam (derselbe Code wie im Bot). */
+const nameExample = (art: InfoNameArt, names: ITeamInfoSettings["channel"]["names"]): string =>
+    [...new Set(INFO_ART_KINDS[art].map((kind) => `${art === "category" || art === "voice" ? "" : "#"}${InfoName(kind, names[kind], NAME_SAMPLE)}`))].join(" · ");
 
 /** Der Platzhalter-Wähler für die Texte im Bild (alt kennt zusätzlich {roster}). */
 const textPlaceholders = (alt: boolean): { key: string; label: string; sample: string }[] => INFO_PLACEHOLDERS.filter((entry) => alt || !entry.alt).map(({ key, label, sample }) => ({ key, label, sample }));
@@ -453,28 +468,52 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
             preview();
             s.repaint();
         };
+        // Je Kanalart ein Stil (Klar, E-Sport, Eigene) und darunter die Vorlage(n); ein Feld ist nur bei „Eigene“ zu ändern.
         const names = el(
             "div",
             "tinfo-names",
-            ...INFO_NAME_KINDS.map((kind) => {
-                const input = el("input", "text");
-                const custom = info.channel.style === "custom";
+            ...INFO_NAME_ARTS.flatMap((art) => {
+                const custom = info.channel.styles[art] === "custom";
+                const example = el("p", "hintline", nameExample(art, info.channel.names));
+                const fields = INFO_ART_KINDS[art].map((kind) => {
+                    const input = el("input", "text");
 
-                input.type = "text";
-                input.maxLength = 100;
-                input.value = info.channel.names[kind];
-                input.readOnly = !custom;
-                input.setAttribute("aria-label", `Vorlage: ${INFO_NAME_LABELS[kind]}`);
-                input.addEventListener("input", () => edit(`name:${kind}`, (next) => (next.channel = { ...next.channel, names: { ...next.channel.names, [kind]: input.value } }), false));
+                    input.type = "text";
+                    input.maxLength = 100;
+                    input.value = info.channel.names[kind];
+                    input.readOnly = !custom;
+                    input.setAttribute("aria-label", `Vorlage: ${INFO_NAME_LABELS[kind]}`);
+                    input.addEventListener("input", () => {
+                        edit(`name:${kind}`, (next) => (next.channel = { ...next.channel, names: { ...next.channel.names, [kind]: input.value } }), false);
+                        example.textContent = nameExample(art, draft.info.channel.names);
+                    });
 
-                return row(INFO_NAME_LABELS[kind], "", input);
+                    return row(INFO_NAME_LABELS[kind], "", input);
+                });
+
+                return [
+                    row(
+                        INFO_NAME_ART_LABELS[art],
+                        custom ? "Eigene Vorlagen, siehe unten" : "",
+                        segment(INFO_NAME_STYLES.map((style) => [style, STYLE_NAMES[style]] as const), info.channel.styles[art], `Stil: ${INFO_NAME_ART_LABELS[art]}`, (style) => {
+                            edit("", (next) => {
+                                const styles = { ...next.channel.styles, [art]: style };
+
+                                next.channel = { styles, names: InfoNamesOfStyles(styles, next.channel.names) };
+                            }, false);
+                            s.repaint();
+                        })
+                    ),
+                    example,
+                    ...fields,
+                ];
             })
         );
 
         return [
             row(
                 "Aussehen",
-                "Ein Klick füllt Bereiche, Texte und Knöpfe. „An“, „Panel ersetzen“ und der Kanalstil bleiben. Strg+Z holt es zurück",
+                "Ein Klick füllt Bereiche, Texte und Knöpfe. „An“, „Panel ersetzen“ und die Kanalstile bleiben. Strg+Z holt es zurück",
                 el(
                     "div",
                     "tmseg",
@@ -487,14 +526,6 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
                         return knob;
                     })
                 )
-            ),
-            row(
-                "Namen der Kanäle",
-                NAME_EXAMPLE[info.channel.style],
-                segment(INFO_NAME_STYLES.map((style) => [style, STYLE_NAMES[style]] as const), info.channel.style, "Stil der Kanalnamen", (style) => {
-                    edit("", (next) => (next.channel = { style, names: style === "custom" ? { ...next.channel.names } : InfoNamesOfStyle(style) }), false);
-                    s.repaint();
-                })
             ),
             names,
             el("p", "hintline", `Platzhalter: ${INFO_NAME_PLACEHOLDERS.map((entry) => `{${entry.key}}`).join(" ")}. Vorhandene Kanäle des Bots werden nach den Vorlagen umbenannt; was ihr selbst angelegt habt, bleibt.`),
@@ -536,6 +567,25 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
             void options.publish(chosen).finally(() => (publish.disabled = false));
         });
 
+        const sync = button("btn", icon("#i-refresh"), "Kanäle angleichen");
+
+        sync.disabled = !info.enabled || options.dirty() || !options.canCreate();
+        sync.title = !info.enabled ? "Schalte Team-Info erst ein und speichere" : options.dirty() ? "Speichere zuerst" : !options.canCreate() ? "Dem Bot fehlt „Kanäle verwalten“" : "";
+        sync.addEventListener("click", () => {
+            sync.disabled = true;
+            void options
+                .sync()
+                .then((teams) => {
+                    for (const entry of teams ?? []) lastSync.set(entry.teamId, entry);
+                })
+                .finally(() => s.repaint());
+        });
+
+        const results = options.teams().flatMap((team) => {
+            const done = lastSync.get(team.id);
+
+            return done ? [el("p", "hintline", `${team.name}: ${SYNC_LABELS[done.status]}${done.status === "unchanged" ? "" : ` (${done.detail})`}`)] : [];
+        });
         const naming = state && state.exists && state.actual && state.actual !== state.wanted ? el("p", "hintline", `Heißt jetzt „${state.actual}“, nach der Vorlage „${state.wanted}“. Der Bot benennt nur Kanäle um, die er selbst angelegt hat.`) : null;
 
         return [
@@ -553,6 +603,12 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
             row("Info-Kanal", state?.exists ? (state.shared ? "Das Team teilt sich die Kategorie" : "Ein vorhandener Textkanal") : "Wähl einen vorhandenen Textkanal oder lass den Bot einen anlegen", link),
             ...(naming ? [naming] : []),
             row("Anlegen", "Mit Kategorie, Rechten und Namen nach den Vorlagen. Gibt es schon einen, nimmt der Bot ihn", create),
+            row(
+                "Kanäle angleichen",
+                "Legt fehlende Info-Kanäle an und passt die Namen der Kanäle an, die der Bot angelegt hat (nur bei Abweichung). Eigene Kanäle bleiben. Gilt für alle Teams",
+                sync
+            ),
+            ...results,
             row("Veröffentlichen", options.dirty() ? "Speichert zuerst, dann geht die Nachricht raus" : "Legt die Nachricht im Info-Kanal sofort an oder zieht sie nach", publish),
         ];
     };

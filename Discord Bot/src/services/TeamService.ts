@@ -99,8 +99,8 @@ import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
 import { TeamMoveOf } from "../constants/TeamMove";
 import { MigrateTryoutMessages, TRYOUT_RESULTS, TryoutOf } from "../constants/Tryout";
-import type { InfoNameKind, ITeamInfoSettings } from "../interfaces/services/teams/ITeamInfo";
-import { TeamInfoOf, UnknownInfoNamePlaceholders, INFO_NAME_KINDS, InfoName, ColorDot } from "../constants/TeamInfo";
+import type { IInfoSync, IInfoSyncTeam, InfoNameKind, ITeamInfoSettings } from "../interfaces/services/teams/ITeamInfo";
+import { TeamInfoOf, UnknownInfoNamePlaceholders, INFO_NAME_KINDS, INFO_NAME_LABELS, InfoArtOf, InfoName, ColorDot } from "../constants/TeamInfo";
 import { CleanDoc } from "../builder/MessageDoc";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
@@ -729,6 +729,10 @@ export default class TeamService {
     private refreshAfter: string | null = null;
     /** W-0146 (Review M1): Server, deren Übersicht im Kanal fehlt - einmal im Log, nicht bei jedem Lauf. */
     private readonly refreshGone = new Set<string>();
+    /** J-0065: je Server läuft das Angleichen der Info-Kanäle nacheinander. */
+    private readonly infoSyncChain = new Map<string, Promise<unknown>>();
+    /** Pause nach jedem Team, bei dem der Bot etwas angelegt oder umbenannt hat (Rate-Limit); Prüfungen stellen sie kürzer. */
+    InfoSyncPause = 1500;
 
     constructor(client: BotClient) {
         this.client = client;
@@ -788,12 +792,13 @@ export default class TeamService {
         const parsed = TeamInfoOf(input, previous);
         const image = parsed.background.image;
 
-        if (parsed.channel.style === "custom") {
-            for (const kind of INFO_NAME_KINDS) {
-                const unknown = UnknownInfoNamePlaceholders(parsed.channel.names[kind]);
+        // J-0065: Geprüft werden nur die Kanalarten, die auf „Eigene“ stehen.
+        for (const kind of INFO_NAME_KINDS) {
+            if (parsed.channel.styles[InfoArtOf(kind)] !== "custom") continue;
 
-                if (unknown.length) throw new TeamError(`In der Namensvorlage „${kind}“ gibt es ${unknown.map((key) => `{${key}}`).join(", ")} nicht. Erlaubt sind {team}, {server}, {tag} und {dot}.`);
-            }
+            const unknown = UnknownInfoNamePlaceholders(parsed.channel.names[kind]);
+
+            if (unknown.length) throw new TeamError(`In der Namensvorlage „${INFO_NAME_LABELS[kind]}“ gibt es ${unknown.map((key) => `{${key}}`).join(", ")} nicht. Erlaubt sind {team}, {server}, {tag} und {dot}.`);
         }
 
         // Nur ein Galerie-Bild dieses Servers (oder keins): sonst bleibt der alte Wert.
@@ -1026,9 +1031,14 @@ export default class TeamService {
 
         // J-0063: Team-Info geändert (Aussehen, Texte, Knöpfe, an/aus, Panel ersetzen): alle Info-Nachrichten neu. Ohne Panel-Ersatz kehrt das Abmelde-Panel zurück.
         if (JSON.stringify(previous.info) !== JSON.stringify(settings.info)) {
+            // J-0065: Wird Team-Info eingeschaltet oder ändern sich Stile oder Namen, ziehen die Info-Kanäle der Teams nach (im Hintergrund).
+            const syncChannels = settings.info.enabled && (!previous.info.enabled || JSON.stringify(previous.info.channel) !== JSON.stringify(settings.info.channel));
+
             void (async () => {
                 await this.client.absenceService.RefreshAll(guild.id, false);
                 await this.client.teamInfoService.RefreshAll(guild.id);
+
+                if (syncChannels) this.SyncInfoInBackground(guild);
             })().catch(() => undefined);
         }
 
@@ -1206,6 +1216,9 @@ export default class TeamService {
         await this.client.teams.SyncMembers(team.id, team.players).catch(() => undefined);
         this.Reassign(guild, settings, teams, [...teams, team]);
 
+        // J-0065: Ist Team-Info an, bekommt das neue Team seinen Info-Kanal, sobald es Rolle und Kanäle hat (im Hintergrund).
+        if (settings.info.enabled) this.SyncInfoInBackground(guild, [team.id]);
+
         return team;
     }
 
@@ -1226,6 +1239,9 @@ export default class TeamService {
         await this.Refresh(guild, team).catch(() => undefined);
         // W-0095: Kader oder Kanäle geändert - das Panel zählt neu oder zieht um.
         void this.client.absenceService.Refresh(guild.id, [team.id]).catch(() => undefined);
+
+        // J-0065: Name oder Kürzel geändert: die Kanalnamen des Teams ziehen nach (nur dieses Team, im Hintergrund).
+        if (settings.info.enabled && (previous.name !== team.name || previous.tag !== team.tag)) this.SyncInfoInBackground(guild, [team.id]);
 
         return team;
     }
@@ -1277,6 +1293,99 @@ export default class TeamService {
     /* ----------------------------------------------------------
        Rollen und Kanäle in Discord
        ---------------------------------------------------------- */
+    /**
+     * Angleichen der Info-Kanäle (J-0065), nach dem Muster von TryoutService.UpdateChannels: Ist Team-Info an, bekommt jedes Team
+     * (teamIds: nur diese) seinen Info-Kanal, falls es keinen hat, und die Kanäle, die der Bot angelegt hat (Kategorie, Text, Info,
+     * Voice), heißen nach den Vorlagen - umbenannt wird nur bei Abweichung. Es entsteht nie ein zweiter Kanal (SetupTeam nimmt
+     * vorhandene), nichts Eigenes wird angefasst, es werden keine Text-/Voice-Kanäle neu angelegt. Je Server nacheinander, mit
+     * Pause nach jeder Änderung; ein Fehler bei einem Team (auch fehlendes „Kanäle verwalten“) stoppt die anderen nicht und steht im
+     * Ergebnis. Danach wird die Info-Nachricht gezeichnet, wo sich etwas geändert hat oder sie fehlt. Ist Team-Info aus: nichts.
+     */
+    SyncInfoChannels(guild: Guild, teamIds?: number[]): Promise<IInfoSync> {
+        const run = (this.infoSyncChain.get(guild.id) ?? Promise.resolve()).catch(() => undefined).then(() => this.RunInfoSync(guild, teamIds));
+
+        this.infoSyncChain.set(guild.id, run.catch(() => undefined));
+
+        return run;
+    }
+
+    private async RunInfoSync(guild: Guild, teamIds?: number[]): Promise<IInfoSync> {
+        const result: IInfoSync = { created: 0, renamed: 0, problems: [], teams: [] };
+
+        if (!this.client.databaseService.Ready || !(await this.Settings(guild.id)).info.enabled) return result;
+
+        const selected = (await this.Teams(guild.id)).filter((team) => teamIds === undefined || teamIds.includes(team.id));
+        const alive = (ids: string[]): boolean => ids.some((channelId) => guild.channels.cache.has(channelId));
+
+        for (const listed of selected) {
+            const row: IInfoSyncTeam = { teamId: listed.id, teamName: listed.name, status: "unchanged", detail: "Schon aktuell." };
+            let touched = false;
+
+            try {
+                const me = guild.members.me;
+                const before = await this.Team(guild.id, listed.id);
+                const had = await this.client.teamInfoService.Channel(guild, before.id);
+                const hasRole = Boolean(before.roleId && guild.roles.cache.has(before.roleId));
+                const category = before.channels.categoryId ? guild.channels.cache.get(before.channels.categoryId) : undefined;
+
+                if (!me?.permissions.has(PermissionFlagsBits.ManageChannels)) throw new TeamError("Dem Bot fehlt „Kanäle verwalten“.");
+                if (!had && !hasRole) throw new TeamError("Das Team hat keine Rolle. Ohne sie wäre der Info-Kanal für alle sichtbar. Lege die Rolle an oder verknüpfe einen Kanal.");
+
+                // Nur was es schon gibt, wird umbenannt (want.* legt hier nichts an, weil es steht); neu entsteht allein der Info-Kanal.
+                const done = await this.SetupTeam(
+                    guild,
+                    before.id,
+                    { info: true, category: category?.type === ChannelType.GuildCategory, text: alive(before.channels.textIds), voice: alive(before.channels.voiceIds), private: hasRole },
+                    me
+                );
+                const nowHas = await this.client.teamInfoService.Channel(guild, before.id);
+                const stored = await this.client.teams.InfoPanel(before.id);
+
+                if (!had && nowHas) {
+                    row.status = "created";
+                    row.detail = done.made.length ? `Info-Kanal angelegt: ${done.made.join(", ")}.` : "Vorhandenen Kanal als Info-Kanal verknüpft.";
+                    touched = true;
+
+                    if (done.made.length) result.created++;
+                } else if (done.renamed.length) {
+                    row.status = "renamed";
+                    row.detail = `Umbenannt: ${done.renamed.join(", ")}.`;
+                    touched = true;
+                }
+
+                result.renamed += done.renamed.length;
+
+                // Die Nachricht: neu gezeichnet, wo sich etwas tat oder noch keine steht.
+                if (nowHas && (touched || !stored.messageId)) await this.client.teamInfoService.Publish(guild, before.id).catch((error) => logger.warn(`📌 Info-Nachricht von Team ${before.id} nach dem Angleichen nicht gesendet: ${String(error)}`));
+            } catch (error) {
+                row.status = "error";
+                row.detail = error instanceof TeamError ? error.message : error instanceof DiscordAPIError && error.code === 50013 ? "Dem Bot fehlen Rechte." : "Discord hat das Angleichen abgelehnt.";
+                touched = true;
+
+                if (!(error instanceof TeamError)) logger.warn(`📌 Info-Kanäle von Team ${listed.id} auf ${guild.id} nicht angeglichen: ${String(error)}`);
+            }
+
+            if (row.status === "error") result.problems.push(`${row.teamName}: ${row.detail}`);
+
+            result.teams.push(row);
+
+            if (touched && row.status !== "error" && this.InfoSyncPause > 0) await new Promise((resolve) => setTimeout(resolve, this.InfoSyncPause));
+        }
+
+        if (result.created || result.renamed) logger.user(`📌 Info-Kanäle auf ${guild.id} angeglichen: ${result.created} neu, ${result.renamed} umbenannt`);
+
+        return result;
+    }
+
+    /** Im Hintergrund angleichen (Speichern, neues Team, Umbenennung): Fehler landen im Log, nie beim Speichernden. */
+    private SyncInfoInBackground(guild: Guild, teamIds?: number[]): void {
+        void this.SyncInfoChannels(guild, teamIds)
+            .then((result) => {
+                for (const problem of result.problems) logger.info(`📌 Info-Kanäle auf ${guild.id}: ${problem}`);
+            })
+            .catch((error) => logger.warn(`📌 Info-Kanäle auf ${guild.id} nicht angeglichen: ${String(error)}`));
+    }
+
     /**
      * Legt in Discord an, was einem Team fehlt: Rolle, Kategorie, Text- und
      * Sprachkanal. Gibt es schon etwas - verknüpft oder mit dem Namen des

@@ -2,8 +2,10 @@ import type {
     IInfoButton,
     IInfoButtons,
     IInfoNames,
+    IInfoStyles,
     InfoBodySection,
     InfoButtonStyle,
+    InfoNameArt,
     InfoNameKind,
     InfoNameStyle,
     InfoRole,
@@ -139,6 +141,27 @@ export const INFO_NAME_LABELS: Record<InfoNameKind, string> = {
 };
 export const INFO_NAME_STYLES: readonly InfoNameStyle[] = ["b1", "b2", "custom"];
 
+/** Die Kanalarten mit eigenem Stil und welche Vorlagen zu ihnen gehören (Text und Info je mit der Variante für geteilte Kategorien). */
+export const INFO_NAME_ARTS: readonly InfoNameArt[] = ["category", "text", "info", "voice"];
+export const INFO_NAME_ART_LABELS: Record<InfoNameArt, string> = { category: "Kategorie", text: "Text-Kanal", info: "Info-Kanal", voice: "Voice-Kanal" };
+export const INFO_ART_KINDS: Record<InfoNameArt, readonly InfoNameKind[]> = { category: ["category"], text: ["text", "textShared"], info: ["info", "infoShared"], voice: ["voice"] };
+
+/** Zu welcher Kanalart eine Vorlage gehört. */
+export function InfoArtOf(kind: InfoNameKind): InfoNameArt {
+    return INFO_NAME_ARTS.find((art) => INFO_ART_KINDS[art].includes(kind))!;
+}
+
+export function DefaultInfoStyles(style: InfoNameStyle = "b1"): IInfoStyles {
+    return { category: style, text: style, info: style, voice: style };
+}
+
+/** Die gültigen Vorlagen: je Art die des Stils (b1/b2) oder, bei „custom“, die eigene aus `custom`. */
+export function InfoNamesOfStyles(styles: IInfoStyles, custom: IInfoNames): IInfoNames {
+    const clear = { b1: InfoNamesOfStyle("b1"), b2: InfoNamesOfStyle("b2") };
+
+    return Object.fromEntries(INFO_NAME_KINDS.map((kind) => [kind, styles[InfoArtOf(kind)] === "custom" ? custom[kind] : clear[styles[InfoArtOf(kind)] as "b1" | "b2"][kind]])) as unknown as IInfoNames;
+}
+
 /** Die Platzhalter der Kanalnamen. {dot}: Farbkreis nach der Teamfarbe (nächster von sechs). */
 export const INFO_NAME_PLACEHOLDERS: readonly { key: string; label: string; sample: string }[] = [
     { key: "team", label: "Name des Teams", sample: "Nexus Prime" },
@@ -273,7 +296,7 @@ export function DefaultTeamInfo(): ITeamInfoSettings {
         texts: { kicker: "Team · {team.group}", title: "{team.name}", subtitle: "", footerLeft: "Stand {time}", footerRight: "/abmelden · /matchup", alt: "{team.name}: {here} von {of} heute da. Kader: {roster}" },
         buttons: DefaultInfoButtons(),
         template: "standard",
-        channel: { style: "b1", names: DefaultInfoNames() },
+        channel: { styles: DefaultInfoStyles(), names: DefaultInfoNames() },
     };
 }
 
@@ -345,9 +368,12 @@ export function TeamInfoOf(input: unknown, previous: ITeamInfoSettings = Default
     const texts = IsRecord(raw.texts) ? raw.texts : {};
     const channel = IsRecord(raw.channel) ? raw.channel : {};
     const modes: ITeamInfoSettings["background"]["mode"][] = ["default", "own", "none"];
-    const style = INFO_NAME_STYLES.find((entry) => entry === channel.style) ?? previous.channel.style;
-    // Bei B1/B2 gelten die Vorlagen des Stils - nur „custom“ nimmt eigene.
-    const names = style === "custom" ? InfoNamesOf(channel.names, previous.channel.style === "custom" ? previous.channel.names : DefaultInfoNames()) : InfoNamesOfStyle(style);
+    // Der alte Einzelwert „style“ (vor J-0065) gilt für alle vier Kanalarten, solange keine eigenen Stile kommen.
+    const legacy = INFO_NAME_STYLES.find((entry) => entry === channel.style);
+    const given = IsRecord(channel.styles) ? channel.styles : {};
+    const styles = Object.fromEntries(INFO_NAME_ARTS.map((art) => [art, INFO_NAME_STYLES.find((entry) => entry === given[art]) ?? legacy ?? previous.channel.styles[art]])) as IInfoStyles;
+    // Bei B1/B2 gelten die Vorlagen des Stils - nur „custom“ nimmt eigene (sonst die bisherigen).
+    const names = InfoNamesOfStyles(styles, InfoNamesOf(channel.names, previous.channel.names));
     const template = [...INFO_TEMPLATES, "custom" as const].find((entry) => entry === raw.template) ?? previous.template;
 
     return {
@@ -379,6 +405,6 @@ export function TeamInfoOf(input: unknown, previous: ITeamInfoSettings = Default
         },
         buttons: ButtonsOf(raw.buttons, previous.buttons),
         template,
-        channel: { style, names },
+        channel: { styles, names },
     };
 }

@@ -30,7 +30,7 @@ import { FastifyRequest } from "fastify";
 import { WantsJSON } from "../utils/admin";
 import { ChannelType, Guild, GuildMember } from "discord.js";
 import { Lists } from "../routes/DashboardApiResources";
-import { DefaultTeamInfo, INFO_TEMPLATES, InfoTemplateApply, InfoTemplateOf, TeamInfoOf } from "../constants/TeamInfo";
+import { DefaultInfoStyles, DefaultTeamInfo, INFO_TEMPLATES, InfoTemplateApply, InfoTemplateOf, TeamInfoOf } from "../constants/TeamInfo";
 import { SUPPORT_GUILD_ID } from "../constants/Help";
 import IDashboardSession from "../interfaces/services/dashboard/IDashboardSession";
 import DashboardService, { AccessEnds, BETA_ERRORS, BetaErrorText, BetaGate, DisplayGroup, LockPlaceholders, MfaRequired, ShopDecision, ShopStatusLines, type IShopGrantRow, type IShopStatusRow } from "../services/DashboardService";
@@ -1960,6 +1960,21 @@ async function checkTeamInfoTab(): Promise<void> {
     check("Team-Info: Info-Kanal im Block „Einrichten“", /"Info-Kanal",\w+\.bot\.channels/.test(source) && source.includes("team.setup"));
     check("Team-Info: Bündel mit LF", !source.includes("\r"));
 
+    // J-0065: ein Stil je Kanalart (Segment Klar/E-Sport/Eigene) und der Knopf „Kanäle angleichen“ mit der Aktion info.sync.
+    const editor = await readFile(path.join(process.cwd(), "src", "dashboard", "client", "layout", "TeamInfoEditor.ts"), "utf8");
+    const pageSource = await readFile(path.join(process.cwd(), "src", "dashboard", "client", "pages", "GuildTeams.ts"), "utf8");
+
+    check("Team-Info: das Bündel kennt je Kanalart ein Segment und den Knopf „Kanäle angleichen“", ["Kategorie", "Text-Kanal", "Info-Kanal", "Voice-Kanal", "Klar", "E-Sport", "Eigene", "Kanäle angleichen", "info.sync"].every(has), "Bündel neu bauen: npm run build:dashboard");
+    check("Team-Info: Stil je Art im Editor, Feld nur bei „Eigene“ (readOnly), Knopf gesperrt bei ausgeschalteter Team-Info", /INFO_NAME_ARTS\.flatMap/.test(editor) && /readOnly = !custom/.test(editor) && /sync\.disabled = !info\.enabled/.test(editor));
+    check("Team-Info: info.sync zählt als Schreiben (lädt die Teams neu)", /TEAM_WRITES = new Set\(\[[^\]]*"info\.sync"/.test(pageSource));
+
+    // Der alte Einzelwert „style“ wird gelesen und gilt für alle vier Arten; verschiedene Stile je Art bleiben beim Speichern erhalten.
+    const mixedInfo = { ...DefaultTeamInfo(), channel: { styles: { category: "b2" as const, text: "b1" as const, info: "custom" as const, voice: "b2" as const }, names: { ...DefaultTeamInfo().channel.names, info: "📍{tag}", infoShared: "📍{tag}" } } };
+    const oldStyle = TeamInfoOf({ channel: { style: "b2" } }, DefaultTeamInfo());
+
+    check("Team-Info: Stile je Art kommen unverändert zurück", JSON.stringify(TeamInfoOf(JSON.parse(JSON.stringify(mixedInfo)), DefaultTeamInfo()).channel.styles) === JSON.stringify(mixedInfo.channel.styles));
+    check("Team-Info: alter Einzelwert „style“ gilt für alle vier Arten", Object.values(oldStyle.channel.styles).every((style) => style === "b2"));
+
     // Speichern und Laden ohne Verlust: der Entwurf geht als settings.info raus, der Bot säubert ihn - und ändert nichts, was gültig ist.
     const base = DefaultTeamInfo();
 
@@ -1970,7 +1985,7 @@ async function checkTeamInfoTab(): Promise<void> {
 
         check(`Team-Info: Vorlage „${name}" übersteht das Säubern unverändert`, JSON.stringify(TeamInfoOf(structuredClone(template), base)) === JSON.stringify(template));
         // Wie der Reiter eine Vorlage einfüllt (TeamInfoEditor, Fach „Vorlagen“): Aussehen, Texte und Knöpfe; an/aus, Panel und Kanal bleiben.
-        const current = { ...base, enabled: true, replacePanel: false, channel: { style: "b2" as const, names: { ...base.channel.names, category: "━━ {team} ━━" } } };
+        const current = { ...base, enabled: true, replacePanel: false, channel: { styles: DefaultInfoStyles("b2"), names: { ...base.channel.names, category: "━━ {team} ━━" } } };
         const filled = { ...structuredClone(InfoTemplateOf(name)), enabled: current.enabled, replacePanel: current.replacePanel, channel: current.channel };
 
         check(`Team-Info: Vorlage „${name}" einfüllen = InfoTemplateApply`, JSON.stringify(filled) === JSON.stringify(InfoTemplateApply(name, current)));

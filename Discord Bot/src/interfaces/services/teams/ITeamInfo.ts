@@ -86,6 +86,11 @@ export type InfoNameKind = keyof IInfoNames;
 /** Stil der Kanalnamen: "b1" klar (Emoji und ┃), "b2" E-Sport (Rahmen und Kürzel), "custom" eigene Vorlagen. */
 export type InfoNameStyle = "b1" | "b2" | "custom";
 
+/** Die vier Kanalarten mit eigenem Stil (J-0065): Kategorie, Text-Kanal, Info-Kanal, Voice. Text und Info umfassen je ihre „…Shared“-Vorlage. */
+export type InfoNameArt = "category" | "text" | "info" | "voice";
+
+export type IInfoStyles = Record<InfoNameArt, InfoNameStyle>;
+
 /** Die Vorlagen für das Aussehen: ein Klick füllt alles (Kanal und Schalter „ersetzen“ bleiben). */
 export type InfoTemplate = "standard" | "schlicht" | "matchday";
 
@@ -111,7 +116,9 @@ export interface ITeamInfoSettings {
     /** Zuletzt angewendete Vorlage, nur zur Anzeige im Dashboard. */
     template: InfoTemplate | "custom";
     channel: {
-        style: InfoNameStyle;
+        /** Stil je Kanalart. Ein alter Einzelwert „style“ (vor J-0065) gilt beim Lesen für alle vier. */
+        styles: IInfoStyles;
+        /** Die gültigen Vorlagen: je Art aus dem Stil (b1/b2) oder die eigenen (custom). */
         names: IInfoNames;
     };
 }
@@ -142,4 +149,20 @@ export interface IInfoCardMatchup {
     meta: string;
     /** „5/5 da“ oder null. */
     here: string | null;
+}
+
+/** Was „Kanäle angleichen“ aus einem Team gemacht hat: Info-Kanal angelegt (oder vorhandenen verknüpft), Namen angepasst, nichts zu tun oder Fehler (mit Grund). */
+export interface IInfoSyncTeam {
+    teamId: number;
+    teamName: string;
+    status: "created" | "renamed" | "unchanged" | "error";
+    detail: string;
+}
+
+/** Das Ergebnis von TeamService.SyncInfoChannels. problems: eine Zeile je Team mit Fehler. */
+export interface IInfoSync {
+    created: number;
+    renamed: number;
+    problems: string[];
+    teams: IInfoSyncTeam[];
 }
