@@ -87,7 +87,6 @@ import {
 import { Name } from "../builder/TeamMoveView";
 import { EndingOf, HistoryTeams, IsServerTeam, MayTakeOver, MayTryout, MaySeeReason, MissingChannelRights, MissingTryoutRights, ModalTeams, OverwriteFlags, OverwriteHolds, StaleStaffOverwrite, TryoutMessageRule, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "./teams/Tryout";
 import { TeamError } from "./TeamService";
-import { MATCHUPS_MODULE } from "../constants/Matchups";
 import logger from "../utils/logger";
 
 type TryoutInteraction = ButtonInteraction | StringSelectMenuInteraction | RoleSelectMenuInteraction | ModalSubmitInteraction;
@@ -765,8 +764,7 @@ export default class TryoutService {
             const settings = (await this.client.teamService.Settings(guild.id)).tryout;
             const look = { teamName: team.name, server: guild.name, activeCount: (await this.client.teamTryouts.OfTeam(team.id)).length };
             const image = await this.Image(ChannelBanner(look, settings));
-            const matchups = (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE);
-            const payload = await TryoutChannelMessage(this.client, look, settings, image, false, { matchups });
+            const payload = await TryoutChannelMessage(this.client, look, settings, image);
             // Die Nachricht-ID frisch aus der DB: ein Aufruf davor kann sie schon gespeichert haben.
             const current = await this.client.teamService.Team(guild.id, team.id).catch(() => team);
             const messageId = current.channels.tryoutMessageId;
@@ -795,33 +793,6 @@ export default class TryoutService {
             logger.warn(`🎯 Info-Nachricht im Tryout-Kanal von ${team.name} auf ${guild.id} nicht gesendet: ${String(error)}`);
 
             return false;
-        }
-    }
-
-    /**
-     * Das Modul „matchups“ wurde ein- oder ausgeschaltet (J-0055): Der Matchup-Knopf und die Zeile /matchup in der angepinnten
-     * Info hängen daran, also zieht jedes Team mit Tryout-Kanal seine Info neu nach. Legt nie einen Kanal an, wirft nie.
-     * Gibt zurück, wie viele Infos aktuell sind.
-     */
-    async OnMatchupsToggled(guildId: string): Promise<number> {
-        try {
-            const guild = this.client.guilds.cache.get(guildId);
-
-            if (!guild || !this.client.databaseService.Ready || !TryoutsOn((await this.client.settings.Of(guildId)).modules)) return 0;
-
-            let updated = 0;
-
-            for (const team of await this.client.teamService.Teams(guildId)) {
-                const channel = this.ChannelOf(guild, team);
-
-                if (channel && (await this.SyncInfo(guild, channel, await this.client.teamService.Team(guildId, team.id)))) updated++;
-            }
-
-            return updated;
-        } catch (error) {
-            logger.warn(`🎯 Tryout-Info nach dem Umschalten von Matchups auf ${guildId} nicht aktualisiert: ${String(error)}`);
-
-            return 0;
         }
     }
 
@@ -1627,20 +1598,12 @@ export default class TryoutService {
             case "list":
                 return void (await (interaction as ButtonInteraction).reply((await this.ListFor(guild, member)) as never));
 
+            // Alte Nachrichten tragen den Knopf noch: kurzer Hinweis (ephemer, über die TeamError-Antwort in Handle), kein Absturz.
             case "absent":
-                if (!interaction.isButton() || !interaction.inCachedGuild()) return;
+                throw new TeamError("Diesen Knopf gibt es nicht mehr. Abmelden geht mit /abmelden, deine Abmeldungen siehst du mit /abmeldungen.");
 
-                await this.Open(guild);
-
-                return await this.client.absenceService.Open(interaction);
-
-            case "matchups": {
-                if (!interaction.isButton()) return;
-
-                if (!(await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE)) throw new TeamError("Matchups sind auf diesem Server aus.");
-
-                return void (await interaction.reply((await this.client.matchupService.ListView(guild, member, Date.now())) as never));
-            }
+            case "matchups":
+                throw new TeamError("Diesen Knopf gibt es nicht mehr. Matchups findest du mit /matchup.");
         }
     }
 
@@ -1848,7 +1811,7 @@ export default class TryoutService {
             const banner = kind === "channel" ? ChannelBanner(look, settings) : kind === "thread" ? ThreadBanner(look, settings) : null;
             const image = banner ? await this.Image(banner, kind === "thread" ? "thread" : "channel") : null;
 
-            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image, { matchups: (await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE) })) as never));
+            return void (await interaction.editReply(this.Edit(await TryoutPreviewMessage(this.client, settings, kind, look, image)) as never));
         }
 
         if (ref.action === "reset" && interaction.isButton()) {

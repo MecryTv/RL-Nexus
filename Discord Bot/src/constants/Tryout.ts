@@ -75,15 +75,24 @@ const CLOSING_ACCENT = TRYOUT_ACCENTS.closing;
 /** Die Farbe des Abschlusses je Ergebnis (J-0059): Übernommen grün, Abgelehnt rot, Abgebrochen grau. Ohne Ergebnis gilt das Grau von closing. */
 export const TRYOUT_RESULT_ACCENTS: Record<TryoutResult, string> = { accepted: "#23a55a", rejected: "#f23f43", cancelled: "#80848e" };
 /**
- * Die Stände der Standard-Nachrichten. Version 2 (J-0059) ist Entwurf C2 „kompakt“ (docs/design/tryout-nachrichten-c2.html).
+ * Die Stände der Standard-Nachrichten. Version 2 (J-0059) ist Entwurf C2 „kompakt“ (docs/design/tryout-nachrichten-c2.html),
+ * Version 3 (J-0060) hat den Ablauf als nummerierte Schritte.
  * Gespeichert ohne diese Marke (oder mit einer kleineren), stellt MigrateTryoutMessages die Nachrichten einmal auf den Standard um.
  */
-export const TRYOUT_MESSAGES_VERSION = 2;
+export const TRYOUT_MESSAGES_VERSION = 3;
 
 /** Die Texte der Standard-Nachrichten nach Entwurf C2 (J-0059), wörtlich aus docs/design/tryout-nachrichten-c2.html. */
 const C2 = {
     channelText: "### Probetraining bei {team}?\nHier bist du richtig. Jedes Tryout bekommt einen eigenen privaten Thread.",
-    channelSteps: "**So geht's:** Captain, Co-Captain, Manager oder das Server-Team trägt dich ein. → Du bekommst deinen privaten Thread → Nach dem Probetraining meldet sich das Team.",
+    channelSteps: [
+        "**So geht's:**",
+        "1. Captain, Co-Captain oder Manager von {team} (oder das Server-Team) trägt dich über „Tryout anlegen“ ein.",
+        "2. Du bekommst einen privaten Thread, nur für dich und das Team.",
+        "3. Im Thread stellst du dich vor, zeigst deine Clips und fragst, was du wissen willst.",
+        "4. Nach dem Probetraining entscheidet das Team und meldet sich bei dir.",
+    ].join("\n"),
+    /** Der Ablauf-Text bis J-0059 (Stand 2); wer ihn unverändert hat, bekommt den neuen. */
+    channelStepsV2: "**So geht's:** Captain, Co-Captain, Manager oder das Server-Team trägt dich ein. → Du bekommst deinen privaten Thread → Nach dem Probetraining meldet sich das Team.",
     threadText: "### Willkommen, {user}! 🎮\nStell dich kurz vor, zeig uns deine Clips und frag, was du willst.",
     threadFooter: "{staff} · {since}",
 };
@@ -118,6 +127,9 @@ const LEGACY = {
     },
 };
 
+/** Die alte Standard-Fußzeile der Kanal-Nachricht (bis J-0059). */
+const LEGACY_ACTIVE_FOOTER = "{active_count} aktive Tryouts";
+
 const text = (body: string): IMessageBlock => ({ type: "text", body });
 const rule = (): IMessageBlock => ({ type: "separator", big: false, line: true });
 
@@ -127,6 +139,9 @@ const rule = (): IMessageBlock => ({ type: "separator", big: false, line: true }
  * [Fußzeile] (der Knopf kommt vom Bot). Abschluss: [Titel als Überschrift], Text, [Fußzeile].
  */
 function LegacyChannelDoc(old: { text: string; steps: string; footer: string; accent: string }): IMessageDoc {
+    // Die Fußzeile „n aktive Tryouts“ (alter Standard) gibt es nicht mehr; eigene Fußzeilen bleiben.
+    if (old.footer.trim() === LEGACY_ACTIVE_FOOTER) old = { ...old, footer: "" };
+
     return { accent: old.accent, blocks: [text(old.text), ...(old.steps ? [rule(), text(`**Ablauf**\n${old.steps}`)] : []), ...(old.footer ? [rule(), text(`-# ${old.footer}`)] : [])] };
 }
 
@@ -477,6 +492,21 @@ export function MigrateTryoutMessages(stored: unknown): unknown {
     if (!IsRecord(stored)) return stored;
     if (typeof stored.messagesVersion === "number" && stored.messagesVersion >= TRYOUT_MESSAGES_VERSION) return stored;
 
+    // Stand 2 (C2): Nur der unveränderte Standard-Ablauf wird durch den neuen ersetzt, alles andere bleibt wie es ist.
+    if (stored.messagesVersion === 2) {
+        const current = IsRecord(stored.messages) ? stored.messages : null;
+        const channel = current && IsRecord(current.channel) ? current.channel : null;
+        const doc = channel && IsRecord(channel.doc) ? channel.doc : null;
+
+        if (current && channel && doc && Array.isArray(doc.blocks)) {
+            const blocks = doc.blocks.map((block: unknown) => (IsRecord(block) && block.type === "text" && block.body === C2.channelStepsV2 ? { ...block, body: C2.channelSteps } : block));
+
+            return { ...stored, messages: { ...current, channel: { ...channel, doc: { ...doc, blocks } } }, messagesVersion: TRYOUT_MESSAGES_VERSION };
+        }
+
+        return { ...stored, messagesVersion: TRYOUT_MESSAGES_VERSION };
+    }
+
     const messages = DefaultTryoutMessages();
     const closing = IsRecord(stored.messages) && IsRecord(stored.messages.closing) ? stored.messages.closing : null;
 
@@ -768,13 +798,25 @@ export function TryoutListState<T extends ITryoutRow>(entries: T[], options: { p
 export const TRYOUT_QUICK = {
     new: `${TRYOUT_PREFIX}:new`,
     list: `${TRYOUT_PREFIX}:list`,
-    absent: `${TRYOUT_PREFIX}:absent`,
-    matchups: `${TRYOUT_PREFIX}:matchups`,
     modal: `${TRYOUT_PREFIX}:newmodal`,
 } as const;
 
-export type TryoutQuick = keyof typeof TRYOUT_QUICK;
+/** Die Knöpfe „Abmelden“ und „Matchups“ gibt es seit J-0060 nicht mehr; alte Nachrichten tragen sie noch. Ein Klick bekommt einen Hinweis. */
+export const TRYOUT_RETIRED_QUICK = {
+    absent: `${TRYOUT_PREFIX}:absent`,
+    matchups: `${TRYOUT_PREFIX}:matchups`,
+} as const;
+
+/** Die Knopfreihe der Kanal-Nachricht (Bot und Studio-Vorschau lesen dieselbe Liste). */
+export const TRYOUT_CHANNEL_BUTTONS: readonly { quick: "new" | "list"; label: string; tone: "primary" | "secondary" }[] = [
+    { quick: "new", label: "➕ Tryout anlegen", tone: "primary" },
+    { quick: "list", label: "📋 Laufende Tryouts", tone: "secondary" },
+];
+
+export type TryoutQuick = keyof typeof TRYOUT_QUICK | keyof typeof TRYOUT_RETIRED_QUICK;
 
 export function ReadTryoutQuick(customId: string): TryoutQuick | null {
-    return (Object.keys(TRYOUT_QUICK) as TryoutQuick[]).find((key) => TRYOUT_QUICK[key] === customId) ?? null;
+    const all: Record<string, string> = { ...TRYOUT_QUICK, ...TRYOUT_RETIRED_QUICK };
+
+    return (Object.keys(all) as TryoutQuick[]).find((key) => all[key] === customId) ?? null;
 }
