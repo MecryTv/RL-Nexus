@@ -113,6 +113,7 @@ import TeamGroups from "../models/TeamGroups";
 import ApplySubmissions from "../models/ApplySubmissions";
 import SupportWaits from "../models/SupportWaits";
 import { ClipEntries, ClipRounds, ClipVotes } from "../models/Clips";
+import { GuardFetch, StartBotTest, TestMode } from "../utils/botTest";
 
 export default class BotClient extends Client implements IBotClient {
 
@@ -411,6 +412,12 @@ export default class BotClient extends Client implements IBotClient {
     Init(): void {
         this.guardian.Initialize();
 
+        // W-0186: Test-Schnittstelle für den Werkhaus-Bot-Tester (utils/botTest.ts). Nur mit
+        // TESTMODUS=1 und beiden IDs, sonst null: dann gibt es keinen Listener und keine Sperre.
+        const test = TestMode();
+
+        if (test) GuardFetch();
+
         logger.asciiBanner();
         logger.info(`🤖 Bot Mode: ${this.developerMode ? "Development" : "Production"}`);
 
@@ -460,7 +467,11 @@ export default class BotClient extends Client implements IBotClient {
 
         this.server.Start().catch((err) => logger.error("🌐 Server konnte nicht starten", err));
 
-        this.LoadContructionHandlers().catch((err) => logger.error("🚀 Events oder Commands konnten nicht geladen werden", err));
+        const handlers = this.LoadContructionHandlers();
+
+        handlers.catch((err) => logger.error("🚀 Events oder Commands konnten nicht geladen werden", err));
+        if (test) StartBotTest(this, test, handlers);
+
         this.login(this.developerMode ? this.config.DEV_CLIENT_TOKEN : this.config.CLIENT_TOKEN)
             .catch((err) => { console.error(err); });
     }

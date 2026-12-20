@@ -1,0 +1,78 @@
+# NUR TEST, NIE PRODUKTION (W-0186).
+# Der Bot-Tester von Werkhaus startet RL Nexus hiermit ein zweites Mal: mit dem
+# Token des Test-Bots, nur für den Test-Server, mit leerer Wegwerf-Datenbank.
+#
+#   docker compose -f docker-compose.bottest.yml --project-directory "Discord Bot/" \
+#       --env-file <Datei> -p werkhaus-bottest up -d --build --wait
+#   docker compose -p werkhaus-bottest down -v --remove-orphans   (löscht auch das Volume)
+#
+# Die Env-Datei von Werkhaus bringt nur TEST_BOT_TOKEN, TESTMODUS, TEST_GUILD_ID und
+# TESTER_BOT_ID. Alles andere hier sind erfundene Platzhalter: keine .env, kein
+# env_file, keine echten Daten. Ohne Prime-, Epic-, Twitch-, YouTube- und SMTP-Werte
+# fragt der Bot dort nichts an und verschickt keine Mails, und fetch lässt er im
+# Testmodus nur zu Discord durch (src/utils/botTest.ts).
+#
+# Daten: Beim Start schaltet der Bot im Testmodus nur für TEST_GUILD_ID die Module
+# ein, die tests/bot-tests.json braucht (TEST_MODULES in src/utils/botTest.ts).
+# Globale Modul-Schalter, Zugang und Sperrliste brauchen nichts: Ohne die Tabellen
+# des Admin Dashboards ist alles an, Free Access, niemand gesperrt.
+#
+# Kein Port nach außen. healthy heißt: Befehle geladen, Datenbank befüllt, bei
+# Discord angemeldet, die Schnittstelle hört auf „!t /…“.
+
+name: werkhaus-bottest
+
+services:
+    mariadb:
+        image: mariadb:11.4
+        restart: "no"
+        environment:
+            MARIADB_DATABASE: rlnexus_bottest
+            MARIADB_USER: rlnexus_bottest
+            MARIADB_PASSWORD: nur-bottest-passwort-nicht-echt
+            MARIADB_ROOT_PASSWORD: nur-bottest-root-passwort-nicht-echt
+        volumes:
+            - bottest-data:/var/lib/mysql
+        healthcheck:
+            test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+            interval: 5s
+            timeout: 5s
+            retries: 20
+            start_period: 20s
+
+    bot:
+        build: .
+        restart: "no"
+        depends_on:
+            mariadb:
+                condition: service_healthy
+        environment:
+            # Von Werkhaus. Ohne --dev liest der Bot sein Token als CLIENT_TOKEN.
+            CLIENT_TOKEN: ${TEST_BOT_TOKEN:?TEST_BOT_TOKEN fehlt}
+            TESTMODUS: ${TESTMODUS:?TESTMODUS fehlt}
+            TEST_GUILD_ID: ${TEST_GUILD_ID:?TEST_GUILD_ID fehlt}
+            TESTER_BOT_ID: ${TESTER_BOT_ID:?TESTER_BOT_ID fehlt}
+            # Pflichtfelder der Konfiguration, im Testmodus unbenutzt: Befehle meldet er
+            # nicht bei Discord an, --dev gibt es hier nicht.
+            CLIENT_ID: "100000000000000001"
+            DEV_CLIENT_TOKEN: nicht-benutzt
+            DEV_CLIENT_ID: "100000000000000002"
+            DEV_GUILD_ID: "100000000000000003"
+            SERVER_JWT_SECRET: nur-bottest-geheimnis-nicht-echt-0123456789
+            # Keine Entwickler: keine Fehler-DMs, Entwickler-Befehle antworten „Nur für Entwickler“.
+            DEV_USER_IDs: ""
+            DATABASE_HOST: mariadb
+            DATABASE_PORT: "3306"
+            DATABASE_NAME: rlnexus_bottest
+            DATABASE_USER: rlnexus_bottest
+            DATABASE_PASSWORD: nur-bottest-passwort-nicht-echt
+        healthcheck:
+            # READY_FILE in src/utils/botTest.ts (tmpdir des Containers).
+            test: ["CMD", "test", "-f", "/tmp/rlnexus-bottest-bereit"]
+            interval: 3s
+            timeout: 3s
+            retries: 40
+            start_period: 120s
+
+volumes:
+    bottest-data:
