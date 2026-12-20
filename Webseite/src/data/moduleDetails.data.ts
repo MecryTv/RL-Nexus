@@ -654,6 +654,98 @@ export const MODULE_DETAILS: Readonly<Record<string, IModuleDetail>> = {
         ],
     },
 
+    tryouts: {
+        intro: [
+            "Ein Probetraining läuft auf vielen Servern in irgendeinem Kanal mit, zwischen Trainingszeiten und Memes. Wer wann getestet wurde und warum es nicht gepasst hat, weiß ein halbes Jahr später niemand mehr.",
+            "Tryouts gibt jedem Team einen eigenen Kanal. Ein Tryout ist darin ein privater Thread: Die Person, der Kader des Teams und der Bot sind drin, andere Kandidaten sehen ihn nicht. Angelegt wird er mit /tryout add, den Namen und Ping-Regeln bestimmst du.",
+            "Beim Beenden hältst du das Ergebnis fest, auf Wunsch mit Grund. Wurde jemand übernommen, trägt ein Knopf die Person direkt in den Kader ein. Alles Beendete bleibt im Verlauf. Das Modul läuft nur zusammen mit der RL Team-Übersicht, denn Kanäle und Kader gehören zu den Teams.",
+        ],
+        concepts: {
+            title: "Drei Ergebnisse, ein Thread",
+            lead: "Wie ein Tryout endet, und wer was darf.",
+            entries: [
+                {
+                    label: "Übernommen",
+                    text: "Die Person passt. Wer beendet, kann sie gleich mit einer Rolle (Trial, Spieler, Ersatz oder Coach) in den Kader übernehmen, innerhalb einer Stunde.",
+                    color: "var(--c-mod-community)",
+                },
+                {
+                    label: "Abgelehnt",
+                    text: "Es hat nicht gepasst. Der Grund steht im Verlauf, den sehen nur Führung des Teams und Server-Team.",
+                    color: "var(--c-red)",
+                },
+                {
+                    label: "Abgebrochen",
+                    text: "Das Tryout endet ohne Entscheidung, etwa weil die Person abgesagt hat. Auch ein gelöschter Kanal zählt so.",
+                    color: "var(--c-text-faint)",
+                },
+                {
+                    label: "Wer darf",
+                    text: "Captain, Co-Captain und Manager des Teams, dazu das Server-Team für alle Teams. Spieler, Ersatz, Trial und Coach nicht.",
+                    color: "var(--c-blue)",
+                },
+            ],
+        },
+        automations: {
+            title: "Was von selbst passiert",
+            lead: "Der Aufbau, den sonst jemand von Hand macht.",
+            entries: [
+                {
+                    title: "Kanal je Team",
+                    text: "Der Bot legt den Kanal an und zieht fehlende nach. Im Kanal schreibt nur der Bot, Kandidaten sehen nur ihren eigenen Thread.",
+                    icon: "lock",
+                },
+                {
+                    title: "Thread mit Banner",
+                    text: "Beim Anlegen holt der Bot Person und Kader in den privaten Thread und schreibt die Begrüßung mit Banner und Knopf zum Beenden.",
+                    icon: "message-square",
+                },
+                {
+                    title: "Namen aus Vorlagen",
+                    text: "Kanal und Thread heißen nach deiner Vorlage. Ändert sie sich, benennt der Bot bestehende um.",
+                    icon: "refresh",
+                },
+                {
+                    title: "Abschluss im Thread",
+                    text: "Beim Beenden schreibt der Bot den Abschluss und archiviert und sperrt den Thread, oder archiviert nur, oder löscht ihn.",
+                    icon: "bell",
+                },
+            ],
+        },
+        setup: {
+            title: "Einrichten",
+            lead: "Erst die Team-Übersicht, dann Tryouts.",
+            entries: [
+                {
+                    title: "Team-Übersicht einschalten",
+                    text: "Ohne das Modul RL Team-Übersicht lassen sich Tryouts nicht einschalten.",
+                },
+                {
+                    title: "Server-Team festlegen",
+                    text: "Rollen, deren Mitglieder Tryouts aller Teams verwalten. Besitzer und alle mit „Server verwalten“ gehören immer dazu.",
+                },
+                {
+                    title: "Pings und Namen",
+                    text: "Wer beim Anlegen gepingt wird: Person, Team und eine Zusatzrolle. Dazu die Namensvorlagen für Kanal und Thread.",
+                },
+                {
+                    title: "Texte und Banner gestalten",
+                    text: "Kanal-Nachricht, Thread-Nachricht und Abschluss baust du im Studio, mit Banner-Titel und Vorschau.",
+                },
+            ],
+        },
+        parts: [
+            {
+                name: "Verlauf",
+                text: "/tryout history zeigt beendete Tryouts mit Ergebnis und Zeitraum, auf Wunsch je Person oder Team.",
+            },
+            {
+                name: "Log",
+                text: "Karten für gestartet, beendet und eingeladen, mit Ergebnis, Grund, wer und Dauer.",
+            },
+        ],
+    },
+
     lft: {
         intro: [
             "Die Suche nach Mitspielern läuft auf fast jedem Server gleich: Jemand schreibt „3v3, Champ 2, suche Team“ in einen Kanal, und drei Tage später schreibt er es wieder, weil die Nachricht weggescrollt ist. Wer sucht, findet nichts, und wer sich anbietet, wird übersehen.",

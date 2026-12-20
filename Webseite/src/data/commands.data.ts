@@ -40,6 +40,12 @@ const MANAGE: ICommandAccess = {
 };
 const ADMIN: ICommandAccess = { label: "Administrator", hint: "Nur mit dem Discord-Recht „Administrator“.", rank: 3 };
 
+const TEAM_LEAD: ICommandAccess = {
+    label: "Team-Führung",
+    hint: "Captain, Co-Captain und Manager des Teams sowie das Server-Team. Den Verlauf sieht der ganze Kader.",
+    rank: 2,
+};
+
 /**
  * Die Rechte je Modul.
  *
@@ -51,6 +57,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, ICommandAccess>> = {
     "rl-tracking": EVERYONE,
     "rank-roles": EVERYONE,
     lft: EVERYONE,
+    tryouts: TEAM_LEAD,
     levels: EVERYONE,
     moderation: MODERATORS,
     tickets: MANAGE,
@@ -74,6 +81,16 @@ export const COMMAND_DETAILS: Readonly<Record<string, ICommandDetail>> = {
     "lookingfor spieler": { description: "Du suchst ein Team" },
     "lookingfor team": { description: "Ihr seid ein Team und sucht Spieler" },
     "lookingfor beenden": { description: "Beendet deine Suche und schließt den Beitrag", usage: "[art]" },
+
+    /* --- Tryouts --------------------------------------------------------- */
+    "tryout add": { description: "Legt ein Tryout an: ein privater Thread im Kanal des Teams", usage: "user team" },
+    "tryout end": {
+        description: "Beendet ein Tryout: ohne Ergebnis fragt ein Fenster nach Ergebnis und Grund",
+        usage: "tryout [result] [reason]",
+    },
+    "tryout list": { description: "Zeigt die laufenden Tryouts" },
+    "tryout invite": { description: "Holt in einem Ausnahmefall jemanden in den Thread eines Tryouts", usage: "tryout user" },
+    "tryout history": { description: "Zeigt beendete Tryouts mit Ergebnis", usage: "[user] [team]" },
 
     /* --- Moderation ------------------------------------------------------ */
     warn: { description: "Verwarnt einen User", usage: "user grund" },
