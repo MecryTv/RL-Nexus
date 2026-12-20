@@ -574,17 +574,25 @@ export function renderRoulette(guildId: string): void {
             paint();
         });
         // J-0064: im Ruhezustand gesperrt, erst bei Änderungen frei - so greift die Speicherleiste.
+        let saving = false;
         const sync = (): void => {
-            save.disabled = JSON.stringify(draft) === JSON.stringify(data!.settings);
+            // Während des Speicherns bleibt der Knopf gesperrt (kein Doppelklick, keine freie Leiste mittendrin).
+            save.disabled = saving || JSON.stringify(draft) === JSON.stringify(data!.settings);
         };
 
         sync();
         save.addEventListener("click", async () => {
+            if (saving) return;
+
+            saving = true;
             save.disabled = true;
 
-            if (await act({ action: "settings", settings: draft })) draft = structuredClone(data!.settings);
-
-            sync();
+            try {
+                if (await act({ action: "settings", settings: draft })) draft = structuredClone(data!.settings);
+            } finally {
+                saving = false;
+                sync();
+            }
         });
 
         box.append(el("div", "rrbox", wizard, content, el("div", "rrrow rrrow--split", back, el("div", "rrrow rrsave", forward, save))));
