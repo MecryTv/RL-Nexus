@@ -24,6 +24,11 @@ export interface ITryoutText extends ITryoutBody {
      * Gilt nur für den Abschluss; bei den anderen Nachrichten fehlt das Feld.
      */
     showReason?: boolean;
+    /**
+     * Der Text je Ergebnis (J-0059): eigenes Dokument mit eigener Akzentfarbe (Übernommen grün, Abgelehnt rot, Abgebrochen grau).
+     * Fehlt ein Ergebnis hier (oder das Tryout hat keins), gilt `doc` als grauer Standard. Nur beim Abschluss.
+     */
+    results?: Partial<Record<TryoutResult, IMessageDoc>>;
 }
 
 /** Die Kanal-Nachricht: Banner-Bild (Titel, Untertitel, Zahl der aktiven) plus Container aus dem Studio. */
@@ -85,6 +90,8 @@ export interface ITryoutSettings {
     onEnd: TryoutEnding;
     names: ITryoutNames;
     messages: { channel: ITryoutChannelText; thread: ITryoutThreadText; closing: ITryoutText };
+    /** Stand der Standard-Nachrichten (J-0059: 2 = Entwurf C2); siehe MigrateTryoutMessages. */
+    messagesVersion: number;
 }
 
 /** Ein Tryout, wie Bot und Dashboard es kennen. */

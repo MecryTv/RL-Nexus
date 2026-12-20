@@ -72,23 +72,42 @@ export const TRYOUT_ENDING_LABELS: Record<TryoutEnding, string> = { archive_lock
 /** Die Farbe je Nachricht, wenn das Dokument keine hat (Banner und Container). */
 export const TRYOUT_ACCENTS: Record<TryoutMessageKind, string> = { channel: "#ff1e2d", thread: "#00afff", closing: "#80848e" };
 const CLOSING_ACCENT = TRYOUT_ACCENTS.closing;
+/** Die Farbe des Abschlusses je Ergebnis (J-0059): Übernommen grün, Abgelehnt rot, Abgebrochen grau. Ohne Ergebnis gilt das Grau von closing. */
+export const TRYOUT_RESULT_ACCENTS: Record<TryoutResult, string> = { accepted: "#23a55a", rejected: "#f23f43", cancelled: "#80848e" };
+/**
+ * Die Stände der Standard-Nachrichten. Version 2 (J-0059) ist Entwurf C2 „kompakt“ (docs/design/tryout-nachrichten-c2.html).
+ * Gespeichert ohne diese Marke (oder mit einer kleineren), stellt MigrateTryoutMessages die Nachrichten einmal auf den Standard um.
+ */
+export const TRYOUT_MESSAGES_VERSION = 2;
 
-/** Die Texte, wie die alte Feld-Oberfläche sie als Standard hatte - Grundlage für Standard und Übernahme. */
+/** Die Texte der Standard-Nachrichten nach Entwurf C2 (J-0059), wörtlich aus docs/design/tryout-nachrichten-c2.html. */
+const C2 = {
+    channelText: "### Probetraining bei {team}?\nHier bist du richtig. Jedes Tryout bekommt einen eigenen privaten Thread.",
+    channelSteps: "**So geht's:** Captain, Co-Captain, Manager oder das Server-Team trägt dich ein. → Du bekommst deinen privaten Thread → Nach dem Probetraining meldet sich das Team.",
+    threadText: "### Willkommen, {user}! 🎮\nStell dich kurz vor, zeig uns deine Clips und frag, was du willst.",
+    threadFooter: "{staff} · {since}",
+};
+
+/**
+ * Die Felder der alten Oberfläche (bis J-0047) mit den Standards, die gelten, wenn ein Feld im alten Format fehlt oder leer ist -
+ * Grundlage für die Übernahme alter Felder (TryoutMessagesOf) und für den grauen Abschluss ohne Ergebnis-Text. Kanal und Thread
+ * haben seit J-0059 die Texte von C2; „steps“ gibt es dort nicht mehr (leer: kein Ablauf-Baustein).
+ */
 const LEGACY = {
     channel: {
         imageTitle: "TRYOUTS",
         imageSubtitle: "{team} · {server}",
-        text: "Hier läuft jedes Probetraining von {team}. Für jedes Tryout legt der Bot einen eigenen privaten Thread an.",
-        steps: "1. Captain trägt dich mit /tryout ein.\n2. Du bekommst einen privaten Thread.\n3. Nach dem Probetraining entscheidet das Team.",
-        footer: "{active_count} aktive Tryouts",
+        text: C2.channelText,
+        steps: "",
+        footer: "",
         accent: TRYOUT_ACCENTS.channel,
         showCount: true,
     },
     thread: {
         imageTitle: "{user}",
-        imageSubtitle: "Tryout seit {since}",
-        text: "{user}, willkommen zum Tryout bei {team}! Stell dich kurz vor, schick uns gern Links zu deinen Clips und frag, was du wissen willst.",
-        footer: "Eingetragen von {staff} · {since}",
+        imageSubtitle: "{team}",
+        text: C2.threadText,
+        footer: C2.threadFooter,
         accent: TRYOUT_ACCENTS.thread,
         showAvatar: true,
     },
@@ -121,19 +140,65 @@ function LegacyClosingDoc(old: { title: string; text: string; footer: string }):
 
 const body = (doc: IMessageDoc): ITryoutBody => ({ kind: "v2", content: "", embed: null, doc });
 
-/** Der Abschluss: Dokument plus der Schalter, ob {reason} den Grund zeigt (Standard aus: die Person im Thread liest mit). */
-const closingBody = (doc: IMessageDoc, showReason = false): ITryoutText => ({ ...body(doc), showReason });
+/** Der Abschluss: Dokument (ohne Ergebnis-Text), die Texte je Ergebnis und der Schalter, ob {reason} den Grund zeigt (Standard aus: die Person im Thread liest mit). */
+const closingBody = (doc: IMessageDoc, showReason = false, results: Partial<Record<TryoutResult, IMessageDoc>> = {}): ITryoutText => ({ ...body(doc), showReason, results });
 
+/** Ein Abschluss nach C2: Überschrift mit Ergebnis und Satz, Trenner, Fußzeile; Farbe je Ergebnis. */
+const resultDoc = (result: TryoutResult, heading: string, line: string): IMessageDoc => ({
+    accent: TRYOUT_RESULT_ACCENTS[result],
+    blocks: [text(`### ${heading}\n${line}`), rule(), text("-# {server} · seit {since}")],
+});
+
+/** Die Standard-Texte je Ergebnis, wörtlich aus Entwurf C2. */
+function DefaultClosingResults(): Record<TryoutResult, IMessageDoc> {
+    return {
+        accepted: resultDoc("accepted", "✅ Übernommen", "{user} ist jetzt bei {team} dabei. Glückwunsch!"),
+        rejected: resultDoc("rejected", "❌ Abgelehnt", "{user} wurde bei {team} diesmal nicht übernommen. Danke fürs Mitmachen!"),
+        cancelled: resultDoc("cancelled", "⚪ Abgebrochen", "Das Tryout von {user} bei {team} wurde abgebrochen."),
+    };
+}
+
+/** Die Standard-Nachrichten nach Entwurf C2 „kompakt“ (J-0059). */
 export function DefaultTryoutMessages(): ITryoutSettings["messages"] {
-    const { channel, thread, closing } = LEGACY;
+    const closing = LEGACY.closing;
 
     return {
         // Die Reihenfolge der Felder ist überall gleich (TryoutMessagesOf), damit gespeichert und geladen gleich aussieht.
-        channel: { kind: "v2", content: "", embed: null, imageTitle: channel.imageTitle, imageSubtitle: channel.imageSubtitle, showCount: channel.showCount, doc: LegacyChannelDoc(channel) },
-        thread: { kind: "v2", content: "", embed: null, imageTitle: thread.imageTitle, imageSubtitle: thread.imageSubtitle, showAvatar: thread.showAvatar, doc: LegacyThreadDoc(thread) },
-        closing: closingBody(LegacyClosingDoc(closing)),
+        channel: {
+            kind: "v2",
+            content: "",
+            embed: null,
+            imageTitle: "TRYOUTS",
+            imageSubtitle: "{team} · {server}",
+            showCount: true,
+            doc: {
+                accent: TRYOUT_ACCENTS.channel,
+                blocks: [
+                    text(C2.channelText),
+                    rule(),
+                    text(C2.channelSteps),
+                ],
+            },
+        },
+        thread: {
+            kind: "v2",
+            content: "",
+            embed: null,
+            imageTitle: "{user}",
+            imageSubtitle: "{team}",
+            showAvatar: true,
+            doc: {
+                accent: TRYOUT_ACCENTS.thread,
+                blocks: [text(C2.threadText), rule(), text(`-# ${C2.threadFooter}`)],
+            },
+        },
+        // Das Grau ohne Ergebnis (alte Zeilen, gelöschter Kanal) bleibt der bisherige Abschluss.
+        closing: closingBody(LegacyClosingDoc(closing), false, DefaultClosingResults()),
     };
 }
+
+/** Die Kopfzeile des Kanal-Banners (fest, J-0059). */
+export const TRYOUT_CHANNEL_KICKER = "Team · Probetraining";
 
 /** Der Text des ersten Text-Bausteins - das ändert das Tryout-Panel. */
 export function FirstText(doc: IMessageDoc): string {
@@ -227,7 +292,7 @@ export function DefaultPings(): ITryoutPings {
 }
 
 export function DefaultTryout(): ITryoutSettings {
-    return { enabled: true, pings: DefaultPings(), staffRoles: [], archiveMinutes: 10080, onEnd: "archive_lock", names: DefaultTryoutNames(), messages: DefaultTryoutMessages() };
+    return { enabled: true, pings: DefaultPings(), staffRoles: [], archiveMinutes: 10080, onEnd: "archive_lock", names: DefaultTryoutNames(), messages: DefaultTryoutMessages(), messagesVersion: TRYOUT_MESSAGES_VERSION };
 }
 
 /** Eine Zeile Text: Zeilenumbrüche weg, gekappt. */
@@ -367,16 +432,57 @@ export function TryoutMessagesOf(input: unknown, previous: Partial<Record<Tryout
 
         if (!e) return old;
         const showReason = typeof e.showReason === "boolean" ? e.showReason : (old.showReason ?? false);
+        // Die Texte je Ergebnis: ein fehlender Eintrag bleibt wie er war, null nimmt den eigenen Text weg (dann gilt das Grau), ein Dokument ersetzt ihn.
+        const results = ((): Partial<Record<TryoutResult, IMessageDoc>> => {
+            const kept = old.results ?? {};
+            const given = IsRecord(e.results) ? e.results : null;
 
-        if (isNew(e)) return closingBody(docFor(e, old.doc), showReason);
+            if (!given) return kept;
+
+            const next: Partial<Record<TryoutResult, IMessageDoc>> = {};
+
+            for (const result of TRYOUT_RESULTS) {
+                const value = given[result];
+                const current = kept[result];
+
+                if (value === null) continue;
+
+                // Was fehlt oder nicht passt, bleibt wie es war; ein gültiges Dokument ersetzt den Text.
+                if (IsRecord(value) && Array.isArray(value.blocks)) next[result] = docFor({ doc: value }, current ?? fallback.closing.results![result]!);
+                else if (current) next[result] = current;
+            }
+
+            return next;
+        })();
+
+        if (isNew(e)) return closingBody(docFor(e, old.doc), showReason, results);
 
         const l = LEGACY.closing;
         const head = Line(e.title, TRYOUT_TITLE_MAX);
 
-        return closingBody(LegacyClosingDoc({ title: head === null ? l.title : head || l.title, text: legacyText(e, "text", null, l.text), footer: legacyText(e, "footer", null, l.footer) }), showReason);
+        return closingBody(LegacyClosingDoc({ title: head === null ? l.title : head || l.title, text: legacyText(e, "text", null, l.text), footer: legacyText(e, "footer", null, l.footer) }), showReason, results);
     })();
 
     return { channel, thread, closing };
+}
+
+/**
+ * Die Umstellung auf Entwurf C2 (J-0059), einmal je Server: Trägt die gespeicherte Tryout-Einstellung eine kleinere
+ * Versionsmarke als TRYOUT_MESSAGES_VERSION (oder keine), ersetzt sie `messages` durch den Standard und setzt die Marke.
+ * Alles andere (Pings, Kanäle, Namen, Archiv, Server-Team, onEnd) bleibt wie es ist; nur der Schalter showReason des Abschlusses
+ * wird mitgenommen, weil er im Abschluss gespeichert ist. Wer die Marke schon hat, bleibt unverändert (idempotent).
+ * Die Funktion arbeitet auf der gespeicherten Form beim Lesen; gespeichert wird beim nächsten Speichern im Dashboard oder Panel.
+ */
+export function MigrateTryoutMessages(stored: unknown): unknown {
+    if (!IsRecord(stored)) return stored;
+    if (typeof stored.messagesVersion === "number" && stored.messagesVersion >= TRYOUT_MESSAGES_VERSION) return stored;
+
+    const messages = DefaultTryoutMessages();
+    const closing = IsRecord(stored.messages) && IsRecord(stored.messages.closing) ? stored.messages.closing : null;
+
+    if (typeof closing?.showReason === "boolean") messages.closing.showReason = closing.showReason;
+
+    return { ...stored, messages, messagesVersion: TRYOUT_MESSAGES_VERSION };
 }
 
 /** Die Pings: was fehlt oder nicht passt, bleibt beim alten Wert. Ob die Rolle auf dem Server existiert, prüft der Aufrufer. */
@@ -419,6 +525,7 @@ export function TryoutOf(input: unknown, previous: ITryoutSettings = DefaultTryo
         onEnd: TRYOUT_ENDINGS.find((ending) => ending === raw.onEnd) ?? previous.onEnd,
         names: TryoutNamesOf(raw.names, previous.names ?? DefaultTryoutNames()),
         messages: TryoutMessagesOf(raw.messages, previous.messages),
+        messagesVersion: TRYOUT_MESSAGES_VERSION,
     };
 }
 
@@ -671,23 +778,3 @@ export type TryoutQuick = keyof typeof TRYOUT_QUICK;
 export function ReadTryoutQuick(customId: string): TryoutQuick | null {
     return (Object.keys(TRYOUT_QUICK) as TryoutQuick[]).find((key) => TRYOUT_QUICK[key] === customId) ?? null;
 }
-
-/**
- * Wer welchen Befehl im Tryout-Kanal nutzen darf (J-0055) - Grundlage für den Befehlsblock und die Tabelle
- * „Wer darf was“ in der angepinnten Info-Nachricht. lead: nur Führung (Captain, Co-Captain, Manager) und Server-Team,
- * sonst der ganze Kader und das Server-Team. creator: darf auch, wer das Tryout angelegt hat. module: gibt es den Befehl
- * nur bei diesem aktiven Modul. team: steht im Block unter „Fürs Team“. Die Rechte selbst setzen MayTryout und MayEnd durch.
- */
-export const TRYOUT_COMMAND_RIGHTS: readonly { command: string; text: string; lead: boolean; creator?: boolean; module?: string; team?: boolean }[] = [
-    { command: "/tryout add", text: "Person eintragen", lead: true },
-    { command: "/tryout invite", text: "Person in einen Thread holen", lead: true, creator: true },
-    { command: "/tryout end", text: "Tryout beenden", lead: true, creator: true },
-    { command: "/tryout list", text: "laufende Tryouts", lead: false },
-    { command: "/tryout history", text: "Verlauf mit Ergebnis", lead: false },
-    { command: "/abmelden", text: "für einen Zeitraum abmelden", lead: false, team: true },
-    { command: "/abmeldungen", text: "wer fehlt", lead: false, team: true },
-    { command: "/matchup", text: "Partien des Teams", lead: false, module: "matchups", team: true },
-];
-
-/** Die Regel, die oben im festen Teil steht. */
-export const TRYOUT_CHANNEL_RULE = "Hier nur Slash-Befehle, normale Nachrichten werden gelöscht.";

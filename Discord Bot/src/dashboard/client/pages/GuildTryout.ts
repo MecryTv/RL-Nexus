@@ -34,10 +34,12 @@ import {
     TRYOUT_MAX_PINGS,
     TRYOUT_NAME_PLACEHOLDERS,
     TRYOUT_PLACEHOLDERS,
+    TRYOUT_RESULT_LABELS,
+    TRYOUT_CHANNEL_KICKER,
     TRYOUT_TEAM_PING_LABELS,
     TRYOUT_TEAM_PINGS,
 } from "../../../constants/Tryout.js";
-import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutText, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
+import type { ITryoutChannelState, ITryoutTeamResult, ITryoutChannelText, ITryoutEntry, ITryoutSettings, ITryoutText, TryoutNameKind, ITryoutThreadText, TryoutEnding, TryoutMessageKind, TryoutResult, TryoutTeamPing } from "../../../interfaces/services/teams/ITryout.js";
 
 interface IPayload {
     settings: { tryout: ITryoutSettings };
@@ -389,20 +391,19 @@ export function renderTeamTryout(guildId: string): void {
         return fragment;
     };
 
-    /** Das Banner-Bild: Titel, Untertitel, bei der Kanal-Nachricht die Zahl, im Thread der Avatar. */
+    /** Das Kanal-Banner (C2): Kopfzeile „TEAM · PROBETRAINING“, Titel, Untertitel, rechts die Zahl mit „AKTIV“. */
     const banner = (title: string, subtitle: string, side: HTMLElement | null): HTMLElement =>
         el(
             "div",
             "tmtry__banner",
-            el("div", "tmtry__bannertext", el("b", "", title), el("small", "", subtitle)),
+            el("div", "tmtry__bannertext", el("small", "tmtry__kicker", TRYOUT_CHANNEL_KICKER.toUpperCase()), el("b", "", title.toUpperCase()), el("small", "", subtitle)),
             ...(side ? [side] : [])
         );
 
     /**
-     * Das Thread-Banner „Banner links“, so wie TryoutThreadBanner.ts es zeichnet: Avatar mit Ring links,
-     * daneben die feste Kopfzeile „PROBETRAINING · TEAM“, der Bildtitel als Name (Großbuchstaben) und
-     * der Bild-Untertitel darunter; rechts Team und Tag. Wechselt das Banner, ist nur diese Funktion
-     * anzupassen.
+     * Das Thread-Banner (C2), so wie TryoutThreadBanner.ts es zeichnet: Avatar mit Ring links, daneben die Kopfzeile
+     * „TRYOUT SEIT <Datum>“, der Bildtitel als Name und der Bild-Untertitel (das Team); rechts „TAG n“.
+     * Wechselt das Banner, ist nur diese Funktion anzupassen.
      */
     const threadBanner = (entry: ITryoutThreadText, v: Record<string, string>): HTMLElement =>
         el(
@@ -412,11 +413,11 @@ export function renderTeamTryout(guildId: string): void {
             el(
                 "div",
                 "tmtry__bannertext",
-                el("small", "tmtry__kicker", "PROBETRAINING · TEAM PHOENIX"),
-                el("b", "", FillTryout(entry.imageTitle.trim() || DefaultTryoutMessages().thread.imageTitle, v).toUpperCase()),
+                el("small", "tmtry__kicker", `TRYOUT SEIT ${v.since ?? ""}`),
+                el("b", "", FillTryout(entry.imageTitle.trim() || DefaultTryoutMessages().thread.imageTitle, v)),
                 el("small", "", FillTryout(entry.imageSubtitle.trim() || DefaultTryoutMessages().thread.imageSubtitle, v))
             ),
-            el("div", "tmtry__side", el("small", "", "TEAM"), el("b", "", "Team Phoenix"), el("small", "", "TAG 3"))
+            el("div", "tmtry__side", el("b", "", "6"), el("small", "", "TAG"))
         );
 
     /** Eine Vorlage fürs Embed der Studio-Art „Embed“ - die Tryouts kennen nur Karten, die Art ist nicht wählbar. */
@@ -440,9 +441,10 @@ export function renderTeamTryout(guildId: string): void {
         /** Im Bild stehen Namen statt Erwähnungen. */
         const plain = (forKind: TryoutMessageKind): Record<string, string> => Object.fromEntries(Object.entries(samples(forKind)).map(([key, value]) => [key, value.replace(/^@/, "")]));
 
-        const context = (forKind: TryoutMessageKind) => (): IEditorContext => ({
+        const context = (forKind: TryoutMessageKind, result?: TryoutResult) => (): IEditorContext => ({
             guildId,
-            values: samples(forKind),
+            // Im Abschluss je Ergebnis nennt {result} das Ergebnis dieses Reiters.
+            values: result ? { ...samples(forKind), result: TRYOUT_RESULT_LABELS[result] } : samples(forKind),
             roles: new Map(data!.guild.roles.map((role) => [role.id, role.name])),
             channels: new Map((data!.guild.channels ?? []).map((channel) => [channel.id, channel.name])),
             emojis: data!.guild.emojis ?? [],
@@ -469,7 +471,130 @@ export function renderTeamTryout(guildId: string): void {
             return el("label", "tmtry__field", el("span", "", label), input);
         };
 
+        /**
+         * Der Abschluss (J-0059): ein Reiter je Ergebnis (Übernommen, Abgelehnt, Abgebrochen) und der graue Standard, der gilt,
+         * wenn ein Ergebnis keinen eigenen Text hat. Jeder Reiter ist ein eigenes Studio-Dokument mit eigener Farbe.
+         */
+        const buildClosing = (): HTMLElement => {
+            const entry = draft.messages.closing;
+            const results = (entry.results ??= {});
+            let variant: TryoutResult | "default" = "accepted";
+            const stageClosing = el("div", "");
+            const sub = el("div", "tktabs");
+            const editorsOf = new Map<string, IBodyEditor>();
+            const nodes = new Map<string, HTMLElement>();
+            const label = (id: TryoutResult | "default"): string => (id === "default" ? "Standard (grau)" : TRYOUT_RESULT_LABELS[id]);
+
+            /** Das Dokument des Reiters als Studio-Nachricht: schreibt direkt in den Entwurf zurück. */
+            const view = (id: TryoutResult | "default"): IBody => {
+                const body = { kind: "v2", content: "", embed: null } as unknown as IBody & { doc: ITryoutText["doc"] };
+
+                Object.defineProperty(body, "doc", { enumerable: true, get: () => (id === "default" ? entry.doc : results[id]!), set: (value) => (id === "default" ? (entry.doc = value) : (results[id] = value)) });
+
+                return body;
+            };
+
+            const make = (id: TryoutResult | "default"): HTMLElement => {
+                if (id !== "default" && !results[id]) {
+                    const create = button("btn", icon("#i-refresh"), "Eigenen Text anlegen");
+
+                    create.addEventListener("click", () => {
+                        results[id] = structuredClone(DefaultTryoutMessages().closing.results![id]!);
+                        nodes.delete(id);
+                        touch();
+                        show(id);
+                    });
+
+                    return el("div", "", el("p", "", `Für „${TRYOUT_RESULT_LABELS[id]}“ gibt es keinen eigenen Text: Der Bot nimmt den grauen Standard.`), el("div", "tkbar", create));
+                }
+
+                const editor = bodyEditor(view(id), {
+                    kinds: { v2: "Karte" },
+                    context: context("closing", id === "default" ? undefined : id),
+                    defaultEmbed: noEmbed,
+                    touch: () => {
+                        touch();
+                    },
+                    pageSave: () => save,
+                    title: `Abschluss · ${label(id)}`,
+                    hint:
+                        id === "default"
+                            ? "Gilt, wenn für das Ergebnis kein eigener Text da ist (und bei Tryouts ohne Ergebnis)."
+                            : `Die letzte Nachricht im Thread, wenn das Tryout „${TRYOUT_RESULT_LABELS[id]}“ endet. Die Farbe stellst du im Studio ein.`,
+                    lead: () => null,
+                });
+
+                editorsOf.set(id, editor);
+
+                if (id === "default") return el("div", "", editor.node);
+
+                const drop = button("btn", icon("#i-refresh"), "Eigenen Text entfernen");
+
+                drop.title = "Das Ergebnis nimmt dann wieder den grauen Standard";
+                drop.addEventListener("click", () => {
+                    // null: der Bot nimmt den Text weg (fehlt der Eintrag nur, bliebe der alte).
+                    (results as Record<string, unknown>)[id] = null;
+                    nodes.delete(id);
+                    touch();
+                    show(id);
+                });
+
+                return el("div", "", editor.node, el("div", "tkbar", drop));
+            };
+
+            const show = (next: TryoutResult | "default"): void => {
+                variant = next;
+                sub.replaceChildren(
+                    ...(["accepted", "rejected", "cancelled", "default"] as const).map((id) => {
+                        const knob = button("tktab", el("span", "", label(id)));
+
+                        knob.setAttribute("role", "tab");
+                        knob.setAttribute("aria-selected", String(id === variant));
+                        knob.addEventListener("click", () => show(id));
+
+                        return knob;
+                    })
+                );
+                if (!nodes.has(variant)) nodes.set(variant, make(variant));
+                stageClosing.replaceChildren(nodes.get(variant)!);
+            };
+
+            sub.setAttribute("role", "tablist");
+            sub.setAttribute("aria-label", "Welches Ergebnis bearbeitest du?");
+            show(variant);
+
+            const reasonCard = card(
+                "Ergebnis und Grund",
+                "{result} nennt, wie das Tryout ausging. {reason} ist der Grund, den die Führung beim Beenden einträgt.",
+                row(
+                    "Grund im Thread zeigen",
+                    "Aus: {reason} bleibt leer. Die Person im Thread liest mit, der Grund steht dann nur im Verlauf und im Log.",
+                    toggle(entry.showReason === true, "Grund im Thread zeigen", (on) => {
+                        entry.showReason = on;
+                        for (const editor of editorsOf.values()) editor.refresh();
+                        touch();
+                    })
+                )
+            );
+
+            const reset = button("btn", icon("#i-refresh"), "Auf Standard zurücksetzen");
+
+            reset.addEventListener("click", () => {
+                const showReason = entry.showReason;
+
+                Object.assign(entry, structuredClone(DefaultTryoutMessages().closing), { showReason });
+                // Entfernte Ergebnisse sind wieder da; Studio und Felder neu bauen.
+                delete editors.closing;
+                touch();
+                open("closing");
+            });
+
+            return el("div", "", reasonCard, sub, stageClosing, el("div", "tkbar", reset));
+        };
+
         const build = (which: TryoutMessageKind): HTMLElement => {
+            if (which === "closing") return buildClosing();
+
             // Der Abschluss hat keine Banner-Felder; die Felder werden nur für Kanal und Thread gelesen.
             const entry = draft.messages[which] as ITryoutChannelText & ITryoutThreadText;
             const accent = (): string => entry.doc.accent ?? TRYOUT_ACCENTS[which];
@@ -478,13 +603,11 @@ export function renderTeamTryout(guildId: string): void {
 
             /** Das feste Banner ganz oben in der Karte - nicht löschbar, Titel und Untertitel stellt das Feld darüber ein. */
             const lead = (): Node | null => {
-                if (which === "closing") return null;
-
                 const v = plain(which);
                 const fill = (text: string): string => FillTryout(text, v);
                 const node =
                     which === "channel"
-                        ? banner(fill(entry.imageTitle), fill(entry.imageSubtitle), entry.showCount ? el("span", "tmtry__count", "3") : null)
+                        ? banner(fill(entry.imageTitle), fill(entry.imageSubtitle), entry.showCount ? el("div", "tmtry__side", el("b", "", "3"), el("small", "", "AKTIV")) : null)
                         : threadBanner(entry, v);
 
                 node.style.setProperty("--accent", accent());
@@ -519,22 +642,20 @@ export function renderTeamTryout(guildId: string): void {
                 hint:
                     which === "channel"
                         ? "Die feste Nachricht im Kanal „tryouts“ jedes Teams. Das Banner oben ist fest."
-                        : which === "thread"
-                          ? "Die erste Nachricht in jedem privaten Thread. Banner oben und „Tryout beenden“ unten sind fest."
-                          : "Die letzte Nachricht im Thread, wenn das Tryout endet (nur wenn der Thread nicht gelöscht wird).",
+                        : "Die erste Nachricht in jedem privaten Thread. Banner oben und „Tryout beenden“ unten sind fest.",
                 lead,
                 ...(which === "thread" ? { extras: () => buttonPreview.cloneNode(true), above } : {}),
             });
 
             const parts: HTMLElement[] = [];
 
-            if (which !== "closing") {
+            {
                 const banners = entry;
 
                 parts.push(
                     card(
                         "Banner-Bild",
-                        which === "channel" ? "Das gezeichnete Bild über dem Text. Der Titel steht groß, der Untertitel darunter." : "Das gezeichnete Bild über der Begrüßung: Name (Großbuchstaben) und Zeile darunter; rechts stehen fest Team und Tag.",
+                        which === "channel" ? "Das gezeichnete Bild über dem Text: oben fest „Team · Probetraining“, dann der Titel groß und der Untertitel darunter." : "Das gezeichnete Bild über der Begrüßung: oben fest „Tryout seit …“, dann der Name und darunter eine Zeile (Standard: das Team); rechts steht fest der Tag.",
                         field(which === "channel" ? "Bildtitel" : "Name im Banner (Bildtitel)", banners.imageTitle, TRYOUT_IMAGE_TITLE_MAX, (value) => ((banners.imageTitle = value), again())),
                         field(which === "channel" ? "Bild-Untertitel" : "Zeile unter dem Namen (Bild-Untertitel)", banners.imageSubtitle, TRYOUT_IMAGE_SUBTITLE_MAX, (value) => ((banners.imageSubtitle = value), again())),
                         which === "channel"
@@ -556,26 +677,6 @@ export function renderTeamTryout(guildId: string): void {
                                       touch();
                                   })
                               )
-                    )
-                );
-            }
-
-            if (which === "closing") {
-                const closing = entry as unknown as ITryoutText;
-
-                parts.push(
-                    card(
-                        "Ergebnis und Grund",
-                        "{result} nennt, wie das Tryout ausging. {reason} ist der Grund, den die Führung beim Beenden einträgt.",
-                        row(
-                            "Grund im Thread zeigen",
-                            "Aus: {reason} bleibt leer. Die Person im Thread liest mit, der Grund steht dann nur im Verlauf und im Log.",
-                            toggle(closing.showReason === true, "Grund im Thread zeigen", (on) => {
-                                closing.showReason = on;
-                                again();
-                                touch();
-                            })
-                        )
                     )
                 );
             }

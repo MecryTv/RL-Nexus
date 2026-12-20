@@ -98,7 +98,7 @@ import { ModuleValue } from "../utils/moduleFlags";
 import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
 import { TeamMoveOf } from "../constants/TeamMove";
-import { TryoutOf } from "../constants/Tryout";
+import { MigrateTryoutMessages, TRYOUT_RESULTS, TryoutOf } from "../constants/Tryout";
 import { CleanDoc } from "../builder/MessageDoc";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
@@ -518,7 +518,7 @@ export function NormalizeTeamSettings(stored: unknown | null): ITeamSettings {
         // Beim Lesen nur an der harten Obergrenze kappen; was der Server darf, prüft das Speichern (Review W-0133).
         absences: AbsenceSettingsOf(raw.absences, defaults.absences, ABSENCE_CAP),
         move: TeamMoveOf(raw.move, defaults.move),
-        tryout: TryoutOf(raw.tryout, defaults.tryout),
+        tryout: TryoutOf(MigrateTryoutMessages(raw.tryout), defaults.tryout),
     };
 }
 
@@ -772,6 +772,20 @@ export default class TeamService {
         const messages = Object.fromEntries(
             (["channel", "thread", "closing"] as const).map((kind) => [kind, { ...parsed.messages[kind], doc: CleanDoc(parsed.messages[kind].doc, guild.id) ?? previous.messages[kind].doc }])
         ) as ITeamSettings["tryout"]["messages"];
+
+        // Auch die Texte je Ergebnis im Abschluss: Bilder nur aus der Galerie dieses Servers.
+        const results = parsed.messages.closing.results;
+
+        if (results) {
+            messages.closing.results = Object.fromEntries(
+                TRYOUT_RESULTS.flatMap((result) => {
+                    const doc = results[result];
+                    const cleaned = doc ? (CleanDoc(doc, guild.id) ?? previous.messages.closing.results?.[result]) : undefined;
+
+                    return cleaned ? [[result, cleaned]] : [];
+                })
+            );
+        }
         // Server-Team-Rollen, die es nicht mehr gibt, fallen weg.
         const tryout = { ...parsed, messages, staffRoles: parsed.staffRoles.filter((id) => guild.roles.cache.has(id)) };
         const role = tryout.pings.extraRole;
