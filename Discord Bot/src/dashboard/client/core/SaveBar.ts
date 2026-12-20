@@ -22,3 +22,14 @@ export function isDirty(buttons: readonly { disabled: boolean; busy: boolean }[]
 
     return { armed: nowArmed, dirty: nowArmed && buttons.some((button) => !button.disabled && !button.busy) };
 }
+
+/**
+ * Welcher Knopf soll gedrückt werden? Der Index des ersten freien, sonst -1.
+ * Ist irgendein Knopf beschäftigt, läuft schon ein Speichern: -1, damit ein
+ * Doppelklick (oder Strg+S danach) nie doppelt speichert.
+ */
+export function pickSave(buttons: readonly { disabled: boolean; busy: boolean }[]): number {
+    if (buttons.some((button) => button.busy)) return -1;
+
+    return buttons.findIndex((button) => !button.disabled);
+}

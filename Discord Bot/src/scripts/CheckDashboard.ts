@@ -2030,7 +2030,7 @@ async function checkNavMemory(): Promise<void> {
     check("Schlüssel je Server", pins.navKey("1") !== pins.navKey("2"));
 
     // J-0064 Härtung: Favoriten-Sterne und Doppelklick auf „Speichern".
-    const { cleanStars } = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "layout", "Templates.ts")).href)) as typeof import("../dashboard/client/layout/Templates.js");
+    const { cleanStars } = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "core", "TemplateStars.ts")).href)) as typeof import("../dashboard/client/core/TemplateStars.js");
     const known = ["Willkommen", "Regeln"];
 
     check("Sterne: nur bekannte Vorlagen bleiben", [...cleanStars(["Regeln", "gibt-es-nicht", "<img>", 3, null, "Regeln"], known)].join() === "Regeln");
@@ -2038,10 +2038,14 @@ async function checkNavMemory(): Promise<void> {
     check("Sterne: Namen wie __proto__ zählen nicht", cleanStars(["__proto__", "constructor", "toString"], known).size === 0);
     check("Sterne: lange Namen fliegen raus", cleanStars(["x".repeat(5000)], ["x".repeat(5000)]).size === 0);
 
-    const { readFileSync } = await import("node:fs");
-    const saveSource = readFileSync(path.join(process.cwd(), "src", "dashboard", "client", "layout", "SaveBar.ts"), "utf8");
+    const freeBtn = { disabled: false, busy: false };
+    const lockedBtn = { disabled: true, busy: false };
+    const busyBtn = { disabled: true, busy: true };
 
-    check("Speichern-Klick ignoriert gesperrte und beschäftigte Knöpfe", /!entry\.disabled && !entry\.classList\.contains\("is-busy"\)/.test(saveSource) && /buttons\.some\(\(entry\) => entry\.classList\.contains\("is-busy"\)\)/.test(saveSource));
+    check("Speichern: alle gesperrt, nichts auslösen", bar.pickSave([lockedBtn, lockedBtn]) === -1);
+    check("Speichern: keine Knöpfe, nichts auslösen", bar.pickSave([]) === -1);
+    check("Speichern: einer beschäftigt, nichts auslösen (Doppelklick)", bar.pickSave([busyBtn]) === -1 && bar.pickSave([freeBtn, busyBtn]) === -1);
+    check("Speichern: einer frei, der wird gedrückt", bar.pickSave([freeBtn]) === 0 && bar.pickSave([lockedBtn, freeBtn]) === 1);
 
     check("Status: an", state.moduleStatus(true).state === "on" && state.moduleStatus(true).label === "An");
     check("Status: aus", state.moduleStatus(false).state === "off");

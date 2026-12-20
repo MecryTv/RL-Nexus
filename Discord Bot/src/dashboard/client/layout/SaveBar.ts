@@ -10,7 +10,7 @@
  */
 
 import { icon } from "../core/Dom.js";
-import { isDirty, isSaveLabel } from "../core/SaveBar.js";
+import { isDirty, isSaveLabel, pickSave } from "../core/SaveBar.js";
 import { clickSound } from "../core/Sound.js";
 import { ownerOf } from "../pages/GuildNav.js";
 
@@ -107,10 +107,10 @@ export function bindSaveBar(): void {
 
     save.addEventListener("click", () => {
         const buttons = saveButtons();
-        const button = buttons.find((entry) => !entry.disabled && !entry.classList.contains("is-busy"));
+        const index = pickSave(buttons.map((entry) => ({ disabled: entry.disabled, busy: entry.classList.contains("is-busy") })));
+        const button = index >= 0 ? buttons[index] : undefined;
 
-        // Läuft schon ein Speichern (ein Knopf ist beschäftigt), wird nicht noch einmal ausgelöst.
-        if (!button || buttons.some((entry) => entry.classList.contains("is-busy"))) return evaluate();
+        if (!button) return evaluate();
 
         clickSound("primary");
         button.click();
