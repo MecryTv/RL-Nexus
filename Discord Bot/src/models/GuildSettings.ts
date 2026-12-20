@@ -3,6 +3,12 @@ import { OrNull, TABLES, TableName, Unpack } from "../constants/Database";
 import { ModuleId, PERMANENT_MODULES } from "../constants/Modules";
 import { ITicketModerators } from "../interfaces/services/tickets/ITicket";
 import { ActiveModules } from "../utils/moduleFlags";
+import { MATCHUPS_MODULE } from "../constants/Matchups";
+import { TEAMS_MODULE } from "../constants/Teams";
+import logger from "../utils/logger";
+
+/** J-0066: Diese Module bestimmen, was die Team-Info-Nachrichten zeigen (Matchup-Zeile, Teams). */
+const TEAM_INFO_MODULES: ReadonlySet<string> = new Set([MATCHUPS_MODULE, TEAMS_MODULE]);
 
 /** Eine Zeile aus guild_settings, so wie MariaDB sie liefert. */
 export interface IGuildSettingsRow {
@@ -117,7 +123,17 @@ export default class GuildSettings extends Model<IGuildSettingsRow> {
 
         await this.Save({ ...settings, modules: next });
 
+        // J-0066: Einziger Weg für Dashboard, /module und Einstellungs-Panel. Wirklich umgeschaltet: Info-Nachrichten neu bauen.
+        if (TEAM_INFO_MODULES.has(module) && raw.includes(module) !== next.includes(module)) this.RefreshTeamInfo(guildId);
+
         return ActiveModules(guildId, WithPermanent(next));
+    }
+
+    /** Im Hintergrund, ohne Überspringen; ein Fehler bricht das Umschalten nicht ab. */
+    RefreshTeamInfo(guildId: string): void {
+        void (async () => {
+            await this.client.teamInfoService.RefreshAll(guildId);
+        })().catch((error) => logger.warn(`📌 Team-Info nach Modulwechsel auf ${guildId}: ${String(error)}`));
     }
 
     /**
