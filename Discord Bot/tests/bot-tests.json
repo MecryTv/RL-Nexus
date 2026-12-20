@@ -1,0 +1,15 @@
+[
+    { "befehl": "/rank me", "erwartet": { "text": "Rang-Tracking ist auf diesem Server nicht eingerichtet" }, "maxSek": 3 },
+    { "befehl": "/hilfe", "erwartet": { "knoepfe": ["Dashboard", "Doku", "Support-Server"] }, "maxSek": 10 },
+    { "befehl": "/level rang", "erwartet": { "text": "Bots sammeln keine Punkte" }, "maxSek": 5 },
+    { "befehl": "/matchup liste", "erwartet": { "text": "Gerade steht kein Matchup an" }, "maxSek": 5 },
+    { "befehl": "/roulette status", "erwartet": { "text": "Gerade ist kein Rocket Roulette geplant" }, "maxSek": 3 },
+    { "befehl": "/abmeldungen", "erwartet": { "text": "Du stehst in keinem Team-Kader auf diesem Server" }, "maxSek": 3 },
+    { "befehl": "/verlauf user:@tester", "erwartet": { "text": "Keine Fälle, eine weiße Weste", "knoepfe": ["Ganzer Verlauf im Dashboard"] }, "maxSek": 5 },
+    { "befehl": "/devlogs", "erwartet": { "text": "Nur für Entwickler" }, "maxSek": 3 },
+    { "befehl": "/hilfe befehl:gibtsnicht", "erwartet": { "text": "Einen Befehl „gibtsnicht“ gibt es nicht" }, "maxSek": 5 },
+    { "befehl": "/fall zeigen nummer:1", "erwartet": { "text": "Fall #1 gibt es hier nicht" }, "maxSek": 5 },
+    { "befehl": "/module liste", "erwartet": { "text": "\\d+ von \\d+ eingeschaltet" }, "maxSek": 3 },
+    { "befehl": "/level punkte aktion:geben user:@tester punkte:5", "erwartet": { "text": "Bots sammeln keine Punkte" }, "maxSek": 3 },
+    { "befehl": "/rank search epicname:\"Kein Spieler mit Leerzeichen\"", "erwartet": { "text": "Rang-Tracking ist auf diesem Server nicht eingerichtet" }, "maxSek": 3 }
+]
