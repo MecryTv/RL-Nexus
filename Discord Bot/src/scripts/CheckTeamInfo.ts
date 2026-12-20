@@ -1048,6 +1048,19 @@ async function checkSync(): Promise<void> {
 
         check("Zweiter Lauf: nichts doppelt, nichts umbenannt, alles „unverändert“", created.length === 2 && again.created === 0 && again.renamed === 0 && again.teams.every((entry) => entry.status === "unchanged") && again.problems.length === 0, `${created.length}/${again.teams.map((entry) => entry.status).join()}`);
 
+        // Zweiter Lauf: kein Aufruf an Discord, kein Publish, kein Refresh der Übersicht oder der Abmelde-Panels.
+        const calls: string[] = [];
+        const service = f.client.teamService as unknown as { Refresh: (...args: unknown[]) => Promise<unknown> };
+        const publish = f.client.teamInfoService.Publish.bind(f.client.teamInfoService);
+        const panelRefresh = f.client.absenceService.Refresh.bind(f.client.absenceService);
+        const overview = service.Refresh.bind(f.client.teamService);
+
+        Object.assign(f.client.teamInfoService, { Publish: async (...args: Parameters<typeof publish>) => (calls.push("publish"), publish(...args)) });
+        Object.assign(f.client.absenceService, { Refresh: async (...args: Parameters<typeof panelRefresh>) => (calls.push("absence"), panelRefresh(...args)) });
+        Object.assign(f.client.teamService, { Refresh: async (...args: unknown[]) => (calls.push("overview"), overview(...args)) });
+        await f.client.teamService.SyncInfoChannels(f.guild);
+        check("Zweiter Lauf ohne Änderung: weder Publish noch Abmelde-Refresh noch Übersicht", calls.length === 0, calls.join());
+
         const only = await f.client.teamService.SyncInfoChannels(f.guild, [2]);
 
         check("Nur ein Team (teamIds): nur dieses steht im Ergebnis", only.teams.length === 1 && only.teams[0]!.teamId === 2);
@@ -1106,6 +1119,21 @@ async function checkSync(): Promise<void> {
         const styled = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
 
         check("Stil je Art: nur der Voice-Kanal wird umbenannt (E-Sport), Kategorie und Text bleiben", voice.name === "🎧 NT · Lobby" && category.name === "🔴 Nexus Titan" && renamed.join() === "🎧 NT · Lobby" && styled.teams[0]!.status === "renamed", `${voice.name}|${renamed.join()}`);
+    }
+
+    {
+        // Eine selbst angelegte Kategorie, ein Text- und ein Voice-Kanal, die genau wie das Team heißen, bleiben beim Angleichen stehen.
+        const { f, make, renamed, first } = build();
+        const category = make("Nexus Prime", ChannelType.GuildCategory);
+        const text = make("nexus-prime", ChannelType.GuildText, category.id);
+        const voice = make("Nexus Prime", ChannelType.GuildVoice, category.id);
+
+        first.channels = { kind: "channels", categoryId: category.id, textIds: [text.id], voiceIds: [voice.id] };
+        first.created = { roleId: null, categoryId: null, textIds: [], voiceIds: [] };
+
+        const result = await f.client.teamService.SyncInfoChannels(f.guild, [1]);
+
+        check("Selbst angelegte Kanäle, die wie das Team heißen, behalten ihren Namen", category.name === "Nexus Prime" && text.name === "nexus-prime" && voice.name === "Nexus Prime" && renamed.length === 0 && result.teams[0]!.status === "created", `${category.name}|${text.name}|${voice.name}|${renamed.join()}`);
     }
 
     {

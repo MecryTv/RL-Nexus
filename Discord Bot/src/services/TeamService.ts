@@ -1314,8 +1314,10 @@ export default class TeamService {
 
         if (!this.client.databaseService.Ready || !(await this.Settings(guild.id)).info.enabled) return result;
 
-        const selected = (await this.Teams(guild.id)).filter((team) => teamIds === undefined || teamIds.includes(team.id));
+        const everyone = await this.Teams(guild.id);
+        const selected = everyone.filter((team) => teamIds === undefined || teamIds.includes(team.id));
         const alive = (ids: string[]): boolean => ids.some((channelId) => guild.channels.cache.has(channelId));
+        const settings = (await this.Settings(guild.id)).info;
 
         for (const listed of selected) {
             const row: IInfoSyncTeam = { teamId: listed.id, teamName: listed.name, status: "unchanged", detail: "Schon aktuell." };
@@ -1327,17 +1329,38 @@ export default class TeamService {
                 const had = await this.client.teamInfoService.Channel(guild, before.id);
                 const hasRole = Boolean(before.roleId && guild.roles.cache.has(before.roleId));
                 const category = before.channels.categoryId ? guild.channels.cache.get(before.channels.categoryId) : undefined;
+                // Gibt es etwas zu tun? Nur dann geht ein Aufruf an Discord raus: Info-Kanal fehlt, oder ein Kanal, den der Bot angelegt hat, weicht vom Sollnamen ab.
+                const teams = everyone.map((team) => (team.id === before.id ? before : team));
+                const values = this.client.teamInfoService.NameValues(guild, before);
+                const differs = (channelId: string | null | undefined, owned: boolean, wanted: string): boolean => {
+                    const channel = channelId ? guild.channels.cache.get(channelId) : undefined;
 
-                if (!me?.permissions.has(PermissionFlagsBits.ManageChannels)) throw new TeamError("Dem Bot fehlt „Kanäle verwalten“.");
-                if (!had && !hasRole) throw new TeamError("Das Team hat keine Rolle. Ohne sie wäre der Info-Kanal für alle sichtbar. Lege die Rolle an oder verknüpfe einen Kanal.");
+                    return Boolean(channel && owned && channel.name !== wanted);
+                };
+                const due =
+                    !had ||
+                    differs(before.channels.categoryId, before.created.categoryId === before.channels.categoryId, InfoName("category", settings.channel.names.category, values)) ||
+                    differs(before.channels.textIds[0], before.created.textIds.includes(before.channels.textIds[0] ?? ""), this.client.teamInfoService.ChannelName(guild, before, teams, settings, "text")) ||
+                    differs(before.channels.voiceIds[0], before.created.voiceIds.includes(before.channels.voiceIds[0] ?? ""), InfoName("voice", settings.channel.names.voice, values)) ||
+                    differs(had?.id, before.created.infoChannelId === had?.id, this.client.teamInfoService.ChannelName(guild, before, teams, settings, "info"));
+                const done: { made: string[]; renamed: string[] } = { made: [], renamed: [] };
 
-                // Nur was es schon gibt, wird umbenannt (want.* legt hier nichts an, weil es steht); neu entsteht allein der Info-Kanal.
-                const done = await this.SetupTeam(
-                    guild,
-                    before.id,
-                    { info: true, category: category?.type === ChannelType.GuildCategory, text: alive(before.channels.textIds), voice: alive(before.channels.voiceIds), private: hasRole },
-                    me
-                );
+                if (due) {
+                    if (!me?.permissions.has(PermissionFlagsBits.ManageChannels)) throw new TeamError("Dem Bot fehlt „Kanäle verwalten“.");
+                    if (!had && !hasRole) throw new TeamError("Das Team hat keine Rolle. Ohne sie wäre der Info-Kanal für alle sichtbar. Lege die Rolle an oder verknüpfe einen Kanal.");
+
+                    // Nur was es schon gibt, wird umbenannt (want.* legt hier nichts an, weil es steht); neu entsteht allein der Info-Kanal. sync: nur Kanäle des Bots, nie einer, der bloß so heißt wie das Team.
+                    Object.assign(
+                        done,
+                        await this.SetupTeam(
+                            guild,
+                            before.id,
+                            { info: true, sync: true, category: category?.type === ChannelType.GuildCategory, text: alive(before.channels.textIds), voice: alive(before.channels.voiceIds), private: hasRole },
+                            me!
+                        )
+                    );
+                }
+
                 const nowHas = await this.client.teamInfoService.Channel(guild, before.id);
                 const stored = await this.client.teams.InfoPanel(before.id);
 
@@ -1539,7 +1562,7 @@ export default class TeamService {
                     const channel = channelId ? guild.channels.cache.get(channelId) : undefined;
 
                     if (!channel || channel.name === to) return;
-                    if (!(created.textIds.includes(channel.id) || created.voiceIds.includes(channel.id) || created.categoryId === channel.id || legacy.includes(channel.name.toLowerCase()))) return;
+                    if (!(created.textIds.includes(channel.id) || created.voiceIds.includes(channel.id) || created.categoryId === channel.id || (!raw.sync && legacy.includes(channel.name.toLowerCase())))) return;
 
                     await channel.setName(to, reason);
                     renamed.push(to);
