@@ -61,9 +61,10 @@ import {
     UnknownNamePlaceholders,
 } from "../constants/Tryout";
 import { MissingTryoutRights } from "../services/teams/Tryout";
-import { ITeam, ITeamGroup, ITeamMoveSettings } from "../interfaces/services/teams/ITeams";
+import { ITeam, ITeamGroup, ITeamMoveSettings, ITeamSettings } from "../interfaces/services/teams/ITeams";
 import { APPLY_MODULE } from "../constants/Apply";
 import { RenderTeamCard } from "../builder/TeamCard";
+import { DefaultTeamInfo, INFO_TEMPLATES, InfoTemplateOf } from "../constants/TeamInfo";
 import { GALLERY_ROOT } from "../constants/Gallery";
 import { ROLE_ICON_FILES, ROLE_ICON_ROOT } from "../services/RankIconService";
 import { TIERS } from "../constants/Prime";
@@ -89,6 +90,8 @@ interface IBody {
     setup?: unknown;
     cleanup?: unknown;
     categories?: unknown;
+    /** info.channel: der Textkanal, null löst die Verknüpfung. */
+    channelId?: unknown;
 }
 
 /** Was die Vorschau des Hubs zeigt: Texte, Menüs (Platzhalter), Knöpfe, Bilder - in der Reihenfolge der Nachricht. */
@@ -428,6 +431,8 @@ export default class DashboardApiTeams extends Route {
             hubButtonLabels: HUB_BUTTON_LABELS,
             // Für „„Bei uns bewerben“ zeigen“: ohne Apply System erscheint der Knopf nicht.
             apply: (await this.client.settings.Of(guild.id)).modules.includes(APPLY_MODULE),
+            // J-0063: Team-Info. settings.info steht oben in settings; hier Vorgaben, Vorlagen und je Team der Info-Kanal (Ist und Soll).
+            info: await this.InfoState(guild, views.map((view) => view.team), settings),
             modes: MMR_LABELS,
             roles: ROLE_LABELS,
             playlists: PLAYLISTS,
@@ -575,6 +580,40 @@ export default class DashboardApiTeams extends Route {
                 return { ok: true, image: `data:image/webp;base64,${image.toString("base64")}` };
             }
 
+            // J-0063: Vorschau der Info-Karte mit dem ungespeicherten Entwurf (settings.info). Nichts wird gespeichert oder gesendet.
+            case "info.preview": {
+                const saved = await service.Settings(guild.id);
+                const team = (await service.Teams(guild.id)).find((entry) => entry.id === id);
+
+                if (!team) throw new TeamError("Dieses Team gibt es nicht mehr.");
+
+                const draft = body.settings === undefined ? saved.info : service.CleanSettings(guild, body.settings, saved).info;
+                const { image, alt, width } = await this.client.teamInfoService.Image(guild, team, draft);
+
+                return { ok: true, image: `data:image/webp;base64,${image.toString("base64")}`, alt, width };
+            }
+
+            // J-0063: „Jetzt veröffentlichen“: die Info-Nachricht des Teams (id) sofort anlegen oder nachziehen. posted false: das Team hat keinen Info-Kanal.
+            case "info.publish": {
+                const posted = await this.client.teamInfoService.Publish(guild, id);
+
+                logger.user(`📌 Team-Info von Team ${id} auf ${guild.id} veröffentlicht (von ${actor.id})`);
+
+                return { ok: true, posted };
+            }
+
+            // J-0063: einen vorhandenen Textkanal als Info-Kanal des Teams (id) wählen; channelId null löst die Verknüpfung.
+            case "info.channel": {
+                const channelId = typeof body.channelId === "string" && /^\d{15,25}$/.test(body.channelId) ? body.channelId : null;
+
+                if (body.channelId !== null && channelId === null) throw new TeamError("Das ist keine Kanal-ID.");
+                if (!(await service.Teams(guild.id)).some((entry) => entry.id === id)) throw new TeamError("Dieses Team gibt es nicht mehr.");
+
+                await this.client.teamInfoService.SetChannel(guild, id, channelId);
+
+                return { ok: true };
+            }
+
             case "categories.save":
                 return { ok: true, groups: await service.SaveCategories(guild, body.categories, body.publish !== false) };
 
@@ -673,6 +712,31 @@ export default class DashboardApiTeams extends Route {
             default:
                 throw new TeamError("Unbekannte Aktion.");
         }
+    }
+
+    /** J-0063: Vorgaben, Vorlagen und je Team der Info-Kanal: gibt es ihn, wie heißt er (Ist) und wie sollte er heißen (Soll nach den Vorlagen). */
+    private async InfoState(guild: Guild, teams: ITeam[], settings: ITeamSettings) {
+        const service = this.client.teamInfoService;
+
+        return {
+            defaults: DefaultTeamInfo(),
+            templates: Object.fromEntries(INFO_TEMPLATES.map((name) => [name, InfoTemplateOf(name)])),
+            channels: await Promise.all(
+                teams.map(async (team) => {
+                    const channel = await service.Channel(guild, team.id).catch(() => null);
+
+                    return {
+                        teamId: team.id,
+                        teamName: team.name,
+                        exists: channel !== null,
+                        channelId: channel?.id ?? null,
+                        actual: channel?.name ?? null,
+                        wanted: service.ChannelName(guild, team, teams, settings.info, "info"),
+                        shared: service.Shared(team, teams),
+                    };
+                })
+            ),
+        };
     }
 
     /** Teams und Kategorien, mit dem Kategorien-Entwurf aus dem Dashboard darübergelegt, wenn einer mitkam. */

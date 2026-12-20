@@ -18,6 +18,7 @@ import BotClient from "../../client/BotClient";
 import Event from "../../structures/Event";
 import { KICKOFF_HELP, MATCHUP_NO_RIGHT, MATCHUPS_MODULE, MATCHUPS_PREFIX, MatchupState, ParseKickoff } from "../../constants/Matchups";
 import { MatchupError } from "../../services/MatchupService";
+import { INFO_ACTIONS } from "../../constants/TeamInfo";
 
 type MatchupInteraction = ButtonInteraction<"cached"> | StringSelectMenuInteraction<"cached"> | ModalSubmitInteraction<"cached">;
 
@@ -81,6 +82,13 @@ export default class MatchupButtons extends Event {
         const [, action, raw] = interaction.customId.split(":");
         const { guild, member } = interaction;
         const service = this.client.matchupService;
+
+        // J-0063: die Knöpfe der Team-Info tragen keine Partie, sondern ein Team; Recht und Ablauf stehen im TeamInfoService.
+        if (Object.values(INFO_ACTIONS).includes(action as (typeof INFO_ACTIONS)[keyof typeof INFO_ACTIONS])) {
+            if (interaction.isStringSelectMenu()) return;
+
+            return this.client.teamInfoService.MatchupButton(interaction);
+        }
 
         if (!(await this.client.settings.Of(guild.id)).modules.includes(MATCHUPS_MODULE)) return this.Answer(interaction, "Matchups sind auf diesem Server ausgeschaltet.");
 

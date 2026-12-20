@@ -40,7 +40,7 @@
 
   --text:#f2f4f7;
   --text-2:#a8b0bc;
-  --text-3:#6b7683;
+  --text-3:#8a95a3;
 
   /* Rot, die Hausfarbe. Traegt Knoepfe, Marken und die Auswahl. */
   --brand:#ff1e2d;
@@ -5961,7 +5961,7 @@ body.sg-locked{overflow:hidden}
 .tkq-back svg{transform:rotate(180deg)}
 .tkq-topic{min-height:36px;padding:0 10px;border:0;border-radius:8px;background:#121620;box-shadow:inset 0 0 0 1px #1f2430;color:#e5e7eb;font:600 12.5px var(--f-label)}
 .tkq-label{display:flex;justify-content:space-between;gap:8px}
-.tkq-label small{color:#6b7683}
+.tkq-label small{color:var(--text-3)}
 .tkq-canvas{display:flex;flex-direction:column;align-items:center;gap:18px}
 .tkq-stage{width:100%;display:flex;justify-content:center}
 .tkq-modal{width:100%;max-width:460px;border-radius:12px;background:#313338;color:#dbdee1;box-shadow:0 12px 40px rgba(0,0,0,.55);overflow:hidden;font-family:'gg sans','Segoe UI',system-ui,sans-serif}
@@ -6037,3 +6037,85 @@ body.sg-locked{overflow:hidden}
 .tmtry__kicker{color:var(--accent);font-weight:700;letter-spacing:.04em}
 .tmtry__side{display:grid;gap:2px;justify-items:center;text-align:center;color:#a8b0bc}
 .tmtry__side b{color:#fff;font:800 26px/1 var(--f-display)}
+
+/* J-0063: Reiter „Team-Info“ (layout/TeamInfoEditor.ts) */
+.tinfo-stage{display:grid;gap:10px;width:100%;max-width:720px}
+.tinfo-buttons{display:grid;gap:6px}
+.tinfo-btnrow{display:flex;flex-wrap:wrap;gap:8px}
+.tinfo-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:4px;font-size:14px;font-weight:500;color:#fff;background:#4e5058;max-width:100%;overflow-wrap:anywhere}
+.tinfo-btn--primary{background:#5865f2}
+.tinfo-btn--success{background:#248046}
+.tinfo-btn--danger{background:#da373c}
+.tinfo-order{display:grid;gap:4px}
+.tinfo-order__item{display:flex;align-items:center;gap:6px}
+.tinfo-order__item > span{flex:1;min-width:0}
+.tinfo-num{width:84px;text-align:center}
+.tinfo-emoji{width:64px;text-align:center}
+.tinfo-btnedit{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tinfo-btnedit .text{flex:1 1 140px;min-width:0}
+.tinfo-names{display:grid;gap:2px}
+
+/* ============================================================
+   J-0064: Modulspalte mit Angepinnt und Zuletzt, Statuspunkt,
+   einheitlicher Seitenkopf, feste Speicherleiste
+   ============================================================ */
+.navpins{display:grid;gap:10px;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.navpins__title{margin:0 0 3px;padding:0 12px;font-family:var(--f-label);font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--text-3)}
+.navpins__list{display:grid;gap:2px}
+
+.setnav__row{position:relative;display:flex;align-items:center;min-width:0}
+.setnav__row > a,.navpins a{
+  display:flex;align-items:center;gap:10px;min-width:0;padding:7px 12px;border-radius:var(--r-sm);
+  font-size:13.5px;color:var(--text-3);
+  transition:color var(--t-fast) var(--ease),background var(--t-fast) var(--ease);
+}
+.setnav__row > a{flex:1}
+.navpins .setnav__row > a{flex:1}
+.navpins a svg{width:15px;height:15px;flex:none}
+.navpins a:hover{color:var(--text);background:var(--glass)}
+.navpins a:focus-visible,.setnav__row > a:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--blue)}
+.navpins a[aria-current="page"],.navpins a[aria-current="true"]{color:var(--brand);background:color-mix(in srgb,var(--brand) 9%,transparent);box-shadow:inset 2px 0 0 var(--brand)}
+.navpins a[aria-current] svg{color:var(--brand)}
+
+/* Anpinnen: ein Knopf neben dem Link, nie darin. Sichtbar bei Hover, Fokus, angepinnt und am Handy. */
+.setnav__pin{
+  flex:none;display:grid;place-items:center;width:28px;height:28px;margin-left:-30px;border-radius:var(--r-sm);
+  color:var(--text-3);opacity:0;transition:opacity var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
+}
+.setnav__pin svg{width:14px;height:14px}
+.setnav__row:hover .setnav__pin,.setnav__row:focus-within .setnav__pin,.setnav__pin[aria-pressed="true"]{opacity:1}
+.setnav__pin:hover{color:var(--text)}
+.setnav__pin[aria-pressed="true"]{color:var(--warn)}
+.setnav__pin[aria-pressed="true"] svg{fill:currentColor}
+.setnav__pin:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--blue);opacity:1}
+@media (pointer:coarse){.setnav__pin{opacity:1;width:44px;height:44px;margin-left:-46px}}
+
+/* Statuspunkt. Die Farbe steht nie allein: Text im title, für Screenreader und im Chip des Seitenkopfs. */
+.navdot__wrap{margin-left:auto;display:inline-grid;place-items:center;padding-right:24px}
+.navdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;border:1.5px solid var(--text-3);background:transparent}
+.navdot[data-state="on"]{border-color:var(--live);background:var(--live)}
+.navdot[data-state="notice"]{border-color:var(--warn);background:var(--warn)}
+@media (pointer:coarse){.navdot__wrap{padding-right:34px}}
+
+/* Seitenkopf aller Modulseiten: Name, Status, Anpinnen, darunter die Reiter. */
+.modbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+.modbar .modhead{margin:16px 0 0}
+.modbar .modhead:focus{outline:none}
+.modbar .modhead:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.modhead__part{font-weight:500;color:var(--text-2)}
+.modstate{display:inline-flex;align-items:center;gap:7px;margin-top:16px;padding:3px 10px;border:1px solid var(--line-strong);background:var(--glass);font-size:12.5px;color:var(--text-2)}
+.modstate b{font-weight:600}
+.modbar .setnav__pin{opacity:1;margin:16px 0 0;width:32px;height:32px;border:1px solid var(--line)}
+@media (pointer:coarse){.modbar .setnav__pin{width:44px;height:44px}}
+
+/* Feste Speicherleiste (J-0064). Erscheint bei ungespeicherten Änderungen. */
+.savebar{
+  position:fixed;left:50%;bottom:16px;z-index:60;transform:translateX(-50%);
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:min(720px,calc(100vw - 24px));padding:10px 12px 10px 16px;
+  background:var(--bg-panel);border:1px solid var(--line-strong);box-shadow:inset 2px 0 0 var(--brand),0 -6px 28px rgba(0,0,0,.55);
+}
+.savebar__text{flex:1 1 220px;min-width:0;font-size:13.5px;color:var(--text)}
+.savebar .btn{flex:none}
+body.has-savebar #moduleCards{padding-bottom:84px}
+@media (prefers-reduced-motion:no-preference){.savebar{animation:savebar-in var(--t-mid) var(--ease)}}
+@keyframes savebar-in{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translate(-50%,0)}}

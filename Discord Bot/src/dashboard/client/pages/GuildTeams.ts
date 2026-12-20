@@ -15,6 +15,7 @@ import { toast } from "../core/Toast.js";
 import { api, button, card, channelPicker, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, row, select, stat, toggle } from "../core/Ui.js";
 import { bodyEditor, IBody, IEmbed } from "../layout/BodyEditor.js";
 import { ICardColumns, ICardDesign, teamCardEditor } from "../layout/TeamCardEditor.js";
+import { IInfoChannelState, teamInfoEditor } from "../layout/TeamInfoEditor.js";
 import { galleryUrl, loadGallery, pickImage } from "../layout/ImagePicker.js";
 import { IEditorContext, IPlaceholderTree, markdown, placeholderPicker } from "../layout/MessageEditor.js";
 import {
@@ -31,6 +32,7 @@ import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, T
 import { TrackerURL } from "../../../constants/Prime.js";
 import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, FillMove, MOVE_FOOTER_MAX, MOVE_MAX_PINGS, MOVE_PLACEHOLDERS, MOVE_TEXT_MAX, MoveMessageKind, MoveMessagesOf, MoveMinutes } from "../../../constants/TeamMove.js";
 import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
+import type { ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
@@ -132,6 +134,8 @@ interface ISettings {
     absences: { enabled: boolean; viewers: string[]; reasonRequired: boolean; reasons: string[]; maxDays: number; aheadDays: number; panel: boolean; card: boolean; matchupWarning: boolean };
     /** J-0034. Fehlt bei alten Ständen, dann gilt die Vorgabe. */
     move?: ITeamMoveSettings;
+    /** J-0063: Team-Info (Reiter „Team-Info“ der Anzeige). */
+    info: ITeamInfoSettings;
 }
 
 /** Wer spielt - dieselbe Liste wie PLAYING_ROLES im Bot (constants/Teams.ts, wird nicht ins Dashboard gebündelt). */
@@ -151,6 +155,8 @@ function clientFacts(team: ITeam): IOrderFacts {
 }
 
 interface IPayload {
+    /** J-0063: Vorlagen des Bots (Aussehen) und je Team der Info-Kanal. */
+    info: { defaults: ITeamInfoSettings; templates: Record<string, ITeamInfoSettings>; channels: IInfoChannelState[] };
     settings: ISettings;
     groups: IGroup[];
     teams: ITeam[];
@@ -252,7 +258,7 @@ export function renderTeamMove(guildId: string): void {
 }
 
 /** Was Teams oder Kategorien ändert - danach lädt der andere Abschnitt nach (siehe mount). */
-const TEAM_WRITES = new Set(["settings", "categories.save", "group.create", "group.save", "group.delete", "team.create", "team.save", "team.delete", "team.setup"]);
+const TEAM_WRITES = new Set(["settings", "categories.save", "group.create", "group.save", "group.delete", "team.create", "team.save", "team.delete", "team.setup", "info.channel"]);
 const TEAMS_CHANGED = "rlnexus:teams-changed";
 
 const MOUNTS = {
@@ -279,11 +285,13 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     let data: IPayload | null = null;
     let openTeam: number | null = null;
     // Welcher Reiter der Anzeige offen ist - bleibt nach dem Speichern derselbe.
-    let boardTab: "where" | "messages" | "list" = "where";
+    let boardTab: "where" | "messages" | "list" | "info" = "where";
     // Welcher Reiter von Team Move offen ist.
     let moveTab: "flow" | "messages" = "flow";
     // Welches Team im Karten-Editor dran ist - bleibt nach dem Speichern dasselbe.
     let cardTeam: number | null = null;
+    // Dasselbe im Reiter „Team-Info“.
+    let infoTeam: number | null = null;
 
     const reload = async (): Promise<void> => {
         const answer = await call<IPayload>("");
@@ -756,7 +764,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
      * neue Rolle noch wie vor dem Umbenennen.
      */
     function teamSetup(team: ITeam, draft: ITeam, dirty: () => boolean): { node: HTMLElement; draw: () => void } {
-        const pick = { role: true, category: true, text: true, voice: true, closed: true };
+        const pick = { role: true, category: true, text: true, voice: true, info: true, closed: true };
         const box = el("div", "tmsetup");
         const node = row("In Discord", "Was fehlt, legt der Bot an. Was es gibt, bleibt wie es ist und wird nie ein zweites Mal angelegt.", box);
 
@@ -767,11 +775,13 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 category: !has(data!.guild.categories, [draft.channels.categoryId]),
                 text: !has(data!.guild.channels, draft.channels.textIds),
                 voice: !has(data!.guild.voice, draft.channels.voiceIds),
+                // J-0063: nur angeboten, wenn Team-Info (gespeichert) an ist - sonst lehnt der Bot es ab.
+                info: data!.settings.info.enabled && data!.info.channels.some((entry) => entry.teamId === team.id && !entry.exists),
             };
-            const rooms = missing.category || missing.text || missing.voice;
+            const rooms = missing.category || missing.text || missing.voice || missing.info;
 
             // Was schon da ist, wird nicht neu angelegt und nicht umbenannt (Namen steuert hier nur der Nutzer, der Tryout-Kanal seine Vorlage im Reiter „Tryouts“).
-            const present = [!missing.role ? "Rolle" : "", !missing.category ? "Kategorie" : "", !missing.text ? "Textkanal" : "", !missing.voice ? "Sprachkanal" : ""].filter(Boolean);
+            const present = [!missing.role ? "Rolle" : "", !missing.category ? "Kategorie" : "", !missing.text ? "Textkanal" : "", !missing.voice ? "Sprachkanal" : "", data!.settings.info.enabled && !missing.info ? "Info-Kanal" : ""].filter(Boolean);
             const there = present.length ? el("p", "hintline", `Vorhanden: ${present.join(", ")} – bleibt, wird nicht neu angelegt.`) : null;
 
             if (!missing.role && !rooms) {
@@ -785,12 +795,13 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 category: missing.category && pick.category && data!.bot.channels,
                 text: missing.text && pick.text && data!.bot.channels,
                 voice: missing.voice && pick.voice && data!.bot.channels,
+                info: missing.info && pick.info && data!.bot.channels,
             };
             // Privat geht nur mit Team-Rolle: der vorhandenen oder der, die gleich mit entsteht.
             const canClose = !missing.role || want.role;
             const closed = canClose && pick.closed;
 
-            const chip = (key: "role" | "category" | "text" | "voice", label: string, allowed: boolean): HTMLButtonElement => {
+            const chip = (key: "role" | "category" | "text" | "voice" | "info", label: string, allowed: boolean): HTMLButtonElement => {
                 const knob = button("mcdur__chip", label);
 
                 knob.disabled = !allowed;
@@ -807,7 +818,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
 
             const go = button("btn btn--quiet", icon("#i-plus"), "Fehlendes anlegen");
 
-            go.disabled = !(want.role || want.category || want.text || want.voice);
+            go.disabled = !(want.role || want.category || want.text || want.voice || want.info);
             go.addEventListener("click", async () => {
                 go.disabled = true;
 
@@ -815,7 +826,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     action: "team.setup",
                     id: team.id,
                     ...(dirty() ? { team: draft } : {}),
-                    setup: { ...want, private: closed && (want.category || want.text || want.voice) },
+                    setup: { ...want, private: closed && (want.category || want.text || want.voice || want.info) },
                 });
 
                 go.disabled = false;
@@ -843,7 +854,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     ...(missing.role ? [chip("role", "Rolle", data!.bot.roles)] : []),
                     ...(missing.category ? [chip("category", "Kategorie", data!.bot.channels)] : []),
                     ...(missing.text ? [chip("text", "Textkanal", data!.bot.channels)] : []),
-                    ...(missing.voice ? [chip("voice", "Sprachkanal", data!.bot.channels)] : [])
+                    ...(missing.voice ? [chip("voice", "Sprachkanal", data!.bot.channels)] : []),
+                    ...(missing.info ? [chip("info", "Info-Kanal", data!.bot.channels)] : [])
                 ),
                 ...(there ? [there] : []),
                 ...(lacking.length ? [el("p", "hintline is-warn", `Dem Bot fehlt ${lacking.join(" und ")}.`)] : []),
@@ -2779,6 +2791,61 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             },
         });
 
+        /* --- Der Reiter „Team-Info“ (J-0063, layout/TeamInfoEditor.ts) --- */
+        const infoEditor = teamInfoEditor({
+            guildId,
+            teams: () => orderedTeams(draft.order).map((team) => ({ id: team.id, name: team.name })),
+            draft,
+            templates: data!.info.templates,
+            channels: () => data!.info.channels,
+            textChannels: () => data!.guild.channels,
+            canCreate: () => data!.bot.channels,
+            chosen: infoTeam,
+            onChoose: (id) => {
+                infoTeam = id;
+            },
+            touch,
+            pageSave: () => saves[0] ?? null,
+            dirty: () => dirty,
+            preview: async (id) => {
+                const answer = await call<{ image: string; alt: string }>("", { action: "info.preview", id, settings: draft });
+
+                return answer ? { image: answer.image, alt: answer.alt } : null;
+            },
+            publish: async (id) => {
+                // Veröffentlicht wird der gespeicherte Stand - also erst speichern.
+                if (dirty && !(await persist())) return;
+
+                const answer = await call<{ posted: boolean }>("", { action: "info.publish", id });
+
+                if (!answer) return;
+
+                toast("info", answer.posted ? "Veröffentlicht" : "Kein Info-Kanal", answer.posted ? "Die Info-Nachricht steht im Kanal des Teams." : "Dieses Team hat noch keinen Info-Kanal. Verknüpfe oder lege einen an.");
+                await reload();
+            },
+            setChannel: async (id, channelId) => {
+                if (!(await call("", { action: "info.channel", id, channelId }))) return;
+
+                toast("info", channelId ? "Verknüpft" : "Gelöst", channelId ? "Der Kanal ist jetzt der Info-Kanal des Teams." : "Das Team hat keinen Info-Kanal mehr.");
+                await reload();
+            },
+            create: async (id) => {
+                const answer = await call<{ made: string[]; found: string[] }>("", { action: "team.setup", id, setup: { info: true } });
+
+                if (!answer) return;
+
+                toast("info", answer.made.length ? "Angelegt" : "Verknüpft", [answer.made.length ? `Neu: ${answer.made.join(", ")}` : "", answer.found.length ? `Schon da, jetzt verknüpft: ${answer.found.join(", ")}` : ""].filter(Boolean).join(" · ") || "Es fehlte nichts.");
+                await reload();
+            },
+        });
+        const infoArea = el(
+            "div",
+            "tmdrawn",
+            bar("Team-Info"),
+            el("p", "hintline", "Der Info-Kanal je Team: eine Karte mit Kader, Abmeldungen und nächsten Matchups, die der Bot aktuell hält. So bauen und prüfen: Fächer links, Karte in der Mitte, Einstellungen rechts."),
+            infoEditor.node
+        );
+
         const hubArea = el(
             "div",
             "sneditor",
@@ -2950,10 +3017,11 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         );
 
         /* --- Die Reiter: gebaut wie bei der Moderation --- */
-        const boardTabs = (): ["where" | "messages" | "list", string, string][] => [
+        const boardTabs = (): ["where" | "messages" | "list" | "info", string, string][] => [
             ["where", "#i-layout", "Kanal & Darstellung"],
             ["messages", "#i-message", "Nachrichten"],
             ...(hub() ? [["list", "#i-list-checks", "Zeile im Hub"] as ["list", string, string]] : []),
+            ["info", "#i-info", "Team-Info"],
         ];
         const tabs = el("div", "tktabs");
         const pane = el("div", "tkpane");
@@ -2996,9 +3064,11 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             pane.setAttribute("aria-labelledby", `tmtab-${boardTab}`);
             // Die Editoren bleiben dieselben Knoten - ein Wechsel des Reiters verliert nichts.
             orderView = boardTab === "where" ? orderPane(draft, touch, saveButton) : null;
-            pane.replaceChildren(...(boardTab === "where" ? [where, orderView!.node] : boardTab === "messages" ? [texts] : [hubLineCard]));
+            pane.replaceChildren(...(boardTab === "where" ? [where, orderView!.node] : boardTab === "messages" ? [texts] : boardTab === "info" ? [infoArea] : [hubLineCard]));
 
-            if (boardTab !== "where") previewChannel();
+            if (boardTab === "info") infoEditor.redraw();
+
+            if (boardTab === "messages" || boardTab === "list") previewChannel();
         };
 
         tabs.addEventListener("keydown", (event) => {
