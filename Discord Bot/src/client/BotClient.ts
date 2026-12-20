@@ -104,6 +104,7 @@ import EpicNameCasesModel from "../models/EpicNameCases";
 import TeamAbsences from "../models/TeamAbsences";
 import TeamTryouts from "../models/TeamTryouts";
 import TryoutService from "../services/TryoutService";
+import TeamInfoService from "../services/TeamInfoService";
 import AvDebrisModel from "../models/AvDebris";
 import { SixMansPlayers, SixMansRounds } from "../models/SixMans";
 import RouletteEvenings from "../models/RouletteEvenings";
@@ -155,6 +156,7 @@ export default class BotClient extends Client implements IBotClient {
     /** J-0034: Team Move. */
     teamMoveService: TeamMoveService;
     tryoutService: TryoutService;
+    teamInfoService: TeamInfoService;
     rankRoleService: RankRoleService;
     lookingForService: LookingForService;
     pulseService: PulseService;
@@ -325,6 +327,7 @@ export default class BotClient extends Client implements IBotClient {
         this.teamService = new TeamService(this);
         this.teamMoveService = new TeamMoveService(this);
         this.tryoutService = new TryoutService(this);
+        this.teamInfoService = new TeamInfoService(this);
         this.rankRoleService = new RankRoleService(this);
         this.lookingForService = new LookingForService(this);
         this.pulseService = new PulseService(this);

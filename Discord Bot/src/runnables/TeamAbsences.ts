@@ -21,5 +21,6 @@ export default class TeamAbsences extends Runnable {
         if (!this.client.databaseService.Ready) return;
 
         await this.client.absenceService.DayTick();
+        await this.client.teamInfoService.DayTick().catch(() => undefined);
     }
 }

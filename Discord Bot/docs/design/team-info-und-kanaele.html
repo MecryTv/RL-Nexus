@@ -1,0 +1,150 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>J-0063 Team-Info-Kanal und Kanal-Design</title><style>
+*{box-sizing:border-box}body{margin:0;background:#313338;color:#dbdee1;font:16px/1.375 "gg sans","Segoe UI",system-ui,sans-serif;padding:24px}
+.wrap{max-width:900px;margin:0 auto}h1{font-size:24px;color:#fff;margin:0 0 4px}h2{font-size:17px;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin:40px 0 4px;border-top:1px solid #3f4147;padding-top:22px}
+h3{font-size:15px;color:#fff;margin:26px 0 2px}.lead,.note{color:#b5bac1;font-size:14px;margin:0 0 10px}.note{font-size:13px}
+.nt{background:#1e1f22;border-radius:6px;padding:8px 12px;font-size:13px;color:#b5bac1;margin:8px 0}.nb{background:#fee75c;color:#000;font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;font-style:normal}
+.bot{display:flex;gap:14px;margin:8px 0}.ava{width:40px;height:40px;border-radius:50%;background:#5865f2;color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.body{flex:1;min-width:0}.nm{color:#fff;font-weight:600;margin-bottom:2px}.botb{background:#5865f2;color:#fff;font-size:10px;padding:1px 4px;border-radius:3px;font-style:normal;margin-left:4px}
+.card{background:#2b2d31;border-left:4px solid var(--ac,#ff1e2d);border-radius:8px;padding:14px 16px;max-width:560px;overflow:hidden}
+.tx div{margin:2px 0}.tx h4{font-size:16px;color:#fff;margin:8px 0 3px}.sub{font-size:12px;color:#949ba4}hr{border:0;border-top:1px solid #3f4147;margin:10px 0}
+code{background:#1e1f22;padding:1px 5px;border-radius:4px;font-size:13px}.men{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btn{padding:6px 14px;border-radius:4px;font-size:14px;font-weight:500;color:#fff;display:inline-flex;gap:6px;align-items:center}
+.primary{background:#5865f2}.secondary{background:#4e5058}.danger{background:#da373c}.success{background:#248046}.lock{opacity:.9;outline:1px dashed #fee75c;outline-offset:2px}
+.sec{display:flex;gap:12px;align-items:center;justify-content:space-between}.sec .tx{flex:1}
+/* Bild-Banner und Bildkarte (so wie sie @napi-rs/canvas zeichnen würde) */
+.bn{margin:-14px -16px 12px;aspect-ratio:3.2/1;position:relative;overflow:hidden;container-type:inline-size;font-family:Rajdhani,Bahnschift,"Arial Narrow",sans-serif;color:#fff;
+ background:repeating-linear-gradient(105deg,transparent 0 2.2cqw,rgba(255,255,255,.035) 2.2cqw 2.3cqw),radial-gradient(70cqw 60cqw at 90% -10%,var(--g1),transparent 70%),linear-gradient(100deg,#0e121b 0 45%,var(--g2) 100%)}
+.bn .lg{position:absolute;left:4cqw;top:50%;transform:translateY(-50%);width:21cqw;height:21cqw;border-radius:50%;border:.6cqw solid var(--c);background:#10141d;display:grid;place-items:center;font:800 7cqw Orbitron,sans-serif;box-shadow:0 0 5cqw var(--c)}
+.bn .k{position:absolute;left:29cqw;top:22%;font-size:2.6cqw;font-weight:700;color:var(--c);text-transform:uppercase;letter-spacing:.08em}
+.bn .t{position:absolute;left:29cqw;top:33%;font:800 6.6cqw/1 Orbitron,sans-serif;text-transform:uppercase;white-space:nowrap}
+.bn .s{position:absolute;left:29cqw;top:66%;font-size:3.2cqw;color:#c3c8d6}
+.bn .n{position:absolute;right:5cqw;top:30%;text-align:center;line-height:1}.bn .n b{display:block;font:800 8cqw Orbitron,sans-serif}.bn .n span{font-size:2.2cqw;color:#a9aebd;text-transform:uppercase}
+.big{margin:-14px -16px 12px;background:linear-gradient(160deg,#0e121b,var(--g2));padding:5% 5% 4%;container-type:inline-size;font-family:Rajdhani,Bahnschift,"Arial Narrow",sans-serif;color:#fff;border-bottom:3px solid var(--c)}
+.big .hd{display:flex;gap:4cqw;align-items:center;margin-bottom:4cqw}.big .lg{width:15cqw;height:15cqw;border-radius:50%;border:.6cqw solid var(--c);display:grid;place-items:center;font:800 5cqw Orbitron,sans-serif;background:#10141d}
+.big .t{font:800 5cqw Orbitron,sans-serif;text-transform:uppercase}.big .s{font-size:2.6cqw;color:#c3c8d6}
+.big .grid{display:grid;grid-template-columns:1fr 1fr;gap:3cqw}.big .box{background:rgba(255,255,255,.05);border-radius:1.2cqw;padding:2.2cqw 2.6cqw;font-size:2.6cqw;line-height:1.5}
+.big .box h5{margin:0 0 .8cqw;font:700 2.1cqw Rajdhani,sans-serif;color:var(--c);text-transform:uppercase;letter-spacing:.1em}.big .box i{font-style:normal;color:#a9aebd;float:right}
+.big .wide{grid-column:1/3}
+.red{--c:#ff3b4a;--g1:#9a1a2a;--g2:#3a131b;--ac:#ff3b4a}
+/* Seitenleisten */
+.sbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:10px 0}
+.sb{background:#2b2d31;border-radius:8px;padding:12px 8px;font-size:15px;color:#949ba4;min-height:120px}.sb .tm{color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:0 0 8px 6px}
+.cat{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.02em;margin:12px 0 2px 2px;color:#949ba4}.cat:before{content:"⌄ ";font-weight:400}
+.ch{padding:3px 8px;border-radius:4px;display:flex;gap:6px;align-items:center;color:#949ba4}.ch.on{background:#404249;color:#fff}.ch:before{content:"#";color:#80848e;font-size:18px;width:14px;text-align:center}.ch.v:before{content:"🔊";font-size:12px}
+.ch.nohash:before{content:""; width:0}
+pre{background:#1e1f22;padding:12px;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace;color:#dbdee1;margin:8px 0}
+table{border-collapse:collapse;font-size:13px;margin:8px 0}td,th{border:1px solid #3f4147;padding:5px 9px;text-align:left;vertical-align:top}th{color:#fff;background:#2b2d31}
+.rec{background:#23312a;border:1px solid #248046;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:14px}
+.hub{background:#2b2d31;border-left:4px solid #5865f2;border-radius:8px;padding:10px 14px;font-size:14px;max-width:560px}.hub div{margin:3px 0}
+</style></head><body><div class="wrap">
+<h1>J-0063 · Team-Info-Kanal und Kanal-Design</h1>
+<p class="lead">Entwurf, kein Code geändert. Teil A: dauerhafte Info-Nachricht je Team in drei Varianten. Teil B: Namensvorlagen für Kategorie, Textkanäle und Voice in drei Stilen. Beispieldaten: Nexus Prime (rot) und Nexus Academy (cyan). <i class="nb">NEU</i> = gibt es heute nicht.</p>
+<div class="nt">Schriften aus <code>src/assets/fonts</code>: Orbitron für Titel, Rajdhani für Fließtext im Bild. Hier im Browser nur Ersatzschriften, wenn sie nicht installiert sind. Bilder werden wie <code>AbsenceCard.ts</code> und <code>TeamCard.ts</code> mit <code>@napi-rs/canvas</code> gezeichnet (Logo als Daten, kein Netz). Stand der Knöpfe: Gelb gestrichelt = nur Captain, Co-Captain, Manager, Coach (<code>ENTRY_ROLES</code>); die anderen darf jeder im Kader drücken. Alle anderen sehen beim Klick eine Ablehnung nur für sie (ephemeral).</div>
+
+<h2>A · Team-Info-Kanal</h2>
+
+<h3>A1 · Kompakt mit Banner</h3>
+<p class="note">Ein Banner (Logo, Name, Gruppe, Zahl „da heute“), darunter Kader und Termine als Text mit echten Erwähnungen, zwei Knopfzeilen. Kürzeste Variante, bleibt als eine Nachricht gut lesbar.</p>
+<div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus<i class="botb">APP</i></div>
+<div class="card red"><div class="bn red"><div class="lg">NP</div><div class="k">Team · Gruppe Pro</div><div class="t">Nexus Prime</div><div class="s">Rang Champion II · 3v3 · Stand heute 14:05</div><div class="n"><b>4/5</b><span>heute da</span></div></div>
+<div class="tx">
+<h4>Kader</h4>
+<div>👑 Captain <span class="men">@Max</span> · Co-Captain <span class="men">@Lea</span></div>
+<div>🧭 Manager <span class="men">@Tom</span> · Coach <span class="men">@Jana</span></div>
+<div>🎮 Stamm <span class="men">@Kai</span> C3 · <span class="men">@Eli</span> GC1 · <span class="men">@Ben</span> C2</div>
+<div>🔁 Ersatz <span class="men">@Nils</span> C1 · 🧪 Trial <span class="men">@Ole</span></div>
+<h4>Abmeldungen</h4>
+<div>🔴 <span class="men">@Ben</span> bis So 22.12. · 🟡 <span class="men">@Eli</span> ab Fr 27.12.</div>
+<h4>Nächste Matchups</h4>
+<div>Sa 21.12. 20:00 · vs. Pulse Esports · Liga Pro · Bo5</div>
+<div>Di 24.12. 19:30 · vs. Vortex · Scrim · Bo3</div>
+<div class="sub">Zuletzt aktualisiert vor 2 Minuten</div>
+</div>
+<div class="row"><span class="btn danger">🗓 Abmelden</span><span class="btn success">✅ Zurückmelden</span></div>
+<div class="row"><span class="btn primary lock">➕ Matchup anlegen</span><span class="btn secondary lock">📋 Matchups</span><span class="btn secondary lock">🏁 Ergebnisse</span></div>
+</div></div></div>
+<pre>Bausteine: Container(accentColor = Team-Farbe) → MediaGallery(Banner) → TextDisplay(Kader+Abmeldungen+Matchups) → ActionRow(absence:…) → ActionRow(matchups:…)
+Bild: 1 (Banner, ca. 80 KB webp). Text: ca. 900 von 4000 Zeichen. Komponenten: 6 von 40. Erwähnungen ohne Ping (allowedMentions leer).</pre>
+
+<h3>A2 · Große Bildkarte</h3>
+<p class="note">Alles im Bild gezeichnet (Kader mit Rängen, Abmeldungen, Matchups) im Stil von <code>AbsenceCard</code>; darunter nur Knöpfe. Schönste Optik und ein einheitlicher Auftritt, aber keine anklickbaren Namen und der Text ist nicht durchsuchbar.</p>
+<div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus<i class="botb">APP</i></div>
+<div class="card" style="--ac:#00afff"><div class="big" style="--c:#00afff;--g2:#0b3b57">
+<div class="hd"><div class="lg">NA</div><div><div class="t">Nexus Academy</div><div class="s">Gruppe Nachwuchs · Rang Platin III · 3 von 4 heute da</div></div></div>
+<div class="grid"><div class="box"><h5>Kader</h5>Captain <i>Mia</i><br>Coach <i>Sven</i><br>Stamm <i>Paul · P3</i><br>Stamm <i>Ida · P2</i><br>Sub <i>Finn · G1</i><br>Trial <i>Zoe</i></div>
+<div class="box"><h5>Abmeldungen</h5>Ida <i>bis So 22.12.</i><br>Finn <i>ab Fr 27.12.</i><br><br><h5>Nächstes Matchup</h5>Sa 21.12. 18:00<br>vs. Rookies · Bo3</div>
+<div class="box wide"><h5>Danach</h5>Di 24.12. 19:00 · Scrim vs. Vortex Youth · Bo3 &nbsp;|&nbsp; Fr 27.12. 20:00 · Liga · Bo5</div></div></div>
+<div class="row"><span class="btn danger">🗓 Abmelden</span><span class="btn success">✅ Zurückmelden</span><span class="btn primary lock">➕ Matchup</span><span class="btn secondary lock">📋 Liste</span><span class="btn secondary lock">🏁 Ergebnisse</span></div></div></div></div>
+<pre>Bausteine: Container → MediaGallery(Karte) mit Alt-Text (Kader als Klartext) → ActionRow mit 5 Knöpfen. Ein Bild, kein Text.</pre>
+
+<h3>A3 · Mehrere Abschnitte</h3>
+<p class="note">Ein Container je Thema mit Trennlinien; die Knöpfe sitzen jeweils als Section-Zubehör neben dem Abschnitt, zu dem sie gehören (Abmelden neben Abmeldungen, Matchup neben Matchups). Am nächsten an den Funktionen, aber am längsten.</p>
+<div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus<i class="botb">APP</i></div>
+<div class="card red"><div class="bn red" style="aspect-ratio:5/1"><div class="lg" style="width:15cqw;height:15cqw;font-size:5cqw">NP</div><div class="k" style="left:23cqw">Team · Gruppe Pro</div><div class="t" style="left:23cqw">Nexus Prime</div><div class="s" style="left:23cqw;top:68%">Champion II · 3v3</div></div>
+<div class="tx"><h4>👥 Kader</h4><div>👑 <span class="men">@Max</span> C3 · <span class="men">@Lea</span> GC1 &nbsp;|&nbsp; 🧭 <span class="men">@Tom</span> · 🎯 <span class="men">@Jana</span></div><div>🎮 <span class="men">@Kai</span> · <span class="men">@Eli</span> · <span class="men">@Ben</span> &nbsp;|&nbsp; 🔁 <span class="men">@Nils</span> &nbsp;|&nbsp; 🧪 <span class="men">@Ole</span></div></div><hr>
+<div class="sec"><div class="tx"><h4>🗓 Abmeldungen · 4/5 da</h4><div>🔴 <span class="men">@Ben</span> bis So 22.12.</div><div>🟡 <span class="men">@Eli</span> ab Fr 27.12.</div></div><span class="btn danger">Abmelden</span></div>
+<div class="row" style="margin:6px 0 0"><span class="btn success">✅ Zurückmelden</span></div><hr>
+<div class="sec"><div class="tx"><h4>⚔️ Nächste Matchups</h4><div>Sa 21.12. 20:00 · Pulse Esports · Bo5</div><div>Di 24.12. 19:30 · Vortex · Scrim</div></div><span class="btn primary lock">Anlegen</span></div>
+<div class="row" style="margin:6px 0 0"><span class="btn secondary lock">📋 Liste</span><span class="btn secondary lock">🏁 Ergebnisse</span></div>
+</div></div></div>
+<pre>Bausteine: Container → MediaGallery(schmaler Banner) → TextDisplay → Separator → Section(+Knopf) → ActionRow → Separator → Section(+Knopf) → ActionRow. Komponenten: ca. 14 von 40.</pre>
+
+<div class="rec"><b>Empfehlung A:</b> A1. Eine Nachricht, ein Banner, echte Erwähnungen, wenig zu zeichnen und wenig, das bricht (A3 wächst mit jedem Rang und jeder Abmeldung schnell). A2 lohnt, wenn der Server einen „Hochglanz“-Auftritt will; dann Alt-Text nicht vergessen.</div>
+
+<h3>Wie das Abmelde-Panel dazu steht</h3>
+<table><tr><th></th><th>Panel ersetzen</th><th>Panel daneben lassen</th></tr>
+<tr><td>Was passiert</td><td>Info-Nachricht übernimmt Abmeldungen (Namen und Zeitraum, keine Gründe). <code>ShowPanel</code> baut für Teams mit Info-Kanal nichts mehr; <code>DropPanel</code> räumt das alte weg.</td><td>Panel bleibt im ersten Textkanal, Info-Nachricht zeigt nur eine Zeile.</td></tr>
+<tr><td>Vorteil</td><td>Ein Ort je Team, kein Doppeltes, Panel hat heute ohnehin nur ein Bild ohne Knöpfe.</td><td>Nichts ändert sich für Teams ohne Info-Kanal; Kacheln „heute weg/bald weg“ bleiben.</td></tr>
+<tr><td>Nachteil</td><td>Die Kacheln der Abmelde-Karte entfallen (außer in A2).</td><td>Zwei Nachrichten mit denselben Daten, beide müssen bei jeder Abmeldung nachgezogen werden.</td></tr></table>
+<div class="rec"><b>Vorschlag:</b> ersetzen, aber nur dort, wo das Team einen Info-Kanal hat. Ohne Info-Kanal läuft das Panel wie bisher. Neuer Auffrischer <code>InfoChanged(teamId)</code> bei Abmeldung, Matchup und Kaderwechsel, so wie <code>MatchupChanged</code> heute das Panel nachzieht.</div>
+
+<h2>B · Design der Team-Kanäle</h2>
+<div class="nt"><b>Regeln von Discord:</b> Textkanäle zeigen Namen klein und mit „-“ statt Leerzeichen (Leerzeichen werden beim Anlegen zu Bindestrichen; <code>TextName()</code> macht das heute). Emojis und Trennzeichen wie <code>・</code>, <code>｜</code>, <code>┃</code> bleiben erhalten. Voice und Kategorie behalten Großschreibung und Leerzeichen; Kategorien zeigt Discord immer in Großbuchstaben. Höchstens 100 Zeichen, Kürzen über <code>CutName</code>. Heute heißen Kategorie, Text und Voice alle gleich wie das Team.</div>
+<p class="note">Neue Vorlagen je Art (wie <code>TRYOUT_NAME_PLACEHOLDERS</code>): <b>Kategorie</b>, <b>Info</b>, <b>Chat</b>, <b>Matchups</b>, <b>Voice</b>. Platzhalter: <code>{team}</code>, <code>{server}</code>, <i class="nb">NEU</i> <code>{tag}</code> (Kürzel) und <i class="nb">NEU</i> <code>{dot}</code> (Farbkreis 🔴🟠🟡🟢🔵🟣 nach Teamfarbe, nächster Treffer). Gleiche Vorlage gilt auch für geteilte Kategorie: Dann stehen {team} oder {tag} im Kanalnamen, sonst nicht eindeutig.</p>
+
+<h3>B1 · Klar (Emoji + Strich)</h3>
+<p class="note">Ein Emoji je Aufgabe, Trennzeichen <code>┃</code>. Gleiche Kanalnamen in jedem Team, Teamname nur in Kategorie und Voice. Gut lesbar und sehr einheitlich.</p>
+<div class="sbs"><div class="sb"><div class="tm">RL Nexus</div>
+<div class="cat">🔴 Nexus Prime</div><div class="ch on">📌┃info</div><div class="ch">💬┃chat</div><div class="ch">⚔️┃matchups</div><div class="ch v">🎧 Nexus Prime Lobby</div><div class="ch v">🎮 Scrim</div>
+<div class="cat">🔵 Nexus Academy</div><div class="ch">📌┃info</div><div class="ch">💬┃chat</div><div class="ch">⚔️┃matchups</div><div class="ch v">🎧 Nexus Academy Lobby</div></div>
+<pre>Kategorie  {dot} {team}
+Info       📌┃info
+Chat       💬┃chat
+Matchups   ⚔️┃matchups
+Voice      🎧 {team} Lobby
+Geteilt:   📌┃{tag}-info</pre></div>
+
+<h3>B2 · E-Sport (Rahmen + Teamkürzel)</h3>
+<p class="note">Kategorie mit Zierrahmen, Textkanäle mit Kürzel vorn und <code>・</code>, damit sie auch in Suche und Erwähnungen (<code>#np・info</code>) nach Team auffindbar sind. Auffälliger, funktioniert auch bei geteilten Kategorien.</p>
+<div class="sbs"><div class="sb"><div class="tm">RL Nexus</div>
+<div class="cat">━━ NEXUS PRIME ━━</div><div class="ch on">📌・np-info</div><div class="ch">💬・np-chat</div><div class="ch">⚔️・np-matchups</div><div class="ch v">🎧 NP · Lobby</div><div class="ch v">🔥 NP · Scrim</div>
+<div class="cat">━━ NEXUS ACADEMY ━━</div><div class="ch">📌・na-info</div><div class="ch">💬・na-chat</div><div class="ch">⚔️・na-matchups</div><div class="ch v">🎧 NA · Lobby</div></div>
+<pre>Kategorie  ━━ {team} ━━
+Info       📌・{tag}-info
+Chat       💬・{tag}-chat
+Matchups   ⚔️・{tag}-matchups
+Voice      🎧 {tag} · Lobby
+(Kürzel klein im Text, groß in Voice:
+ Discord zeigt Text immer klein.)</pre></div>
+
+<h3>B3 · Ruhig (Farbkreis, kaum Zeichen)</h3>
+<p class="note">Nur ein Farbkreis aus der Teamfarbe als Erkennung, sonst schlichte Namen. Wirkt am aufgeräumtesten, trägt die vorhandene Teamfarbe in die Seitenleiste.</p>
+<div class="sbs"><div class="sb"><div class="tm">RL Nexus</div>
+<div class="cat">Nexus Prime</div><div class="ch on">🔴・info</div><div class="ch">🔴・chat</div><div class="ch">🔴・matchups</div><div class="ch v">🔴 Nexus Prime</div>
+<div class="cat">Nexus Academy</div><div class="ch">🔵・info</div><div class="ch">🔵・chat</div><div class="ch">🔵・matchups</div><div class="ch v">🔵 Nexus Academy</div></div>
+<pre>Kategorie  {team}
+Info       {dot}・info
+Chat       {dot}・chat
+Matchups   {dot}・matchups
+Voice      {dot} {team}
+Nachteil: Farbkreis ist nur eine von
+6 Näherungen der Teamfarbe.</pre></div>
+
+<div class="rec"><b>Empfehlung B:</b> B1 als Standard (klar, kein Zusatzwissen nötig), B2 anbieten für Server mit geteilten Kategorien. Nach Umbenennen aktualisiert der Bot bestehende Kanäle (wie J-0049 bei Tryouts), statt neue anzulegen.</div>
+
+<h3>Passend dazu: Team-Übersicht (<code>hub</code> / <code>cards</code>)</h3>
+<p class="note">Je Team ein Link zum Info-Kanal und zur Voice. In <code>hub</code> als Zusatz in <code>hubLine</code>, in <code>cards</code> als Linkknopf „Info“. Beispiel Stil B1:</p>
+<div class="hub"><div>🏆 <b>Nexus Prime</b> <code>NP</code> · 5 Spieler · 1840 MMR · <span class="men">#📌┃info</span></div><div>🥈 <b>Nexus Academy</b> <code>NA</code> · 4 Spieler · 1420 MMR · <span class="men">#📌┃info</span></div></div>
+<pre>hubLine neu (Vorschlag): {team.rank.icon} **{team.name}** `{team.tag}` · {team.players} Spieler · {team.mmr} MMR · {team.info}
+{team.info} <i>(NEU)</i> = Kanalerwähnung des Info-Kanals; leer, wenn keiner da ist. In den Karten stattdessen Linkknopf.</pre>
+</div></body></html>

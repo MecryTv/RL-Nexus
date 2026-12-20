@@ -30,6 +30,7 @@ import { FastifyRequest } from "fastify";
 import { WantsJSON } from "../utils/admin";
 import { ChannelType, Guild, GuildMember } from "discord.js";
 import { Lists } from "../routes/DashboardApiResources";
+import { DefaultTeamInfo, INFO_TEMPLATES, InfoTemplateApply, InfoTemplateOf, TeamInfoOf } from "../constants/TeamInfo";
 import { SUPPORT_GUILD_ID } from "../constants/Help";
 import IDashboardSession from "../interfaces/services/dashboard/IDashboardSession";
 import DashboardService, { AccessEnds, BETA_ERRORS, BetaErrorText, BetaGate, DisplayGroup, LockPlaceholders, MfaRequired, ShopDecision, ShopStatusLines, type IShopGrantRow, type IShopStatusRow } from "../services/DashboardService";
@@ -1941,6 +1942,52 @@ function checkVoiceTabs(): void {
     check("Voice: Region", regionName("rotterdam", [["", "Automatisch"], ["rotterdam", "Rotterdam"]]) === "Rotterdam" && regionName(null, []) === "Automatisch" && regionName("", []) === "Automatisch" && regionName("mars", []) === "mars");
 }
 
+/** J-0063: der Reiter „Team-Info“ im Team-Hub - das Bundle ist aktuell, und was der Reiter schickt, kommt unverändert zurück. */
+async function checkTeamInfoTab(): Promise<void> {
+    console.log("\n— Team-Info: Reiter im Team-Hub (J-0063) —");
+
+    const chunks = path.join(process.cwd(), "src", "dashboard", "public", "assets", "chunks");
+    const teams = (await readdir(chunks)).filter((name) => /^GuildTeams-.*\.js$/.test(name));
+    const source = teams.length === 1 ? await readFile(path.join(chunks, teams[0]!), "utf8") : "";
+
+    // esbuild schreibt Umlaute als Escape (Backslash, x, Hex) ins Bündel.
+    const escaped = (text: string): string => text.replace(/[^\x00-\x7f]/g, (char) => `\\x${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+    const has = (text: string): boolean => source.includes(escaped(text));
+
+    check("Team-Info: genau ein Teams-Bündel", teams.length === 1, teams.join(","));
+    check("Team-Info: das Bündel kennt den Reiter und die drei Aktionen", ["Team-Info", "info.preview", "info.publish", "info.channel", "Jetzt veröffentlichen"].every(has), "Bündel neu bauen: npm run build:dashboard");
+    check("Team-Info: das Bündel kennt die sechs Fächer", ["Bereiche", "Hintergrund", "Texte", "Knöpfe", "Vorlagen", "Kanal"].every((label) => has(`label:"${label}"`)));
+    check("Team-Info: Info-Kanal im Block „Einrichten“", /"Info-Kanal",\w+\.bot\.channels/.test(source) && source.includes("team.setup"));
+    check("Team-Info: Bündel mit LF", !source.includes("\r"));
+
+    // Speichern und Laden ohne Verlust: der Entwurf geht als settings.info raus, der Bot säubert ihn - und ändert nichts, was gültig ist.
+    const base = DefaultTeamInfo();
+
+    check("Team-Info: die Vorgabe übersteht das Säubern unverändert", JSON.stringify(TeamInfoOf(structuredClone(base), base)) === JSON.stringify(base));
+
+    for (const name of INFO_TEMPLATES) {
+        const template = InfoTemplateOf(name);
+
+        check(`Team-Info: Vorlage „${name}" übersteht das Säubern unverändert`, JSON.stringify(TeamInfoOf(structuredClone(template), base)) === JSON.stringify(template));
+        // Wie der Reiter eine Vorlage einfüllt (TeamInfoEditor, Fach „Vorlagen“): Aussehen, Texte und Knöpfe; an/aus, Panel und Kanal bleiben.
+        const current = { ...base, enabled: true, replacePanel: false, channel: { style: "b2" as const, names: { ...base.channel.names, category: "━━ {team} ━━" } } };
+        const filled = { ...structuredClone(InfoTemplateOf(name)), enabled: current.enabled, replacePanel: current.replacePanel, channel: current.channel };
+
+        check(`Team-Info: Vorlage „${name}" einfüllen = InfoTemplateApply`, JSON.stringify(filled) === JSON.stringify(InfoTemplateApply(name, current)));
+    }
+
+    const edited = structuredClone(base);
+
+    edited.texts.title = "{team.name} · {team.tag}";
+    edited.buttons.matchup = { on: false, label: "Neues Match", emoji: "⚔", style: "danger" };
+    edited.order = ["matchups", "roster", "absences"];
+    edited.roster = { ...edited.roster, roles: ["captain", "player"], rows: 9 };
+    edited.dim = 40;
+    edited.accent = "#ff3b4a";
+    edited.template = "custom";
+    check("Team-Info: eigene Änderungen kommen unverändert zurück", JSON.stringify(TeamInfoOf(JSON.parse(JSON.stringify(edited)), base)) === JSON.stringify(edited));
+}
+
 async function main(): Promise<void> {
     const client = new BotClient();
 
@@ -2709,6 +2756,7 @@ async function main(): Promise<void> {
     checkLimitsLogic();
     checkVoiceTabs();
     await checkLimitsMarkup();
+    await checkTeamInfoTab();
 
     await client.server.Stop();
 

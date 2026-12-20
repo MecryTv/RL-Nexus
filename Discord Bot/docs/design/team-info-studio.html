@@ -1,0 +1,124 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>J-0063 Team-Info A2+ und Studio</title><style>
+*{box-sizing:border-box}body{margin:0;background:#313338;color:#dbdee1;font:16px/1.375 "gg sans","Segoe UI",system-ui,sans-serif;padding:24px}
+.wrap{max-width:1100px;margin:0 auto}h1{font-size:24px;color:#fff;margin:0 0 4px}h2{font-size:17px;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin:40px 0 4px;border-top:1px solid #3f4147;padding-top:22px}
+.lead,.note{color:#b5bac1;font-size:14px;margin:0 0 10px}.note{font-size:13px}code{background:#1e1f22;padding:1px 5px;border-radius:4px;font-size:13px}
+.nb{background:#fee75c;color:#000;font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;font-style:normal}
+.bot{display:flex;gap:14px;margin:8px 0}.ava{width:40px;height:40px;border-radius:50%;background:#5865f2;color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.nm{color:#fff;font-weight:600;margin-bottom:2px}.botb{background:#5865f2;color:#fff;font-size:10px;padding:1px 4px;border-radius:3px;font-style:normal;margin-left:4px}
+.cont{background:#2b2d31;border-left:4px solid var(--c);border-radius:8px;padding:0 0 12px;width:560px;max-width:100%;overflow:hidden}
+.row{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px;margin-top:10px}.btn{padding:6px 14px;border-radius:4px;font-size:14px;font-weight:500;color:#fff;display:inline-flex;gap:6px;align-items:center}
+.primary{background:#5865f2}.secondary{background:#4e5058}.danger{background:#da373c}.success{background:#248046}.lock{outline:1px dashed #fee75c;outline-offset:2px}
+/* gezeichnetes Bild */
+.img{container-type:inline-size;position:relative;font-family:Rajdhani,Bahnschift,"Arial Narrow",sans-serif;color:#fff;padding:4.2cqw 4.4cqw 3.4cqw;overflow:hidden;
+ background:linear-gradient(rgba(10,13,20,.66),rgba(10,13,20,.88)),radial-gradient(80cqw 60cqw at 95% 0,var(--g),transparent 70%),repeating-linear-gradient(105deg,#10141d 0 2.2cqw,#121722 2.2cqw 2.3cqw)}
+.img:before{content:"";position:absolute;left:0;right:0;top:0;height:.9cqw;background:var(--c)}
+.hd{display:flex;align-items:center;gap:3.2cqw}.lg{width:15cqw;height:15cqw;border-radius:50%;border:.5cqw solid var(--c);background:#10141d;display:grid;place-items:center;font:800 4.6cqw Orbitron,sans-serif;box-shadow:0 0 4cqw var(--g);flex:none}
+.hd .m{flex:1;min-width:0}.k{font-size:2.1cqw;font-weight:700;color:var(--c);text-transform:uppercase;letter-spacing:.14em}.t{font:800 4.6cqw/1.1 Orbitron,sans-serif;text-transform:uppercase;white-space:nowrap}
+.chips{display:flex;gap:1.2cqw;margin-top:1.2cqw;flex-wrap:wrap}.chip{font-size:2cqw;font-weight:600;padding:.2cqw 1.4cqw;border-radius:2cqw;background:rgba(255,255,255,.1);color:#d5d9e6}.chip.a{background:var(--c);color:#10141d}
+.big{text-align:center;line-height:1}.big b{display:block;font:800 7cqw Orbitron,sans-serif}.big span{font-size:1.9cqw;color:#a9aebd;text-transform:uppercase;letter-spacing:.1em}
+.big i{display:block;height:.7cqw;margin-top:1.2cqw;border-radius:1cqw;background:linear-gradient(90deg,#3ddc84 var(--p),#ff5d6c 0)}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:2.4cqw;margin-top:3cqw}
+.box{background:rgba(255,255,255,.055);border-radius:1.4cqw;padding:2cqw 2.4cqw}.box h5{margin:0 0 1cqw;font:700 1.9cqw Rajdhani,sans-serif;color:var(--c);text-transform:uppercase;letter-spacing:.14em;display:flex;justify-content:space-between}.box h5 em{font-style:normal;color:#8a90a2}
+.p{display:flex;align-items:center;gap:1.2cqw;font-size:2.5cqw;line-height:1;height:4cqw}.p .d{width:1.3cqw;height:1.3cqw;border-radius:50%;background:#3ddc84;flex:none}.p .d.x{background:#ff5d6c}.p .d.s{background:#f5a524}
+.p .r{width:10.5cqw;font-size:1.7cqw;font-weight:700;color:#8a90a2;text-transform:uppercase;letter-spacing:.08em}.p .n{flex:1;font-weight:600}.p .rk{font-size:1.9cqw;font-weight:700;padding:.3cqw 1.2cqw;border-radius:1cqw;background:rgba(255,255,255,.1);color:#c9cdda}
+.ab{display:flex;justify-content:space-between;align-items:center;font-size:2.4cqw;height:4cqw;gap:1cqw}.ab .c{font-size:1.8cqw;font-weight:700;padding:.3cqw 1.2cqw;border-radius:1cqw;background:rgba(255,93,108,.2);color:#ff8a95}.ab .c.s{background:rgba(245,165,36,.2);color:#f5b84c}
+.mu{display:flex;gap:1.8cqw;align-items:center;margin-bottom:1.6cqw}.mu .dt{width:9cqw;text-align:center;line-height:1;background:var(--c);color:#10141d;border-radius:1.2cqw;padding:1cqw 0}.mu .dt b{display:block;font:800 3.4cqw Orbitron,sans-serif}.mu .dt span{font-size:1.7cqw;font-weight:700}
+.mu .x{font-size:2.5cqw;font-weight:600;line-height:1.15}.mu .x small{display:block;font-size:1.9cqw;color:#a9aebd;font-weight:500}
+.more{font-size:1.9cqw;color:#8a90a2;margin-top:.6cqw}.ft{display:flex;justify-content:space-between;margin-top:3cqw;font-size:1.9cqw;color:#7d8397}
+.red{--c:#ff3b4a;--g:rgba(255,59,74,.38)}.cy{--c:#00afff;--g:rgba(0,175,255,.38)}
+/* Studio */
+.studio{background:#1e1f22;border:1px solid #3f4147;border-radius:10px;overflow:hidden;font-size:14px}
+.bar{display:flex;align-items:center;gap:10px;padding:9px 14px;background:#2b2d31;border-bottom:1px solid #3f4147}.bar b{color:#fff;font-size:15px}.bar .sp{flex:1}.pill{background:#383a40;border-radius:12px;padding:2px 10px;font-size:12px;color:#b5bac1}
+.sbtn{padding:5px 12px;border-radius:4px;background:#4e5058;color:#fff;font-size:13px}.sbtn.pr{background:#5865f2}.sbtn.dis{opacity:.45}
+.body3{display:grid;grid-template-columns:96px 1fr 290px;min-height:620px}
+.rail{background:#232428;border-right:1px solid #3f4147;padding:8px 0}.rail div{text-align:center;padding:10px 4px;font-size:11px;color:#949ba4}.rail div i{display:block;font-style:normal;font-size:20px;margin-bottom:2px}.rail .on{background:#313338;color:#fff;box-shadow:inset 3px 0 0 #5865f2}
+.fach{padding:14px;background:#2b2d31;font-size:13px;display:none}
+.stage{padding:20px;background:repeating-conic-gradient(#26282c 0 25%,#232428 0 50%) 0 0/20px 20px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.stage .cardw{width:100%;max-width:560px;border-radius:8px;overflow:hidden;box-shadow:0 8px 24px #0008;outline:2px solid #5865f2;outline-offset:3px}
+.sel{outline:2px dashed #fee75c;outline-offset:-2px}
+.zoom{font-size:12px;color:#949ba4}
+.insp{background:#2b2d31;border-left:1px solid #3f4147;padding:14px;font-size:13px}.insp h6{margin:0 0 8px;color:#fff;font-size:13px;text-transform:uppercase;letter-spacing:.05em}.insp .g{border-top:1px solid #3f4147;padding:10px 0}
+.f{display:flex;justify-content:space-between;align-items:center;margin:6px 0;color:#dbdee1;gap:8px}.sw{width:32px;height:18px;border-radius:9px;background:#4e5058;position:relative;flex:none}.sw:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff}.sw.on{background:#248046}.sw.on:after{left:16px}
+.in{background:#1e1f22;border:1px solid #3f4147;border-radius:4px;padding:5px 8px;color:#dbdee1;flex:1;min-width:0;font-size:12px}.lab{color:#949ba4;font-size:12px;margin-top:8px}
+.sl{height:4px;border-radius:2px;background:#4e5058;position:relative;flex:1}.sl:before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--v);background:#5865f2;border-radius:2px}.sl:after{content:"";position:absolute;left:var(--v);top:-4px;width:12px;height:12px;border-radius:50%;background:#fff;margin-left:-6px}
+.sw2{display:flex;gap:6px}.sw2 i{width:20px;height:20px;border-radius:50%;display:inline-block;border:2px solid transparent}.sw2 i.on{border-color:#fff}
+.mini{display:inline-block;background:#383a40;border-radius:4px;padding:2px 8px;font-size:12px;margin:2px 2px 2px 0}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.pan{background:#2b2d31;border-radius:8px;padding:12px 14px;font-size:13px}.pan h6{margin:0 0 6px;color:#fff;font-size:13px}.pan ul{margin:0;padding-left:18px;color:#b5bac1}
+pre{background:#1e1f22;padding:12px;border-radius:6px;white-space:pre-wrap;font:13px/1.5 Consolas,monospace;color:#dbdee1;margin:8px 0}
+.rec{background:#23312a;border:1px solid #248046;border-radius:8px;padding:10px 14px;margin:14px 0;font-size:14px}
+table{border-collapse:collapse;font-size:13px;margin:8px 0}td,th{border:1px solid #3f4147;padding:5px 9px;text-align:left;vertical-align:top}th{color:#fff;background:#2b2d31}
+</style></head><body><div class="wrap">
+<h1>J-0063 · Team-Info A2+ und Studio-Builder</h1>
+<p class="lead">Gewählt war A2 (große Bildkarte), verbessert, mit einem Studio zum Anpassen der Nachricht. Teil 1 zeigt die verbesserte Karte in Discord, Teil 2 das Studio im Dashboard (gleiche Hülle wie <code>layout/Studio.ts</code>: Leiste, Fächer links, Bühne, Inspektor), Teil 3 was gespeichert wird. <i class="nb">NEU</i> = gibt es heute nicht. Schriften: Orbitron (Titel, Zahlen), Rajdhani (Text), wie in <code>src/assets/fonts</code>.</p>
+
+<h2>1 · Die Nachricht in Discord (A2+)</h2>
+<p class="note"><b>Was besser ist als A2:</b> Kopf mit Logo, Kürzel-, Gruppen- und Regions-Chips und großer Zahl „heute da“ mit Balken; Kader in Rollenreihenfolge mit Statuspunkt (grün da, gelb bald weg, rot weg) und Rang-Chip; Abmeldungen mit Frist-Chip; Matchups mit Datumskachel, Gegner, Liga und Bo; Teamhintergrund (Feld <code>background</code>) abgedunkelt, Akzent aus <code>color</code>; bei vielen Zeilen „+2 weitere“; Fuß mit Stand und Befehlen. Erwähnungen gibt es im Bild nicht, deshalb zusätzlich Alt-Text mit dem Kader.</p>
+<div class="bot"><div class="ava">RL</div><div><div class="nm">RL Nexus<i class="botb">APP</i></div>
+<div class="cont red"><div class="img red">
+<div class="hd"><div class="lg">NP</div><div class="m"><div class="k">Team · Gruppe Pro</div><div class="t">Nexus Prime</div><div class="chips"><span class="chip a">NP</span><span class="chip">Pro</span><span class="chip">EU</span><span class="chip">Champion II · 3v3</span></div></div>
+<div class="big"><b>4/5</b><span>heute da</span><i style="--p:80%"></i></div></div>
+<div class="grid"><div class="box"><h5>Kader <em>7 Personen</em></h5>
+<div class="p"><i class="d"></i><span class="r">Captain</span><span class="n">Max</span><span class="rk">C3</span></div>
+<div class="p"><i class="d"></i><span class="r">Co-Capt.</span><span class="n">Lea</span><span class="rk">GC1</span></div>
+<div class="p"><i class="d"></i><span class="r">Manager</span><span class="n">Tom</span></div>
+<div class="p"><i class="d"></i><span class="r">Coach</span><span class="n">Jana</span></div>
+<div class="p"><i class="d x"></i><span class="r">Stamm</span><span class="n">Ben</span><span class="rk">C2</span></div>
+<div class="p"><i class="d s"></i><span class="r">Stamm</span><span class="n">Eli</span><span class="rk">GC1</span></div>
+<div class="p"><i class="d"></i><span class="r">Stamm</span><span class="n">Kai</span><span class="rk">C3</span></div>
+<div class="more">+ Ersatz Nils · Trial Ole</div></div>
+<div><div class="box"><h5>Abmeldungen <em>2</em></h5><div class="ab"><span>Ben</span><span class="c">bis So 22.12.</span></div><div class="ab"><span>Eli</span><span class="c s">ab Fr 27.12.</span></div></div>
+<div class="box" style="margin-top:2.4cqw"><h5>Nächste Matchups</h5>
+<div class="mu"><div class="dt"><b>21</b><span>SA 20:00</span></div><div class="x">Pulse Esports<small>Liga Pro · Bo5 · 5/5 da</small></div></div>
+<div class="mu" style="margin:0"><div class="dt"><b>24</b><span>DI 19:30</span></div><div class="x">Vortex<small>Scrim · Bo3 · 4/5 da</small></div></div></div></div></div>
+<div class="ft"><span>Stand heute 14:05</span><span>/abmelden · /matchup</span></div></div>
+<div class="row"><span class="btn danger">🗓 Abmelden</span><span class="btn success">✅ Zurückmelden</span></div>
+<div class="row"><span class="btn primary lock">➕ Matchup anlegen</span><span class="btn secondary lock">📋 Matchups</span><span class="btn secondary lock">🏁 Ergebnisse</span></div>
+</div></div></div>
+<p class="note">Gelb gestrichelt: nur Captain, Co-Captain, Manager, Coach (<code>ENTRY_ROLES</code>). „Abmelden/Zurückmelden“ darf jeder im Kader. Der Container-Rand nimmt die Teamfarbe. Dasselbe Layout für Nexus Academy in Cyan:</p>
+<div class="bot"><div class="ava">RL</div><div><div class="cont cy" style="width:420px"><div class="img cy" style="padding-bottom:3cqw">
+<div class="hd"><div class="lg">NA</div><div class="m"><div class="k">Team · Gruppe Nachwuchs</div><div class="t">Nexus Academy</div><div class="chips"><span class="chip a">NA</span><span class="chip">Platin III</span></div></div><div class="big"><b>3/4</b><span>heute da</span><i style="--p:75%"></i></div></div></div></div></div></div>
+
+<h2>2 · Das Studio (Dashboard)</h2>
+<p class="note">Ort: im Dashboard beim Team-Hub, neuer Reiter <b>Team-Info</b> neben den Reitern der Team-Karte (wie <code>TeamCardEditor</code> unter „Nachrichten“). Gilt für alle Teams; Logo, Farbe und Hintergrund kommen vom jeweiligen Team. Oben wählt man das Vorschau-Team.</p>
+<div class="studio">
+<div class="bar"><b>Team-Info</b><span class="pill">Vorschau: Nexus Prime ▾</span><span class="sp"></span><span class="sbtn dis">↶ Zurück</span><span class="sbtn dis">↷ Wiederholen</span><span class="sbtn">📨 Test in Kanal</span><span class="sbtn pr">Speichern</span></div>
+<div class="body3">
+<div class="rail"><div class="on"><i>▦</i>Bereiche</div><div><i>🖼</i>Hintergrund</div><div><i>🔤</i>Texte</div><div><i>🔘</i>Knöpfe</div><div><i>📑</i>Vorlagen</div><div><i>⚙</i>Kanal</div></div>
+<div class="stage"><div class="zoom">Bühne · so zeichnet der Bot (680 px, doppelt scharf) · Klick auf einen Bereich öffnet ihn rechts</div>
+<div class="cardw"><div class="img red" style="padding-bottom:3cqw">
+<div class="hd"><div class="lg">NP</div><div class="m"><div class="k">Team · Gruppe Pro</div><div class="t">Nexus Prime</div><div class="chips"><span class="chip a">NP</span><span class="chip">Pro</span><span class="chip">EU</span></div></div><div class="big"><b>4/5</b><span>heute da</span><i style="--p:80%"></i></div></div>
+<div class="grid"><div class="box sel"><h5>Kader <em>7 Personen</em></h5>
+<div class="p"><i class="d"></i><span class="r">Captain</span><span class="n">Max</span><span class="rk">C3</span></div><div class="p"><i class="d"></i><span class="r">Co-Capt.</span><span class="n">Lea</span><span class="rk">GC1</span></div><div class="p"><i class="d x"></i><span class="r">Stamm</span><span class="n">Ben</span><span class="rk">C2</span></div><div class="more">+ 4 weitere</div></div>
+<div class="box"><h5>Abmeldungen <em>2</em></h5><div class="ab"><span>Ben</span><span class="c">bis So 22.12.</span></div><div class="ab"><span>Eli</span><span class="c s">ab Fr 27.12.</span></div></div></div>
+<div class="ft"><span>Stand heute 14:05</span><span>/abmelden · /matchup</span></div></div></div>
+<div class="row" style="padding:0"><span class="btn danger">🗓 Abmelden</span><span class="btn success">✅ Zurückmelden</span><span class="btn primary lock">➕ Matchup anlegen</span><span class="btn secondary lock">📋 Matchups</span><span class="btn secondary lock">🏁 Ergebnisse</span></div>
+<div class="zoom">Die Knöpfe unter dem Bild sind echte Komponenten, im Studio nur zum Umschalten und Beschriften.</div></div>
+<div class="insp"><h6>Bereich: Kader</h6>
+<div class="f">Anzeigen<span class="sw on"></span></div>
+<div class="f">Reihenfolge <span class="mini">Rollen ▾</span></div>
+<div class="lab">Rollen zeigen</div><div><span class="mini">Captain ✓</span><span class="mini">Co-Capt. ✓</span><span class="mini">Manager ✓</span><span class="mini">Coach ✓</span><span class="mini">Stamm ✓</span><span class="mini">Ersatz ✓</span><span class="mini">Trial ✓</span></div>
+<div class="f">Ränge zeigen<span class="sw on"></span></div><div class="f">Statuspunkt (da/weg)<span class="sw on"></span></div>
+<div class="f">Höchstens Zeilen<span class="in" style="flex:0 0 52px;text-align:center">7</span></div>
+<div class="g"><h6>Aussehen</h6>
+<div class="f">Akzent<span class="sw2"><i class="on" style="background:#ff3b4a"></i><i style="background:#00afff"></i><i style="background:#f5a524"></i><i style="background:#9b59ff"></i><i style="background:#3ddc84"></i></span></div><div class="lab">Standard: Teamfarbe</div>
+<div class="f" style="margin-top:10px">Hintergrund abdunkeln<span class="sl" style="--v:66%"></span><span>66 %</span></div></div>
+<div class="g"><h6>Kopf</h6><div class="lab">Kopfzeile</div><div class="in">Team · {team.group}</div><div class="lab">Titel</div><div class="in">{team.name}</div><div class="lab">Fußzeile (links / rechts)</div><div class="in">Stand {time}</div><div class="in" style="margin-top:4px">/abmelden · /matchup</div><div class="lab">Platzhalter: {team.name} {team.tag} {team.group} {team.rank} {team.region} {here} {of} {time}</div></div>
+</div></div></div>
+
+<div class="panels" style="margin-top:14px">
+<div class="pan"><h6>Fach „Bereiche“</h6><ul><li>Kopf (Logo, Chips, Zahl „heute da“)</li><li>Kader</li><li>Abmeldungen</li><li>Nächste Matchups (Anzahl 1 bis 4)</li><li>Fuß</li></ul><div class="note" style="margin-top:6px">Je Bereich ein/aus, Reihenfolge der drei mittleren Bereiche per Ziehen. Die Bühne springt auf den gewählten Bereich.</div></div>
+<div class="pan"><h6>Fach „Hintergrund“</h6><ul><li>Motiv von RL Nexus / eigenes Bild aus der Galerie / dunkler Grund</li><li>Abdunkeln 0 bis 90 %</li><li>Hinweis: der eigene Hintergrund je Team (<code>background</code>) geht vor</li></ul></div>
+<div class="pan"><h6>Fach „Texte“</h6><ul><li>Kopfzeile, Titel, Untertitel, Fuß mit Platzhaltern (Auswahl wie <code>placeholderPicker</code>)</li><li>Alt-Text-Vorlage für Screenreader</li><li>Sprache der Datumsformate: fest Deutsch</li></ul></div>
+<div class="pan"><h6>Fach „Knöpfe“</h6><ul><li>Jeder Knopf ein/aus (Abmelden und Zurückmelden zusammen, Matchup-Knöpfe einzeln)</li><li>Beschriftung und Emoji, Farbe aus Discords vier Stilen</li><li>Hinweis: Rechte sind fest (<code>ENTRY_ROLES</code>), nicht einstellbar</li></ul></div>
+<div class="pan"><h6>Fach „Vorlagen“</h6><ul><li>„Standard“ (A2+), „Schlicht“ (ohne Hintergrund, nur Kader und Abmeldungen), „Matchday“ (Matchups groß, Kader klein)</li><li>Ein Klick füllt alles, Strg+Z holt zurück</li></ul></div>
+<div class="pan"><h6>Fach „Kanal“</h6><ul><li>Info-Kanal je Team an/aus (neu anlegen oder vorhandenen wählen)</li><li>Abmelde-Panel dort ersetzen: Schalter, Standard an</li><li>Namensvorlage des Kanals aus Teil B (B1 vorgeschlagen)</li></ul></div></div>
+
+<h2>3 · Was gespeichert wird und wie es zum Code passt</h2>
+<table><tr><th>Teil</th><th>Vorschlag</th></tr>
+<tr><td>Einstellungen</td><td><code>ITeamSettings.info</code> <i class="nb">NEU</i>: <code>{ enabled, replacePanel, sections: {head, roster, absences, matchups, foot}, order, roles[], ranks, status, rows, matchupCount, background {mode,image}, dim, accent, kicker, title, subtitle, footerLeft, footerRight, buttons {absence, matchup, list, results} mit label/emoji/style }</code>, angelehnt an <code>ITeamCardDesign</code> (Hintergrund, Dim, Akzent, Texte). Neue Migration <code>065_team_info.sql</code> (nur Spalte oder JSON-Feld in den Team-Einstellungen, Nachrichten-Kennung je Team).</td></tr>
+<tr><td>Zeichnen</td><td><code>builder/TeamInfoCard.ts</code> <i class="nb">NEU</i> neben <code>AbsenceCard.ts</code>/<code>TeamCard.ts</code>, gleiche Schriftregistrierung (<code>RegisterFonts</code>), Logo als Daten, 680 px × Skala 2. Gleiche Funktion für Discord und die Studio-Vorschau (wie <code>preview</code> beim <code>TeamCardEditor</code>).</td></tr>
+<tr><td>Nachricht</td><td><code>TeamInfoService</code> <i class="nb">NEU</i>: Container (Akzent = Teamfarbe) → Galerie → 2 Knopfzeilen; <code>Refresh(team)</code> bei Abmeldung, Matchup, Kaderwechsel, einmal pro Tag um Mitternacht (Kacheln „heute da“). Knöpfe tragen die vorhandenen <code>absence:</code> und <code>matchups:</code> IDs, keine neue Logik.</td></tr>
+<tr><td>Dashboard</td><td>Neuer Reiter im Team-Hub mit <code>settingsStudio</code> wie <code>TeamCardEditor.ts</code>; <code>CardStage</code> für die Bühne; Bundle neu bauen und einchecken.</td></tr>
+<tr><td>Grenzen</td><td>Discord erlaubt 10 Dateien je Nachricht und 40 Komponenten; hier 1 Bild und 8. Bild ca. 120 KB als webp. Mindestens 60 Sekunden zwischen zwei Neuzeichnungen je Team (Bündeln bei Serien von Abmeldungen).</td></tr></table>
+<div class="rec"><b>Offene Fragen an den Nutzer:</b> 1) Dürfen Abmeldungen im Bild Gründe zeigen? Vorschlag nein (sichtbar für alle im Kanal). 2) Soll das Abmelde-Panel bei Teams mit Info-Kanal wie vorgeschlagen ersetzt werden? 3) Welcher Kanalstil aus Teil B (B1 vorgeschlagen)?</div>
+</div></body></html>
