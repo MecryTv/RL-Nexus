@@ -1,8 +1,11 @@
 /**
- * Der Reiter „Team-Info“ beim Team-Hub (J-0063, Entwurf docs/design/team-info-studio.html, Variante A2 mit Studio),
- * gebaut mit der Studio-Hülle (layout/SettingsStudio.ts): links die Fächer Bereiche, Hintergrund, Texte, Knöpfe,
- * Vorlagen (Kanalnamen) und Kanal, in der Mitte die Karte, wie der Bot sie zeichnet (info.preview), rechts die
- * Einstellungen des offenen Fachs. Gespeichert wird mit den übrigen Teams-Einstellungen (settings.info).
+ * Die Team-Info beim Team-Hub (J-0063), gebaut mit der Studio-Hülle (layout/SettingsStudio.ts): die Fächer Bereiche,
+ * Hintergrund, Texte, Knöpfe und Aussehen, dazu die Karte, wie der Bot sie zeichnet (info.preview). Gespeichert wird mit
+ * den übrigen Teams-Einstellungen (settings.info).
+ *
+ * J-0064: Der Reiter „Team-Info & Kanäle“ (layout/TeamChannelsTab.ts) setzt das Studio als Fach „Team-Info-Nachricht“
+ * ein und stellt die Karte (`stage`) in die Live-Vorschau. Die Zeilen für den Info-Kanal (`channelRows`) und die
+ * Namensvorlagen (`designRows`) liegen hier, weil sie denselben Entwurf und denselben Rückgängig-Verlauf nutzen.
  *
  * Das Bild und seine Knöpfe zeichnet der Bot. Der Editor ändert nur den Entwurf `draft.info`; die Seite speichert.
  */
@@ -71,6 +74,24 @@ export interface IInfoEditorOptions {
     create: (id: number) => Promise<void>;
     /** „Kanäle angleichen“ (J-0065): speichert zuerst, falls nötig; liefert das Ergebnis je Team (null: nicht gelaufen). */
     sync: () => Promise<IInfoSyncTeam[] | null>;
+    /** Der Entwurf hat sich geändert (Eingabe): die Vorschau neu rechnen, ohne Zeilen neu zu bauen. */
+    onEdit?: () => void;
+    /** Die Auswahl hat sich geändert (Stil, Team, Rückgängig, Angleichen): auch die Zeilen außerhalb des Studios neu bauen. */
+    onRepaint?: () => void;
+}
+
+export interface ITeamInfoEditor {
+    node: HTMLElement;
+    /** Die Karte und ihre Knöpfe - die Seite stellt sie in die Live-Vorschau. */
+    stage: HTMLElement;
+    redraw: () => void;
+    /** Fach „Team-Info-Kanal“: Schalter, Team, Verknüpfen, Anlegen, Angleichen, Veröffentlichen. */
+    channelRows: () => HTMLElement[];
+    /** Fach „Design der Team-Kanäle“: Stil je Kanalart und die Namensvorlagen. */
+    designRows: () => HTMLElement[];
+    /** Das gewählte Team (für Kanal und Vorschau). */
+    chosen: () => number;
+    choose: (id: number) => void;
 }
 
 /** Was „Kanäle angleichen“ zuletzt je Team gemeldet hat; überlebt den Neuaufbau nach dem Neuladen. */
@@ -111,7 +132,7 @@ const nameExample = (art: InfoNameArt, names: ITeamInfoSettings["channel"]["name
 /** Der Platzhalter-Wähler für die Texte im Bild (alt kennt zusätzlich {roster}). */
 const textPlaceholders = (alt: boolean): { key: string; label: string; sample: string }[] => INFO_PLACEHOLDERS.filter((entry) => alt || !entry.alt).map(({ key, label, sample }) => ({ key, label, sample }));
 
-export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement; redraw: () => void } {
+export function teamInfoEditor(options: IInfoEditorOptions): ITeamInfoEditor {
     const { draft } = options;
     const shot = el("div", "tmshot");
     const buttons = el("div", "tinfo-buttons");
@@ -179,6 +200,7 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
 
         options.touch();
         preview();
+        options.onEdit?.();
     };
 
     const switches = <T extends string>(entries: readonly (readonly [T, string])[], value: (key: T) => boolean, set: (key: T, on: boolean) => void, keyPrefix = ""): HTMLElement =>
@@ -453,7 +475,7 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
         }),
     ];
 
-    /* --- Fach Vorlagen (Aussehen und Kanalnamen) --- */
+    /* --- Fach Aussehen (die Vorlagen des Bots) --- */
     const templateRows = (): HTMLElement[] => {
         const info = draft.info;
         const apply = (name: InfoTemplate): void => {
@@ -468,6 +490,32 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
             preview();
             s.repaint();
         };
+        return [
+            row(
+                "Aussehen",
+                "Ein Klick füllt Bereiche, Texte und Knöpfe. „An“, „Panel ersetzen“ und die Kanalstile bleiben. Strg+Z holt es zurück",
+                el(
+                    "div",
+                    "tmseg",
+                    ...INFO_TEMPLATES.map((name) => {
+                        const knob = button("tmseg__item", INFO_TEMPLATE_LABELS[name]);
+
+                        knob.setAttribute("aria-pressed", String(info.template === name));
+                        knob.addEventListener("click", () => apply(name));
+
+                        return knob;
+                    })
+                )
+            ),
+        ];
+    };
+
+    /* --- Fach „Design der Team-Kanäle“ (J-0064): Stil je Kanalart, Namensvorlagen, Platzhalter --- */
+    let lastName: HTMLInputElement | null = null;
+
+    const designRows = (): HTMLElement[] => {
+        const info = draft.info;
+        const any = INFO_NAME_ARTS.some((art) => info.channel.styles[art] === "custom");
         // Je Kanalart ein Stil (Klar, E-Sport, Eigene) und darunter die Vorlage(n); ein Feld ist nur bei „Eigene“ zu ändern.
         const names = el(
             "div",
@@ -483,6 +531,7 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
                     input.value = info.channel.names[kind];
                     input.readOnly = !custom;
                     input.setAttribute("aria-label", `Vorlage: ${INFO_NAME_LABELS[kind]}`);
+                    input.addEventListener("focus", () => (lastName = input));
                     input.addEventListener("input", () => {
                         edit(`name:${kind}`, (next) => (next.channel = { ...next.channel, names: { ...next.channel.names, [kind]: input.value } }), false);
                         example.textContent = nameExample(art, draft.info.channel.names);
@@ -502,6 +551,7 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
                                 next.channel = { styles, names: InfoNamesOfStyles(styles, next.channel.names) };
                             }, false);
                             s.repaint();
+                            options.onRepaint?.();
                         })
                     ),
                     example,
@@ -509,43 +559,59 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
                 ];
             })
         );
+        const pills = el(
+            "div",
+            "tmch__phs",
+            ...INFO_NAME_PLACEHOLDERS.map((entry) => {
+                const pill = button("tmch__ph", `{${entry.key}}`);
+
+                pill.title = `${entry.label}, zum Beispiel ${entry.sample}`;
+                pill.disabled = !any;
+                pill.setAttribute("aria-label", `Platzhalter {${entry.key}} einfügen: ${entry.label}`);
+                // Eingesetzt wird nur in Felder, die „Eigene“ sind: ins zuletzt gewählte, sonst ins erste.
+                pill.addEventListener("click", () => {
+                    const open = [...names.querySelectorAll<HTMLInputElement>("input")].filter((field) => !field.readOnly);
+                    const input = lastName && open.includes(lastName) ? lastName : open[0];
+
+                    if (!input) return;
+
+                    const at = input.selectionStart ?? input.value.length;
+
+                    input.value = `${input.value.slice(0, at)}{${entry.key}}${input.value.slice(input.selectionEnd ?? at)}`;
+                    input.dispatchEvent(new Event("input"));
+                    input.focus();
+                    input.setSelectionRange(at + entry.key.length + 2, at + entry.key.length + 2);
+                });
+
+                return pill;
+            })
+        );
 
         return [
-            row(
-                "Aussehen",
-                "Ein Klick füllt Bereiche, Texte und Knöpfe. „An“, „Panel ersetzen“ und die Kanalstile bleiben. Strg+Z holt es zurück",
-                el(
-                    "div",
-                    "tmseg",
-                    ...INFO_TEMPLATES.map((name) => {
-                        const knob = button("tmseg__item", INFO_TEMPLATE_LABELS[name]);
-
-                        knob.setAttribute("aria-pressed", String(info.template === name));
-                        knob.addEventListener("click", () => apply(name));
-
-                        return knob;
-                    })
-                )
-            ),
             names,
-            el("p", "hintline", `Platzhalter: ${INFO_NAME_PLACEHOLDERS.map((entry) => `{${entry.key}}`).join(" ")}. Vorhandene Kanäle des Bots werden nach den Vorlagen umbenannt; was ihr selbst angelegt habt, bleibt.`),
+            pills,
+            el("p", "hintline", any ? "Ein Klick auf einen Platzhalter setzt ihn ins gewählte Feld. Er gilt nur für Kanalarten mit „Eigene“." : "Klar und E-Sport sind fest. Für eigene Vorlagen wähl bei einer Kanalart „Eigene“."),
+            el("p", "hintline", "Vorhandene Kanäle des Bots werden nach den Vorlagen umbenannt; was ihr selbst angelegt habt, bleibt. Die Vorlagen „geteilte Kategorie“ gelten für Teams, die sich eine Kategorie teilen."),
         ];
     };
 
-    /* --- Fach Kanal --- */
+    /** Rückgängig betrifft den Entwurf für alle Teams und bleibt. */
+    const choose = (id: number): void => {
+        chosen = id;
+        options.onChoose(chosen);
+        s.repaint();
+        preview();
+        options.onRepaint?.();
+    };
+
+    /* --- Fach „Team-Info-Kanal“ --- */
     const channelRows = (): HTMLElement[] => {
         const info = draft.info;
         const state = options.channels().find((entry) => entry.teamId === chosen) ?? null;
         const teams = select(
             options.teams().map((entry): [string, string] => [String(entry.id), entry.name]),
             String(chosen),
-            (value) => {
-                chosen = Number(value);
-                options.onChoose(chosen);
-                // Rückgängig betrifft den Entwurf für alle Teams und bleibt.
-                s.repaint();
-                preview();
-            },
+            (value) => choose(Number(value)),
             "Team für die Vorschau"
         );
         const link = select(
@@ -578,7 +644,10 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
                 .then((teams) => {
                     for (const entry of teams ?? []) lastSync.set(entry.teamId, entry);
                 })
-                .finally(() => s.repaint());
+                .finally(() => {
+                    s.repaint();
+                    options.onRepaint?.();
+                });
         });
 
         const results = options.teams().flatMap((team) => {
@@ -624,14 +693,14 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
             draft.info = state;
             options.touch();
             preview();
+            options.onRepaint?.();
         },
         panels: [
             { id: "sections", label: "Bereiche", icon: "#i-layout", rows: sectionRows },
             { id: "background", label: "Hintergrund", icon: "#i-image", rows: backgroundRows },
             { id: "texts", label: "Texte", icon: "#i-scroll", rows: textRows },
             { id: "buttons", label: "Knöpfe", icon: "#i-puzzle", rows: buttonRows },
-            { id: "templates", label: "Vorlagen", icon: "#i-sparkle", rows: templateRows },
-            { id: "channel", label: "Kanal", icon: "#i-hash", rows: channelRows },
+            { id: "templates", label: "Aussehen", icon: "#i-sparkle", rows: templateRows },
         ],
     });
 
@@ -639,6 +708,11 @@ export function teamInfoEditor(options: IInfoEditorOptions): { node: HTMLElement
 
     return {
         node,
+        stage,
+        channelRows,
+        designRows,
+        chosen: () => chosen,
+        choose,
         redraw: () => {
             s.repaint();
             preview();
