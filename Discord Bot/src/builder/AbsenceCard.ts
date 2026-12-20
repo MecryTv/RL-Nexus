@@ -1,5 +1,6 @@
-import { Image, SKRSContext2D, createCanvas, loadImage } from "@napi-rs/canvas";
+import { SKRSContext2D, createCanvas } from "@napi-rs/canvas";
 import { RegisterFonts } from "./RankCard";
+import { Caps, Fit, Logo, Round, Wrap } from "./CardKit";
 
 /**
  * Das Bild der Abmeldungen (W-0095, Entwurf L1 im Stil der Statusmeldung):
@@ -54,57 +55,6 @@ const C = {
     warnText: "#ffc967",
 };
 
-function Fit(ctx: SKRSContext2D, text: string, max: number): string {
-    if (ctx.measureText(text).width <= max) return text;
-
-    let cut = text;
-
-    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1);
-
-    return `${cut}…`;
-}
-
-/** Bricht in höchstens limit Zeilen um, die letzte mit „…“. */
-function Wrap(ctx: SKRSContext2D, text: string, max: number, limit: number): string[] {
-    const lines: string[] = [];
-    let line = "";
-
-    for (const word of text.split(/\s+/).filter(Boolean)) {
-        const next = line ? `${line} ${word}` : word;
-
-        if (ctx.measureText(next).width <= max) {
-            line = next;
-            continue;
-        }
-
-        if (line) lines.push(line);
-        line = word;
-
-        if (lines.length === limit) break;
-    }
-
-    if (line && lines.length < limit) lines.push(line);
-    if (lines.length === limit && text.length > lines.join(" ").length) lines[limit - 1] = Fit(ctx, `${lines[limit - 1]}…`, max);
-
-    return lines.map((entry) => Fit(ctx, entry, max));
-}
-
-function Caps(ctx: SKRSContext2D, text: string, x: number, y: number, spacing: number, align: "left" | "right" = "left"): void {
-    const chars = [...text.toUpperCase()];
-    const width = chars.reduce((sum, char) => sum + ctx.measureText(char).width + spacing, -spacing);
-    let cursor = align === "right" ? x - width : x;
-
-    for (const char of chars) {
-        ctx.fillText(char, cursor, y);
-        cursor += ctx.measureText(char).width + spacing;
-    }
-}
-
-function Round(ctx: SKRSContext2D, x: number, y: number, w: number, h: number, r: number): void {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-}
-
 function Chip(ctx: SKRSContext2D, text: string, tone: "now" | "soon", x: number, y: number): number {
     ctx.font = "700 11px Rajdhani";
 
@@ -120,16 +70,6 @@ function Chip(ctx: SKRSContext2D, text: string, tone: "now" | "soon", x: number,
     Caps(ctx, text, x + 6, y + 13, 0.8);
 
     return w;
-}
-
-async function Logo(buffer: Buffer | null): Promise<Image | null> {
-    if (!buffer) return null;
-
-    try {
-        return await loadImage(buffer);
-    } catch {
-        return null;
-    }
 }
 
 /** Höhe einer Zeile: Name und Marke links, rechts Grund und bis zu zwei Zeilen Notiz. */

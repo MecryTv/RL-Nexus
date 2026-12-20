@@ -448,6 +448,21 @@ Dahinter: `services/TryoutService.ts` (Ablauf, Kanal, Info, Knöpfe), `services/
 
 ---
 
+## Team-Info (J-0063)
+
+Ein Info-Kanal je Team mit einer Nachricht des Bots: ein gezeichnetes Bild (Kopf mit Logo, Chips und „heute da“, Kader nach Aufgaben mit Statuspunkt und Rang, Abmeldungen mit Frist - nie mit Grund -, nächste Matchups mit Datumskachel) und zwei Knopfzeilen. Entwurf: `docs/design/team-info-studio.html` (A2) und `team-info-und-kanaele.html` (Kanalstile B1/B2).
+
+- **Einstellungen** stehen unter `settings.info` (`ITeamInfoSettings`, Vorgaben und Säubern in `constants/TeamInfo.ts`). Teil 2 (Dashboard-Reiter) liest und schreibt sie über die bestehende Aktion `settings`.
+- **Ort:** Spalten `teams.info_channel_id` und `teams.info_message_id` (Migration 067). Hat der Bot den Kanal angelegt, steht er auch in `created.infoChannelId` und geht beim Löschen des Teams mit.
+- **Knöpfe:** Abmelden/Zurückmelden tragen `absence:new` und `absence:return` (jeder im Kader; die Antwort ist nur für den Klickenden, die öffentliche Nachricht bleibt). Matchup anlegen/Matchups/Ergebnisse tragen `matchups:infonew|infolist|inforesults:<teamId>` und das Fenster `matchups:infonewform:<teamId>`. Sie sind nur für ENTRY_ROLES im Kader (Captain, Co-Captain, Manager, Coach) und „Server verwalten“; das Recht wird bei jedem Klick und beim Absenden des Fensters neu geprüft. Die Logik liegt in `MatchupService` (Create, ListView, ResultsView).
+- **Abmelde-Panel:** Bei Teams mit Info-Kanal ersetzt die Info-Nachricht das Panel „Verfügbarkeit“ (`AbsenceService.Refresh` räumt es ab), wenn Team-Info an und „Panel ersetzen“ an ist. Teams ohne Info-Kanal behalten das Panel wie bisher.
+- **Pflege:** `TeamInfoService` bearbeitet die Nachricht, sendet neu, wenn sie gelöscht wurde (nur bei Discords „gibt es nicht mehr“), und läuft je Team nacheinander. Aktualisiert wird bei Abmeldung, Matchup-Änderung, Kaderwechsel (alles über `AbsenceService.Refresh`/`MatchupChanged`) und einmal am Tag (Runnable `TeamAbsences`). Serien von Änderungen werden gebündelt: sofort beim ersten Mal, danach höchstens einmal je 60 Sekunden je Team.
+- **Kanalnamen:** Vorlagen für Kategorie, Info-Kanal, Text-Kanal (je mit Variante für geteilte Kategorien) und Voice mit {team} {server} {tag} {dot}. B1 „Klar“ ist der Standard, B2 „E-Sport“ für geteilte Kategorien. Text-Namen sind kanalsicher (klein, „-“), Voice und Kategorie behalten Großschreibung und Leerzeichen. `SetupTeam` (Option `info`) legt den Info-Kanal an, nimmt einen vorhandenen statt eines zweiten und benennt Kanäle, die der Bot angelegt hat, nach den Vorlagen um.
+- **API** (`POST …/api/guild/:id/teams`): `info.preview` (Bild als Data-URL mit ungespeichertem Entwurf), `info.publish` („Jetzt veröffentlichen“), `info.channel` (vorhandenen Textkanal verknüpfen); GET liefert `info` mit Vorgaben, Vorlagen und je Team dem Info-Kanal (Ist/Soll).
+- **Dashboard (Teil 2):** Reiter „Team-Info“ bei „Anzeige“ (`layout/TeamInfoEditor.ts`, eingebunden in `GuildTeams.ts`) in der Studio-Hülle: Fächer Bereiche, Hintergrund (nur Galerie des Servers), Texte, Knöpfe, Vorlagen (Aussehen und Kanalnamen) und Kanal; in der Mitte das Bild über `info.preview`, rechts der Inspektor. Der Reiter ändert `settings.info` im Entwurf der Seite und speichert mit „Speichern“ wie die übrigen Reiter; „Jetzt veröffentlichen“ speichert erst (falls nötig) und ruft `info.publish`. Im Block „Einrichten“ des Team-Editors gibt es den Info-Kanal als Option (`team.setup` mit `info`), solange Team-Info gespeichert an ist und das Team keinen Info-Kanal hat.
+- **Chips im Kopf:** `FitChips` (`builder/TeamInfoCard.ts`) misst vor dem Zeichnen: was nicht mehr in die Breite neben „4/5“ passt, fällt samt allen danach weg, der erste Chip wird bei Bedarf gekürzt.
+- Prüfen: `npm run check:teaminfo` (Bot-Seite, Chips) und `npm run check:dashboard` (Reiter im Bündel, Vorlagen, verlustfreies Speichern).
+
 ## Dashboard
 
 Drei Punkte in der Leiste:

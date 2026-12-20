@@ -99,6 +99,8 @@ import { PrimeDown, PrimeError } from "./PrimeService";
 import { AbsenceSettingsOf } from "../constants/Absences";
 import { TeamMoveOf } from "../constants/TeamMove";
 import { MigrateTryoutMessages, TRYOUT_RESULTS, TryoutOf } from "../constants/Tryout";
+import type { InfoNameKind, ITeamInfoSettings } from "../interfaces/services/teams/ITeamInfo";
+import { TeamInfoOf, UnknownInfoNamePlaceholders, INFO_NAME_KINDS, InfoName, ColorDot } from "../constants/TeamInfo";
 import { CleanDoc } from "../builder/MessageDoc";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
@@ -277,6 +279,22 @@ export function TeamOverwrites(kind: "category" | "text" | "voice", everyoneId: 
         { id: roleId, type: OverwriteType.Role, allow: [view], deny: [] },
         { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [view] },
     ];
+}
+
+/**
+ * Die Rechte des Info-Kanals (J-0063): Den Kanal füllt nur der Bot, alle anderen lesen und drücken die Knöpfe. Mit
+ * Team-Rolle und „privat“ sehen ihn nur Rolle und Bot, sonst alle - schreiben darf in beiden Fällen niemand außer dem Bot.
+ */
+export function InfoOverwrites(everyoneId: string, roleId: string | null, botId: string, closed: boolean): ITeamOverwrite[] {
+    const view = PermissionFlagsBits.ViewChannel;
+    const send = PermissionFlagsBits.SendMessages;
+    const bot: ITeamOverwrite = { id: botId, type: OverwriteType.Member, allow: [view, send, PermissionFlagsBits.AttachFiles], deny: [] };
+
+    if (closed && roleId) {
+        return [bot, { id: roleId, type: OverwriteType.Role, allow: [view], deny: [send] }, { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [view] }];
+    }
+
+    return [bot, { id: everyoneId, type: OverwriteType.Role, allow: [], deny: [send] }];
 }
 
 const OVERWRITE_NAMES = new Map<bigint, "ViewChannel" | "Connect">([
@@ -519,6 +537,7 @@ export function NormalizeTeamSettings(stored: unknown | null): ITeamSettings {
         absences: AbsenceSettingsOf(raw.absences, defaults.absences, ABSENCE_CAP),
         move: TeamMoveOf(raw.move, defaults.move),
         tryout: TryoutOf(MigrateTryoutMessages(raw.tryout), defaults.tryout),
+        info: TeamInfoOf(raw.info, defaults.info),
     };
 }
 
@@ -757,7 +776,28 @@ export default class TeamService {
             absences: AbsenceSettingsOf(raw.absences, previous.absences, ModuleValue("teams", "maxAbsenceDays", guild.id)),
             move: this.CleanMove(guild, raw.move, previous.move),
             tryout: this.CleanTryout(guild, raw.tryout, previous.tryout),
+            info: this.CleanInfo(guild, raw.info, previous.info),
         };
+    }
+
+    /**
+     * Team-Info: Form und Grenzen prüft TeamInfoOf. Hier kommt dazu, was nur der Server weiß: ein eigener
+     * Hintergrund muss ein Bild dieses Servers sein, eigene Namensvorlagen dürfen nur bekannte Platzhalter enthalten.
+     */
+    private CleanInfo(guild: Guild, input: unknown, previous: ITeamInfoSettings): ITeamInfoSettings {
+        const parsed = TeamInfoOf(input, previous);
+        const image = parsed.background.image;
+
+        if (parsed.channel.style === "custom") {
+            for (const kind of INFO_NAME_KINDS) {
+                const unknown = UnknownInfoNamePlaceholders(parsed.channel.names[kind]);
+
+                if (unknown.length) throw new TeamError(`In der Namensvorlage „${kind}“ gibt es ${unknown.map((key) => `{${key}}`).join(", ")} nicht. Erlaubt sind {team}, {server}, {tag} und {dot}.`);
+            }
+        }
+
+        // Nur ein Galerie-Bild dieses Servers (oder keins): sonst bleibt der alte Wert.
+        return image && image !== previous.background.image && !IsImageSource(image, guild.id) ? { ...parsed, background: { ...parsed.background, image: previous.background.image } } : parsed;
     }
 
     /** Tryouts: die zusätzliche Ping-Rolle muss auf diesem Server stehen, sonst gilt keine. */
@@ -983,6 +1023,14 @@ export default class TeamService {
 
         // W-0095: Panel an oder aus, andere Rollen oder Gründe - alle Panels neu.
         if (JSON.stringify(previous.absences) !== JSON.stringify(settings.absences)) void this.client.absenceService.RefreshAll(guild.id).catch(() => undefined);
+
+        // J-0063: Team-Info geändert (Aussehen, Texte, Knöpfe, an/aus, Panel ersetzen): alle Info-Nachrichten neu. Ohne Panel-Ersatz kehrt das Abmelde-Panel zurück.
+        if (JSON.stringify(previous.info) !== JSON.stringify(settings.info)) {
+            void (async () => {
+                await this.client.absenceService.RefreshAll(guild.id, false);
+                await this.client.teamInfoService.RefreshAll(guild.id);
+            })().catch(() => undefined);
+        }
 
         // Andere Rollen je Aufgabe oder das Vergeben frisch an: die Kader bekommen
         // sie gleich. Geht es aus, bleibt jede Rolle, wo sie ist.
@@ -1216,6 +1264,8 @@ export default class TeamService {
         await this.Withdraw(guild, team).catch(() => undefined);
         // W-0095: Das Panel „Verfügbarkeit“ gehört zum Team.
         await this.client.absenceService.DropPanel(guild, id).catch(() => undefined);
+        // J-0063: Die Info-Nachricht auch; der Info-Kanal geht nur mit, wenn der Bot ihn angelegt hat (Demolish).
+        await this.client.teamInfoService.Drop(guild, id).catch(() => undefined);
         // J-0044: Laufende Tryouts verlieren ihre Rechte im Tryout-Kanal, auch wenn er bleibt.
         await this.client.tryoutService.DropTeam(guild, id).catch(() => undefined);
         await this.client.teams.Remove(id);
@@ -1233,13 +1283,14 @@ export default class TeamService {
      * Teams -, nimmt der Bot das statt eines zweiten. Was er selbst anlegt,
      * merkt er sich in `created`; nur das bietet das Löschen zum Mitlöschen an.
      */
-    async SetupTeam(guild: Guild, id: number, input: unknown, actor: GuildMember): Promise<{ team: ITeam; made: string[]; found: string[] }> {
+    async SetupTeam(guild: Guild, id: number, input: unknown, actor: GuildMember): Promise<{ team: ITeam; made: string[]; found: string[]; renamed: string[] }> {
         const raw = IsRecord(input) ? input : {};
-        const want = { role: raw.role === true, category: raw.category === true, text: raw.text === true, voice: raw.voice === true };
-        const rooms = want.category || want.text || want.voice;
+        const want = { role: raw.role === true, category: raw.category === true, text: raw.text === true, voice: raw.voice === true, info: raw.info === true };
+        const rooms = want.category || want.text || want.voice || want.info;
         const me = guild.members.me;
 
         if (!want.role && !rooms) throw new TeamError("Wähle aus, was der Bot anlegen soll.");
+        if (want.info && !(await this.Settings(guild.id)).info.enabled) throw new TeamError("Team-Info ist aus. Schalte sie im Reiter Team-Info ein, dann legt der Bot den Info-Kanal an.");
         if (!me) throw new TeamError("Der Bot ist auf diesem Server gerade nicht greifbar.");
         if (want.role && !me.permissions.has(PermissionFlagsBits.ManageRoles)) throw new TeamError("Dem Bot fehlt „Rollen verwalten“.");
         if (rooms && !me.permissions.has(PermissionFlagsBits.ManageChannels)) throw new TeamError("Dem Bot fehlt „Kanäle verwalten“.");
@@ -1250,8 +1301,16 @@ export default class TeamService {
         const created = structuredClone(before.created);
         const channels = structuredClone(before.channels);
         const closed = rooms && raw.private !== false;
+        // J-0063: Mit Team-Info heißen Kategorie, Text, Info und Voice nach den Namensvorlagen (B1/B2) - und vorhandene Kanäle des Bots werden umbenannt.
+        const infoNames = settings.info.enabled || want.info;
+        const values = this.client.teamInfoService.NameValues(guild, before);
+        const wanted = {
+            category: infoNames ? InfoName("category", settings.info.channel.names.category, values) : name,
+            voice: infoNames ? InfoName("voice", settings.info.channel.names.voice, values) : name,
+        };
         const made: string[] = [];
         const found: string[] = [];
+        const renamed: string[] = [];
         const reason = `RL Team-Übersicht: ${name}`;
         let roleId = before.roleId && guild.roles.cache.has(before.roleId) ? before.roleId : null;
 
@@ -1287,11 +1346,14 @@ export default class TeamService {
             if (category?.type !== ChannelType.GuildCategory) category = undefined;
 
             if (want.category && !category) {
-                category = guild.channels.cache.find((channel) => channel.type === ChannelType.GuildCategory && channel.name.toLowerCase() === name.toLowerCase());
+                // Eine Kategorie mit dem alten Namen (Teamname) oder dem der Vorlage gibt es schon: die wird genommen, nicht eine zweite angelegt.
+                category = guild.channels.cache.find(
+                    (channel) => channel.type === ChannelType.GuildCategory && [name.toLowerCase(), wanted.category.toLowerCase()].includes(channel.name.toLowerCase())
+                );
 
                 if (category) found.push(`Kategorie ${category.name}`);
                 else {
-                    category = await guild.channels.create({ name, type: ChannelType.GuildCategory, permissionOverwrites: overwrites("category"), reason });
+                    category = await guild.channels.create({ name: wanted.category, type: ChannelType.GuildCategory, permissionOverwrites: overwrites("category"), reason });
                     created.categoryId = category.id;
                     made.push(`Kategorie ${category.name}`);
                 }
@@ -1304,9 +1366,15 @@ export default class TeamService {
             const near = (channel: GuildBasedChannel): boolean => !parent || channel.parentId === parent;
             const alive = (ids: string[]): string[] => ids.filter((channelId) => guild.channels.cache.has(channelId));
 
+            // Geteilt heißt: Die Kategorie gehört nicht dem Team allein - dann tragen die Namen das Kürzel (Entwurf B).
+            const asTeam: ITeam = { ...before, channels };
+            const textName = infoNames ? this.client.teamInfoService.ChannelName(guild, asTeam, teams, settings.info, "text") : name;
+
             if (want.text && !alive(channels.textIds).length) {
-                const same = guild.channels.cache.find((channel) => channel.type === ChannelType.GuildText && channel.name === TextName(name) && near(channel));
-                const text = same ?? (await guild.channels.create({ name, type: ChannelType.GuildText, parent, permissionOverwrites: overwrites("text"), reason }));
+                const same = guild.channels.cache.find(
+                    (channel) => channel.type === ChannelType.GuildText && [TextName(name), textName].includes(channel.name) && near(channel)
+                );
+                const text = same ?? (await guild.channels.create({ name: textName, type: ChannelType.GuildText, parent, permissionOverwrites: overwrites("text"), reason }));
 
                 if (same) found.push(`#${same.name}`);
                 else {
@@ -1319,9 +1387,9 @@ export default class TeamService {
 
             if (want.voice && !alive(channels.voiceIds).length) {
                 const same = guild.channels.cache.find(
-                    (channel) => channel.type === ChannelType.GuildVoice && channel.name.toLowerCase() === name.toLowerCase() && near(channel)
+                    (channel) => channel.type === ChannelType.GuildVoice && [name.toLowerCase(), wanted.voice.toLowerCase()].includes(channel.name.toLowerCase()) && near(channel)
                 );
-                const voice = same ?? (await guild.channels.create({ name, type: ChannelType.GuildVoice, parent, permissionOverwrites: overwrites("voice"), reason }));
+                const voice = same ?? (await guild.channels.create({ name: wanted.voice, type: ChannelType.GuildVoice, parent, permissionOverwrites: overwrites("voice"), reason }));
 
                 if (same) found.push(`🔊 ${same.name}`);
                 else {
@@ -1330,6 +1398,47 @@ export default class TeamService {
                 }
 
                 channels.voiceIds = [voice.id];
+            }
+
+            // J-0063: Der Info-Kanal. Gibt es ihn (verknüpft) oder einen mit dem Namen in der Kategorie, wird er genommen - nie ein zweiter.
+            if (want.info) {
+                const infoName = this.client.teamInfoService.ChannelName(guild, asTeam, teams, settings.info, "info");
+                const stored = await this.client.teamInfoService.Channel(guild, id);
+                const same = stored ?? guild.channels.cache.find((channel) => channel.type === ChannelType.GuildText && channel.name === infoName && near(channel));
+                const info =
+                    same ??
+                    (await guild.channels.create({ name: infoName, type: ChannelType.GuildText, parent, permissionOverwrites: InfoOverwrites(guild.id, roleId, me.id, closed), reason }));
+
+                if (same) {
+                    found.push(`#${same.name}`);
+
+                    if (same.name !== infoName && created.infoChannelId === same.id) {
+                        await same.setName(infoName, reason);
+                        renamed.push(infoName);
+                    }
+                } else {
+                    created.infoChannelId = info.id;
+                    made.push(`#${info.name}`);
+                }
+
+                await this.client.teams.SetInfoPanel(id, info.id, stored?.id === info.id ? (await this.client.teams.InfoPanel(id)).messageId : null);
+            }
+
+            // J-0063: Vorhandene Kanäle, die der Bot angelegt hat (oder die noch den alten Namen tragen), heißen jetzt nach den Vorlagen - umbenannt statt neu angelegt.
+            if (infoNames) {
+                const rename = async (channelId: string | null | undefined, legacy: string[], to: string) => {
+                    const channel = channelId ? guild.channels.cache.get(channelId) : undefined;
+
+                    if (!channel || channel.name === to) return;
+                    if (!(created.textIds.includes(channel.id) || created.voiceIds.includes(channel.id) || created.categoryId === channel.id || legacy.includes(channel.name.toLowerCase()))) return;
+
+                    await channel.setName(to, reason);
+                    renamed.push(to);
+                };
+
+                if (want.category) await rename(channels.categoryId, [name.toLowerCase()], wanted.category);
+                if (want.text) await rename(channels.textIds[0], [TextName(name)], textName);
+                if (want.voice) await rename(channels.voiceIds[0], [name.toLowerCase()], wanted.voice);
             }
         } catch (error) {
             if (error instanceof TeamError) throw error;
@@ -1360,9 +1469,12 @@ export default class TeamService {
         if (team.roleId !== before.roleId) this.Reassign(guild, settings, teams, teams.map((entry) => (entry.id === id ? team : entry)));
         await this.Refresh(guild, team).catch(() => undefined);
 
-        if (made.length) logger.user(`🛡️ Für ${name} auf ${guild.id} angelegt: ${made.join(", ")}`);
+        // J-0063: Das Abmelde-Panel weicht der Info-Nachricht, die Info-Nachricht kommt in den neuen Kanal.
+        if (want.info) await this.client.absenceService.Refresh(guild.id, [id]).catch(() => undefined);
 
-        return { team, made, found };
+        if (made.length || renamed.length) logger.user(`🛡️ Für ${name} auf ${guild.id} angelegt: ${made.join(", ") || "-"}${renamed.length ? `; umbenannt: ${renamed.join(", ")}` : ""}`);
+
+        return { team, made, found, renamed };
     }
 
     /**
@@ -1427,7 +1539,7 @@ export default class TeamService {
         const reason = "RL Team-Übersicht: Team gelöscht";
 
         if (cleanup.channels) {
-            for (const channelId of [...created.textIds, ...created.voiceIds, ...(created.tryoutChannelId ? [created.tryoutChannelId] : [])]) {
+            for (const channelId of [...created.textIds, ...created.voiceIds, ...(created.tryoutChannelId ? [created.tryoutChannelId] : []), ...(created.infoChannelId ? [created.infoChannelId] : [])]) {
                 await guild.channels.cache.get(channelId)?.delete(reason).catch(() => undefined);
             }
 

@@ -261,6 +261,20 @@ export default class Team extends Model<ITeamRow> {
         await this.Update([id], { message_id: messageId });
     }
 
+    /** J-0063: wo die Info-Nachricht des Teams steht (Spalten aus Migration 067). */
+    async InfoPanel(id: number): Promise<{ channelId: string | null; messageId: string | null }> {
+        const row = await this.db.One<{ info_channel_id: string | null; info_message_id: string | null }>(
+            `SELECT info_channel_id, info_message_id FROM \`${this.Table}\` WHERE id = ? LIMIT 1`,
+            [id]
+        );
+
+        return { channelId: row?.info_channel_id ?? null, messageId: row?.info_message_id ?? null };
+    }
+
+    async SetInfoPanel(id: number, channelId: string | null, messageId: string | null): Promise<void> {
+        await this.db.Write(`UPDATE \`${this.Table}\` SET info_channel_id = ?, info_message_id = ? WHERE id = ?`, [channelId, messageId, id]);
+    }
+
     async Remove(id: number): Promise<void> {
         await this.Delete(id);
     }

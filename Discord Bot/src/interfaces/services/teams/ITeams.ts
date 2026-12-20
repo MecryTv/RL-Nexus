@@ -5,8 +5,9 @@ import { ITeamOrder } from "../../../constants/TeamOrder";
 import { IAbsenceSettings } from "./IAbsences";
 import { ITeamMoveSettings } from "./ITeamMove";
 import { ITryoutSettings } from "./ITryout";
+import { ITeamInfoSettings } from "./ITeamInfo";
 
-export type { ITeamMoveSettings, ITryoutSettings };
+export type { ITeamInfoSettings, ITeamMoveSettings, ITryoutSettings };
 
 /**
  * RL Team-Übersicht: Kader eines Servers, gegliedert in Gruppen, angezeigt in
@@ -158,6 +159,8 @@ export interface ITeamCreated {
     voiceIds: string[];
     /** J-0044: der Tryout-Kanal, falls der Bot es selbst angelegt hat - nur das löscht das Team mit. */
     tryoutChannelId?: string | null;
+    /** J-0063: der Info-Kanal, falls der Bot ihn selbst angelegt hat - nur das löscht das Team mit. */
+    infoChannelId?: string | null;
 }
 
 export interface ITeam {
@@ -260,6 +263,8 @@ export interface ITeamSettings {
     move: ITeamMoveSettings;
     /** J-0044: Tryouts. */
     tryout: ITryoutSettings;
+    /** J-0063: Team-Info (Info-Kanal je Team mit Bildkarte und Knöpfen). */
+    info: ITeamInfoSettings;
 }
 
 /** Was eine Karte über ein Team weiß, nachdem gerechnet wurde. */

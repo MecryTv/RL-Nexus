@@ -22,6 +22,7 @@ import { DefaultTeamOrder } from "./TeamOrder";
 import { DefaultAbsenceSettings } from "./Absences";
 import { DefaultTeamMove } from "./TeamMove";
 import { DefaultTryout } from "./Tryout";
+import { DefaultTeamInfo } from "./TeamInfo";
 
 /**
  * RL Team-Übersicht: Grenzen, Beschriftungen und die Vorgaben. Siehe docs/Teams.md.
@@ -308,6 +309,7 @@ export function DefaultTeamSettings(): ITeamSettings {
         absences: DefaultAbsenceSettings(),
         move: DefaultTeamMove(),
         tryout: DefaultTryout(),
+        info: DefaultTeamInfo(),
     };
 }
 
@@ -319,7 +321,7 @@ export function EmptyChannels(): ITeamChannels {
 }
 
 export function EmptyCreated(): ITeamCreated {
-    return { roleId: null, categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null };
+    return { roleId: null, categoryId: null, textIds: [], voiceIds: [], tryoutChannelId: null, infoChannelId: null };
 }
 
 export function EmptyPeaks(): Record<PlaylistSlot, number | null> {
