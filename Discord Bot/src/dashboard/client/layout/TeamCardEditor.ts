@@ -231,9 +231,9 @@ export function teamCardEditor(options: ICardEditorOptions): { node: HTMLElement
         const paint = (): void => {
             box.replaceChildren(
                 ...links.map((link, index) => {
-                    const label = el("input", "text");
-                    const url = el("input", "text");
-                    const remove = button("iconbtn is-danger", icon("#i-trash"));
+                    const label = el("input", "text tmlink__label");
+                    const url = el("input", "text tmlink__url");
+                    const remove = button("iconbtn is-danger tmlink__remove", icon("#i-trash"));
 
                     label.type = "text";
                     label.maxLength = options.limits.linkLabel;
@@ -270,7 +270,7 @@ export function teamCardEditor(options: ICardEditorOptions): { node: HTMLElement
                               add.addEventListener("click", () => {
                                   links.push({ label: "", url: "" });
                                   paint();
-                                  box.querySelectorAll<HTMLInputElement>(".tmlink input")[links.length * 2 - 2]?.focus();
+                                  box.querySelector<HTMLInputElement>(".tmlink:last-of-type .tmlink__label")?.focus();
                               });
 
                               return add;
