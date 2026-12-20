@@ -614,6 +614,24 @@ export default class DashboardApiTeams extends Route {
                 return { ok: true };
             }
 
+            // J-0065: „Kanäle angleichen“: fehlende Info-Kanäle anlegen, Namen der Bot-Kanäle nach den Vorlagen (nur bei Abweichung). id (Team-ID): nur dieses Team. Das Ergebnis je Team steht in teams, der neue Stand in channels.
+            case "info.sync": {
+                const only = body.id !== undefined && body.id !== null;
+
+                if (only && !(await service.Teams(guild.id)).some((entry) => entry.id === id)) throw new TeamError("Dieses Team gibt es nicht.");
+
+                const settings = await service.Settings(guild.id);
+
+                if (!settings.info.enabled) throw new TeamError("Team-Info ist aus. Schalte sie ein und speichere, dann legt der Bot die Info-Kanäle an.");
+
+                const result = await service.SyncInfoChannels(guild, only ? [id] : undefined);
+                const teams = await service.Teams(guild.id);
+
+                logger.user(`📌 Info-Kanäle auf ${guild.id} angeglichen (${result.created} neu, ${result.renamed} umbenannt, von ${actor.id})`);
+
+                return { ok: true, ...result, channels: (await this.InfoState(guild, teams, settings)).channels };
+            }
+
             case "categories.save":
                 return { ok: true, groups: await service.SaveCategories(guild, body.categories, body.publish !== false) };
 

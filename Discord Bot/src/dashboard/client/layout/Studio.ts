@@ -39,6 +39,8 @@ export interface IStudioOptions {
     mirror?: () => HTMLButtonElement | null;
     /** Weitere Knöpfe rechts in der Leiste. */
     extra?: HTMLElement[];
+    /** J-0064: alle Fächer untereinander in einer festen Spalte links statt einer Leiste mit Aufklappfach. */
+    stacked?: boolean;
 }
 
 export type StudioZoom = "fit" | 1 | 1.5;
@@ -50,9 +52,10 @@ export interface IStudio {
     setHistory(canUndo: boolean, canRedo: boolean): void;
     setDirty(dirty: boolean): void;
     openPanel(id: string | null): void;
-    refreshPanel(): void;
+    /** Gestapelt: nur das Fach mit dieser Kennung neu füllen (ohne Kennung alle). Sonst das offene Fach. */
+    refreshPanel(id?: string): void;
     /** Plan 42: andere Fächer links - etwa für die eigene Art einer Nachricht. Das offene Fach schließt. */
-    setPanels(panels: IStudioPanel[]): void;
+    setPanels(panels: IStudioPanel[], stacked?: boolean): void;
     panel(): string | null;
     snap(): boolean;
     grid(): boolean;
@@ -150,6 +153,8 @@ export function studio(host: HTMLElement, options: IStudioOptions): IStudio {
     const inspector = el("aside", "sto__insp");
     const top = el("div", "sto__top", el("span", "sto__title", options.title));
     const root = el("div", "sto", top, rail, fly, canvas, inspector);
+    let stacked = Boolean(options.stacked);
+    const sections = new Map<string, HTMLElement>();
 
     rail.setAttribute("aria-label", "Fächer");
     inspector.setAttribute("aria-label", "Einstellungen");
@@ -267,6 +272,9 @@ export function studio(host: HTMLElement, options: IStudioOptions): IStudio {
     function buildRail(): void {
         railButtons.clear();
         rail.replaceChildren();
+        root.classList.toggle("is-stack", stacked);
+
+        if (stacked) return;
 
         for (const panel of panels) {
             const tab = button("sto-rail", icon(panel.icon), el("span", "", panel.label));
@@ -279,7 +287,42 @@ export function studio(host: HTMLElement, options: IStudioOptions): IStudio {
 
     buildRail();
 
+    /** J-0064: gestapelt steht jedes Fach als Abschnitt in der Spalte, alle zugleich. */
+    function paintStack(only?: string): void {
+        const list = panels.filter((entry) => entry.render);
+
+        if (!only || !sections.size) {
+            sections.clear();
+            fly.replaceChildren(
+                ...list.map((entry) => {
+                    const section = el("section", "sto-stack__sec");
+
+                    section.setAttribute("aria-label", entry.label);
+                    sections.set(entry.id, section);
+                    entry.render!(section);
+
+                    return section;
+                })
+            );
+
+            return;
+        }
+
+        const section = sections.get(only);
+
+        if (section) panels.find((entry) => entry.id === only)?.render?.(section);
+    }
+
     function openPanel(id: string | null): void {
+        if (stacked) {
+            open = null;
+            root.classList.add("is-fly");
+            paintStack();
+            options.onPanel?.(null);
+
+            return;
+        }
+
         open = id;
 
         for (const [panelId, tab] of railButtons) tab.setAttribute("aria-pressed", String(panelId === id));
@@ -322,9 +365,10 @@ export function studio(host: HTMLElement, options: IStudioOptions): IStudio {
             else dirtyStudios.delete(root);
         },
         openPanel,
-        refreshPanel: () => openPanel(open),
-        setPanels(next) {
+        refreshPanel: (id) => (stacked ? paintStack(id) : openPanel(open)),
+        setPanels(next, stackedNext = false) {
             panels = next;
+            stacked = stackedNext;
             buildRail();
             openPanel(null);
         },

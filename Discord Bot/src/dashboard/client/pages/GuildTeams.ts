@@ -32,7 +32,7 @@ import { DefaultTeamOrder, IOrderFacts, ITeamOrder, OrderTeams, TEAM_ORDER_BY, T
 import { TrackerURL } from "../../../constants/Prime.js";
 import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, FillMove, MOVE_FOOTER_MAX, MOVE_MAX_PINGS, MOVE_PLACEHOLDERS, MOVE_TEXT_MAX, MoveMessageKind, MoveMessagesOf, MoveMinutes } from "../../../constants/TeamMove.js";
 import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
-import type { ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
+import type { IInfoSyncTeam, ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
 import { clickSound } from "../core/Sound.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
@@ -258,7 +258,7 @@ export function renderTeamMove(guildId: string): void {
 }
 
 /** Was Teams oder Kategorien ändert - danach lädt der andere Abschnitt nach (siehe mount). */
-const TEAM_WRITES = new Set(["settings", "categories.save", "group.create", "group.save", "group.delete", "team.create", "team.save", "team.delete", "team.setup", "info.channel"]);
+const TEAM_WRITES = new Set(["settings", "categories.save", "group.create", "group.save", "group.delete", "team.create", "team.save", "team.delete", "team.setup", "info.channel", "info.sync"]);
 const TEAMS_CHANGED = "rlnexus:teams-changed";
 
 const MOUNTS = {
@@ -2836,6 +2836,23 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
 
                 toast("info", answer.made.length ? "Angelegt" : "Verknüpft", [answer.made.length ? `Neu: ${answer.made.join(", ")}` : "", answer.found.length ? `Schon da, jetzt verknüpft: ${answer.found.join(", ")}` : ""].filter(Boolean).join(" · ") || "Es fehlte nichts.");
                 await reload();
+            },
+            sync: async () => {
+                if (dirty && !(await persist())) return null;
+
+                const answer = await call<{ created: number; renamed: number; problems: string[]; teams: IInfoSyncTeam[] }>("", { action: "info.sync" });
+
+                if (!answer) return null;
+
+                const parts = [answer.created ? `${answer.created} Info-Kanal${answer.created === 1 ? "" : "e"} angelegt` : "", answer.renamed ? `${answer.renamed} Name${answer.renamed === 1 ? "" : "n"} angepasst` : ""].filter(Boolean);
+
+                toast("info", "Kanäle angeglichen", parts.join(" · ") || "Alles war schon auf dem Stand.");
+
+                if (answer.problems.length) toast("warn", "Nicht alles geklappt", answer.problems.join(" "));
+
+                await reload();
+
+                return answer.teams;
             },
         });
         const infoArea = el(
