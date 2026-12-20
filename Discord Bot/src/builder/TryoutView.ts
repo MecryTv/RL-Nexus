@@ -10,9 +10,8 @@ import {
     FillTryout,
     FirstText,
     TRYOUT_ACCENTS,
-    TRYOUT_COMMAND_RIGHTS,
+    TRYOUT_CHANNEL_KICKER,
     TRYOUT_QUICK,
-    TRYOUT_CHANNEL_RULE,
     TRYOUT_NAME_HINTS,
     TRYOUT_NAME_KINDS,
     TRYOUT_NAME_LABELS,
@@ -34,6 +33,7 @@ import {
     TRYOUT_PREFIX,
     TRYOUT_REASON_MAX,
     TRYOUT_RESULTS,
+    TRYOUT_RESULT_ACCENTS,
     TRYOUT_RESULT_ICONS,
     TRYOUT_RESULT_LABELS,
     TRYOUT_TAKEOVER_DEFAULT,
@@ -53,7 +53,7 @@ import {
 } from "../constants/Tryout";
 import type { IMessageDoc } from "../interfaces/builder/IMessageDoc";
 import type { ITryoutEntry, ITryoutNames, ITryoutPings, ITryoutSettings, TryoutMessageKind, TryoutResult } from "../interfaces/services/teams/ITryout";
-import { TRYOUT_LEADERS, type ITryoutMentions } from "../services/teams/Tryout";
+import type { ITryoutMentions } from "../services/teams/Tryout";
 
 /**
  * Tryouts (J-0044): die Nachrichten im Kanal und im Thread (Banner-Bild plus Container, Entwurf
@@ -204,7 +204,7 @@ export function ChannelBanner(look: IChannelLook, settings: Pick<ITryoutSettings
     const values = ChannelValues(look, true);
 
     return {
-        kicker: "Team · Probetraining",
+        kicker: TRYOUT_CHANNEL_KICKER,
         title: FillTryout(message.imageTitle, values),
         subtitle: FillTryout(message.imageSubtitle, values),
         accent: message.doc.accent ?? TRYOUT_ACCENTS.channel,
@@ -220,15 +220,15 @@ export function ThreadBanner(look: ITryoutLook, settings: Pick<ITryoutSettings, 
     const values = TryoutValues(look, true);
 
     return {
-        kicker: `Probetraining · ${look.teamName}`,
+        kicker: `Tryout seit ${values.since}`,
         // Eigene Texte gelten (mit Platzhaltern); ein leerer Text im Bild heißt Standard.
         title: FillTryout(message.imageTitle, values).trim() || FillTryout(fallback.imageTitle, values),
         subtitle: FillTryout(message.imageSubtitle, values).trim() || FillTryout(fallback.imageSubtitle, values),
         accent: message.doc.accent ?? TRYOUT_ACCENTS.thread,
         count: null,
         avatar: message.showAvatar ? { name: look.userName, url: look.userAvatar } : null,
-        // Variante A „Banner links“: rechts das Team und der Tag des Tryouts („Tag 1“ am Starttag).
-        side: { label: "Team", value: look.teamName, note: `Tag ${Math.max(1, Math.floor((Date.now() - look.since) / 86_400_000) + 1)}` },
+        // C2: rechts „TAG n“ (Tag des Tryouts, am Starttag 1).
+        side: { label: "Tag", value: String(Math.max(1, Math.floor((Date.now() - look.since) / 86_400_000) + 1)), note: null },
     };
 }
 
@@ -252,40 +252,16 @@ async function Card(client: BotClient, doc: IMessageDoc, accent: string, values:
     return { card, files };
 }
 
-/** Der feste Teil der Kanal-Nachricht (J-0055): Regel, Befehle, Tabelle „Wer darf was“ und die Schnellknöpfe. Nicht im Studio änderbar. */
+/** Der feste Teil der Kanal-Nachricht (J-0059, C2): nur noch die Schnellknöpfe. Nicht im Studio änderbar. */
 export interface ITryoutFixedPart {
-    /** Die beiden Textbausteine. */
-    commands: string;
-    rights: string;
     /** Die Knöpfe der Reihe. */
     buttons: { customId: string; label: string; tone: "primary" | "secondary" }[];
-    /** Wie viele Zeichen die Texte brauchen (so viel hält die Nachricht für sie frei). */
-    chars: number;
-    /** Wie viele Komponenten der Teil braucht: 3 Trenner, 2 Texte, die Reihe samt ihren Knöpfen. */
+    /** Wie viele Komponenten der Teil braucht: die Reihe samt ihren Knöpfen. */
     cost: number;
 }
 
-const LEADER_NAMES: Record<string, string> = { captain: "Captain", cocaptain: "Co-Captain", manager: "Manager" };
-
-/** Der Befehlsblock und die Tabelle entstehen aus TRYOUT_COMMAND_RIGHTS; /matchup und der Matchup-Knopf nur bei aktivem Modul „matchups“. */
+/** Die Knopfreihe: Tryout anlegen, Laufende Tryouts, Abmelden; der Matchup-Knopf nur bei aktivem Modul „matchups“. */
 export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFixedPart {
-    const active = TRYOUT_COMMAND_RIGHTS.filter((entry) => !entry.module || (entry.module === "matchups" && options.matchups === true));
-    const code = (entries: typeof active) => entries.map((entry) => `\`${entry.command}\``).join(" ");
-    const own = active.filter((entry) => !entry.team);
-    const team = active.filter((entry) => entry.team);
-    const leaders = TRYOUT_LEADERS.map((role) => LEADER_NAMES[role]).join(", ").replace(/, ([^,]*)$/, " und $1");
-    const creators = active.filter((entry) => entry.creator);
-    const commands = [
-        `### Befehle\n**${TRYOUT_CHANNEL_RULE}**`,
-        ...own.map((entry) => `\`${entry.command}\` ${entry.text}`),
-        `Fürs Team: ${code(team)}`,
-    ].join("\n");
-    const rights = [
-        "### Wer darf was",
-        `✅ **Kader und Server-Team:** ${code(active.filter((entry) => !entry.lead))}`,
-        `🛡️ **Nur ${leaders} und Server-Team:** ${code(active.filter((entry) => entry.lead))}`,
-        `-# Kader: Spieler, Ersatz, Trial, Coach.${creators.length ? ` ${creators.map((entry) => `\`${entry.command}\``).join(" und ")} darf auch, wer das Tryout angelegt hat.` : ""}`,
-    ].join("\n");
     const buttons: ITryoutFixedPart["buttons"] = [
         { customId: TRYOUT_QUICK.new, label: "➕ Tryout anlegen", tone: "primary" },
         { customId: TRYOUT_QUICK.list, label: "📋 Laufende Tryouts", tone: "secondary" },
@@ -293,13 +269,13 @@ export function TryoutFixedPart(options: { matchups?: boolean } = {}): ITryoutFi
         ...(options.matchups ? [{ customId: TRYOUT_QUICK.matchups, label: "⚔ Matchups", tone: "secondary" as const }] : []),
     ];
 
-    return { commands, rights, buttons, chars: commands.length + rights.length, cost: 3 + 2 + 1 + buttons.length };
+    return { buttons, cost: 1 + buttons.length };
 }
 
 /**
- * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio, danach der feste Teil (Regel, Befehle, Tabelle, Schnellknöpfe) - ohne Ping.
- * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift. Der feste Teil hat Platz reserviert
- * (Komponenten und Zeichen): was das Studio zu viel hat, fällt weg, nie der feste Teil. matchups: ist das Modul „matchups“ an.
+ * Die Kanal-Nachricht: Banner, dann die Bausteine aus dem Studio, danach nur die Schnellknöpfe - ohne Ping.
+ * image: das gezeichnete Banner; null (nicht zeichenbar): der Bildtitel als Überschrift. Die Knopfreihe hat Platz reserviert:
+ * was das Studio zu viel hat, fällt weg, nie die Knöpfe. matchups: ist das Modul „matchups“ an.
  */
 export async function TryoutChannelMessage(client: BotClient, look: IChannelLook, settings: Pick<ITryoutSettings, "messages">, image: Buffer | null = null, ephemeral = false, options: { matchups?: boolean } = {}): Promise<ITryoutPayload> {
     const message = settings.messages.channel;
@@ -311,16 +287,13 @@ export async function TryoutChannelMessage(client: BotClient, look: IChannelLook
         TRYOUT_ACCENTS.channel,
         ChannelValues(look, false),
         (head) => {
-            // Die Zeichen des festen Teils bleiben frei, auch wenn das Studio-Dokument sehr lang ist (Discord: 4000 je Nachricht).
-            head.holdText(fixed.chars);
-
             if (image) head.image(`attachment://${TRYOUT_CHANNEL_IMAGE}`, `${FillTryout(message.imageTitle, plain)} ${FillTryout(message.imageSubtitle, plain)}`.trim() || "Tryouts");
             else head.heading(FillTryout(message.imageTitle, plain) || "Tryouts", 3);
         },
         fixed.cost
     );
 
-    card.releaseText(fixed.chars).separator().text(fixed.commands).separator().text(fixed.rights).separator().buttons(...fixed.buttons);
+    card.buttons(...fixed.buttons);
 
     return Payload(card, { ephemeral, image: { buffer: image, name: TRYOUT_CHANNEL_IMAGE }, files });
 }
@@ -358,11 +331,23 @@ export async function TryoutThreadMessage(client: BotClient, look: ITryoutLook, 
     return Payload(card, { users: ping ? look.mentions.users : [], roles: ping ? look.mentions.roles : [], lead: Lead(look.mentions) || undefined, ephemeral: options.ephemeral, image: { buffer: image, name: TRYOUT_THREAD_IMAGE }, files });
 }
 
-/** Der Abschluss im Thread, ohne Knopf und ohne Ping: nur die Bausteine aus dem Studio. */
+/**
+ * Der Abschluss im Thread, ohne Bild, Knopf und Ping (J-0059): der Text des Ergebnisses (look.result) mit seiner Farbe.
+ * Fehlt der Text für das Ergebnis (oder hat das Tryout keins), gilt das graue Standard-Dokument.
+ */
 export async function TryoutClosingMessage(client: BotClient, look: ITryoutLook, settings: Pick<ITryoutSettings, "messages">): Promise<ITryoutPayload> {
-    const { card, files } = await Card(client, settings.messages.closing.doc, TRYOUT_ACCENTS.closing, TryoutValues(look), null, 0);
+    const { doc, accent } = ClosingDoc(settings.messages.closing, look.result ?? null);
+    const { card, files } = await Card(client, doc, accent, TryoutValues(look), null, 0);
 
     return Payload(card, { files });
+}
+
+/** Welches Dokument und welche Farbe der Abschluss nimmt: der Text zum Ergebnis, sonst das graue Standard-Dokument. */
+export function ClosingDoc(closing: ITryoutSettings["messages"]["closing"], result: TryoutResult | null): { doc: IMessageDoc; accent: string } {
+    const own = result ? closing.results?.[result] : undefined;
+
+    // Ein Ergebnis-Text ohne eigene Farbe nimmt die Farbe des Ergebnisses.
+    return own ? { doc: own, accent: own.accent ?? TRYOUT_RESULT_ACCENTS[result!] } : { doc: closing.doc, accent: closing.doc.accent ?? TRYOUT_ACCENTS.closing };
 }
 
 /** Ein Hinweis, nur für die Person. */

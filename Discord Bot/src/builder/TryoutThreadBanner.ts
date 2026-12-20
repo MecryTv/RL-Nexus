@@ -3,15 +3,15 @@ import { RegisterFonts } from "./RankCard";
 import { Avatar, Fit, Frame, H, ITryoutBannerInput, Rgb, SCALE, W } from "./TryoutCard";
 
 /**
- * Das Banner der Thread-Nachricht (J-0044), Variante A „Banner links“ (design/thread-nachricht-a.html).
+ * Das Banner der Thread-Nachricht (J-0044), Entwurf C2 „kompakt“ (docs/design/tryout-nachrichten-c2.html).
  * Bewusst eine eigene Datei: Das Aussehen lässt sich hier austauschen, ohne Daten, Pings,
  * Platzhalter oder den Dienst anzufassen. Der Vertrag bleibt RenderTryoutThreadBanner(ITryoutBannerInput)
  * → PNG; TryoutService nimmt jede Funktion mit dieser Form (dritter Konstruktor-Parameter).
  * Wirft bei einem Fehler - der Aufrufer sendet dann die Nachricht ohne Bild.
  *
- * Links der große Avatar mit Ring in der Akzentfarbe (input.avatar; null: aus), daneben die Zeile,
- * der Name (Titel, in Großbuchstaben) und „Tryout seit …“ (Untertitel). Rechts der Block input.side
- * (Team, Tag); fehlt er, wird der Platz dem Text gegeben.
+ * Links der große Avatar mit Ring in der Akzentfarbe (input.avatar; null: aus), daneben die Kopfzeile
+ * („Tryout seit …“, Großbuchstaben), der Name (Titel, wie er ist) und das Team (Untertitel). Rechts die Zahl
+ * input.side.value mit input.side.label darunter („TAG 6“); fehlt der Block, wird der Platz dem Text gegeben.
  */
 export async function RenderTryoutThreadBanner(input: ITryoutBannerInput): Promise<Buffer> {
     await RegisterFonts();
@@ -25,7 +25,7 @@ export async function RenderTryoutThreadBanner(input: ITryoutBannerInput): Promi
 
     const radius = 84;
     const left = input.avatar ? 2 * radius + 78 : 48;
-    const right = input.side ? 300 : 48;
+    const right = input.side ? 240 : 48;
     const room = W - left - right;
 
     if (input.avatar) {
@@ -52,25 +52,19 @@ export async function RenderTryoutThreadBanner(input: ITryoutBannerInput): Promi
     ctx.fillText(Fit(ctx, input.kicker.toUpperCase(), room, (size) => `700 ${size}px Rajdhani, sans-serif`, 22), left, 108);
 
     ctx.fillStyle = "#fff";
-    ctx.fillText(Fit(ctx, input.title.toUpperCase(), room, (size) => `800 ${size}px Oxanium, sans-serif`, 72, 30), left, 184);
+    ctx.fillText(Fit(ctx, input.title, room, (size) => `800 ${size}px Oxanium, sans-serif`, 72, 30), left, 184);
 
     ctx.fillStyle = "#c9cfd9";
     ctx.fillText(Fit(ctx, input.subtitle, room, (size) => `600 ${size}px Rajdhani, sans-serif`, 32), left, 232);
 
     if (input.side) {
-        const x = W - 150;
+        const x = W - 130;
 
         ctx.textAlign = "center";
-        ctx.fillStyle = "#a8b0bc";
-        ctx.fillText(Fit(ctx, input.side.label.toUpperCase(), 220, (size) => `600 ${size}px Rajdhani, sans-serif`, 22), x, 124);
         ctx.fillStyle = "#fff";
-        ctx.fillText(Fit(ctx, input.side.value, 240, (size) => `800 ${size}px Oxanium, sans-serif`, 44, 20), x, 176);
-
-        if (input.side.note) {
-            ctx.fillStyle = "#a8b0bc";
-            ctx.fillText(Fit(ctx, input.side.note.toUpperCase(), 220, (size) => `600 ${size}px Rajdhani, sans-serif`, 22), x, 218);
-        }
-
+        ctx.fillText(Fit(ctx, input.side.value, 170, (size) => `800 ${size}px Oxanium, sans-serif`, 76, 30), x, 168);
+        ctx.fillStyle = "#a8b0bc";
+        ctx.fillText(Fit(ctx, input.side.label.toUpperCase(), 170, (size) => `600 ${size}px Rajdhani, sans-serif`, 22), x, 206);
         ctx.textAlign = "left";
     }
 

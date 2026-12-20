@@ -43,6 +43,7 @@ import {
     TRYOUT_IMAGE_SUBTITLE_MAX,
     TRYOUT_IMAGE_TITLE_MAX,
     TRYOUT_KINDS,
+    TRYOUT_RESULTS,
     TRYOUT_MAX_PINGS,
     TRYOUT_PLACEHOLDERS,
     TRYOUT_TEAM_PINGS,
@@ -269,6 +270,28 @@ export function CheckTryout(input: unknown, guildId?: string): void {
     const names: Record<string, string> = { title: "Der Titel", imageTitle: "Der Bildtitel", imageSubtitle: "Der Bild-Untertitel", text: "Der Text", steps: "Der Ablauf", footer: "Die Fußzeile" };
     const BLOCK_TYPES = ["text", "image", "separator", "section"];
 
+    /** Ein Studio-Dokument: Bausteine, Farbe und Gesamtlänge. */
+    const CheckDoc = (input: unknown): void => {
+        if (input === null || typeof input !== "object" || Array.isArray(input) || !Array.isArray((input as { blocks?: unknown }).blocks)) throw new TeamError("Die Bausteine einer Nachricht sind unvollständig.");
+
+        const { blocks, accent } = input as { blocks: unknown[]; accent?: unknown };
+        let length = 0;
+
+        if (blocks.length > TRYOUT_BLOCKS_MAX) throw new TeamError(`Eine Nachricht darf höchstens ${TRYOUT_BLOCKS_MAX} Bausteine haben.`);
+        if (accent !== undefined && (typeof accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(accent))) throw new TeamError("Die Farbe einer Nachricht muss wie #ff1e2d aussehen.");
+
+        for (const block of blocks) {
+            if (block === null || typeof block !== "object" || Array.isArray(block) || !BLOCK_TYPES.includes((block as { type?: string }).type as string)) throw new TeamError("Ein Baustein einer Nachricht ist unbekannt.");
+
+            const { body } = block as { body?: unknown };
+
+            if (body !== undefined && typeof body !== "string") throw new TeamError("Der Text eines Bausteins muss Text sein.");
+            if (typeof body === "string") length += body.length;
+        }
+
+        if (length > TRYOUT_DOC_TEXT_MAX) throw new TeamError(`Eine Nachricht darf insgesamt höchstens ${TRYOUT_DOC_TEXT_MAX} Zeichen Text haben.`);
+    };
+
     for (const kind of TRYOUT_KINDS) {
         const entry = (messages as Record<string, unknown>)[kind];
 
@@ -292,25 +315,18 @@ export function CheckTryout(input: unknown, guildId?: string): void {
             if (fields[key] !== undefined && typeof fields[key] !== "boolean") throw new TeamError("Zähler, Avatar und Grund sind entweder an oder aus.");
         }
 
-        if (doc === undefined) continue;
-        if (doc === null || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray((doc as { blocks?: unknown }).blocks)) throw new TeamError("Die Bausteine einer Nachricht sind unvollständig.");
+        if (doc !== undefined) CheckDoc(doc);
 
-        const { blocks, accent } = doc as { blocks: unknown[]; accent?: unknown };
-        let length = 0;
+        // Der Abschluss: ein Dokument je Ergebnis (null nimmt den eigenen Text weg).
+        if (kind === "closing" && fields.results !== undefined) {
+            if (fields.results === null || typeof fields.results !== "object" || Array.isArray(fields.results)) throw new TeamError("Die Texte je Ergebnis sind unvollständig.");
 
-        if (blocks.length > TRYOUT_BLOCKS_MAX) throw new TeamError(`Eine Nachricht darf höchstens ${TRYOUT_BLOCKS_MAX} Bausteine haben.`);
-        if (accent !== undefined && (typeof accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(accent))) throw new TeamError("Die Farbe einer Nachricht muss wie #ff1e2d aussehen.");
+            for (const result of TRYOUT_RESULTS) {
+                const own = (fields.results as Record<string, unknown>)[result];
 
-        for (const block of blocks) {
-            if (block === null || typeof block !== "object" || Array.isArray(block) || !BLOCK_TYPES.includes((block as { type?: string }).type as string)) throw new TeamError("Ein Baustein einer Nachricht ist unbekannt.");
-
-            const { body } = block as { body?: unknown };
-
-            if (body !== undefined && typeof body !== "string") throw new TeamError("Der Text eines Bausteins muss Text sein.");
-            if (typeof body === "string") length += body.length;
+                if (own !== undefined && own !== null) CheckDoc(own);
+            }
         }
-
-        if (length > TRYOUT_DOC_TEXT_MAX) throw new TeamError(`Eine Nachricht darf insgesamt höchstens ${TRYOUT_DOC_TEXT_MAX} Zeichen Text haben.`);
     }
 }
 

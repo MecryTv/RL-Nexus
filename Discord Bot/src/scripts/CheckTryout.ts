@@ -14,13 +14,13 @@ import { MODULES } from "../dashboard/client/constants/Modules";
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings, TeamError, TextName } from "../services/TeamService";
 import TryoutService from "../services/TryoutService";
-import { CutName, DefaultTryout, DefaultTryoutNames, DefaultTryoutMessages, TRYOUT_NAME_TEMPLATE_MAX, TryoutName, TryoutNamesOf, TryoutNameSample, UnknownNamePlaceholders, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
+import { MigrateTryoutMessages, TRYOUT_RESULTS, TRYOUT_RESULT_ACCENTS, TRYOUT_MESSAGES_VERSION, CutName, DefaultTryout, DefaultTryoutNames, DefaultTryoutMessages, TRYOUT_NAME_TEMPLATE_MAX, TryoutName, TryoutNamesOf, TryoutNameSample, UnknownNamePlaceholders, DocTextLength, FillTryout, FirstText, TRYOUT_BLOCKS_MAX, TRYOUT_DOC_TEXT_MAX, TRYOUT_MAX_PINGS, TRYOUT_PLACEHOLDERS, TryoutMessagesOf, TryoutOf, TryoutThreadName } from "../constants/Tryout";
 import { RenderTryoutBanner, ITryoutBannerInput, BannerName, BANNER_GLYPHS, FitParts, Fit } from "../builder/TryoutCard";
 import { createCanvas } from "@napi-rs/canvas";
 import { RegisterFonts } from "../builder/RankCard";
 import { RenderTryoutThreadBanner } from "../builder/TryoutThreadBanner";
 import { DefaultTeamSettings, EmptyChannels, EmptyCreated } from "../constants/Teams";
-import { ChannelBanner, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
+import { ChannelBanner, ClosingDoc, TryoutFixedPart, ReadTryoutId, ThreadBanner, TryoutChannelMessage, TryoutClosingMessage, TryoutCreatedMessage, TryoutId, TryoutModal, TryoutPanelMessage, TryoutPingsMessage, TryoutSavedMessage, TryoutFields, TryoutTextProblem, TryoutThreadMessage, TryoutValues } from "../builder/TryoutView";
 import { IsServerTeam, MayTryout, TRYOUT_LEADERS, TryoutMessageRule, MissingChannelRights, MissingTryoutRights, OverwriteFlags, TRYOUT_USER_ALLOW, TRYOUT_USER_DENY, TryoutChannelOverwrites, TryoutPings, TryoutUserOverwrite } from "../services/teams/Tryout";
 import { CheckTryout } from "../routes/DashboardApiTeams";
 import { AreaOf, IsPanelModule, PANEL_AREAS, PANEL_MODULES } from "../services/settings/registers";
@@ -1218,6 +1218,8 @@ function checkSettings(): void {
         staffRoles: [EXTRA, EXTRA],
         archiveMinutes: 1440,
         onEnd: "delete",
+        // Schon auf dem C2-Stand (J-0059): so bleibt das alte Feld-Format der Nachrichten sichtbar, statt zum Standard umgestellt zu werden.
+        messagesVersion: TRYOUT_MESSAGES_VERSION,
         // Im alten Format gespeichert (vor J-0047): wird beim Laden zu Bausteinen.
         messages: { thread: { imageTitle: "Hi", text: "{user} da", footer: "" }, closing: { title: "", text: "Tschüss {user}", footer: "{server}" } },
     };
@@ -1621,18 +1623,18 @@ async function checkStart(): Promise<void> {
     check("Nicht aufgenommen werden Fremde", !thread.added.includes(JANA) && !thread.added.includes(ADMIN));
     const welcome = thread.messages[0] as IFakeMessage;
     const lead = welcome.payload.components[0].toJSON();
-    const banner = state.rendered.find((entry) => entry.kicker.startsWith("Probetraining"));
+    const banner = state.rendered.find((entry) => entry.kicker.startsWith("Tryout seit"));
 
     check("Thread-Nachricht: über dem Container ein Text mit den Pings auf User und Team-Rolle (Standard: Person + Team-Rolle)", lead.type === 10 && lead.content === `<@${MAX}> <@&${ROLE}>` && welcome.payload.allowedMentions.users.join() === MAX && welcome.payload.allowedMentions.roles.join() === ROLE && welcome.payload.allowedMentions.parse.length === 0, json(lead));
-    check("… Banner mit Avatar der Person, Titel und Untertitel (Namen, keine Erwähnungen), Zähler aus", banner?.title === "Max" && /^Tryout seit \d{2}\.\d{2}\.\d{4}$/.test(banner?.subtitle ?? "") && banner?.kicker === "Probetraining · Team Phoenix" && banner?.avatar?.url === "https://cdn/1001.png" && banner?.count === null, json(banner));
-    check("… Begrüßung, der Knopf „Tryout beenden“ und das Bild als Datei", welcome.text.includes("willkommen zum Tryout bei **Team Phoenix**") && welcome.text.includes("Tryout beenden") && welcome.text.includes(`tryout:end:${done.tryout.id}`) && welcome.text.includes("attachment://tryout-thread.png") && welcome.payload.files?.length === 1);
-    check("… Variante A: rechts im Banner Team und Tag („Tag 1“ am Starttag)", banner?.side?.label === "Team" && banner?.side?.value === "Team Phoenix" && banner?.side?.note === "Tag 1", json(banner?.side));
+    check("… Banner mit Avatar der Person, Titel und Untertitel (Namen, keine Erwähnungen), Zähler aus", banner?.title === "Max" && banner?.subtitle === "Team Phoenix" && /^Tryout seit \d{2}\.\d{2}\.\d{4}$/.test(banner?.kicker ?? "") && banner?.avatar?.url === "https://cdn/1001.png" && banner?.count === null, json(banner));
+    check("… Begrüßung, der Knopf „Tryout beenden“ und das Bild als Datei", welcome.text.includes("Willkommen, <@1001>! 🎮") && welcome.text.includes("zeig uns deine Clips") && welcome.text.includes("Tryout beenden") && welcome.text.includes(`tryout:end:${done.tryout.id}`) && welcome.text.includes("attachment://tryout-thread.png") && welcome.payload.files?.length === 1);
+    check("… C2: rechts im Banner „TAG n“ („Tag 1“ am Starttag)", banner?.side?.label === "Tag" && banner?.side?.value === "1" && banner?.side?.note === null, json(banner?.side));
     check("… Reihenfolge im Container: Bild, Begrüßung, Trenner, Fußzeile, Knopf", (() => {
         const at = (part: string) => welcome.text.indexOf(part);
 
-        return at("attachment://") < at("willkommen") && at("willkommen") < at('"divider":true') && at('"divider":true') < at("Eingetragen von") && at("Eingetragen von") < at("Tryout beenden");
+        return at("attachment://") < at("Willkommen") && at("Willkommen") < at('"divider":true') && at('"divider":true') < at("-# <@") && at("-# <@") < at("Tryout beenden");
     })(), welcome.text);
-    check("… Fußzeile mit Eintragendem und Datum", welcome.text.includes(`Eingetragen von <@${LEA}>`) && /<t:\d+:d>/.test(welcome.text));
+    check("… Fußzeile mit Eintragendem und Datum", welcome.text.includes(`-# <@${LEA}> · <t:`) && /<t:\d+:d>/.test(welcome.text));
 
     const ephemeral = TryoutCreatedMessage(done.look, "https://discord.com/channels/1/2");
     const created = json(ephemeral.components.map((part: any) => part.toJSON()));
@@ -1954,7 +1956,7 @@ async function checkButtons(): Promise<void> {
     const threadModal = await click(ADMIN, TryoutId("edit", 0, "thread"));
 
     check("Thread-Nachricht bearbeiten: 3 Felder, nur Texte (kein Farb- oder Avatar-Feld)", (threadModal.match(/"custom_id":"(imageTitle|imageSubtitle|text|footer)"/g) ?? []).length === 3 && !threadModal.includes("accent") && !threadModal.includes("steps"));
-    check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("willkommen zum Tryout") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
+    check("Vorschau pingt niemanden (Kanal und Thread)", (await click(ADMIN, TryoutId("preview", 0, "thread"))).includes("zeig uns deine Clips") && replies[0].allowedMentions.users.length === 0 && replies[0].allowedMentions.roles.length === 0 && (await click(ADMIN, TryoutId("preview", 0, "channel"))).includes("attachment://tryouts-kanal.png") && replies[0].allowedMentions.users.length === 0);
     check("Fremde dürfen das Panel nicht bedienen", (await click(LEA, TryoutId("preview", 0, "thread"))).includes("Server verwalten"));
 
     const info = world.channels.get(state.teams[0]!.channels.tryoutChannelId!).sent[0];
@@ -1963,12 +1965,12 @@ async function checkButtons(): Promise<void> {
     const submit = (kind: string, fields: Record<string, string>) => click(ADMIN, TryoutId("modal", 0, kind as never), { isButton: () => false, isModalSubmit: () => true, isFromMessage: () => true, fields: { getTextInputValue: (id: string) => fields[id] } });
     const submitted = await submit("channel", channelFields);
 
-    check("Fenster speichern: der erste Text ist ersetzt, Ablauf und Fußzeile (andere Bausteine) bleiben, Panel zeigt den neuen Bildtitel", state.tryout.messages.channel.imageTitle === "Neu für {team}" && FirstText(state.tryout.messages.channel.doc).length === 905 && state.tryout.messages.channel.doc.blocks.length === DefaultTryoutMessages().channel.doc.blocks.length && json(state.tryout.messages.channel.doc.blocks).includes("**Ablauf**") && submitted.includes("Neu für"), submitted.slice(0, 200));
+    check("Fenster speichern: der erste Text ist ersetzt, Ablauf und Fußzeile (andere Bausteine) bleiben, Panel zeigt den neuen Bildtitel", state.tryout.messages.channel.imageTitle === "Neu für {team}" && FirstText(state.tryout.messages.channel.doc).length === 905 && state.tryout.messages.channel.doc.blocks.length === DefaultTryoutMessages().channel.doc.blocks.length && json(state.tryout.messages.channel.doc.blocks).includes("So geht's") && submitted.includes("Neu für"), submitted.slice(0, 200));
     check("Danach die Rückfrage „Gespeichert. Im Kanal aktualisieren?“ mit Ja und Später", followUps.length === 1 && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Im Kanal aktualisieren?") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("Später") && json(followUps[0].components.map((entry: any) => entry.toJSON())).includes("tryout:refresh:0:channel"));
     check("… und die Kanal-Nachricht ist noch unverändert (erst mit „Ja“)", info.edits === editsBefore);
 
     check("„Später“: nichts passiert im Kanal", (await click(ADMIN, TryoutId("later", 0, "channel"))).includes("Später") === false && info.edits === editsBefore);
-    check("„Ja“: die Kanal-Nachricht wird bearbeitet und zeigt den neuen Text", (await click(ADMIN, TryoutId("refresh", 0, "channel"))).includes("aktualisiert") && info.edits === editsBefore + 1 && info.text.includes("Eins") && info.text.includes("**Ablauf**") && info.lastEdit.allowedMentions.parse.length === 0, info.text);
+    check("„Ja“: die Kanal-Nachricht wird bearbeitet und zeigt den neuen Text", (await click(ADMIN, TryoutId("refresh", 0, "channel"))).includes("aktualisiert") && info.edits === editsBefore + 1 && info.text.includes("Eins") && info.text.includes("So geht's") && info.lastEdit.allowedMentions.parse.length === 0, info.text);
     check("Fremde dürfen nicht aktualisieren lassen", (await click(LEA, TryoutId("refresh", 0, "channel"))).includes("Server verwalten") && info.edits === editsBefore + 1);
 
     const threadFields: Record<string, string> = { imageTitle: "Probe", imageSubtitle: "{user}", text: "Hey {user}" };
@@ -2029,8 +2031,12 @@ async function checkStudioFormat(): Promise<void> {
         closing: { title: "🏁 Tryout beendet", text: "Das Tryout von {user} bei {team} ist vorbei. Danke fürs Mitmachen!", footer: "{server} · seit {since}" },
     };
 
-    check("Altdaten mit den alten Standardtexten werden zu denselben Bausteinen wie der neue Standard", json(TryoutMessagesOf(oldDefaults, undefined)) === json(defaults));
-    check("Standard: Kanal = Text, Trenner, Ablauf, Trenner, Fußzeile; Thread = Begrüßung, Trenner, Fußzeile; Abschluss = Titel, Text, Fußzeile (Rand rot, blau, grau)", defaults.channel.doc.blocks.map((block) => block.type).join() === "text,separator,text,separator,text" && defaults.thread.doc.blocks.map((block) => block.type).join() === "text,separator,text" && defaults.closing.doc.blocks.map((block) => block.type).join() === "text,text,text" && defaults.channel.doc.accent === "#ff1e2d" && defaults.thread.doc.accent === "#00afff" && defaults.closing.doc.accent === "#80848e");
+    check("Altdaten mit den alten Standardtexten bleiben im alten Aufbau (Text, Trenner, Ablauf, Trenner, Fußzeile); der Abschluss ist wie der graue Standard", (() => {
+        const old = TryoutMessagesOf(oldDefaults, undefined);
+
+        return old.channel.doc.blocks.map((block) => block.type).join() === "text,separator,text,separator,text" && old.thread.doc.blocks.map((block) => block.type).join() === "text,separator,text" && json(old.closing.doc) === json(defaults.closing.doc);
+    })());
+    check("Standard (C2): Kanal = Text, Trenner, So geht's; Thread = Begrüßung, Trenner, Fußzeile; Abschluss grau = Titel, Text, Fußzeile (Rand rot, blau, grau)", defaults.channel.doc.blocks.map((block) => block.type).join() === "text,separator,text" && defaults.thread.doc.blocks.map((block) => block.type).join() === "text,separator,text" && defaults.closing.doc.blocks.map((block) => block.type).join() === "text,text,text" && defaults.channel.doc.accent === "#ff1e2d" && defaults.thread.doc.accent === "#00afff" && defaults.closing.doc.accent === "#80848e");
     check("Altdaten mit eigenem Titel, Ablauf, Fußzeile und Farbe: alles landet in den Bausteinen", (() => {
         const mine = TryoutMessagesOf({ channel: { imageTitle: "Eigen", text: "T", steps: "S", footer: "F", accent: "#112233", showCount: false }, closing: { title: "Ende", text: "Tschüss", footer: "" } }, undefined);
 
@@ -2062,7 +2068,7 @@ S` }, { type: "separator", big: false, line: true }, { type: "text", body: "-# F
         return TryoutTextProblem(fits) === null && note !== null && note.includes(`${TRYOUT_DOC_TEXT_MAX}`) && note.includes(`${TRYOUT_DOC_TEXT_MAX + 1}`) && note.includes("nichts gespeichert");
     })());
     check("Altes Format im Speicher wird beim Laden übernommen (ohne Neuspeichern), danach als neues gespeichert und wieder geladen", (() => {
-        const raw = { messages: { channel: { text: "Alt", steps: "", footer: "" } } };
+        const raw = { messagesVersion: TRYOUT_MESSAGES_VERSION, messages: { channel: { text: "Alt", steps: "", footer: "" } } };
         const loaded = NormalizeTeamSettings({ tryout: raw }).tryout;
         const saved = service.CleanSettings(guild, { tryout: loaded }, DefaultTeamSettings()).tryout;
 
@@ -2089,9 +2095,9 @@ S` }, { type: "separator", big: false, line: true }, { type: "text", body: "-# F
     const closing = out(await TryoutClosingMessage(VIEW_CLIENT, look, settings));
     const at = (text: string, part: string) => text.indexOf(part);
 
-    check("Kanal-Nachricht (Standard) wie bisher: Banner, Text, Trenner, „Ablauf“, Trenner, Fußzeile", at(channel, "attachment://tryouts-kanal.png") < at(channel, "Hier läuft jedes Probetraining von **Team Phoenix**") && at(channel, "Hier läuft") < at(channel, "**Ablauf**") && at(channel, "**Ablauf**") < at(channel, "-# 3 aktive Tryouts") && channel.includes("Captain trägt dich mit /tryout ein") && channel.includes("16719405"), channel.slice(0, 300));
-    check("Thread-Nachricht (Standard) wie bisher: Banner, Begrüßung, Trenner, Fußzeile, dann der feste Knopf „Tryout beenden“", at(threadText, "attachment://tryout-thread.png") < at(threadText, `<@${MAX}>, willkommen zum Tryout bei **Team Phoenix**`) && at(threadText, "willkommen") < at(threadText, "Eingetragen von <@1002>") && at(threadText, "Eingetragen von") < at(threadText, "Tryout beenden") && threadText.includes("tryout:end:7") && threadText.includes("45055"), threadText.slice(0, 300));
-    check("Abschluss (Standard) wie bisher: Überschrift, Text, Fußzeile, grauer Rand, kein Knopf, kein Banner", at(closing, "🏁 Tryout beendet") < at(closing, "Das Tryout von <@1001> bei **Team Phoenix** ist vorbei") && at(closing, "ist vorbei") < at(closing, "RL Nexus · seit") && !closing.includes("custom_id") && !closing.includes("attachment://") && closing.includes("8422542"), closing.slice(0, 300));
+    check("Kanal-Nachricht (Standard, C2): Banner, Text, Trenner, „So geht's“, dann nur die Knöpfe - keine Fußzeile", at(channel, "attachment://tryouts-kanal.png") < at(channel, "### Probetraining bei **Team Phoenix**?") && at(channel, "Probetraining bei") < at(channel, "**So geht's:** Captain, Co-Captain, Manager oder das Server-Team trägt dich ein.") && at(channel, "So geht's") < at(channel, "tryout:new") && !channel.includes("aktive Tryouts") && channel.includes("16719405"), channel.slice(0, 300));
+    check("Thread-Nachricht (Standard, C2): Banner, Begrüßung, Trenner, Fußzeile, dann der feste Knopf „Tryout beenden“", at(threadText, "attachment://tryout-thread.png") < at(threadText, `### Willkommen, <@${MAX}>! 🎮`) && at(threadText, "Willkommen") < at(threadText, "-# <@1002> · <t:") && at(threadText, "-# <@1002>") < at(threadText, "Tryout beenden") && threadText.includes("tryout:end:7") && threadText.includes("45055"), threadText.slice(0, 300));
+    check("Abschluss ohne Ergebnis: der graue Standard (Überschrift, Text, Fußzeile), kein Knopf, kein Banner", at(closing, "🏁 Tryout beendet") < at(closing, "Das Tryout von <@1001> bei **Team Phoenix** ist vorbei") && at(closing, "ist vorbei") < at(closing, "RL Nexus · seit") && !closing.includes("custom_id") && !closing.includes("attachment://") && closing.includes("8422542"), closing.slice(0, 300));
 
     // Eigene Bausteine: Reihenfolge, Platzhalter, Farbe, Bilder
     gallery[`${GUILD}/team/bild.png`] = { url: "https://cdn.example/bild.png", file: "bild.png" };
@@ -2124,7 +2130,144 @@ S` }, { type: "separator", big: false, line: true }, { type: "text", body: "-# F
         return texts.every((text) => text.includes("\u200b"));
     })());
     check("Alle Platzhalter ohne Wert werden zu nichts (wie früher): {user} in der Kanal-Nachricht ist leer", out(await TryoutChannelMessage(VIEW_CLIENT, { teamName: "T", server: "S", activeCount: 0 }, { messages: { ...defaults, channel: { ...defaults.channel, doc: docOf([{ type: "text", body: "a{user}b {members}c" }]) } } }, null)).includes('"content":"ab c"'));
-    check("Ein Standard ohne geänderte Texte sendet dasselbe, wenn er aus dem alten Format kommt", out(await TryoutThreadMessage(VIEW_CLIENT, look, { messages: TryoutMessagesOf(oldDefaults, undefined) }, null)) === out(await TryoutThreadMessage(VIEW_CLIENT, look, settings, null)));
+    check("Ein Standard sendet dasselbe, wenn er aus dem alten Format kommt (Text und Fußzeile als Felder)", out(await TryoutThreadMessage(VIEW_CLIENT, look, { messages: TryoutMessagesOf({ thread: { text: FirstText(defaults.thread.doc), footer: "{staff} · {since}" } }, undefined) }, null)) === out(await TryoutThreadMessage(VIEW_CLIENT, look, settings, null)));
+    // ---- J-0059: Entwurf C2 ----
+    console.log("\n  — Nachrichten nach Entwurf C2 (J-0059) —");
+
+    const c2 = readFileSync(join(__dirname, "..", "..", "docs", "design", "tryout-nachrichten-c2.html"), "utf8").replace(/\r\n/g, "\n").replace(/&#x27;/g, "'");
+    const texts = (doc: IMessageDoc) => doc.blocks.filter((block) => block.type === "text").map((block) => (block as { body: string }).body);
+
+    check(
+        "Wortlaut: jeder Standardtext (Kanal, Thread, Abschluss je Ergebnis) steht wörtlich in der Vorlage C2",
+        [...texts(defaults.channel.doc), ...texts(defaults.thread.doc), ...TRYOUT_RESULTS.flatMap((result) => texts(defaults.closing.results![result]!))].every((text) => c2.includes(text)) &&
+            c2.includes(`Titel \`${defaults.channel.imageTitle}\`, Untertitel \`${defaults.channel.imageSubtitle}\``) &&
+            c2.includes(`Titel \`${defaults.thread.imageTitle}\`, Untertitel \`${defaults.thread.imageSubtitle}\``)
+    );
+    check(
+        "Wortlaut: Kanal nennt Captain, Co-Captain, Manager und Server-Team in Schritt 1; Befehle, Regel und Tabelle stehen nicht im Standard",
+        texts(defaults.channel.doc)[1]!.includes("Captain, Co-Captain, Manager oder das Server-Team trägt dich ein.") && !json(defaults).includes("Befehle") && !json(defaults).includes("Wer darf was") && !json(defaults).includes("Slash")
+    );
+    check("Akzentfarben: Kanal #ff1e2d, Thread #00afff, Ergebnisse #23a55a / #f23f43 / #80848e", defaults.channel.doc.accent === "#ff1e2d" && defaults.thread.doc.accent === "#00afff" && json(TRYOUT_RESULT_ACCENTS) === json({ accepted: "#23a55a", rejected: "#f23f43", cancelled: "#80848e" }) && TRYOUT_RESULTS.every((result) => defaults.closing.results![result]!.accent === TRYOUT_RESULT_ACCENTS[result]));
+
+    // Kanal: fester Teil nur noch die Knopfreihe
+    const fixed = TryoutFixedPart();
+    const fixedMatchups = TryoutFixedPart({ matchups: true });
+    const channelPlain = out(await TryoutChannelMessage(VIEW_CLIENT, { teamName: "Team Phoenix", server: "RL Nexus", activeCount: 3 }, settings, Buffer.from("x")));
+    const channelMatchups = out(await TryoutChannelMessage(VIEW_CLIENT, { teamName: "Team Phoenix", server: "RL Nexus", activeCount: 3 }, settings, Buffer.from("x"), false, { matchups: true }));
+
+    check("Kanal ohne festen Befehlsteil: ITryoutFixedPart hat nur Knöpfe, keine Texte", json(Object.keys(fixed).sort()) === json(["buttons", "cost"]) && fixed.buttons.length === 3 && fixedMatchups.buttons.length === 4);
+    check("Kanal: keine „### Befehle“, keine Regel, keine Tabelle „Wer darf was“, keine Fußzeile „aktive Tryouts“", ["### Befehle", "Hier nur Slash-Befehle", "Wer darf was", "/tryout add", "/matchup", "aktive Tryouts"].every((part) => !channelPlain.includes(part) && !channelMatchups.includes(part)));
+    check("Kanal: Knöpfe ➕ Tryout anlegen, 📋 Laufende Tryouts, 🏖 Abmelden; ⚔ Matchups nur mit Modul", ["➕ Tryout anlegen", "📋 Laufende Tryouts", "🏖 Abmelden"].every((label) => channelPlain.includes(label)) && !channelPlain.includes("Matchups") && channelMatchups.includes("⚔ Matchups"));
+    check("Kanal: Reihenfolge Banner, Überschrift, Trenner, So geht's, Knöpfe", at(channelPlain, "attachment://") < at(channelPlain, "### Probetraining") && at(channelPlain, "### Probetraining") < at(channelPlain, '"divider":true') && at(channelPlain, '"divider":true') < at(channelPlain, "So geht's") && at(channelPlain, "So geht's") < at(channelPlain, "tryout:new"));
+
+    // Banner-Eingaben
+    const bannerLook = { teamName: "Team Phoenix", server: "RL Nexus", activeCount: 3 };
+
+    check("Kanal-Banner: Kopfzeile „Team · Probetraining“, Titel TRYOUTS, Untertitel {team} · {server}, Zahl an showCount gekoppelt", (() => {
+        const on = ChannelBanner(bannerLook, settings);
+        const off = ChannelBanner(bannerLook, { messages: { ...defaults, channel: { ...defaults.channel, showCount: false } } });
+
+        return on.kicker === "Team · Probetraining" && on.title === "TRYOUTS" && on.subtitle === "Team Phoenix · RL Nexus" && on.count === 3 && off.count === null;
+    })());
+    check("Thread-Banner: Kopfzeile „Tryout seit <Datum>“, Name als Titel, Team als Untertitel, rechts TAG n (Tag 1 am Starttag, Tag 3 nach zwei Tagen)", (() => {
+        const first = ThreadBanner({ ...look, since: Date.now() }, settings);
+        const third = ThreadBanner({ ...look, since: Date.now() - 2 * 86_400_000 - 1000 }, settings);
+
+        return first.kicker.startsWith("Tryout seit ") && first.title === "Max" && first.subtitle === "Team Phoenix" && first.side?.label === "Tag" && first.side?.value === "1" && third.side?.value === "3";
+    })());
+
+    // Abschluss je Ergebnis
+    const closed = async (result: "accepted" | "rejected" | "cancelled" | null, messages = settings) => out(await TryoutClosingMessage(VIEW_CLIENT, { ...look, result }, messages));
+    const colorOf = (hex: string) => String(parseInt(hex.slice(1), 16));
+    const wanted = {
+        accepted: { head: "### ✅ Übernommen", line: `<@${MAX}> ist jetzt bei **Team Phoenix** dabei. Glückwunsch!` },
+        rejected: { head: "### ❌ Abgelehnt", line: `<@${MAX}> wurde bei **Team Phoenix** diesmal nicht übernommen. Danke fürs Mitmachen!` },
+        cancelled: { head: "### ⚪ Abgebrochen", line: `Das Tryout von <@${MAX}> bei **Team Phoenix** wurde abgebrochen.` },
+    } as const;
+
+    for (const result of TRYOUT_RESULTS) {
+        const sent = await closed(result);
+
+        check(`Abschluss ${result}: Text und Farbe passen, Fußzeile „RL Nexus · seit …“, kein Knopf, kein Bild`, sent.includes(`${wanted[result].head}\\n${wanted[result].line}`) && sent.includes(`"accent_color":${colorOf(TRYOUT_RESULT_ACCENTS[result])}`) && sent.includes("-# RL Nexus · seit <t:") && !sent.includes("custom_id") && !sent.includes("attachment://") && !sent.includes("🏁"), sent.slice(0, 300));
+    }
+
+    check("Abschluss ohne Ergebnis oder ohne Text für das Ergebnis: grauer Standard", await (async () => {
+        const without = { messages: { ...defaults, closing: { ...defaults.closing, results: { accepted: defaults.closing.results!.accepted! } } } };
+        const none = await closed(null);
+        const missing = await closed("rejected", without);
+        const empty = await closed("cancelled", { messages: { ...defaults, closing: { ...defaults.closing, results: undefined } } });
+
+        return [none, missing, empty].every((sent) => sent.includes("🏁 Tryout beendet") && sent.includes(`"accent_color":${colorOf("#80848e")}`)) && (await closed("accepted", without)).includes("✅ Übernommen");
+    })());
+    check("Abschluss: ein Ergebnis-Text ohne eigene Farbe nimmt die Farbe des Ergebnisses; ClosingDoc wählt Dokument und Farbe", (() => {
+        const noColor = { ...defaults.closing, results: { rejected: { blocks: defaults.closing.results!.rejected!.blocks } } };
+        const pick = ClosingDoc(noColor, "rejected");
+
+        return pick.accent === "#f23f43" && pick.doc === noColor.results.rejected && ClosingDoc(noColor, "accepted").accent === "#80848e" && ClosingDoc(noColor, null).doc === noColor.doc;
+    })());
+    check("Abschluss mit {reason}: Grund nur mit showReason, ein leerer Baustein wird nicht als leere Zeile gesendet", await (async () => {
+        const doc = docOf([{ type: "text", body: "### ✅ Übernommen" }, { type: "text", body: "{reason}" }, { type: "text", body: "-# {server}" }], "#23a55a");
+        const messages = { messages: { ...defaults, closing: { ...defaults.closing, results: { accepted: doc } } } };
+        const hidden = out(await TryoutClosingMessage(VIEW_CLIENT, { ...look, result: "accepted", reason: "Starke Mechanik", showReason: false }, messages));
+        const shown = out(await TryoutClosingMessage(VIEW_CLIENT, { ...look, result: "accepted", reason: "Starke Mechanik", showReason: true }, messages));
+
+        return !hidden.includes("Starke Mechanik") && !hidden.includes('"content":""') && !hidden.includes('"content":"\\u200b"') && shown.includes('"content":"Starke Mechanik"');
+    })());
+
+    // Datenmodell: Ergebnis-Texte laden, ändern, entfernen, begrenzen
+    check("Ergebnis-Texte: Laden/Speichern ändert genau den einen Text, null nimmt ihn weg (dann gilt das Grau), die anderen bleiben", (() => {
+        const edited = TryoutMessagesOf({ closing: { results: { rejected: { accent: "#112233", blocks: [{ type: "text", body: "Nein, {user}" }] } } } }, defaults);
+        const removed = TryoutMessagesOf({ closing: { results: { accepted: null } } }, edited);
+
+        return json(edited.closing.results!.rejected) === json({ accent: "#112233", blocks: [{ type: "text", body: "Nein, {user}" }] }) && json(edited.closing.results!.accepted) === json(defaults.closing.results!.accepted) && json(edited.closing.results!.cancelled) === json(defaults.closing.results!.cancelled) && removed.closing.results!.accepted === undefined && json(removed.closing.results!.rejected) === json(edited.closing.results!.rejected) && json(edited.closing.doc) === json(defaults.closing.doc) && edited.closing.showReason === false;
+    })());
+    check("Ergebnis-Texte: zu viel Text bleibt beim alten Dokument, ein Eintrag ohne Bausteine ändert nichts", (() => {
+        const long = TryoutMessagesOf({ closing: { results: { accepted: { blocks: [{ type: "text", body: "x".repeat(TRYOUT_DOC_TEXT_MAX) }, { type: "text", body: "y" }] }, rejected: { nonsense: true } } } }, defaults);
+
+        return json(long.closing.results) === json(defaults.closing.results);
+    })());
+    check("Ergebnis-Texte: gespeichert und neu geladen bleiben sie gleich; Bilder fremder Server fallen heraus (CleanSettings)", (() => {
+        const saved = service.CleanSettings(guild, { tryout: { messages: { closing: { results: { accepted: { accent: "#23a55a", blocks: [{ type: "text", body: "Hi" }, { type: "image", images: ["https://example.com/a.png", "123456789012345678/team/b.png"] }] } } } } } }, DefaultTeamSettings()).tryout;
+        const again = NormalizeTeamSettings(JSON.parse(JSON.stringify({ tryout: saved }))).tryout;
+
+        return json(saved.messages.closing.results!.accepted!.blocks) === json([{ type: "text", body: "Hi" }, { type: "image", images: ["https://example.com/a.png"] }]) && json(again) === json(saved) && json(saved.messages.closing.results!.rejected) === json(defaults.closing.results!.rejected);
+    })());
+    check("API: Ergebnis-Texte werden geprüft (unbekannter Baustein, falsche Farbe, zu viel Text, null erlaubt)", bad({ messages: { closing: { results: { accepted: { blocks: [{ type: "kaputt" }] } } } } }) !== "" && bad({ messages: { closing: { results: { accepted: { accent: "rot", blocks: [] } } } } }) !== "" && bad({ messages: { closing: { results: { rejected: { blocks: [{ type: "text", body: "x".repeat(TRYOUT_DOC_TEXT_MAX + 1) }] } } } } }) !== "" && bad({ messages: { closing: { results: 5 } } }) !== "" && bad({ messages: { closing: { results: { accepted: null, rejected: { blocks: [{ type: "text", body: "ok" }] } } } } }) === "");
+
+    // Umstellung auf C2 (J-0059): einmalig, idempotent, nur die Nachrichten
+    const oldStored = {
+        enabled: false,
+        pings: { person: false, team: "captainCore", extraRole: ROLE },
+        staffRoles: [EXTRA],
+        archiveMinutes: 1440,
+        onEnd: "delete",
+        names: { channel: "t-{team}", channelSolo: "tryouts-x", thread: "T-{user}" },
+        messages: { channel: { ...defaults.channel, imageTitle: "Alt", doc: docOf([{ type: "text", body: "alt" }]) }, thread: { ...defaults.thread, doc: docOf([{ type: "text", body: "alt" }]) }, closing: { ...defaults.closing, showReason: true, doc: docOf([{ type: "text", body: "alt" }]) } },
+    };
+    const migrated = NormalizeTeamSettings({ tryout: oldStored }).tryout;
+
+    check("Umstellung: gespeicherte Nachrichten ohne Versionsmarke werden durch den C2-Standard ersetzt", json({ ...migrated.messages, closing: { ...migrated.messages.closing, showReason: false } }) === json(defaults) && migrated.messagesVersion === TRYOUT_MESSAGES_VERSION);
+    check("Umstellung: Pings, Server-Team, Archiv, onEnd, Namensvorlagen, an/aus und showReason bleiben unangetastet", json(migrated.pings) === json(oldStored.pings) && json(migrated.staffRoles) === json([EXTRA]) && migrated.archiveMinutes === 1440 && migrated.onEnd === "delete" && json(migrated.names) === json(oldStored.names) && !migrated.enabled && migrated.messages.closing.showReason === true);
+    check("Umstellung ist idempotent: ein zweiter Durchlauf ändert nichts, die Marke bleibt", json(MigrateTryoutMessages(MigrateTryoutMessages(oldStored))) === json(MigrateTryoutMessages(oldStored)) && json(NormalizeTeamSettings({ tryout: JSON.parse(JSON.stringify(migrated)) }).tryout) === json(migrated));
+    check("Umstellung genau einmal: Änderungen nach der Umstellung (mit Marke) bleiben, auch nach Speichern und Laden", (() => {
+        const mine = service.CleanSettings(guild, { tryout: { messages: { thread: { doc: { blocks: [{ type: "text", body: "Meins" }] } } } } }, { ...DefaultTeamSettings(), tryout: migrated }).tryout;
+        const reloaded = NormalizeTeamSettings(JSON.parse(JSON.stringify({ tryout: mine }))).tryout;
+
+        return FirstText(reloaded.messages.thread.doc) === "Meins" && reloaded.messagesVersion === TRYOUT_MESSAGES_VERSION && json(reloaded) === json(mine);
+    })());
+    check("Umstellung bei mehreren Servern: jeder bekommt den Standard, die Einstellungen jedes Servers bleiben seine eigenen; ohne tryout-Block gilt der Standard", (() => {
+        const a = NormalizeTeamSettings({ tryout: { onEnd: "archive", messages: { thread: { doc: { blocks: [{ type: "text", body: "A" }] } } } } }).tryout;
+        const b = NormalizeTeamSettings({ tryout: { onEnd: "delete", messages: { closing: { showReason: true } } } }).tryout;
+        const c = NormalizeTeamSettings({ channelId: null }).tryout;
+
+        return json(a.messages.thread) === json(defaults.thread) && json(b.messages.thread) === json(defaults.thread) && a.onEnd === "archive" && b.onEnd === "delete" && b.messages.closing.showReason === true && !a.messages.closing.showReason && json(c) === json(DefaultTryout());
+    })());
+    check("Umstellung: Daten im alten Feld-Format ohne Marke werden ebenfalls zum Standard; ein stale-Tab-Speichern ohne Marke zerstört keine neuen Texte", (() => {
+        const old = NormalizeTeamSettings({ tryout: { messages: { channel: { text: "Alt", steps: "S", footer: "F" } } } }).tryout;
+        const fromTab = TryoutOf({ messages: { thread: { doc: { blocks: [{ type: "text", body: "Neu" }] } } } }, migrated);
+
+        return json(old.messages.channel) === json(defaults.channel) && FirstText(fromTab.messages.thread.doc) === "Neu" && fromTab.messagesVersion === TRYOUT_MESSAGES_VERSION;
+    })());
 }
 
 async function checkApi(): Promise<void> {
@@ -2138,7 +2281,7 @@ async function checkApi(): Promise<void> {
 
         const dm = world.log.dms[0];
 
-        check("Test-Thread-Nachricht: kommt per DM an den Nutzer", world.log.dms.length === 1 && dm.id === ADMIN && dm.text.includes("willkommen zum Tryout"), dm?.text);
+        check("Test-Thread-Nachricht: kommt per DM an den Nutzer", world.log.dms.length === 1 && dm.id === ADMIN && dm.text.includes("zeig uns deine Clips"), dm?.text);
         check("… ohne echte Pings, nicht ephemer, mit Bild", dm.payload.allowedMentions.parse.length === 0 && !dm.payload.allowedMentions.users && !dm.payload.allowedMentions.roles && (dm.payload.flags & 64) === 0 && dm.payload.files?.length === 1);
         check("… legt nichts an: kein Tryout, kein Thread", world.log.threads.length === 0 && world.log.created.length === 0);
 
@@ -2191,12 +2334,12 @@ async function checkApi(): Promise<void> {
     void world;
     await canvasCheck("Banner der Kanal-Nachricht (mit Zahl) lässt sich zeichnen", ChannelBanner(look, { messages }));
     await canvasCheck("Banner der Thread-Nachricht (mit Avatar-Buchstabe) lässt sich zeichnen", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
-    await canvasCheck("Thread-Banner Variante A: Avatar links, rechts Team und Tag", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
-    await canvasCheck("Thread-Banner: sehr langer Name, langes Team, Tag 400", { ...ThreadBanner(tlook, { messages }), title: "Ä".repeat(90), side: { label: "Team", value: "T".repeat(80), note: "Tag 400" } }, RenderTryoutThreadBanner);
-    check("Thread-Banner-Eingabe: Name als Titel, „Tryout seit …“ als Untertitel, Team rechts", (() => {
+    await canvasCheck("Thread-Banner C2: Avatar links, rechts TAG n", ThreadBanner(tlook, { messages }), RenderTryoutThreadBanner);
+    await canvasCheck("Thread-Banner: sehr langer Name, langes Team, Tag 400", { ...ThreadBanner(tlook, { messages }), title: "Ä".repeat(90), side: { label: "Tag", value: "400", note: null } }, RenderTryoutThreadBanner);
+    check("Thread-Banner-Eingabe (C2): Name als Titel, Team als Untertitel, „Tryout seit …“ als Kopfzeile, „TAG n“ rechts", (() => {
         const input = ThreadBanner(tlook, { messages });
 
-        return input.title === "Max" && input.subtitle.startsWith("Tryout seit ") && input.side?.value === "Team Phoenix" && input.kicker === "Probetraining · Team Phoenix" && input.accent === "#00afff";
+        return input.title === "Max" && input.subtitle === "Team Phoenix" && input.side?.value === "1" && input.side?.label === "Tag" && input.kicker.startsWith("Tryout seit ") && input.accent === "#00afff";
     })());
     {
         const own = DefaultTryoutMessages();
@@ -2211,7 +2354,7 @@ async function checkApi(): Promise<void> {
         const empty = ThreadBanner(tlook, { messages: blank });
 
         check("Thread-Banner: eigener Bildtitel und Bild-Untertitel landen im Banner-Eingang, Platzhalter ersetzt", input.title === "Gast Max" && input.subtitle === "Seit 01.01.1970 bei Team Phoenix auf RL Nexus", json([input.title, input.subtitle]));
-        check("Thread-Banner: leerer Bildtitel und Bild-Untertitel heißen Standard", empty.title === "Max" && empty.subtitle === ThreadBanner(tlook, { messages }).subtitle && empty.subtitle.startsWith("Tryout seit "), json([empty.title, empty.subtitle]));
+        check("Thread-Banner: leerer Bildtitel und Bild-Untertitel heißen Standard", empty.title === "Max" && empty.subtitle === "Team Phoenix", json([empty.title, empty.subtitle]));
     }
 
     await canvasCheck("Thread-Banner ohne Avatar, mit sehr langen Texten", { kicker: "K".repeat(80), title: "ÄÖÜ ✓ 🎯 ".repeat(30), subtitle: "x".repeat(300), accent: "#00afff", count: null, avatar: null }, RenderTryoutThreadBanner);
@@ -3186,20 +3329,10 @@ async function checkSeparateModule(): Promise<void> {
         const offText = text(off);
         const onText = text(on);
 
-        check("Info: fester Teil mit Regel, Befehlsblock, Tabelle „Wer darf was“ und Knöpfen, nach den Studio-Bausteinen", ["Hier nur Slash-Befehle, normale Nachrichten werden gelöscht.", "/tryout add", "/tryout invite", "/tryout end", "/tryout list", "/abmelden", "/abmeldungen", "Wer darf was", "tryout:new", "tryout:list", "tryout:absent"].every((part) => offText.includes(part)) && offText.indexOf("Ablauf") < offText.indexOf("Hier nur Slash-Befehle"), offText.slice(-1500));
-        check("Info: /tryout history steht im Befehlsblock und in „Wer darf was“", offText.includes("/tryout history") && onText.includes("/tryout history"));
-        check("Info: Matchup-Knopf und /matchup nur bei aktivem Modul „matchups“", !offText.includes("tryout:matchups") && !offText.includes("/matchup") && onText.includes("tryout:matchups") && onText.includes("/matchup"));
-
-        const table = TextsOf(off.components.map((part: any) => part.toJSON())).find((entry) => entry.includes("Wer darf was")) ?? "";
-        const lines = table.split("\n");
-        const everyone = lines.find((line) => line.startsWith("✅")) ?? "";
-        const lead = lines.find((line) => line.startsWith("🛡️")) ?? "";
-
-        check("Tabelle: Kader und Server-Team nutzen list, abmelden, abmeldungen", ["/tryout list", "/abmelden", "/abmeldungen"].every((command) => everyone.includes(`\`${command}\``)) && !everyone.includes("/tryout add"), everyone);
-        check("Tabelle: add, end und invite nur Captain, Co-Captain, Manager und Server-Team", ["/tryout add", "/tryout end", "/tryout invite"].every((command) => lead.includes(`\`${command}\``)) && lead.includes("Captain, Co-Captain und Manager") && !lead.includes("/tryout list"), lead);
-        check("Tabelle: end und invite darf auch, wer das Tryout angelegt hat", table.includes("`/tryout invite` und `/tryout end` darf auch, wer das Tryout angelegt hat") || table.includes("`/tryout end` und `/tryout invite` darf auch, wer das Tryout angelegt hat"), table);
-        check("Tabelle folgt den Rechten: MayTryout (Führung) und Kader stimmen mit TRYOUT_LEADERS überein", TRYOUT_LEADERS.length === 3 && MayTryout(Team(1, "T"), NICO, false) && MayTryout(Team(1, "T"), LEA, false) && !MayTryout(Team(1, "T"), TOM, false));
-        check("Info: 3 Texte statt Studio gehören dazu, höchstens 40 Komponenten (Standard)", CountComponents(off.components.map((part: any) => part.toJSON())) <= 40 && CountComponents(on.components.map((part: any) => part.toJSON())) <= 40, String(CountComponents(on.components.map((part: any) => part.toJSON()))));
+        check("Info: nach den Studio-Bausteinen nur die Knopfreihe (➕ anlegen, 📋 laufende, 🏖 abmelden), kein Befehlsblock, keine Regel, keine Tabelle", ["tryout:new", "tryout:list", "tryout:absent"].every((part) => offText.includes(part)) && offText.indexOf("So geht's") < offText.indexOf("tryout:new") && ["Hier nur Slash-Befehle", "### Befehle", "Wer darf was", "/tryout add", "/tryout history", "/abmelden"].every((part) => !offText.includes(part) && !onText.includes(part)), offText.slice(-1200));
+        check("Info: Matchup-Knopf nur bei aktivem Modul „matchups“", !offText.includes("tryout:matchups") && onText.includes("tryout:matchups") && !onText.includes("/matchup"));
+        check("Die Rechte der Befehle stehen weiter in MayTryout (Führung) und TRYOUT_LEADERS", TRYOUT_LEADERS.length === 3 && MayTryout(Team(1, "T"), NICO, false) && MayTryout(Team(1, "T"), LEA, false) && !MayTryout(Team(1, "T"), TOM, false));
+        check("Info: höchstens 40 Komponenten (Standard)", CountComponents(off.components.map((part: any) => part.toJSON())) <= 40 && CountComponents(on.components.map((part: any) => part.toJSON())) <= 40, String(CountComponents(on.components.map((part: any) => part.toJSON()))));
 
         // Ein Studio-Dokument am Limit: der feste Teil bleibt, nichts geht über 40 Komponenten oder 4000 Zeichen.
         const full = DefaultTryout();
@@ -3211,7 +3344,7 @@ async function checkSeparateModule(): Promise<void> {
         const crowdedText = json(crowdedJson);
         const length = TextsOf(crowdedJson).reduce((sum, entry) => sum + entry.length, 0);
 
-        check("Info mit vollem Studio-Dokument: höchstens 40 Komponenten, der feste Teil samt Knöpfen bleibt", CountComponents(crowdedJson) <= 40 && ["Hier nur Slash-Befehle", "Wer darf was", "tryout:new", "tryout:list", "tryout:absent", "tryout:matchups"].every((part) => crowdedText.includes(part)), String(CountComponents(crowdedJson)));
+        check("Info mit vollem Studio-Dokument: höchstens 40 Komponenten, die Knopfreihe bleibt", CountComponents(crowdedJson) <= 40 && ["tryout:new", "tryout:list", "tryout:absent", "tryout:matchups"].every((part) => crowdedText.includes(part)), String(CountComponents(crowdedJson)));
 
         full.messages.channel.doc = { blocks: Array.from({ length: 6 }, () => ({ type: "text", body: "y".repeat(1000) })) } as IMessageDoc;
 
@@ -3219,7 +3352,7 @@ async function checkSeparateModule(): Promise<void> {
         const wordyJson = wordy.components.map((part: any) => part.toJSON());
         const wordyLength = TextsOf(wordyJson).reduce((sum, entry) => sum + entry.length, 0);
 
-        check("Info mit sehr langem Studio-Text: höchstens 4000 Zeichen, der feste Teil bleibt unversehrt", wordyLength <= 4000 && json(wordyJson).includes("Wer darf was") && length <= 4000, `${wordyLength} / ${length}`);
+        check("Info mit sehr langem Studio-Text: höchstens 4000 Zeichen, die Knopfreihe bleibt unversehrt", wordyLength <= 4000 && json(wordyJson).includes("tryout:matchups") && length <= 4000, `${wordyLength} / ${length}`);
     }
 
     // Schnellknöpfe
@@ -3515,7 +3648,7 @@ async function checkResultEnd(): Promise<void> {
     for (const show of [false, true]) {
         const fresh = Setup();
 
-        fresh.state.tryout = { ...fresh.state.tryout, messages: { ...fresh.state.tryout.messages, closing: { ...fresh.state.tryout.messages.closing, doc: closingDoc, showReason: show } } };
+        fresh.state.tryout = { ...fresh.state.tryout, messages: { ...fresh.state.tryout.messages, closing: { ...fresh.state.tryout.messages.closing, doc: closingDoc, results: { ...fresh.state.tryout.messages.closing.results, accepted: closingDoc }, showReason: show } } };
 
         await fresh.service.EnsureGuild(fresh.world.guild);
 
@@ -3526,6 +3659,22 @@ async function checkResultEnd(): Promise<void> {
         const everything = json(fresh.world.channels.get(tryout.threadId) ?? "") + json([...fresh.world.channels.values()].map((channel: any) => channel.sent?.map((message: any) => message.text)));
 
         check(show ? "Abschluss mit „Grund zeigen“ an: der Grund steht im Thread" : "Abschluss mit „Grund zeigen“ aus (Standard): der Grund steht nicht im Thread", show ? everything.includes("Grund: [Starke Mechanik]") : everything.includes("Ergebnis: Übernommen") && !everything.includes("Starke Mechanik"), everything.slice(0, 300));
+    }
+
+    // Abschluss beim Beenden je Ergebnis (J-0059): der Dienst sendet Text und Farbe des Ergebnisses, ohne Ergebnis das Grau
+    for (const [result, head, color] of [["accepted", "✅ Übernommen", TRYOUT_RESULT_ACCENTS.accepted], ["rejected", "❌ Abgelehnt", TRYOUT_RESULT_ACCENTS.rejected], ["cancelled", "⚪ Abgebrochen", TRYOUT_RESULT_ACCENTS.cancelled], [null, "🏁 Tryout beendet", "#80848e"]] as const) {
+        const fresh = Setup();
+
+        await fresh.service.EnsureGuild(fresh.world.guild);
+
+        const tryout = (await fresh.service.Start(fresh.world.guild, { teamId: 1, target: who(fresh.world, MAX), staff: who(fresh.world, LEA) })).tryout;
+
+        await fresh.service.End(fresh.world.guild, tryout.id, result ? { result, reason: null, endedBy: LEA } : undefined);
+
+        const thread = fresh.world.channels.get(tryout.threadId) as any;
+        const last = json(thread.messages.at(-1).payload.components.map((part: any) => part.toJSON()));
+
+        check(`Beenden (${result ?? "ohne Ergebnis"}): der Abschluss im Thread hat „${head}“ und die Farbe ${color}, ohne Knopf und Bild`, last.includes(head) && last.includes(`"accent_color":${parseInt(color.slice(1), 16)}`) && !last.includes("custom_id") && !last.includes("attachment://"), last.slice(0, 300));
     }
 }
 

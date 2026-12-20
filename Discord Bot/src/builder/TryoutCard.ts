@@ -24,7 +24,7 @@ export interface ITryoutBannerInput {
     count: number | null;
     /** Links der runde Avatar; null: keiner. url null oder nicht ladbar: der erste Buchstabe. */
     avatar: { name: string; url: string | null } | null;
-    /** Rechts ein kleiner Block (Thread-Banner: „Team / Phoenix / Tag 3“); fehlt oder null: keiner. Das Kanal-Banner ignoriert ihn. */
+    /** Rechts ein kleiner Block (Thread-Banner: Zahl und Beschriftung, „6 / Tag“; note ungenutzt); fehlt oder null: keiner. Das Kanal-Banner ignoriert ihn. */
     side?: { label: string; value: string; note: string | null } | null;
     /** Untertitel aus Name und festem Rest („ · 3 Teams“): gekürzt wird nur der Name, der Rest bleibt sichtbar. Ersetzt subtitle beim Zeichnen. */
     subtitleParts?: { name: string; rest: string };
@@ -116,9 +116,12 @@ export function Frame(ctx: SKRSContext2D, accent: string): void {
     const [r, g, b] = Rgb(accent);
     const base = ctx.createLinearGradient(0, 0, W, H);
 
+    // C2: dunkelblauer Grund, rechts unten ein Hauch der Akzentfarbe (rot im Kanal, blau im Thread).
+    const tint = (from: number, to: number): number => Math.round(from + (to - from) * 0.18);
+
     base.addColorStop(0, "#0b0f16");
-    base.addColorStop(0.6, "#141a26");
-    base.addColorStop(1, "#1c1016");
+    base.addColorStop(0.45, "#0e121b");
+    base.addColorStop(1, `rgb(${tint(14, r)},${tint(18, g)},${tint(27, b)})`);
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, W, H);
 

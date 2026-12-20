@@ -1,0 +1,75 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>J-0059 Variante C2</title><style>*{box-sizing:border-box}body{margin:0;background:#313338;color:#dbdee1;font:16px/1.375 "gg sans","Segoe UI",system-ui,sans-serif;padding:24px}
+.wrap{max-width:760px;margin:0 auto}h1{font-size:22px;color:#fff;margin:0 0 4px}h2{font-size:15px;color:#fff;text-transform:uppercase;letter-spacing:.04em;margin:34px 0 4px}
+.lead{color:#b5bac1;margin:0 0 8px;font-size:14px}.note{color:#b5bac1;font-size:13px;margin:0 0 10px}
+.msg{background:#313338;padding:4px 0}.bot{display:flex;gap:14px}.ava{width:40px;height:40px;border-radius:50%;background:#5865f2;color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.body{flex:1;min-width:0}.nm{color:#fff;font-weight:600;margin-bottom:2px}.botb{background:#5865f2;color:#fff;font-size:10px;padding:1px 4px;border-radius:3px;font-style:normal;vertical-align:2px;margin-left:4px}
+.ping{margin-bottom:4px}.card{background:#2b2d31;border-left:4px solid var(--ac);border-radius:8px;padding:14px 16px;max-width:520px;margin-bottom:8px;overflow:hidden}
+.tx div{margin:1px 0}.tx h3{font-size:18px;color:#fff;margin:6px 0 3px}.sub{font-size:12px;color:#949ba4}.quote{border-left:4px solid #4e5058;padding-left:10px;margin:3px 0!important}
+code{background:#1e1f22;padding:1px 5px;border-radius:4px;font-size:14px}hr{border:0;border-top:1px solid #3f4147;margin:10px 0}
+.men{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px}.ph{color:#fff}
+.banner{margin:-14px -16px 12px;padding:18px 20px;color:#fff;display:flex;flex-direction:column;gap:2px;min-height:92px;justify-content:center}
+.banner.ch{background:linear-gradient(120deg,#1a0508,#5a0a12 60%,#ff1e2d)}.banner.ch b{font-size:30px;letter-spacing:.12em}.banner span{opacity:.85;font-size:14px}
+.banner.th{background:linear-gradient(120deg,#06151f,#0b3b57 70%,#00afff);flex-direction:row;align-items:center;gap:16px}.banner.th div{display:flex;flex-direction:column}.banner.th b{font-size:24px}
+.av{width:64px;height:64px;border-radius:50%;background:#1e1f22;border:3px solid #fff3;display:grid!important;place-items:center;font-size:26px;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btn{padding:6px 14px;border-radius:4px;font-size:14px;font-weight:500;color:#fff;display:inline-flex;gap:6px;align-items:center}
+.primary{background:#5865f2}.secondary{background:#4e5058}.danger{background:#da373c}.success{background:#248046}
+.nb{background:#fee75c;color:#000;font-size:10px;font-weight:700;padding:0 4px;border-radius:3px;font-style:normal}
+.sec{display:flex;gap:12px;align-items:center;justify-content:space-between}.sec .tx{flex:1}
+.fixed{border:1px dashed #4e5058;border-radius:6px;padding:8px 10px;margin-top:10px;position:relative}.tag{position:absolute;right:8px;top:-9px;background:#2b2d31;font-size:11px;color:#949ba4;padding:0 6px}
+.cl{display:flex;gap:8px;flex-wrap:wrap;color:#949ba4;font-size:12px;margin:12px 0 4px}
+details{margin-top:8px;max-width:640px}summary{cursor:pointer;color:#b5bac1;font-size:13px}pre{background:#1e1f22;padding:12px;border-radius:6px;white-space:pre-wrap;font:13px/1.45 Consolas,monospace;color:#dbdee1}
+.legend{background:#2b2d31;border-radius:8px;padding:10px 14px;font-size:13px;color:#b5bac1;margin:12px 0}
+.bn{margin:-14px -16px 14px;padding:0;min-height:0;display:block;container-type:inline-size;aspect-ratio:3.2/1;position:relative;overflow:hidden;font-family:Bahnschift,"Rajdhani","Arial Narrow","Segoe UI",sans-serif;color:#fff;
+ background:repeating-linear-gradient(105deg,transparent 0 2.2cqw,rgba(255,255,255,.035) 2.2cqw 2.3cqw),radial-gradient(70cqw 60cqw at 88% -10%,var(--g1),transparent 70%),linear-gradient(100deg,#0e121b 0 45%,var(--g2) 100%)}
+.bn.ch{--g1:#9a1a2a;--g2:#3a131b}.bn.th{--g1:#0b6fa8;--g2:#0e2a3d}
+.bn .k{position:absolute;left:5cqw;top:25%;font-size:2.5cqw;font-weight:700;letter-spacing:.02em;text-transform:uppercase}
+.bn.ch .k{color:#ff1e2d}.bn.th .k{color:#00afff}
+.bn .t{position:absolute;left:5cqw;top:34%;font-size:8.6cqw;font-weight:800;line-height:1;text-transform:uppercase;letter-spacing:.01em}
+.bn .s{position:absolute;left:5cqw;top:67%;font-size:3.1cqw;color:#c3c8d6}
+.bn .n{position:absolute;right:6.5cqw;top:36%;text-align:center;line-height:1}
+.bn .n b{display:block;font-size:8cqw}.bn .n span{font-size:2.2cqw;color:#a9aebd;text-transform:uppercase}
+.bn.th .av2{position:absolute;left:4cqw;top:50%;transform:translateY(-50%);width:20cqw;height:20cqw;border-radius:50%;overflow:hidden;border:.6cqw solid #00afff;box-shadow:0 0 0 .5cqw rgba(0,175,255,.25),0 0 6cqw rgba(0,175,255,.45)}
+.bn.th .k,.bn.th .t,.bn.th .s{left:28cqw}.bn.th .t{font-size:7cqw;text-transform:none}
+.nt{background:#1e1f22;border-radius:6px;padding:8px 12px;font-size:13px;color:#b5bac1;margin:8px 0}
+.bn.th .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44cqw}.bn.th .n{right:5cqw}
+</style></head><body><div class="wrap"><h1>Variante C2 – Kompakt</h1><p class="lead">Gleicher Banner, aber kürzere Texte: Schritte in einer Zeile, knapper Thread-Text, einzeiliger Abschluss.</p><div class="nt"><b>Banner nach Vorlage des Nutzers:</b> dunkelblau links, roter Glanz oben rechts, feine Schrägstreifen, rote Zeile „TEAM · PROBETRAINING“, großer Titel, Untertitel, rechts große Zahl mit „AKTIV“. Neu gegenüber heute: die Kopfzeile (Kicker) und die Zahl im Bild (existiert als „showCount“). Thread-Banner im selben Stil in Blau, mit Avatar links und „TAG n“ rechts.</div><div class="legend">Beispieldaten: Team Phoenix · RL Nexus · @Max · @Lea. <i class="nb">NEU</i> = gibt es heute nicht im Bot. Neu: Kopfzeile im Banner, Abschluss je Ergebnis, Befehlsteil entfällt.</div><section><h2>1 · Kanal-Nachricht</h2><p class="note">Angepinnt; ohne Befehle und Tabelle. Zahl der aktiven Tryouts steht im Banner.</p><div class="msg"><div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus <i class="botb">APP</i></div><div class="card" style="--ac:#ff1e2d"><div class="bn ch"><div class="k">TEAM · PROBETRAINING</div><div class="t">TRYOUTS</div><div class="s"><span class="ph">Team Phoenix</span> · <span class="ph">RL Nexus</span></div><div class="n"><b>3</b><span>aktiv</span></div></div><div class="tx"><h3>Probetraining bei <span class="ph">Team Phoenix</span>?</h3><div>Hier bist du richtig. Jedes Tryout bekommt einen eigenen privaten Thread.</div></div><hr><div class="tx"><div><b>So geht's:</b> Captain, Co-Captain, Manager oder das Server-Team trägt dich ein. → Du bekommst deinen privaten Thread → Nach dem Probetraining meldet sich das Team.</div></div><div class="row"><span class="btn primary">➕ Tryout anlegen</span><span class="btn secondary">📋 Laufende Tryouts</span><span class="btn secondary">🏖 Abmelden</span><span class="btn secondary">⚔ Matchups (nur Modul)</span></div></div></div></div></div><details open><summary>Wortlaut für die Umsetzung</summary><pre>Bannerbild: Titel `TRYOUTS`, Untertitel `{team} · {server}`, Kicker `TEAM · PROBETRAINING`
+
+[Text-Baustein 1]
+### Probetraining bei {team}?
+Hier bist du richtig. Jedes Tryout bekommt einen eigenen privaten Thread.
+[Trenner]
+[Text-Baustein 2]
+**So geht&#x27;s:** Captain, Co-Captain, Manager oder das Server-Team trägt dich ein. → Du bekommst deinen privaten Thread → Nach dem Probetraining meldet sich das Team.
+
+[fester Teil, GEÄNDERT: nur noch die Knopfreihe ➕ Tryout anlegen · 📋 Laufende Tryouts · 🏖 Abmelden · ⚔ Matchups (nur mit Modul). „### Befehle“, Regel und Tabelle „Wer darf was“ entfallen.]
+Anzahl „{active_count} AKTIV“ rechts im Bild (showCount an); keine Fußzeile mehr nötig.
+Akzent #ff1e2d</pre></details></section><section><h2>2 · Thread-Nachricht</h2><p class="note">Mit Pings davor. Banner im Stil des Kanals.</p><div class="msg"><div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus <i class="botb">APP</i></div><div class="ping"><span class="men">@Max</span> <span class="men">@Lea</span> <span class="men">@Tom</span></div><div class="card" style="--ac:#00afff"><div class="bn th"><div class="av2"><svg viewBox="0 0 64 64" width="100%" height="100%"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b6cb0"/><stop offset="1" stop-color="#0e2a3d"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="25" r="11" fill="#cfe8ff"/><path d="M10 64c2-16 12-24 22-24s20 8 22 24z" fill="#cfe8ff"/></svg></div><div class="k">Tryout seit <span class="ph">14.12.2026</span></div><div class="t">Max</div><div class="s"><span class="ph">Team Phoenix</span></div><div class="n"><b>6</b><span>Tag</span></div></div><div class="tx"><h3>Willkommen, <span class="men">@Max</span>! 🎮</h3><div>Stell dich kurz vor, zeig uns deine Clips und frag, was du willst.</div></div><hr><div class="tx"><div class="sub"><span class="men">@Lea</span> · <span class="ph">14.12.2026</span></div></div><div class="row"><span class="btn danger">Tryout beenden</span></div></div></div></div></div><details open><summary>Wortlaut für die Umsetzung</summary><pre>Bannerbild: Titel `{user}`, Untertitel `{team}`, Kicker `Tryout seit {since}`
+
+[Text-Baustein 1]
+### Willkommen, {user}! 🎮
+Stell dich kurz vor, zeig uns deine Clips und frag, was du willst.
+[Trenner]
+[Text-Baustein 2]
+-# {staff} · {since}
+
+[fester Teil: Knopf „Tryout beenden“ – unverändert]
+Rechts im Bild: „TAG n“ (Tag des Tryouts, wie heute im Banner). Avatar links.
+Akzent #00afff</pre></details></section><section><h2>3 · Abschluss (Übernommen)</h2><p class="note">NEU: Text und Akzentfarbe je Ergebnis (grün, rot, grau). Fehlt ein Text, gilt der heutige graue Standard. Kein Bild, kein Ping, kein Knopf.</p><div class="msg"><div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus <i class="botb">APP</i></div><div class="card" style="--ac:#23a55a"><div class="tx"><h3>✅ Übernommen</h3><div><span class="men">@Max</span> ist jetzt bei <span class="ph">Team Phoenix</span> dabei. Glückwunsch!</div></div><hr><div class="tx"><div class="sub"><span class="ph">RL Nexus</span> · seit <span class="ph">14.12.2026</span></div></div></div></div></div></div><details open><summary>Wortlaut für die Umsetzung</summary><pre>[Ergebnis Übernommen] Akzent #23a55a
+[Text-Baustein 1]
+### ✅ Übernommen
+{user} ist jetzt bei {team} dabei. Glückwunsch!
+[Trenner]
+[Text-Baustein 2]
+-# {server} · seit {since}</pre></details></section><section><h2>3 · Abschluss (Abgelehnt)</h2><p class="note"></p><div class="msg"><div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus <i class="botb">APP</i></div><div class="card" style="--ac:#f23f43"><div class="tx"><h3>❌ Abgelehnt</h3><div><span class="men">@Max</span> wurde bei <span class="ph">Team Phoenix</span> diesmal nicht übernommen. Danke fürs Mitmachen!</div></div><hr><div class="tx"><div class="sub"><span class="ph">RL Nexus</span> · seit <span class="ph">14.12.2026</span></div></div></div></div></div></div><details open><summary>Wortlaut für die Umsetzung</summary><pre>[Ergebnis Abgelehnt] Akzent #f23f43
+[Text-Baustein 1]
+### ❌ Abgelehnt
+{user} wurde bei {team} diesmal nicht übernommen. Danke fürs Mitmachen!
+[Trenner]
+[Text-Baustein 2]
+-# {server} · seit {since}</pre></details></section><section><h2>3 · Abschluss (Abgebrochen)</h2><p class="note"></p><div class="msg"><div class="bot"><div class="ava">RL</div><div class="body"><div class="nm">RL Nexus <i class="botb">APP</i></div><div class="card" style="--ac:#80848e"><div class="tx"><h3>⚪ Abgebrochen</h3><div>Das Tryout von <span class="men">@Max</span> bei <span class="ph">Team Phoenix</span> wurde abgebrochen.</div></div><hr><div class="tx"><div class="sub"><span class="ph">RL Nexus</span> · seit <span class="ph">14.12.2026</span></div></div></div></div></div></div><details open><summary>Wortlaut für die Umsetzung</summary><pre>[Ergebnis Abgebrochen] Akzent #80848e
+[Text-Baustein 1]
+### ⚪ Abgebrochen
+Das Tryout von {user} bei {team} wurde abgebrochen.
+[Trenner]
+[Text-Baustein 2]
+-# {server} · seit {since}</pre></details></section></div></body></html>
