@@ -40,22 +40,36 @@ export default class AdminApplyFiles extends Route {
             list.push({ guildId: entry.guildId, submissionId: entry.submissionId as number });
         }
 
-        return reply.send({ removed: await this.Remove(list) });
+        const { removed, skipped } = await this.Remove(list);
+
+        return reply.send({ removed, skipped });
     }
 
-    /** Die Ordner der Bewerbungen, die es nicht mehr gibt. Ohne Datenbank nichts - lieber später noch einmal. */
-    async Remove(list: readonly { guildId: string; submissionId: number }[]): Promise<number> {
+    /**
+     * Die Ordner der Bewerbungen, die es nicht mehr gibt. Wer noch lebt (oder wessen Zustand die Datenbank nicht
+     * verrät), kommt in skipped: Das Admin Dashboard behält diese Einträge und fragt später noch einmal.
+     */
+    async Remove(list: readonly { guildId: string; submissionId: number }[]): Promise<{ removed: number; skipped: { guildId: string; submissionId: number }[] }> {
         let removed = 0;
+        const skipped: { guildId: string; submissionId: number }[] = [];
 
         for (const { guildId, submissionId } of list) {
-            const alive = await this.client.applySubmissions.Get(submissionId);
+            // Ohne Cache und ohne Datenbank nichts: lieber später noch einmal als eine lebende Bewerbung verlieren.
+            const alive = await this.client.applySubmissions.Exists(submissionId, guildId).catch(() => true);
 
-            if (alive) continue;
+            if (alive) {
+                skipped.push({ guildId, submissionId });
+                continue;
+            }
 
-            await this.client.transcriptService.DeleteApply(guildId, submissionId);
-            removed++;
+            try {
+                await this.client.transcriptService.DeleteApply(guildId, submissionId);
+                removed++;
+            } catch {
+                skipped.push({ guildId, submissionId });
+            }
         }
 
-        return removed;
+        return { removed, skipped };
     }
 }

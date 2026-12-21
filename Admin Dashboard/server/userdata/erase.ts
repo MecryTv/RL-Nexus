@@ -212,24 +212,58 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     return result;
 }
 
-/** Die gemerkte Liste der Anhang-Ordner einer Löschung beim Bot abarbeiten. true: nichts offen (mehr). */
+/**
+ * Die gemerkte Liste aus der Spalte apply_files. broken: Der Text ist kein JSON oder keine Liste, dann ist nichts zu retten.
+ * Einzelne Einträge, die der Bot mit 400 ablehnen würde (und mit ihnen das ganze Stück), werden fallengelassen.
+ */
+export function readApplyFolders(raw: string): { folders: IApplyFolder[]; broken: boolean; dropped: number } {
+    let parsed: unknown;
+
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        return { folders: [], broken: true, dropped: 0 };
+    }
+
+    if (!Array.isArray(parsed)) return { folders: [], broken: true, dropped: 0 };
+
+    const folders = (parsed as Partial<IApplyFolder>[]).filter((entry): entry is IApplyFolder => typeof entry?.guildId === "string" && /^\d{17,20}$/.test(entry.guildId) && Number.isSafeInteger(entry.submissionId) && (entry.submissionId as number) >= 1);
+
+    return { folders, broken: false, dropped: parsed.length - folders.length };
+}
+
+/**
+ * Die gemerkte Liste der Anhang-Ordner einer Löschung beim Bot abarbeiten. true: nichts offen (mehr).
+ * Die Spalte wird nur bei vollständigem Erfolg geleert; was der Bot übersprungen oder nicht geschafft hat, bleibt für die nächste Runde stehen.
+ * Unlesbares JSON leert die Spalte (es hinge sonst für immer) und kommt ins Protokoll.
+ */
 export async function dropApplyFiles(config: IConfig, id: number, byId: string): Promise<boolean> {
     const [row] = await query<{ apply_files: string | null }[]>("SELECT apply_files FROM userdata_deletions WHERE id = ?", [id]).catch(() => [] as { apply_files: string | null }[]);
     if (!row?.apply_files) return true;
 
-    let folders: IApplyFolder[] = [];
+    const { folders, broken, dropped } = readApplyFolders(row.apply_files);
 
-    try {
-        folders = JSON.parse(row.apply_files) as IApplyFolder[];
-    } catch {
+    if (broken) {
+        console.warn(`🗑️  Löschung ${id}: Liste der Anhang-Ordner unlesbar, Spalte geleert.`);
+        await query("UPDATE userdata_deletions SET apply_files = NULL WHERE id = ?", [id]);
+
         return true;
     }
 
-    if (!(await botDeleteApplyFiles(config, byId, folders))) return false;
+    if (dropped > 0) console.warn(`🗑️  Löschung ${id}: ${dropped} ungültige Einträge in der Liste der Anhang-Ordner verworfen.`);
 
-    await query("UPDATE userdata_deletions SET apply_files = NULL WHERE id = ?", [id]);
+    const left = await botDeleteApplyFiles(config, byId, folders);
 
-    return true;
+    if (left.length === 0) {
+        await query("UPDATE userdata_deletions SET apply_files = NULL WHERE id = ?", [id]);
+
+        return true;
+    }
+
+    // Nur den Rest behalten, damit die nächste Runde nicht alles noch einmal schickt.
+    if (left.length < folders.length || dropped > 0) await query("UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [JSON.stringify(left), id]);
+
+    return false;
 }
 
 /** Was der Bot an Anhängen beim Löschen nicht mitbekam, noch einmal schicken. */
@@ -237,8 +271,12 @@ export async function retryApplyFiles(config: IConfig): Promise<void> {
     const open = await query<{ id: number; planned_by: string }[]>("SELECT id, planned_by FROM userdata_deletions WHERE apply_files IS NOT NULL LIMIT 20").catch(() => [] as { id: number; planned_by: string }[]);
 
     for (const row of open) {
-        // Wie retryForget: Antwortet der Bot nicht, bei der nächsten Runde weiter.
-        if (!(await dropApplyFiles(config, row.id, row.planned_by))) break;
+        // Eine fehlerhafte Zeile hält die anderen nicht auf (J-0067): weiter mit der nächsten, sie kommt in der nächsten Runde wieder dran.
+        try {
+            await dropApplyFiles(config, row.id, row.planned_by);
+        } catch (error) {
+            console.warn(`🗑️  Löschung ${row.id}: Anhang-Ordner nicht abgearbeitet: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 }
 

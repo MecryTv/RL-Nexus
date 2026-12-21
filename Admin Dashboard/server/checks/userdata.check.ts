@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { PERSON_COLUMN, USERDATA_AREA_IDS, USERDATA_AREAS, USERDATA_DEFAULTS, activityWeeks, basisText, discordSince, germanLabel, sourcesOf, type IUserdataSource } from "../../shared/userdata.ts";
 import { buildApp } from "../app.ts";
-import { botDeleteApplyFiles, signToken } from "../bot.ts";
+import { APPLY_FILES_CHUNK, botDeleteApplyFiles, signToken } from "../bot.ts";
 import { SESSION_COOKIE, seal } from "../session.ts";
 import { postDirectMessage, removeButtons } from "../discord.ts";
 import { createCanvas } from "@napi-rs/canvas";
 import { registerFonts } from "../status/image.ts";
 import { DM_KINDS, deletionMessage, renderDeletionImage, tileLabel, type IDmInput } from "../userdata/dm.ts";
 import type { TransactionQuery } from "../db.ts";
-import { applyFolders, dropsApplyFiles, erasePerson, eraseSql, eraseValues } from "../userdata/erase.ts";
+import { applyFolders, dropsApplyFiles, erasePerson, readApplyFolders, eraseSql, eraseValues } from "../userdata/erase.ts";
 import { scrubServer, scrubTables } from "../userdata/backups.ts";
 import { copyHtml } from "../userdata/copy.ts";
 import { matchSql, matchValue } from "../userdata/find.ts";
@@ -251,35 +251,97 @@ export async function checkUserdata(): Promise<void> {
         const real = globalThis.fetch;
         const sent: { url: string; method?: string; auth: string; body: string }[] = [];
         let status = 200;
+        let answer: unknown = { removed: 1, skipped: [] };
 
         globalThis.fetch = (async (url: string, init: RequestInit) => {
             sent.push({ url: String(url), method: init.method, auth: String((init.headers as Record<string, string>).Authorization), body: String(init.body) });
 
-            return { ok: status < 400, status } as Response;
+            return new Response(JSON.stringify(answer), { status, headers: { "Content-Type": "application/json" } });
         }) as typeof fetch;
 
         try {
             const folders = [{ guildId: "9", submissionId: 14 }];
 
-            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), true);
+            assert.deepEqual(await botDeleteApplyFiles(config, "222222222222222222", folders), [], "alles erledigt: nichts offen");
             assert.equal(sent[0].url, `${config.botApiUrl}/dcapi/admin/apply-files/delete`);
             assert.equal(sent[0].method, "POST");
             assert.match(sent[0].auth, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
             assert.deepEqual(JSON.parse(sent[0].body), { folders });
 
-            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", []), true, "ohne Ordner kein Aufruf");
+            assert.deepEqual(await botDeleteApplyFiles(config, "222222222222222222", []), [], "ohne Ordner kein Aufruf");
             assert.equal(sent.length, 1);
 
             status = 503;
-            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), false, "Bot lehnt ab: bleibt offen, die Uhr versucht es wieder");
+            assert.deepEqual(await botDeleteApplyFiles(config, "222222222222222222", folders), folders, "Bot lehnt ab: bleibt offen, die Uhr versucht es wieder");
 
             globalThis.fetch = (async () => {
                 throw new Error("ECONNREFUSED");
             }) as typeof fetch;
-            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), false, "Bot nicht erreichbar: bleibt offen");
+            assert.deepEqual(await botDeleteApplyFiles(config, "222222222222222222", folders), folders, "Bot nicht erreichbar: bleibt offen");
         } finally {
             globalThis.fetch = real;
         }
+    });
+
+    await check("Löschen (J-0067): Liste in Stücken zu höchstens 200, übersprungene und nicht erreichte Ordner bleiben offen", async () => {
+        const real = globalThis.fetch;
+        const sizes: number[] = [];
+        let mode: "skip" | "fail-second" | "old-bot" = "skip";
+        const many = Array.from({ length: APPLY_FILES_CHUNK * 2 + 50 }, (_, index) => ({ guildId: "90071992547409960", submissionId: index + 1 }));
+
+        globalThis.fetch = (async (_url: string, init: RequestInit) => {
+            const { folders } = JSON.parse(String(init.body)) as { folders: { guildId: string; submissionId: number }[] };
+
+            sizes.push(folders.length);
+
+            if (mode === "fail-second" && sizes.length === 2) return new Response("{}", { status: 503 });
+            if (mode === "old-bot") return new Response(JSON.stringify({ removed: folders.length }), { status: 200 });
+
+            // Der Bot überspringt in jedem Stück die erste Bewerbung (lebt noch).
+            return new Response(JSON.stringify({ removed: folders.length - 1, skipped: [folders[0]] }), { status: 200 });
+        }) as typeof fetch;
+
+        try {
+            assert.equal(APPLY_FILES_CHUNK, 200);
+
+            const left = await botDeleteApplyFiles(config, "222222222222222222", many);
+
+            assert.deepEqual(sizes, [200, 200, 50], "drei Aufrufe, keiner über 200");
+            assert.deepEqual(
+                left.map((entry) => entry.submissionId),
+                [1, 201, 401],
+                "übersprungene bleiben, erledigte nicht"
+            );
+
+            sizes.length = 0;
+            mode = "fail-second";
+
+            const partial = await botDeleteApplyFiles(config, "222222222222222222", many);
+
+            assert.deepEqual(sizes, [200, 200], "nach dem ersten Fehler kein weiterer Aufruf");
+            assert.equal(partial.length, 1 + (many.length - 200), "erstes Stück: nur das übersprungene; zweites und drittes ganz offen");
+            assert.equal(partial[0].submissionId, 1);
+            assert.equal(partial[1].submissionId, 201);
+
+            mode = "old-bot";
+
+            assert.equal((await botDeleteApplyFiles(config, "222222222222222222", many.slice(0, 3))).length, 3, "Antwort ohne skipped: nichts als erledigt annehmen");
+        } finally {
+            globalThis.fetch = real;
+        }
+    });
+
+    await check("Löschen (J-0067): Liste aus apply_files lesen - kaputtes JSON ist broken, ungültige Einträge fallen weg", () => {
+        const good = { guildId: "90071992547409960", submissionId: 3 };
+
+        assert.deepEqual(readApplyFolders(JSON.stringify([good])), { folders: [good], broken: false, dropped: 0 });
+        assert.equal(readApplyFolders("{kaputt").broken, true);
+        assert.equal(readApplyFolders('{"guildId":"9"}').broken, true, "kein Array");
+        assert.equal(readApplyFolders("").broken, true);
+
+        const mixed = readApplyFolders(JSON.stringify([good, { guildId: "../..", submissionId: 1 }, { guildId: "90071992547409960", submissionId: "../x" }, { guildId: "90071992547409960", submissionId: 0 }, null]));
+
+        assert.deepEqual(mixed, { folders: [good], broken: false, dropped: 4 });
     });
 
     await check("Kopie als HTML: eine Datei mit allem, Texte aus der Datenbank sind entschärft", () => {

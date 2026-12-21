@@ -189,7 +189,7 @@ async function main(): Promise<void> {
     const APPLY_GUILD = "90071992547409960";
     const folder = (id: number) => join(process.cwd(), "transcripts", APPLY_GUILD, `apply-${id}`);
     const loose = client as unknown as Record<string, Record<string, unknown>>;
-    const keepGet = loose.applySubmissions.Get;
+    const keepExists = loose.applySubmissions.Exists;
     const files = (list: unknown, token?: string) =>
         fetch(`${BASE}/dcapi/admin/apply-files/delete`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ folders: list }) });
 
@@ -199,7 +199,7 @@ async function main(): Promise<void> {
     }
 
     // 9002 gibt es noch in der Datenbank: ihre Anhänge bleiben, auch bei einem falschen Aufruf.
-    loose.applySubmissions.Get = async (id: number) => (id === 9002 ? { id } : null);
+    loose.applySubmissions.Exists = async (id: number) => id === 9002;
 
     try {
         check("Anhänge: ohne Token 401, ohne Admin-Scope 403", (await files([], undefined)).status === 401 && (await files([], plugin)).status === 403);
@@ -207,13 +207,13 @@ async function main(): Promise<void> {
         check("Anhänge: Ordner wurden nicht angefasst", existsSync(folder(9001)) && existsSync(folder(9002)));
 
         const response = await files([{ guildId: APPLY_GUILD, submissionId: 9001 }, { guildId: APPLY_GUILD, submissionId: 9002 }], admin);
-        const body = (await response.json()) as { removed?: number };
+        const body = (await response.json()) as { removed?: number; skipped?: { submissionId: number }[] };
 
-        check("Anhänge: mit Admin-Token 200, ein Ordner entfernt", response.status === 200 && body.removed === 1, JSON.stringify(body));
+        check("Anhänge: mit Admin-Token 200, ein Ordner entfernt", response.status === 200 && body.removed === 1 && body.skipped?.length === 1 && body.skipped[0].submissionId === 9002, JSON.stringify(body));
         check("Anhänge: der Ordner der gelöschten Bewerbung ist weg, der einer lebenden bleibt", !existsSync(folder(9001)) && existsSync(folder(9002)));
         check("Anhänge: ein zweiter Aufruf schadet nicht (Wiederholung der Uhr)", (await files([{ guildId: APPLY_GUILD, submissionId: 9001 }], admin)).status === 200);
     } finally {
-        loose.applySubmissions.Get = keepGet;
+        loose.applySubmissions.Exists = keepExists;
         await rm(join(process.cwd(), "transcripts", APPLY_GUILD), { recursive: true, force: true });
     }
 

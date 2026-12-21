@@ -358,6 +358,19 @@ export default class ApplySubmissions extends Model<IApplySubmissionRow> {
         return rows.map((row) => row.channel_id);
     }
 
+    /**
+     * Steht die Bewerbung in der Datenbank? Direkt gefragt, nie aus dem Cache: Das Admin Dashboard löscht Zeilen
+     * am Bot vorbei, ein Treffer von vor 60 Sekunden wäre dann falsch. Fehlt sie, wird der Cache der Tabelle
+     * verworfen (Bump), damit auch Get/Find sie nicht mehr aus dem Gedächtnis liefern.
+     */
+    async Exists(id: number, guildId: string): Promise<boolean> {
+        const row = await this.db.One<{ present: number }>(`SELECT 1 AS present FROM \`${this.Table}\` WHERE id = ? AND guild_id = ? LIMIT 1`, [id, guildId]);
+
+        if (!row) this.db.Bump(this.Table);
+
+        return Boolean(row);
+    }
+
     /** Eine Bewerbung ganz weg - „Entfernen“ im Dashboard (Plan 30). */
     async Remove(id: number): Promise<void> {
         await this.db.Write(`DELETE FROM \`${this.Table}\` WHERE id = ?`, [id]);

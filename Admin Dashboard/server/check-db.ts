@@ -22,7 +22,7 @@ import type { ISearchResult } from "../shared/search.ts";
 import { PERSON_COLUMN, USERDATA_IGNORED, discordSince, sourcesOf, type IDeletion, type IUserdataList, type IUserdataProfile, type IUserdataRuleView } from "../shared/userdata.ts";
 import { forgetIndex, personIndex, rowsOf } from "./userdata/find.ts";
 import { cancelDeletion, claimDeletion, deletionCounts, deletionOf, dueDeletions, forgetOldDeletions, listDeletions, markCopy, openDeletionOf, planDeletion, stopDeletion } from "./userdata/deletions.ts";
-import { executeDeletion } from "./userdata/erase.ts";
+import { dropApplyFiles, executeDeletion, retryApplyFiles } from "./userdata/erase.ts";
 import { purgeQuarantine, quarantineTable } from "./userdata/backups.ts";
 import { packBackup, unpackBackup, unpackServer } from "./backups/data.ts";
 import { backupDatabaseName, ensureBackupDatabase } from "./backups/store.ts";
@@ -1502,6 +1502,85 @@ try {
                 assert.equal((await deletionOf(planned.id))?.forgetPending, false);
             } finally {
                 globalThis.fetch = real;
+            }
+        });
+
+        await check("Löschung (J-0067): Anhang-Liste bleibt bei Teilerfolg stehen, kaputte Zeile hält die Runde nicht auf, Erfolg leert die Spalte", async () => {
+            const FILER = "9999999999999999970";
+            const BROKEN = "9999999999999999969";
+            const folder = (submissionId: number) => ({ guildId: ERASE_GUILD, submissionId });
+            const mk = async (userId: string, raw: string): Promise<number> => {
+                const planned = await planDeletion({ userId, userName: "check Anhang", dueAt: later(), reason: "check:db", by: { id: USERS.admin, name: "nutzer1" } });
+
+                await query("UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [raw, planned.id]);
+
+                return planned.id;
+            };
+            const column = async (id: number): Promise<string | null> => (await query<{ apply_files: string | null }[]>("SELECT apply_files FROM userdata_deletions WHERE id = ?", [id]))[0].apply_files;
+            const real = globalThis.fetch;
+            const sizes: number[] = [];
+            let alive = new Set<number>([2]);
+            let down = false;
+            const warned: string[] = [];
+            const warn = console.warn;
+
+            globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+                const { folders } = JSON.parse(String(init?.body)) as { folders: { guildId: string; submissionId: number }[] };
+
+                sizes.push(folders.length);
+
+                if (down) return new Response("{}", { status: 503 });
+
+                return new Response(JSON.stringify({ removed: folders.filter((entry) => !alive.has(entry.submissionId)).length, skipped: folders.filter((entry) => alive.has(entry.submissionId)) }), { status: 200, headers: { "Content-Type": "application/json" } });
+            }) as typeof fetch;
+            console.warn = (...args: unknown[]) => void warned.push(args.join(" "));
+
+            const ids: number[] = [];
+
+            try {
+                // Teilerfolg: Nr. 2 lebt beim Bot noch, 1 und 3 sind weg.
+                const partial = await mk(FILER, JSON.stringify([folder(1), folder(2), folder(3)]));
+
+                ids.push(partial);
+                assert.equal(await dropApplyFiles(config, partial, USERS.admin), false);
+                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)], "nur der übersprungene Ordner bleibt");
+
+                // Bot nicht erreichbar: alles bleibt.
+                down = true;
+                assert.equal(await dropApplyFiles(config, partial, USERS.admin), false);
+                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)]);
+                down = false;
+
+                // Eine Zeile mit kaputtem JSON, danach eine gute: die Runde läuft bis zur guten durch.
+                const broken = await mk(BROKEN, "{das ist kein json");
+                const good = await mk(`${FILER.slice(0, -1)}8`, JSON.stringify([folder(5)]));
+
+                ids.push(broken, good);
+                sizes.length = 0;
+                await retryApplyFiles(config);
+                assert.equal(await column(broken), null, "kaputte Liste: Spalte geleert");
+                assert.ok(warned.some((line) => line.includes(String(broken))), "und im Protokoll");
+                assert.equal(await column(good), null, "gute Zeile in derselben Runde erledigt");
+                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)], "lebende Bewerbung bleibt offen");
+
+                // Bewerbung ist inzwischen weg: der Rest geht, die Spalte wird geleert.
+                alive = new Set();
+                await retryApplyFiles(config);
+                assert.equal(await column(partial), null);
+
+                // Große Liste: Stücke zu höchstens 200.
+                sizes.length = 0;
+
+                const big = await mk(FILER, JSON.stringify(Array.from({ length: 450 }, (_, index) => folder(index + 10))));
+
+                ids.push(big);
+                assert.equal(await dropApplyFiles(config, big, USERS.admin), true);
+                assert.deepEqual(sizes, [200, 200, 50]);
+                assert.equal(await column(big), null);
+            } finally {
+                globalThis.fetch = real;
+                console.warn = warn;
+                for (const id of ids) await query("DELETE FROM userdata_deletions WHERE id = ?", [id]);
             }
         });
     } finally {

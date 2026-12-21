@@ -216,6 +216,10 @@ Der Vertrag mit allen Parametern und Antwortformen steht als Typen in `src/inter
 
 Das Transcript eines Bewerbungskanals landet beim Löschen in `apply_transcripts` (Migration `068`), die Anhänge unter `transcripts/<server>/apply-<nr>/`. Das Discord-Log bleibt wie bisher. Ist kein Transcript-Kanal eingestellt und das Speichern scheitert, bleibt der Kanal stehen.
 
+**Anhänge nach einer Datenschutz-Löschung:** Das Admin Dashboard ruft `POST /dcapi/admin/apply-files/delete` (Admin-Token) mit höchstens 200 Ordnern je Aufruf. Der Bot fragt für jeden Ordner **direkt die Datenbank** (kein Cache, `ApplySubmissions.Exists`) und löscht nur, wenn die Bewerbung nicht mehr in `apply_submissions` steht. Die Antwort lautet `{ removed, skipped }`; `skipped` sind Ordner, deren Bewerbung noch lebt, deren Zustand die Datenbank nicht verriet oder die sich nicht löschen ließen. Das Admin Dashboard behält genau diese Einträge in `userdata_deletions.apply_files` und versucht es in der nächsten Runde der Uhr wieder; die Spalte wird nur bei vollständigem Erfolg geleert.
+
+**Bekannte Lücke (Not-Archiv):** Hat das Speichern in die Datenbank nicht geklappt, liegt der Verlauf nur als `transcripts/<server>/apply-<nr>/notfall.json.zlib` auf der Platte. Der Bot spielt ihn **nicht** selbst in `apply_transcripts` nach, und die Auskunft (Datenschutz-Kopie) liest nur die Datenbank, enthält ihn also nicht. Ein Admin kann die Datei von Hand einspielen. Ein Nachholen beim Start wäre möglich (Ordner durchsuchen, Bewerbung und Server prüfen, speichern, Datei löschen), braucht aber einen eigenen Ablauf gegen Wettläufe mit einem laufenden Speichern und eigene Prüfungen - dafür steht hier kein sauberer Rahmen. Wer das Not-Archiv in der Praxis sieht (`logger.error` „Not-Archiv wird geschrieben“), sollte es einspielen, bevor eine Auskunft erstellt wird.
+
 ### Oberfläche im Dashboard (J-0067 Teil C)
 
 Der Reiter „Bewerbungen“ (`pages/GuildApply.ts` → `GuildApplyInbox.ts`, `GuildApplyDetail.ts`, dazu `core/ApplyView.ts`) hat zwei Ansichten unter `/guild/<id>/applications`:

@@ -22,6 +22,7 @@ import { AfterRestore } from "../utils/guildpanels";
 import ModuleSettings from "../models/ModuleSettings";
 import { ApplyChannelOverwrites, ApplyError, ApplyLimits } from "../services/ApplyService";
 import DashboardApiApply from "../routes/DashboardApiApply";
+import AdminApplyFiles from "../routes/AdminApplyFiles";
 import { SetFlags } from "../utils/moduleFlags";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -2574,6 +2575,69 @@ function checkMigration(): void {
     check("Die Tabellen der Bewerbung bleiben, wie sie waren", TABLES.applySubmissions === "apply_submissions" && TABLES.ticketTranscripts === "ticket_transcripts");
 }
 
+/** J-0067 zweite Nacharbeit (N1): Anhänge werden nie auf Zuruf des Caches gelöscht, übersprungene Ordner meldet die Antwort. */
+async function checkApplyFiles(client: BotClient): Promise<void> {
+    console.log("\n  — J-0067: Anhang-Löschung ohne Cache —");
+
+    const db = client.databaseService as unknown as Record<string, unknown>;
+    const service = client.transcriptService as unknown as Record<string, unknown>;
+    const keep = { Cached: db.Cached, Bump: db.Bump, DeleteApply: service.DeleteApply };
+    const deleted: string[] = [];
+    let bumps = 0;
+    // Wer noch in der Datenbank steht: Gilde:Nummer. Der Cache dagegen hält Nr. 5 und 7 noch für lebendig (60 s alt).
+    const alive = new Set(["9:7"]);
+    let broken = false;
+
+    db.Cached = async () => ({ id: 5, guild_id: "9" });
+    db.Bump = () => void bumps++;
+    service.DeleteApply = async (guildId: string, id: number) => void deleted.push(`${guildId}:${id}`);
+
+    const capture = CaptureDb(client, () => null);
+    const direct = db.One;
+
+    db.One = async (sql: string, params: unknown[] = []) => {
+        capture.calls.push({ sql, params });
+
+        if (broken) throw new Error("Keine Datenbankverbindung.");
+
+        return alive.has(`${params[1]}:${params[0]}`) ? { present: 1 } : null;
+    };
+
+    try {
+        const route = new AdminApplyFiles(client);
+        const answer = await route.Remove([
+            { guildId: "9", submissionId: 5 },
+            { guildId: "9", submissionId: 7 },
+        ]);
+
+        check("Cache sagt „lebt“, Datenbank „weg“: Ordner wird trotzdem gelöscht", deleted.join(",") === "9:5" && answer.removed === 1, deleted.join(","));
+        check("Die Abfrage geht direkt an die Datenbank und fragt Nummer und Server", capture.calls.length === 2 && /WHERE id = \? AND guild_id = \?/.test(capture.calls[0].sql) && capture.calls[0].params.join(",") === "5,9", capture.calls[0]?.sql);
+        check("Bewerbung lebt noch: Ordner bleibt und steht in skipped", answer.skipped.length === 1 && answer.skipped[0].submissionId === 7 && answer.skipped[0].guildId === "9" && !deleted.includes("9:7"), JSON.stringify(answer.skipped));
+        check("Fehlt die Zeile, wird der Cache der Tabelle verworfen", bumps === 1, String(bumps));
+
+        broken = true;
+        deleted.length = 0;
+
+        const down = await route.Remove([{ guildId: "9", submissionId: 5 }]);
+
+        check("Datenbank gestört: nichts gelöscht, alles in skipped", down.removed === 0 && deleted.length === 0 && down.skipped.length === 1);
+        broken = false;
+
+        service.DeleteApply = async () => {
+            throw new Error("EBUSY");
+        };
+
+        const stuck = await route.Remove([{ guildId: "9", submissionId: 5 }]);
+
+        check("Löschen scheitert auf der Platte: Ordner in skipped, nicht gezählt", stuck.removed === 0 && stuck.skipped.length === 1);
+    } finally {
+        db.One = direct;
+        capture.restore();
+        Object.assign(db, { Cached: keep.Cached, Bump: keep.Bump });
+        service.DeleteApply = keep.DeleteApply;
+    }
+}
+
 async function main(): Promise<void> {
     console.log("\n📋  Apply System\n");
 
@@ -2622,6 +2686,7 @@ async function main(): Promise<void> {
     checkRankClaim();
     await checkRankFlow(client, form);
     await checkHardening(client);
+    await checkApplyFiles(client);
     checkMigration();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
