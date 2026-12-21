@@ -179,7 +179,7 @@ export const MODULE_DEFINITIONS: readonly IModuleDefinition[] = [
         id: "teams",
         name: "RL Team-Übersicht",
         tagline: "Kader anlegen, besetzen und aktuell halten.",
-        botText: "Kader mit Captain, Co-Captain, Stamm, Ersatz und Trial. Die Ränge holt der Bot aus Prime, von Hand kommt nur der Peak.",
+        botText: "Kader mit Captain, Co-Captain, Stamm, Ersatz und Trial. Die Ränge holt der Bot über die Rocket League API, von Hand kommt nur der Peak.",
         description:
             "Teams mit Name, Kürzel, Logo und Kader, gegliedert in Gruppen und angezeigt in einem Kanal. Von " +
             "Hand kommt nur der Peak: Name, aktuelle MMR und Rang holt der Bot selbst. Daraus rechnet er die " +

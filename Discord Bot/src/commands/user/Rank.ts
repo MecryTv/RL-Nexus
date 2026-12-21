@@ -148,7 +148,7 @@ export default class Rank extends Command {
             // Ein HTTP-Fehler ohne Grund (etwa eine Cloudflare-Seite) bekommt den Anfang des Rumpfs dazu.
             const body = prime?.body && !prime.reason ? ` (Rumpf „${prime.body.slice(0, 120)}“)` : "";
 
-            if (!locked) logger.warn(`🎮 Prime: ${prime ? `${prime.type} ${prime.message}${body}` : String(error)}`);
+            if (!locked) logger.warn(`🎮 Rangabfrage: ${prime ? `${prime.type} ${prime.message}${body}` : String(error)}`);
 
             // Datenbank nicht bereit oder Lesen scheitert: dann eben die Meldung wie bisher.
             const stored = fallback && this.client.databaseService.Ready ? await this.client.primeSnapshots.Lookup(name).catch(() => null) : null;

@@ -25,7 +25,7 @@ const prime = createPrime(token);
 const user = await prime.resolve(name);
 
 if (!user) {
-    console.error(`„${name}“ kennt Prime nicht.`);
+    console.error(`„${name}“ kennt die Rocket League API nicht.`);
     process.exit(1);
 }
 

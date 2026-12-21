@@ -53,7 +53,7 @@ export interface IMe {
     readonly hadStream: boolean;
     /** Live seit, null wenn offline. */
     readonly live: number | null;
-    /** Wann Prime zuletzt Ränge geliefert hat. */
+    /** Wann die Rocket League API zuletzt Ränge geliefert hat. */
     readonly ranksAt: number | null;
     readonly twitchOk: boolean;
     readonly limits: ILimits;
@@ -80,7 +80,7 @@ export interface IOverview {
     readonly updatedAt: number | null;
     /** Die meistbenutzten Befehle dieses Streams. */
     readonly commands: readonly { readonly name: string; readonly count: number }[];
-    /** Es läuft Rocket League, aber seit fünf Minuten kam nichts von Prime. */
+    /** Es läuft Rocket League, aber seit fünf Minuten kam nichts von der Rocket League API. */
     readonly stale: boolean;
 }
 

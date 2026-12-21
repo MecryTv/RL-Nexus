@@ -748,7 +748,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 ...alignRights(team),
                 teamLinks(draft, touch),
                 el("h4", "srhead", `Kader (${draft.players.length} / ${data!.limits.players})`),
-                el("p", "hintline", "Von Hand kommt nur der Peak. Name, aktuelle MMR und Rang holt der Bot über den Epic-Namen aus Prime."),
+                el("p", "hintline", "Von Hand kommt nur der Peak. Name, aktuelle MMR und Rang holt der Bot über den Epic-Namen aus der Rocket League API."),
                 roster,
                 el("div", "mcsave", save, remove.knob),
                 ...(remove.ask ? [remove.ask] : [])
@@ -2292,7 +2292,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             void reload();
         });
 
-        const sync = button("btn btn--quiet", icon("#i-refresh"), "Prime jetzt abfragen");
+        const sync = button("btn btn--quiet", icon("#i-refresh"), "Rangabfrage jetzt starten");
 
         sync.disabled = !data!.prime;
         sync.addEventListener("click", async () => {

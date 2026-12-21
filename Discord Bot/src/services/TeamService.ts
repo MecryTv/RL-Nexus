@@ -2044,7 +2044,7 @@ export default class TeamService {
             const profile = await this.client.primeService.Profile(epicName);
 
             if (!profile) {
-                snapshot.error = "Prime kennt diesen Namen nicht.";
+                snapshot.error = "Die Rocket League API kennt diesen Namen nicht.";
                 snapshot.missing = true;
 
                 return { snapshot, halt: false };
@@ -2052,7 +2052,7 @@ export default class TeamService {
 
             // Ein alter Stand aus dem Zwischenspeicher, weil Prime nicht antwortete: keine Antwort - Sync behält dann den gespeicherten.
             if (profile.stale) {
-                snapshot.error = "Prime antwortet nicht.";
+                snapshot.error = "Die Rocket League API antwortet nicht.";
 
                 return { snapshot, halt: profile.stale === "down" || profile.stale === "access" };
             }
@@ -2074,7 +2074,7 @@ export default class TeamService {
                 }
             }
         } catch (error) {
-            snapshot.error = error instanceof Error ? error.message : "Prime antwortet nicht.";
+            snapshot.error = error instanceof Error ? error.message : "Die Rocket League API antwortet nicht.";
 
             return { snapshot, halt: PrimeDown(error) || (error instanceof PrimeError && error.type === "Access") };
         }
@@ -2156,7 +2156,7 @@ export default class TeamService {
     async Views(guild: Guild, sync = true): Promise<{ views: ITeamView[]; groups: ITeamGroup[]; settings: ITeamSettings }> {
         const [teams, groups, settings] = await Promise.all([this.Teams(guild.id), this.Groups(guild.id), this.Settings(guild.id)]);
 
-        if (sync) await this.Sync(teams).catch((error) => logger.warn(`🛡️ Prime-Abgleich fehlgeschlagen: ${String(error)}`));
+        if (sync) await this.Sync(teams).catch((error) => logger.warn(`🛡️ Rangabfrage-Abgleich fehlgeschlagen: ${String(error)}`));
 
         const views = teams.map((team) => this.Look(team, groups, settings));
 

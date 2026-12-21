@@ -416,7 +416,7 @@ export default class ApplyDetailService {
                 storedAt: null,
                 comparison: null,
                 retryAfterMs: null,
-                message: manual !== null && !source ? "Das ist weder ein Epic-Name noch ein Tracker-Link von einem erlaubten Host." : other ? "Prime fragt nur Epic-Konten ab." : "Kein Tracker-Link und kein Epic-Name in den Antworten.",
+                message: manual !== null && !source ? "Das ist weder ein Epic-Name noch ein Tracker-Link von einem erlaubten Host." : other ? "Die Rocket League API fragt nur Epic-Konten ab." : "Kein Tracker-Link und kein Epic-Name in den Antworten.",
                 trackerUrl: source?.url ?? null,
             };
         }
@@ -436,9 +436,9 @@ export default class ApplyDetailService {
         const actual: IActualRank[] = (outcome.profile?.ranks ?? []).map((rank) => ({ key: rank.key, tier: rank.tier, division: rank.division }));
         const messages: Record<IOutcome["state"], string | null> = {
             ok: null,
-            not_found: `„${source.name}“ gibt es bei Prime nicht. Epic-Name falsch geschrieben oder Konto privat?`,
-            prime_down: card ? "Prime antwortet nicht, gezeigt wird der gespeicherte Stand." : "Prime antwortet gerade nicht.",
-            denied: developer ? `${PRIME_ACCESS_TEXT}${outcome.detail ? ` (${outcome.detail})` : ""} Neuer PRIME_API_TOKEN: https://prime.rocketplanet.gg/access` : "Prime lehnt den Zugang ab. Die Details sehen nur Developer.",
+            not_found: `„${source.name}“ gibt es bei der Rocket League API nicht. Epic-Name falsch geschrieben oder Konto privat?`,
+            prime_down: card ? "Die Rocket League API antwortet nicht, gezeigt wird der gespeicherte Stand." : "Die Rocket League API antwortet gerade nicht.",
+            denied: developer ? `${PRIME_ACCESS_TEXT}${outcome.detail ? ` (${outcome.detail})` : ""} Neuer PRIME_API_TOKEN: https://prime.rocketplanet.gg/access` : "Die Rocket League API lehnt den Zugang ab. Die Details sehen nur Developer.",
         };
 
         return {
@@ -533,7 +533,7 @@ export default class ApplyDetailService {
 
             if (type === "Unconfigured") return { state: "prime_down", profile: stored, stale: stored !== null, detail: "PRIME_API_TOKEN fehlt" };
 
-            logger.warn(`📋 Rang-Karte: Prime für "${name}" nicht erreichbar (${detail ?? "unbekannt"})`);
+            logger.warn(`📋 Rang-Karte: Rangabfrage für "${name}" nicht erreichbar (${detail ?? "unbekannt"})`);
 
             return { state: "prime_down", profile: stored, stale: stored !== null, detail };
         }

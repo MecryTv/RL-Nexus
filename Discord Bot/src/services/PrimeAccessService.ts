@@ -28,7 +28,7 @@ export async function PrimeAccessMessage(card: IPrimeAccessCard) {
     const container = new ComponentV2Builder({ accentColor: PrimeAccessColor(card.state) as `#${string}` })
         .image(`attachment://${FILE}`, PrimeAccessAlt(card))
         .subtext(lineOf(card))
-        .buttons({ url: PRIME_ACCESS_URL, label: "Prime-Konto öffnen" });
+        .buttons({ url: PRIME_ACCESS_URL, label: "API-Konto öffnen" });
 
     return { components: [container.build()], files: [file], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } } as const;
 }
@@ -50,14 +50,14 @@ export async function SendPrimeAccess(client: BotClient, card: IPrimeAccessCard)
         const user = await client.users.fetch(id).catch(() => null);
 
         if (!user) {
-            logger.warn(`🎮 Prime-Zugang: Developer ${id} nicht gefunden - keine DM.`);
+            logger.warn(`🎮 API-Zugang: Developer ${id} nicht gefunden - keine DM.`);
             continue;
         }
 
         await user
             .send(message)
             .then(() => sent++)
-            .catch((error: unknown) => logger.warn(`🎮 Prime-Zugang: DM an ${user.tag} ging nicht raus - Direktnachrichten zu? (${String(error)})`));
+            .catch((error: unknown) => logger.warn(`🎮 API-Zugang: DM an ${user.tag} ging nicht raus - Direktnachrichten zu? (${String(error)})`));
     }
 
     return sent;
@@ -186,7 +186,7 @@ export class PrimeAccessWatch {
     }
 
     private Queue(task: () => Promise<void>): void {
-        this.chain = this.chain.then(task).catch((error) => logger.warn(`🎮 Prime-Zugang: ${String(error)}`));
+        this.chain = this.chain.then(task).catch((error) => logger.warn(`🎮 API-Zugang: ${String(error)}`));
     }
 
     private async Handle(result: "ok" | "other" | PrimeError, now: number): Promise<void> {
@@ -273,7 +273,7 @@ export class PrimeAccessWatch {
         const hours = Array.from({ length: 24 }, (_, index) => this.hours.get(Math.floor(now / HOUR) - 23 + index) ?? null);
         const sent = await this.send(this.client, { now, account: PRIME_ACCOUNT, lastOk: this.record.lastOk, hours, ...card });
 
-        logger.info(`🎮 Prime-Zugang: DM „${card.state}“ an ${sent} Developer`);
+        logger.info(`🎮 API-Zugang: DM „${card.state}“ an ${sent} Developer`);
     }
 
     /**
@@ -299,7 +299,7 @@ export class PrimeAccessWatch {
 
                 return true;
             } catch (error) {
-                logger.warn(`🎮 Prime-Zugang: Zustand nicht gelesen - ${String(error)}`);
+                logger.warn(`🎮 API-Zugang: Zustand nicht gelesen - ${String(error)}`);
             }
         }
 
@@ -314,6 +314,6 @@ export class PrimeAccessWatch {
         // Ein Fehler hier darf die DM nicht aufhalten - schlimmstenfalls schickt ein Neustart sie noch einmal (Review).
         await this.client.databaseService
             .Query("INSERT INTO bot_state (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", [KEY, JSON.stringify(this.record)])
-            .catch((error) => logger.warn(`🎮 Prime-Zugang: Zustand nicht gespeichert - ${String(error)}`));
+            .catch((error) => logger.warn(`🎮 API-Zugang: Zustand nicht gespeichert - ${String(error)}`));
     }
 }
