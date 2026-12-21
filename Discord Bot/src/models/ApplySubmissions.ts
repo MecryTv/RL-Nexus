@@ -262,7 +262,7 @@ export default class ApplySubmissions extends Model<IApplySubmissionRow> {
         const [statuses, forms, reviewers, facets] = await Promise.all([
             this.db.Query<{ status: ApplyStatus; total: number | string }>(`SELECT s.status, COUNT(*) AS total FROM \`${this.Table}\` s WHERE ${byStatus.clause} GROUP BY s.status`, byStatus.values),
             this.db.Query<{ form_id: number; total: number | string }>(`SELECT s.form_id, COUNT(*) AS total FROM \`${this.Table}\` s WHERE ${base.clause} GROUP BY s.form_id`, base.values),
-            this.db.Query<{ decided_by: string | null; total: number | string }>(`SELECT s.decided_by, COUNT(*) AS total FROM \`${this.Table}\` s WHERE ${base.clause} GROUP BY s.decided_by`, base.values),
+            this.db.Query<{ decided_by: string | null; total: number | string; name?: string | null }>(`SELECT s.decided_by, COUNT(*) AS total, MAX(s.decided_name) AS name FROM \`${this.Table}\` s WHERE ${base.clause} GROUP BY s.decided_by`, base.values),
             this.db.One<Record<string, number | string | null>>(
                 `SELECT COUNT(*) AS everything, SUM(s.created_at >= ?) AS days30, SUM(s.created_at >= ?) AS days7, SUM(s.created_at >= ?) AS today,
                         SUM(${OPEN_CASE}) AS open_case, SUM(${ACCOUNT_TIME} > ?) AS new_account, SUM(${DECLINED_BEFORE}) AS declined_before, SUM(${TEAM_MEMBER}) AS team_member
@@ -284,6 +284,7 @@ export default class ApplySubmissions extends Model<IApplySubmissionRow> {
             forms: Object.fromEntries(forms.map((row) => [String(row.form_id), Number(row.total)])),
             ranges: { all: number("everything"), days30: number("days30"), days7: number("days7"), today: number("today") },
             reviewers: Object.fromEntries(reviewers.filter((row) => row.decided_by !== null).map((row) => [row.decided_by as string, Number(row.total)])),
+            reviewerNames: Object.fromEntries(reviewers.filter((row) => row.decided_by !== null && row.name).map((row) => [row.decided_by as string, String(row.name)])),
             noReviewer: Number(reviewers.find((row) => row.decided_by === null)?.total ?? 0),
             hints: { open_case: number("open_case"), new_account: number("new_account"), declined_before: number("declined_before"), team_member: number("team_member") },
         };

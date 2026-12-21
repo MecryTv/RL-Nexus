@@ -9,9 +9,10 @@
 import { BASE } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
-import { api, button, card, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, rolePicker, row, select, stat, toggle, WHEN } from "../core/Ui.js";
+import { api, button, card, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, rolePicker, row, select, stat, toggle } from "../core/Ui.js";
 import { sentOn } from "../core/Format.js";
 import { ILogTargets, ILogThread, logTargetSelect } from "../core/LogTarget.js";
+import { mountApplications } from "./GuildApplyInbox.js";
 
 type Status = "open" | "accepted" | "declined";
 type Kind = "short" | "long" | "choice";
@@ -141,42 +142,36 @@ const AGE: [number, string][] = [
     [90, "90 Tage"],
 ];
 
-/** Der Abschnitt "Bewerbungen" - die eingegangenen Bewerbungen, sonst nichts. */
+/**
+ * Der Abschnitt "Bewerbungen" - die eingegangenen Bewerbungen, sonst nichts.
+ * J-0067: Liste und große Bewerbungsseite stehen in GuildApplyInbox.ts und GuildApplyDetail.ts.
+ */
 export function renderApplications(guildId: string): void {
-    mount(guildId, "inbox");
+    mountApplications(guildId);
 }
 
 /** Der Abschnitt "Apply System" - Formulare und Einstellungen. */
 export function renderApply(guildId: string): void {
-    mount(guildId, "manage");
+    mount(guildId);
 }
 
-function mount(guildId: string, view: "inbox" | "manage"): void {
-    const host = need<HTMLElement>(view === "inbox" ? "#inboxBody" : "#applyBody");
-    const note = need<HTMLElement>(view === "inbox" ? "#inboxNote" : "#applyNote");
+function mount(guildId: string): void {
+    const host = need<HTMLElement>("#applyBody");
+    const note = need<HTMLElement>("#applyNote");
     const call = api(`${BASE}/api/guild/${encodeURIComponent(guildId)}/apply`, note);
 
     let data: IPayload | null = null;
     let tab: "forms" | "settings" = "forms";
-    let openId: number | null = null;
     let openForm: number | null = null;
-    let filter: { status: Status | ""; form: number | 0 } = { status: "open", form: 0 };
 
     const reload = async (): Promise<void> => {
-        const query = new URLSearchParams();
-
-        if (filter.status) query.set("status", filter.status);
-        if (filter.form) query.set("form", String(filter.form));
-
-        const answer = await call<IPayload>(query.toString() ? `?${query}` : "");
+        const answer = await call<IPayload>("");
 
         if (!answer) return;
 
         data = answer;
         paint();
     };
-
-    const formOf = (id: number): IForm | undefined => data!.forms.find((form) => form.id === id);
 
     /* ------------------------------------------------------------
        Kopf und Reiter
@@ -211,148 +206,6 @@ function mount(guildId: string, view: "inbox" | "manage"): void {
             });
             box.append(entry);
         }
-
-        return box;
-    }
-
-    /* ------------------------------------------------------------
-       Eingegangene Bewerbungen
-       ------------------------------------------------------------ */
-    function inbox(): HTMLElement {
-        const status = select(
-            [["open", "Offen"], ["accepted", "Angenommen"], ["declined", "Abgelehnt"], ["", "Alle"]],
-            filter.status,
-            (value) => {
-                filter.status = value as Status | "";
-                void reload();
-            },
-            "Nach Stand filtern"
-        );
-
-        const form = select(
-            [["0", "Alle Formulare"], ...data!.forms.map((entry): [string, string] => [String(entry.id), entry.name])],
-            String(filter.form),
-            (value) => {
-                filter.form = Number(value);
-                void reload();
-            },
-            "Nach Formular filtern"
-        );
-
-        const list = data!.submissions.length
-            ? data!.submissions.map(submissionRow)
-            : [el("div", "tkempty", icon("#i-inbox"), el("span", "", "Hier ist gerade nichts."))];
-
-        return card(
-            "Bewerbungen",
-            data!.manage
-                ? "Offene zuerst. Ein Klick klappt die Antworten auf. Entschieden wird hier oder direkt an der Karte in Discord."
-                : "Du siehst die Bewerbungen dieses Servers und kannst sie entscheiden.",
-            el("div", "apfilter", status, form),
-            el("div", "aplist", ...list),
-            el("p", "hintline", `${data!.total} insgesamt${data!.total > data!.pageSize ? ` · gezeigt werden die ersten ${data!.pageSize}` : ""}`)
-        );
-    }
-
-    function submissionRow(entry: ISubmission): HTMLElement {
-        const isOpen = openId === entry.id;
-        const form = formOf(entry.formId);
-        const toggleOpen = button("btn btn--quiet snitem__edit", icon(isOpen ? "#i-up" : "#i-eye"), isOpen ? "Zuklappen" : "Ansehen");
-
-        toggleOpen.addEventListener("click", () => {
-            openId = isOpen ? null : entry.id;
-            paint();
-        });
-
-        const box = el(
-            "div",
-            `snitem${isOpen ? " is-open" : ""}`,
-            el(
-                "div",
-                "snitem__head",
-                el("span", "snitem__face", icon("#i-clipboard")),
-                el(
-                    "div",
-                    "snitem__name",
-                    el("b", "", `${entry.userName} · ${form?.name ?? "gelöschtes Formular"}`),
-                    el("span", "", `#${entry.id} · ${WHEN.format(new Date(entry.createdAt))}${entry.decidedName ? ` · ${entry.status === "accepted" ? "angenommen" : "abgelehnt"} von ${entry.decidedName}` : ""}`)
-                ),
-                el("span", `apchip is-${entry.status}`, data!.statuses[entry.status]),
-                toggleOpen
-            )
-        );
-
-        if (!isOpen) return box;
-
-        const answers = el(
-            "div",
-            "apanswers",
-            ...(form?.questions ?? []).map((question) => {
-                const answer = entry.answers.find((one) => one.id === question.id);
-
-                return el("div", "apanswer", el("b", "", question.label), el("p", "", answer?.value ?? "(keine Antwort)"));
-            })
-        );
-
-        const noteField = el("input", "text apnote");
-
-        noteField.type = "text";
-        noteField.maxLength = data!.limits.note;
-        noteField.placeholder = "Kurze Begründung (kommt mit der Nachricht an den Bewerber)";
-        noteField.setAttribute("aria-label", "Begründung");
-
-        const decide = async (status: Status): Promise<void> => {
-            const answer = await call<{ submission: ISubmission }>("", { action: "decide", id: entry.id, status, note: noteField.value });
-
-            if (!answer) return;
-
-            openId = null;
-            toast("info", status === "accepted" ? "Angenommen" : "Abgelehnt", "Der Bewerber bekommt Bescheid, wenn das Formular es vorsieht.");
-            void reload();
-        };
-
-        const yes = button("btn btn--primary", icon("#i-check"), "Annehmen");
-        const no = confirmButton("btn btn--quiet", "#i-x", "Ablehnen", "Wirklich ablehnen?", () => decide("declined"));
-
-        yes.addEventListener("click", () => void decide("accepted"));
-
-        // Plan 30: Entschiedenes wieder wegnehmen - bei Annahme samt Rolle.
-        const remove = async (): Promise<void> => {
-            const answer = await call<{ left: string[] }>("", { action: "remove", id: entry.id });
-
-            if (!answer) return;
-
-            openId = null;
-            toast("info", answer.left.length ? "Entfernt, aber …" : "Entfernt", answer.left.length ? answer.left.join(" ") : "Die Person kann sich jetzt neu bewerben.");
-            void reload();
-        };
-        const roleName = form?.settings.acceptRole ? data!.guild.roles.find((role) => role.id === form.settings.acceptRole)?.name : null;
-        const removeHint =
-            entry.status === "accepted"
-                ? roleName && entry.keepsRole
-                    ? `Entfernen löscht die Bewerbung. Die Rolle @${roleName} bleibt, weil eine andere angenommene Bewerbung sie vergibt. Danach kann sich die Person neu bewerben.`
-                    : `Entfernen ${roleName ? `zieht die Rolle @${roleName} ab und ` : ""}löscht die Bewerbung. Danach kann sich die Person neu bewerben.`
-                : "Entfernen löscht die Bewerbung. Die Pause nach der Absage fällt damit weg.";
-        const drop = confirmButton("btn btn--quiet", "#i-trash", "Entfernen", "Wirklich entfernen?", remove);
-
-        box.append(
-            el(
-                "div",
-                "snitem__body",
-                answers,
-                ...(entry.status === "open"
-                    ? [row("Begründung", "Steht in der Nachricht an den Bewerber (freiwillig)", noteField), el("div", "mcsave", yes, no)]
-                    : [
-                          el(
-                              "p",
-                              "hintline",
-                              `${data!.statuses[entry.status]} von ${entry.decidedName ?? "unbekannt"}${entry.decidedAt ? ` · ${WHEN.format(new Date(entry.decidedAt))}` : ""}${entry.note ? ` · „${entry.note}“` : ""}`
-                          ),
-                          el("p", "hintline", removeHint),
-                          el("div", "mcsave", drop),
-                      ])
-            )
-        );
 
         return box;
     }
@@ -1000,12 +853,6 @@ function mount(guildId: string, view: "inbox" | "manage"): void {
        ------------------------------------------------------------ */
     function paint(): void {
         if (!data) return;
-
-        if (view === "inbox") {
-            host.replaceChildren(head(), inbox());
-
-            return;
-        }
 
         host.replaceChildren(head(), tabs(), ...(tab === "forms" ? forms() : settings()));
     }

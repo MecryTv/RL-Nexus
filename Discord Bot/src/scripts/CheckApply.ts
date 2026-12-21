@@ -1795,7 +1795,7 @@ async function checkListQueries(client: BotClient): Promise<void> {
     capture = CaptureDb(client, (sql) => {
         if (sql.includes("GROUP BY s.status")) return [{ status: "open", total: "6" }, { status: "accepted", total: 31 }, { status: "declined", total: 11 }];
         if (sql.includes("GROUP BY s.form_id")) return [{ form_id: 1, total: 34 }, { form_id: 2, total: 8 }];
-        if (sql.includes("GROUP BY s.decided_by")) return [{ decided_by: "234567890123456789", total: 21 }, { decided_by: null, total: 6 }];
+        if (sql.includes("GROUP BY s.decided_by")) return [{ decided_by: "234567890123456789", total: 21, name: "Mod_Rhea" }, { decided_by: null, total: 6, name: null }];
 
         return { everything: "48", days30: "19", days7: "9", today: "2", open_case: "1", new_account: "2", declined_before: "9", team_member: null };
     });
@@ -1806,6 +1806,7 @@ async function checkListQueries(client: BotClient): Promise<void> {
 
         check("Zähler: Status inkl. all", counts.status.all === 48 && counts.status.open === 6 && counts.status.accepted === 31 && counts.status.declined === 11, JSON.stringify(counts.status));
         check("Zähler: Formulare, Prüfer, ohne Prüfer", counts.forms["1"] === 34 && counts.forms["2"] === 8 && counts.reviewers["234567890123456789"] === 21 && counts.noReviewer === 6);
+        check("Zähler: Prüfer-Namen für die Filterleiste (ohne Prüfer und ohne Namen kein Eintrag)", JSON.stringify(counts.reviewerNames) === JSON.stringify({ "234567890123456789": "Mod_Rhea" }), JSON.stringify(counts.reviewerNames));
         check("Zähler: Zeiträume und Hinweise (fehlend = 0)", counts.ranges.days7 === 9 && counts.ranges.today === 2 && counts.hints.new_account === 2 && counts.hints.team_member === 0, JSON.stringify(counts.hints));
         check("Zähler: vier Abfragen, alle mit passenden Platzhaltern", capture.calls.length === 4 && capture.calls.every((call) => marks(call.sql) === call.params.length), capture.calls.map((call) => `${marks(call.sql)}/${call.params.length}`).join(" "));
         check("Zähler: der Status-Zähler ignoriert den Status-Filter", !byStatus.sql.includes("s.status = ?") && byStatus.sql.includes("s.form_id = ?") && byStatus.sql.includes("mod_cases"));

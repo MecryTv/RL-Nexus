@@ -8,7 +8,7 @@
 /** page: Seiten und Module (nur im Client), die übrigen kommen vom Server. */
 export type SearchKind = "page" | "apply" | "user" | "ticket" | "team" | "case";
 
-/** Reihenfolge der Reiter nach „Alles“ - Strg+1 bis Strg+6. */
+/** Reihenfolge der Reiter nach „Alles“ - Alt+1 bis Alt+6. */
 export const SEARCH_KINDS: readonly SearchKind[] = ["page", "apply", "user", "ticket", "team", "case"];
 
 /** Länger wird die Eingabe nicht gelesen. */
@@ -129,4 +129,13 @@ export function searchWords(text: string): string[] {
         .filter(Boolean)
         .slice(0, 5)
         .map((word) => word.slice(0, 50));
+}
+
+/** Alt+0 bis Alt+6 (ohne Strg, Meta, Umschalt), sonst null. Zifferntasten oben und auf dem Ziffernblock. */
+export function TabDigit(event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; code: string }): number | null {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+
+    const found = /^(?:Digit|Numpad)([0-6])$/.exec(event.code);
+
+    return found ? Number(found[1]) : null;
 }

@@ -12,7 +12,7 @@ import { CATEGORIES, MODULES } from "../constants/Modules.js";
 import { url } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { browseNav, highlight, INavEntry, NavKind, searchNav, ShiftTap } from "../core/NavSearch.js";
-import { IParsedSearch, parseSearch, SEARCH_KINDS, SEARCH_PREFIXES, SearchKind } from "../core/SearchQuery.js";
+import { IParsedSearch, parseSearch, SEARCH_KINDS, SEARCH_PREFIXES, SearchKind, TabDigit } from "../core/SearchQuery.js";
 import { INav, ownerOf } from "./GuildNav.js";
 
 const GROUP_NAMES: Record<NavKind, string> = { page: "Seiten", part: "Unterseiten", module: "Module", list: "Rollen-Listen", off: "Aus" };
@@ -24,7 +24,7 @@ const TAB_NAMES: Record<Tab, string> = { all: "Alles", page: "Seiten", apply: "B
 /** Für Screenreader: was für eine Art Treffer es ist. */
 const KIND_NAMES: Record<SearchKind, string> = { page: "Seite", apply: "Bewerbung", user: "Nutzer", ticket: "Ticket", team: "Team", case: "Fall" };
 const KIND_ICONS: Record<ServerKind, string> = { apply: "#i-clipboard", user: "#i-user-search", ticket: "#i-ticket", team: "#i-shield-users", case: "#i-gavel" };
-/** Strg+1 bis Strg+6, in der Reihenfolge der Reiter nach „Alles“. */
+/** Alt+1 bis Alt+6, in der Reihenfolge der Reiter nach „Alles“. Nicht Strg: Chrome und Edge belegen Strg+1 bis 6 selbst (Wechsel zum Browser-Tab). */
 const TABS: readonly Tab[] = ["all", ...SEARCH_KINDS];
 /** Zustand eines Status-Chips - nie nur Farbe: der Text steht immer dabei. */
 const STATES: Record<string, string> = { Offen: "warn", Angenommen: "ok", Abgelehnt: "bad", Geschlossen: "mute", Inaktiv: "mute" };
@@ -169,7 +169,7 @@ export function bindNavSearch(canOff: boolean, nav: INav, guildId: string): { op
     live.setAttribute("role", "status");
     foot.className = "navfind__foot";
     foot.innerHTML =
-        "<span><kbd>↑</kbd> <kbd>↓</kbd> wählen</span><span><kbd>Enter</kbd> öffnen</span><span><kbd>Strg</kbd> <kbd>Enter</kbd> neuer Tab</span><span><kbd>Strg</kbd> <kbd>1</kbd>–<kbd>6</kbd> Reiter</span><span><kbd>Esc</kbd> schließen</span>";
+        "<span><kbd>↑</kbd> <kbd>↓</kbd> wählen</span><span><kbd>Enter</kbd> öffnen</span><span><kbd>Strg</kbd> <kbd>Enter</kbd> neuer Tab</span><span><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>6</kbd> Reiter</span><span><kbd>Esc</kbd> schließen</span>";
     bar.append(icon("#i-search"), chipBox, input, spinner);
     dialog.append(bar, tabs, list, live, foot);
     document.body.append(dialog);
@@ -642,7 +642,7 @@ export function bindNavSearch(canOff: boolean, nav: INav, guildId: string): { op
 
             const index = TABS.indexOf(entry);
 
-            if (index >= 1) button.append(element("kbd", "navfind__key", `Strg ${index}`));
+            if (index >= 1) button.append(element("kbd", "navfind__key", `Alt ${index}`));
 
             button.addEventListener("mousedown", (event) => event.preventDefault());
             button.addEventListener("click", () => {
@@ -815,21 +815,15 @@ export function bindNavSearch(canOff: boolean, nav: INav, guildId: string): { op
     input.addEventListener("keydown", (event) => {
         if (event.isComposing) return;
 
-        const digit = /^[1-6]$/.test(event.key) ? Number(event.key) : null;
+        // Alt+1 bis Alt+6, Alt+0 für „Alles“. Über event.code: auf dem Mac macht Alt+Ziffer ein anderes Zeichen in event.key.
+        const digit = TabDigit(event);
 
-        if ((event.ctrlKey || event.metaKey) && !event.altKey && digit !== null) {
+        if (digit !== null) {
             event.preventDefault();
 
-            const next = TABS[digit];
+            const next = digit === 0 ? "all" : TABS[digit];
 
             if (shownTabs().includes(next)) setTab(next);
-
-            return;
-        }
-
-        if ((event.ctrlKey || event.metaKey) && event.key === "0") {
-            event.preventDefault();
-            setTab("all");
 
             return;
         }

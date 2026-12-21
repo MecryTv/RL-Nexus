@@ -215,3 +215,11 @@ Der Vertrag mit allen Parametern und Antwortformen steht als Typen in `src/inter
 - `GET .../apply/:sub/transcript[/<datei>]` — das gespeicherte Transcript als HTML (`?embed=1`, `?download=1`, `?format=json`) und seine gesicherten Anhänge.
 
 Das Transcript eines Bewerbungskanals landet beim Löschen in `apply_transcripts` (Migration `068`), die Anhänge unter `transcripts/<server>/apply-<nr>/`. Das Discord-Log bleibt wie bisher. Ist kein Transcript-Kanal eingestellt und das Speichern scheitert, bleibt der Kanal stehen.
+
+### Oberfläche im Dashboard (J-0067 Teil C)
+
+Der Reiter „Bewerbungen“ (`pages/GuildApply.ts` → `GuildApplyInbox.ts`, `GuildApplyDetail.ts`, dazu `core/ApplyView.ts`) hat zwei Ansichten unter `/guild/<id>/applications`:
+
+- **Liste („Posteingang“):** Filterleiste links (Formular, Zeitraum, Prüfer, Hinweise, Sortierung), Textsuche (250 ms entprellt, veraltete Abfragen werden abgebrochen), Statusreiter mit Zählern (Standard „Offen“, bei nichts Offenem „Alle“), Gruppen Dringend / Wartet / Zuletzt entschieden, Seitenwechsel. Der Zustand steht in der Adresse: `?status=offen&q=…&formular=2&zeit=7&pruefer=<ID|none>&hinweis=open_case,new_account&sort=old&seite=2`.
+- **Bewerbungsseite:** `?bewerbung=<Nr>` (das ist auch das Ziel der globalen Suche). Die Filter der Liste bleiben in der Adresse, „Zurück“ führt in dieselbe Liste. Rang-Karte (`…/rank`) und Transcript (`…/transcript?format=json`, erst bei Sicht) laden getrennt und dürfen einzeln scheitern. Die Häkchen vor der Entscheidung gelten nur lokal (sessionStorage), der Vertrag speichert sie nicht. Entschieden wird mit der Aktion `decide` und einer Notiz (bei Ablehnung Pflicht), entfernt mit `remove`. Tasten: `J`/`K` nächste/vorherige, `A`/`R` öffnen nur den Bestätigungsdialog, `Esc` zurück.
+- Inhalte stehen nur über DOM und `textContent` da, nie als `innerHTML` (`check:dashboard` prüft das an den Quelltexten).

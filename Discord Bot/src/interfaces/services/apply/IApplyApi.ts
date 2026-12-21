@@ -88,6 +88,8 @@ export interface IApplyCounts {
     forms: Record<string, number>;
     ranges: { all: number; days30: number; days7: number; today: number };
     reviewers: Record<string, number>;
+    /** Namen zu den IDs in reviewers, wie sie bei der Entscheidung standen (für die Filterleiste). Fehlt ein Name, zeigt die Oberfläche nur die ID. */
+    reviewerNames?: Record<string, string>;
     /** Offene ohne Prüfer. */
     noReviewer: number;
     hints: Record<ApplyHint, number>;
