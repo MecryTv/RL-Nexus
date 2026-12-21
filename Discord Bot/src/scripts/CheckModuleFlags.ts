@@ -93,12 +93,13 @@ function Reply(): { statusCode: number; code: (status: number) => unknown; send:
 }
 
 /** Ein Server mit gespeicherter Modulliste, ohne Datenbank darunter. Write merkt sich, was gespeichert würde. */
-function SettingsClient(stored: string[]): { client: BotClient; written: string[][] } {
+function SettingsClient(stored: string[], refreshAll: (guildId: string, skip?: boolean) => Promise<void> = async () => undefined): { client: BotClient; written: string[][] } {
     const written: string[][] = [];
     let modules = JSON.stringify(stored);
     const row = () => ({ guild_id: "g1", modules, rank_roles: "{}", match_channel: null, queue_channel: null, moderators: "{}" });
 
     const client = {
+        teamInfoService: { RefreshAll: refreshAll },
         databaseService: {
             Ready: true,
             Cached: (_table: string, _key: string, load: () => unknown) => load(),
@@ -115,6 +116,52 @@ function SettingsClient(stored: string[]): { client: BotClient; written: string[
     } as unknown as BotClient;
 
     return { client, written };
+}
+
+/** J-0066: Matchups/Teams umschalten baut die Team-Info-Nachrichten neu; andere Module nicht. */
+async function checkTeamInfoRefresh(): Promise<void> {
+    console.log("\n  — Team-Info nach Modulwechsel (J-0066) —");
+
+    const calls: unknown[][] = [];
+    const { client } = SettingsClient(["welcome"], async (...args) => void calls.push(args));
+    const settings = new GuildSettings(client);
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    await settings.Toggle("g1", "matchups", true);
+    await flush();
+    check("Matchups an: Refresh für die Guild, ohne Überspringen", calls.length === 1 && calls[0][0] === "g1" && calls[0][1] === undefined, JSON.stringify(calls));
+
+    await settings.Toggle("g1", "matchups", true);
+    await flush();
+    check("Matchups bleibt an (kein Wechsel): kein weiterer Refresh", calls.length === 1, String(calls.length));
+
+    await settings.Toggle("g1", "matchups", false);
+    await flush();
+    check("Matchups aus: Refresh", calls.length === 2, String(calls.length));
+
+    await settings.Toggle("g1", "teams", true);
+    await flush();
+    check("Teams an: Refresh", calls.length === 3, String(calls.length));
+
+    await settings.Toggle("g1", "clips", true);
+    await settings.Toggle("g1", "welcome", false);
+    await flush();
+    check("Andere Module: kein Refresh", calls.length === 3, String(calls.length));
+
+    // Fehler im Refresh (auch synchron geworfen) bricht das Umschalten nicht ab.
+    const failing = new GuildSettings(SettingsClient([], async () => Promise.reject(new Error("kaputt"))).client);
+    const result = await failing.Toggle("g1", "teams", false).then(() => "ok", () => "Fehler");
+    const sync = await new GuildSettings(SettingsClient([], () => { throw new Error("sofort"); }).client).Toggle("g1", "matchups", true).then(() => "ok", () => "Fehler");
+    await flush();
+    check("Refresh scheitert: Umschalten läuft durch", result === "ok" && sync === "ok", `${result}/${sync}`);
+
+    // Der Refresh blockiert die Antwort nicht.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow = new GuildSettings(SettingsClient([], () => gate).client);
+    const answered = await Promise.race([slow.Toggle("g1", "matchups", true).then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))]);
+    release();
+    check("Langsamer Refresh hält die Antwort nicht auf", answered);
 }
 
 async function checkGating(): Promise<void> {
@@ -675,6 +722,7 @@ async function main(): Promise<void> {
     check("Tabelle nicht lesbar: 503", broken.statusCode === 503, String(broken.statusCode));
 
     await checkGating();
+    await checkTeamInfoRefresh();
     await checkTrust();
     await checkValues();
     await checkAsk();
