@@ -14,12 +14,13 @@ import ApplyCommand from "../commands/user/Apply";
 import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, DmQuestionView, DmSummaryView, IsApplyPanel } from "../builder/ApplyView";
 import BotClient from "../client/BotClient";
-import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DefaultApplySettings, DefaultForm, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
+import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DECISIONS_OFF, DefaultApplySettings, DefaultForm, DefaultFormSettings, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
 import { IApplyForm, IApplyQuestion, IApplySettings, IApplySubmission } from "../interfaces/services/apply/IApply";
 import { CheckDmText, DmRealign, DmStep, EntryOf, FieldText, ModalParts, ModalTitle, RestartHint, SUMMARY } from "../services/ApplyFlow";
 import { AfterRestore } from "../utils/guildpanels";
 import ModuleSettings from "../models/ModuleSettings";
+import ApplyForms from "../models/ApplyForms";
 import { ApplyChannelOverwrites, ApplyError, ApplyLimits } from "../services/ApplyService";
 import DashboardApiApply from "../routes/DashboardApiApply";
 import AdminApplyFiles from "../routes/AdminApplyFiles";
@@ -32,6 +33,7 @@ import { BerlinMidnight, OrderOf, SearchOf, WhereOf } from "../models/ApplySubmi
 import type ApplyInsights from "../models/ApplyInsights";
 import { RowRank } from "../models/ApplyInsights";
 import ApplyTranscripts, { PackTranscript } from "../models/ApplyTranscripts";
+import { ChatFlags, MAX_CHAT } from "../services/ApplyChatService";
 import { ApplyViewOf, IApplyView, VIEW_NONE } from "../utils/applygate";
 import { RANK_NEW_PER_GUILD, RANK_NEW_PER_SESSION } from "../services/ApplyDetailService";
 import { APPLY_PAGE_POLICY, APPLY_TRANSCRIPT_MAX_BYTES } from "../constants/Transcripts";
@@ -2638,6 +2640,444 @@ async function checkApplyFiles(client: BotClient): Promise<void> {
     }
 }
 
+/* ----------------------------------------------------------
+   J-0069: Keine Pause für Developer und Dev Tester, Entscheiden je Formular, Posteingang live
+   ---------------------------------------------------------- */
+async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
+    console.log("\n  — J-0069 A1: Pause nach einer Absage für Developer und Dev Tester —");
+
+    const service = client.applyService;
+    const config = client.config as unknown as Record<string, unknown>;
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const keep = { guild: config.DEV_GUILD_ID, users: config.DEV_USER_IDs, groupOf: loose.groups.Of };
+    const mine = { ...form, id: 7, guildId: GUILD, open: true, settings: { ...form.settings, requireRole: null, minAccountDays: 0, cooldownDays: 30 } };
+    const declined = { status: "declined", decidedAt: Date.now() - DAY, createdAt: Date.now() - 2 * DAY } as const;
+    const notNow = (error: ApplyError): boolean => error.title === "Gerade nicht";
+    const allowed = async (name: string, last: Partial<IApplySubmission>): Promise<void> => {
+        Stub(client, { forms: [mine], last });
+
+        try {
+            check(name, (await service.Eligible(GUILD, USER, 7)).form.id === 7);
+        } catch (error) {
+            check(name, false, String(error));
+        }
+    };
+
+    try {
+        let stored: string | null = null;
+
+        loose.groups.Of = async () => stored;
+        config.DEV_GUILD_ID = GUILD;
+        config.DEV_USER_IDs = [USER];
+
+        await allowed("Developer auf DEV_GUILD_ID: keine Pause nach der Absage", declined);
+
+        config.DEV_USER_IDs = [];
+        stored = "devtester";
+        await allowed("Dev Tester auf DEV_GUILD_ID: keine Pause nach der Absage", declined);
+
+        stored = "partner";
+        Stub(client, { forms: [mine], last: declined });
+        await rejects("Andere Gruppe (Partner) auf DEV_GUILD_ID: Pause gilt", () => service.Eligible(GUILD, USER, 7), notNow);
+
+        stored = null;
+        Stub(client, { forms: [mine], last: declined });
+        await rejects("Ohne Gruppe auf DEV_GUILD_ID: Pause gilt", () => service.Eligible(GUILD, USER, 7), notNow);
+
+        stored = "devtester";
+        config.DEV_GUILD_ID = "90071992547409999";
+        Stub(client, { forms: [mine], last: declined });
+        await rejects("Dev Tester auf einer anderen Guild als DEV_GUILD_ID: Pause gilt", () => service.Eligible(GUILD, USER, 7), notNow);
+
+        config.DEV_USER_IDs = [USER];
+        stored = null;
+        Stub(client, { forms: [mine], last: declined });
+        await rejects("Developer auf einer anderen Guild als DEV_GUILD_ID: Pause gilt", () => service.Eligible(GUILD, USER, 7), notNow);
+
+        config.DEV_GUILD_ID = "";
+        Stub(client, { forms: [mine], last: declined });
+        await rejects("DEV_GUILD_ID nicht gesetzt: keine Ausnahme, auch nicht für Developer", () => service.Eligible(GUILD, USER, 7), notNow);
+
+        // Alles andere bleibt, auch für Developer auf dem Dev-Server.
+        config.DEV_GUILD_ID = GUILD;
+        Stub(client, { forms: [mine], last: { status: "open", createdAt: Date.now() - DAY } });
+        await rejects("Developer auf DEV_GUILD_ID: „läuft noch“ bleibt", () => service.Eligible(GUILD, USER, 7), notNow);
+        Stub(client, { forms: [mine], last: { status: "accepted" } });
+        await rejects("Developer auf DEV_GUILD_ID: „schon angenommen“ bleibt", () => service.Eligible(GUILD, USER, 7), notNow);
+        Stub(client, { forms: [{ ...mine, settings: { ...mine.settings, requireRole: ROLE } }], last: declined });
+        await rejects("Developer auf DEV_GUILD_ID: requireRole bleibt", () => service.Eligible(GUILD, USER, 7), (error) => error.title === "Das geht noch nicht");
+        Stub(client, { forms: [{ ...mine, settings: { ...mine.settings, minAccountDays: 30 } }], last: declined, member: FakeMember({ accountDays: 3 }) });
+        await rejects("Developer auf DEV_GUILD_ID: minAccountDays bleibt", () => service.Eligible(GUILD, USER, 7), (error) => error.title === "Das geht noch nicht");
+    } finally {
+        config.DEV_GUILD_ID = keep.guild;
+        config.DEV_USER_IDs = keep.users;
+        loose.groups.Of = keep.groupOf;
+    }
+
+    console.log("\n  — J-0069 A2: Annehmen und Ablehnen je Formular —");
+
+    // Ein frischer Client: frühere Prüfungen haben Decide und anderes auf dem gemeinsamen ersetzt.
+    const fresh = new BotClient();
+    const svc = fresh.applyService;
+    const fl = fresh as unknown as Record<string, Record<string, unknown>>;
+
+    const oldRow = { id: 7, guild_id: GUILD, name: "Alt", description: null, emoji: null, open: 1, questions: "[]", settings: JSON.stringify({ dm: false, cooldownDays: 5 }), created_by: USER, created_at: 1, updated_at: 1 };
+    const fromRow = await ApplyForms.prototype.Get.call({ Find: async () => oldRow } as unknown as ApplyForms, 7);
+
+    check("Ab Werk an: Vorgabe und alte Formulare ohne das Feld entscheiden weiter", DefaultFormSettings().decisions === true && fromRow?.settings.decisions === true && fromRow.settings.dm === false);
+
+    const guild = FakeGuild();
+    const keepSettings = { ...mine.settings };
+    const cleaned = (input: unknown, previous = true): boolean => svc.CleanForm(guild, { settings: input }, { ...mine, settings: { ...keepSettings, decisions: previous } }).settings.decisions;
+
+    check("Einstellung: false wird übernommen", cleaned({ decisions: false }) === false);
+    check("Einstellung: true wird übernommen", cleaned({ decisions: true }, false) === true);
+    check("Einstellung: ohne das Feld bleibt der Stand", cleaned({ dm: false }, false) === false && cleaned({ dm: false }, true) === true);
+    check("Einstellung: Unsinn („nein“) bleibt beim alten Stand", cleaned({ decisions: "nein" }, true) === true);
+
+    const off = { ...mine, settings: { ...mine.settings, decisions: false } };
+    const on = { ...mine, settings: { ...mine.settings, decisions: true } };
+    const buttons = (view: { components?: readonly unknown[] }): string => JSON.stringify(view.components);
+    const open: IApplySubmission = { id: 61, formId: 7, guildId: GUILD, userId: USER, userName: "Kandidat", answers: [], status: "open", note: null, decidedBy: null, decidedName: null, decidedAt: null, messageId: null, channelId: null, createdAt: Date.now() };
+
+    check("Karte mit Entscheidungen: Annehmen und Ablehnen", buttons(ApplyCard(fresh, on, open)).includes("apply:ja:61") && buttons(ApplyCard(fresh, on, open)).includes("apply:nein:61"));
+    check("Karte ohne Entscheidungen: keine Knöpfe ja/nein", !buttons(ApplyCard(fresh, off, open)).includes("apply:ja:") && !buttons(ApplyCard(fresh, off, open)).includes("apply:nein:"));
+    check("  der Link ins Dashboard bleibt", buttons(ApplyCard(fresh, off, open)).includes("Im Dashboard öffnen"));
+
+    // Decide: gestubbt, nur die Entscheidung selbst ist echt.
+    const store = { form: on as IApplyForm, row: open as IApplySubmission, decided: 0 };
+    const actor = { id: "111111111111111111", displayName: "Prüfer", permissions: { has: () => true }, guild: { id: GUILD } } as unknown as GuildMember;
+    const decideGuild = { ...(guild as unknown as Record<string, unknown>), members: { cache: new Map(), fetch: async () => null } } as unknown as Guild;
+    const privateService = svc as unknown as Record<string, unknown>;
+    const keepPrivate = { refresh: privateService.Refresh, after: privateService.AfterDecision };
+
+    fl.applyForms.Get = async () => store.form;
+    fl.applySubmissions.Get = async () => store.row;
+    fl.applySubmissions.Decide = async (_id: number, patch: Record<string, unknown>) => {
+        store.decided++;
+        store.row = { ...store.row, status: patch.status as IApplySubmission["status"], decidedBy: String(patch.decidedBy), decidedName: String(patch.decidedName), decidedAt: Date.now() };
+    };
+    fl.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback });
+    privateService.Refresh = async () => undefined;
+    privateService.AfterDecision = async () => undefined;
+
+    try {
+        store.form = off;
+        await rejects("Decide bei „nur ansehen“: abgelehnt, mit Satz", () => svc.Decide(decideGuild, actor, 61, "accepted", null), (error) => error.message === DECISIONS_OFF);
+        await rejects("  auch das Ablehnen", () => svc.Decide(decideGuild, actor, 61, "declined", "nein"), (error) => error.message === DECISIONS_OFF);
+        check("  nichts wurde gespeichert, die Bewerbung bleibt offen", store.decided === 0 && store.row.status === "open");
+
+        // Der Knopf in Discord geht über Decide: eine alte Karte mit Knöpfen entscheidet nichts.
+        const replies: string[] = [];
+        const click = {
+            customId: "apply:ja:61",
+            inCachedGuild: () => true,
+            guild: decideGuild,
+            member: actor,
+            deferReply: async () => undefined,
+            editReply: async (reply: { content: string }) => void replies.push(reply.content),
+        } as unknown as ButtonInteraction;
+
+        await svc.Handle(click);
+        check("Alter Knopf apply:ja an einem „nur ansehen“-Formular: Satz statt Entscheidung", replies[0] === DECISIONS_OFF && store.decided === 0, replies.join("|"));
+
+        store.form = on;
+        const done = await svc.Decide(decideGuild, actor, 61, "accepted", null);
+
+        check("Mit Entscheidungen: Decide geht durch", done.status === "accepted" && store.decided === 1);
+    } finally {
+        privateService.Refresh = keepPrivate.refresh;
+        privateService.AfterDecision = keepPrivate.after;
+    }
+
+    console.log("\n  — J-0069 A3: Posteingang live —");
+
+    const other = "90071992547409950";
+    const heard = (): { kind: string; data: Record<string, unknown> }[] => [];
+    const here = heard();
+    const elsewhere = heard();
+    const team = heard();
+    const stops = [
+        fresh.pulseService.SubscribeApply(GUILD, "u1", (kind, data) => here.push({ kind, data: data as Record<string, unknown> }), () => undefined),
+        fresh.pulseService.SubscribeApply(other, "u2", (kind, data) => elsewhere.push({ kind, data: data as Record<string, unknown> }), () => undefined),
+        // Der allgemeine Puls des Servers (Team) bekommt die Bewerbungen nicht.
+        fresh.pulseService.Subscribe(GUILD, "u3", (kind, data) => team.push({ kind, data: data as Record<string, unknown> }), () => undefined),
+    ];
+
+    try {
+        check("Drei Zuhörer angemeldet", stops.every((stop) => typeof stop === "function"));
+    } finally {
+        // Die Abmeldung steht am Ende.
+    }
+
+    // Submit mit gültigen Antworten
+    {
+        Stub(fresh, { forms: [mine], last: null, settings: { mode: "web" } });
+        fl.applySubmissions.Create = async (input: Record<string, unknown>) => ({ ...open, ...input, id: 71 });
+        here.length = 0;
+
+        const answers = Object.fromEntries(mine.questions.map((question) => [question.id, question.kind === "choice" ? question.choices[0] : "Eine Antwort"]));
+
+        try {
+            await svc.Submit(GUILD, USER, 7, answers, "web");
+            check("Einreichung: Meldung „new“ mit Nummer und Formular", here.length === 1 && here[0].kind === "apply" && here[0].data.event === "new" && here[0].data.id === 71 && here[0].data.formId === 7, JSON.stringify(here));
+        } catch (error) {
+            check("Einreichung: Meldung „new“ mit Nummer und Formular", false, String(error));
+        }
+    }
+
+    here.length = 0;
+    store.form = on;
+    store.row = { ...open, id: 72 };
+    await svc.Decide(decideGuild, actor, 72, "declined", "Passt nicht").catch((error) => check("Decide für die Meldung", false, String(error)));
+    check("Entscheidung: Meldung „decided“ mit Status", here.length === 1 && here[0].data.event === "decided" && here[0].data.id === 72 && here[0].data.status === "declined", JSON.stringify(here));
+    check("Eine Meldung enthält nur Nummer, Formular und Status - keine Namen, Antworten oder Notizen", Object.keys(here[0]?.data ?? {}).sort().join(",") === "event,formId,id,status", JSON.stringify(here[0]?.data));
+
+    here.length = 0;
+    await rejects("Entscheidung bei „nur ansehen“ meldet nichts", async () => {
+        store.form = off;
+        store.row = { ...open, id: 73 };
+        await svc.Decide(decideGuild, actor, 73, "accepted", null);
+    });
+    check("  (keine Meldung bei abgelehnter Entscheidung)", here.length === 0);
+
+    // Entfernen und Formular ändern: die schweren Teile sind gestubbt, geprüft wird die Meldung.
+    store.form = on;
+    store.row = { ...open, id: 74, status: "declined" };
+    fl.applySubmissions.Remove = async () => undefined;
+    fl.applySubmissions.IdsOfForm = async () => [];
+    fl.applySubmissions.RemoveOfForm = async () => undefined;
+    fl.applyForms.Remove = async () => undefined;
+    fl.applyForms.Save = async () => undefined;
+    fl.transcriptService.DeleteApply = async () => undefined;
+    privateService.RefreshPanel = async () => undefined;
+    here.length = 0;
+    await svc.Remove(decideGuild, actor, 74);
+    check("Entfernen: Meldung „removed“", here.length === 1 && here[0].data.event === "removed" && here[0].data.id === 74, JSON.stringify(here));
+
+    here.length = 0;
+    await svc.SaveForm(guildWithRoles(decideGuild), 7, { settings: { decisions: false } }, actor).catch((error) => check("SaveForm für die Meldung", false, String(error)));
+    check("Formular geändert: Meldung „changed“ mit Nummer 0 und Formular", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0 && here[0].data.formId === 7, JSON.stringify(here));
+
+    check("Eine andere Guild hört nichts mit", elsewhere.length === 0, JSON.stringify(elsewhere));
+    check("Der allgemeine Puls des Servers hört keine Bewerbungen", team.length === 0, JSON.stringify(team));
+
+    fresh.pulseService.EmitApply(other, { event: "new", id: 5 });
+    check("Meldung für eine andere Guild kommt nur dort an", elsewhere.length === 1 && here.length === 1 && elsewhere[0].data.id === 5);
+
+    for (const stop of stops) stop?.();
+
+    fresh.pulseService.EmitApply(GUILD, { event: "new", id: 6 });
+    check("Nach dem Abmelden kommt nichts mehr an", here.length === 1);
+
+    // Fenster zählen je Art getrennt: vier Bewerbungs-Fenster sperren den allgemeinen Puls nicht.
+    const many = [1, 2, 3, 4].map(() => fresh.pulseService.SubscribeApply(GUILD, "u9", () => undefined, () => undefined));
+
+    check("Vier offene Fenster gehen, das fünfte nicht", many.every((stop) => stop !== null) && fresh.pulseService.SubscribeApply(GUILD, "u9", () => undefined, () => undefined) === null);
+
+    const general = fresh.pulseService.Subscribe(GUILD, "u9", () => undefined, () => undefined);
+
+    check("  der allgemeine Puls derselben Person bleibt frei", general !== null);
+    general?.();
+
+    for (const stop of many) stop?.();
+
+    // Die Route: dieselbe Rechteprüfung wie bei der Liste, bevor jemand zuhört, und der Server kommt aus der Adresse.
+    const route = readFileSync(join(__dirname, "..", "routes", "DashboardApiApplyLive.ts"), "utf8");
+    const gate = route.indexOf("await ApplyGate(");
+
+    check("Live-Route: ApplyGate (Verwalter und Prüfer) kommt vor dem Anmelden", gate > 0 && gate < route.indexOf("SubscribeApply("));
+    check("Live-Route: angemeldet wird für den Server der Adresse (access.guild.id)", /SubscribeApply\(\s+access\.guild\.id,/.test(route));
+    check("Live-Route: hängt unter .../apply/live", route.includes("/api/guild/:id/apply/live"));
+}
+
+/**
+ * J-0069 Teil B: Kanal-Verlauf und Schreiben. Discord ist gestubbt (Kanal, Nachrichten, Mitglieder); geprüft wird, was der
+ * Server daraus macht: wer schreiben darf, was gerendert wird, wer als Staff zählt und was die Leitung meldet.
+ */
+async function checkChat(client: BotClient): Promise<void> {
+    console.log("\n  — J-0069 Teil B: Kanal-Verlauf und Schreiben —");
+
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const names = ["applySubmissions", "applyService", "applyTranscripts", "ticketService", "pulseService"] as const;
+    const keep = Object.fromEntries(names.map((name) => [name, { ...loose[name] }]));
+    const base = { id: 14, formId: 1, guildId: GUILD, userId: USER, userName: "Nordlicht", answers: [], status: "open", note: null, decidedBy: null, decidedName: null, decidedAt: null, messageId: null, channelId: "555", createdAt: Date.now() - DAY };
+    const posts: { name: string; avatar: string | undefined; text: string }[] = [];
+    const person = (id: string, name: string, bot = false) => ({ id, displayName: name, user: { bot }, displayHexColor: "#000000", displayAvatarURL: () => "https://cdn.discordapp.com/avatars/x.webp" });
+    const text = { id: "555", name: "bewerbung-nordlicht", type: ChannelType.GuildText, messages: { fetch: async () => new Collection() } };
+    const members = new Map<string, unknown>([[USER, person(USER, "Nordlicht")], ["900000000000000001", person("900000000000000001", "Mecry")], ["900000000000000002", person("900000000000000002", "RL Nexus", true)]]);
+    const channels = new Map<string, unknown>([["555", text]]);
+    const guild = { id: GUILD, name: "Dev Server", channels: { cache: channels }, roles: { cache: new Map() }, members: { cache: members, fetch: async (id: string) => members.get(id) ?? Promise.reject(new Error("Unknown Member")) } } as unknown as Guild;
+    const staff = members.get("900000000000000001") as GuildMember;
+    let current: unknown = base;
+    let allowed = true;
+
+    loose.applySubmissions.Get = async () => current;
+    loose.applyService.CanReview = async () => allowed;
+    loose.applyTranscripts.Has = async () => false;
+    loose.ticketService.PostAsStaff = async (_channel: unknown, name: string, avatar: string | undefined, body: string) => void posts.push({ name, avatar, text: body });
+
+    const send = (id: number, content: unknown, actor = { id: staff.id, name: "Mecry", staff: false }) => client.applyChatService.Send(guild, staff, actor, id, content).then(() => null, (error: ApplyError) => error);
+
+    try {
+        // Senden
+        allowed = false;
+        check("Senden: ohne Recht zum Bearbeiten verweigert, nichts gesendet", (await send(14, "Hallo"))?.status === 403 && posts.length === 0);
+        allowed = true;
+        current = { ...base, guildId: "999999999999999999" };
+        check("Senden: Bewerbung einer fremden Guild verweigert (404 wie unbekannt)", (await send(14, "Hallo"))?.status === 404 && posts.length === 0);
+        current = null;
+        check("Senden: unbekannte Bewerbung verweigert", (await send(14, "Hallo"))?.status === 404);
+        current = { ...base, status: "accepted", decidedAt: Date.now() };
+        check("Senden: entschieden verweigert", (await send(14, "Hallo"))?.status === 409 && posts.length === 0);
+        current = { ...base, channelId: null };
+        check("Senden: ohne eigenen Kanal verweigert", (await send(14, "Hallo"))?.status === 409 && posts.length === 0);
+        current = { ...base, channelId: "666" };
+        check("Senden: Kanal nicht mehr da verweigert", (await send(14, "Hallo"))?.status === 409 && posts.length === 0);
+        current = base;
+        check("Senden: leer und nur Leerzeichen verweigert", (await send(14, "   "))?.message === "Die Nachricht ist leer." && (await send(14, 42))?.message === "Die Nachricht ist leer." && posts.length === 0);
+        check(`Senden: über ${MAX_CHAT} Zeichen verweigert, nicht still gekürzt`, (await send(14, "x".repeat(MAX_CHAT + 1)))?.message.includes(String(MAX_CHAT)) === true && posts.length === 0);
+
+        const ok = await send(14, "  Hallo @everyone <@&123456789012345678>  ");
+
+        check("Senden: offen mit Kanal geht, der Bot schreibt den Text unter dem Namen des Teammitglieds", ok === null && posts.length === 1 && posts[0].name === "Mecry" && posts[0].text === "Hallo @everyone <@&123456789012345678>");
+        posts.length = 0;
+        await send(14, "Von der Freigabe", { id: staff.id, name: "Staff Name", staff: true });
+        check("Senden: Staff mit Freigabe schreibt unter dem eigenen Namen, ohne Bild des Bots", posts.length === 1 && posts[0].name === "Staff Name" && posts[0].avatar === undefined);
+
+        const ticket = readFileSync(join(__dirname, "..", "services", "TicketService.ts"), "utf8");
+        const post = ticket.slice(ticket.indexOf("async PostAsStaff("), ticket.indexOf("async SendAsMember("));
+
+        check("Senden: Erwähnungen bleiben stumm (allowedMentions leer, Webhook und Rückfall)", (post.match(/allowedMentions: \{ parse: \[\] \}/g) ?? []).length === 2);
+
+        const route = readFileSync(join(__dirname, "..", "routes", "DashboardApiApplySend.ts"), "utf8");
+
+        check("Senden-Route: POST nur als JSON, ApplyGate vor dem Senden, eigenes Rate-Limit", route.includes('method: "POST"') && route.indexOf("WantsJSON(") > 0 && route.indexOf("await ApplyGate(") < route.indexOf(".Send(") && /rateLimit: \{ max: \d+/.test(route));
+
+        const channelRoute = readFileSync(join(__dirname, "..", "routes", "DashboardApiApplyChannel.ts"), "utf8");
+
+        check("Verlauf-Route: ApplyGate, nur Bewerbungen dieses Servers", channelRoute.indexOf("await ApplyGate(") > 0 && channelRoute.includes("submission.guildId !== access.guild.id"));
+
+        // Rendern: eine Bot-Nachricht mit Embed erzeugt Inhalt
+        const message = (id: string, authorId: string, name: string, bot: boolean, content: string, embeds: unknown[] = [], extra: Record<string, unknown> = {}) => ({
+            id,
+            type: 0,
+            guildId: GUILD,
+            webhookId: null,
+            member: members.get(authorId),
+            author: { id: authorId, bot, username: name, displayName: name, displayAvatarURL: () => "https://cdn.discordapp.com/avatars/x.webp" },
+            createdTimestamp: Date.now() - 60_000 + Number(id.slice(-3)),
+            editedTimestamp: null,
+            content,
+            reference: null,
+            embeds: embeds.map((embed) => ({ toJSON: () => embed })),
+            components: [],
+            attachments: new Collection(),
+            stickers: new Collection(),
+            reactions: { cache: new Collection() },
+            ...extra,
+        });
+        const list = [
+            message("100000000000000001", "900000000000000002", "RL Nexus", true, "", [{ title: "Neue Bewerbung von Nordlicht", description: "Spieler · 3v3 Diamond", color: 5793266 }]),
+            message("100000000000000002", USER, "Nordlicht", false, "Hallo zusammen"),
+            message("100000000000000003", "900000000000000001", "Mecry", false, "Wir melden uns"),
+            message("100000000000000004", "900000000000000002", "RL Nexus", true, "**Mecry** · via Dashboard\nNoch eine Frage"),
+        ];
+
+        (text.messages as Record<string, unknown>).fetch = async (query: unknown) => (typeof query === "string" ? list.find((entry) => entry.id === query) : new Collection(list.map((entry) => [entry.id, entry] as const).reverse()));
+
+        const history = await client.applyChatService.History(guild, base as never, {});
+        const [card, applicant, team, posted] = history.messages;
+
+        check("Render: Bot-Nachricht mit Embed erzeugt Inhalt (Titel und Beschreibung stehen im HTML)", history.kind === "live" && card.html.includes("Neue Bewerbung von Nordlicht") && card.html.includes("Spieler · 3v3 Diamond") && card.bot);
+        check("Render: Nachrichten kommen in zeitlicher Reihenfolge, die Hülle (LIVE_CSS) kommt bei der ersten Abfrage mit", history.messages.length === 4 && history.messages.map((entry) => entry.id).join() === list.map((entry) => entry.id).join() && Boolean(history.css?.includes(":host")));
+        check("Render: Text der Person steht escaped im HTML", applicant.html.includes("Hallo zusammen") && !applicant.html.includes("<script"));
+        const one = await client.applyChatService.History(guild, base as never, { only: "100000000000000002" });
+
+        check("Render: eine Nachricht mit ?only liefert genau diese, ohne Hülle", one.css === undefined && one.messages.length === 1 && one.messages[0].id === "100000000000000002");
+
+        // Nur Staff ohne Bot
+        check("Nur Staff: Bot-Karte zählt nicht, Person der Bewerbung nicht, Team ja", !card.staff && !applicant.staff && team.staff);
+        check("Nur Staff: was das Dashboard im Namen des Teams schrieb (Rückfall über den Bot) zählt als Team, nicht als Bot", posted.staff && !posted.bot);
+        check("Nur Staff: ChatFlags - Webhook „Name · via Dashboard“ ist Team, ein gewöhnlicher Bot nicht", ChatFlags({ author: { id: "1", name: "x", avatar: null, bot: false, color: null, team: true }, content: "" }).staff && !ChatFlags({ author: { id: "1", name: "x", avatar: null, bot: true, color: null }, content: "Hallo" }).staff && !ChatFlags({ author: { id: "1", name: "x", avatar: null, bot: true, color: null, team: true }, content: "Hallo" }).staff);
+
+        const detailPage = readFileSync(join(__dirname, "..", "dashboard", "client", "pages", "ApplyChannel.ts"), "utf8");
+
+        check("Nur Staff: die Seite filtert auf message.staff, der Hinweis im title nennt „ohne Bot“", /filter\.staff && !message\.staff/.test(detailPage) && detailPage.includes("Nachrichten des Teams, ohne Bot"));
+
+        // Entschieden: der Verlauf kommt aus dem gespeicherten Transcript, mit Embed
+        const stored = {
+            version: 1,
+            ticketId: 14,
+            number: 14,
+            guild: { id: GUILD, name: "Dev Server", icon: null },
+            channel: { id: "555", name: "bewerbung-nordlicht" },
+            meta: { messages: 2, files: 0 },
+            messages: [
+                { id: "100000000000000001", type: 0, author: { id: "900000000000000002", name: "RL Nexus", avatar: null, bot: true, color: null }, at: 1, edited: null, content: "", reply: null, embeds: [{ title: "Gespeicherte Karte", description: "Aus dem Transcript" }], components: [], files: [], stickers: [], reactions: [] },
+                { id: "100000000000000002", type: 0, author: { id: USER, name: "Nordlicht", avatar: null, bot: false, color: null }, at: 2, edited: null, content: "Danke", reply: null, embeds: [], components: [], files: [], stickers: [], reactions: [] },
+            ],
+            mentions: { users: {}, roles: {}, channels: {} },
+            media: {},
+            truncated: true,
+        };
+
+        current = { ...base, status: "accepted", channelId: null, decidedAt: Date.now() };
+        loose.applyTranscripts.Has = async () => true;
+        loose.applyTranscripts.Read = async () => stored;
+
+        const old = await client.applyChatService.History(guild, current as never, {});
+
+        check("Gespeichert: Embeds stehen im Transcript und im Verlauf (kein Verlust beim Rendern)", old.kind === "stored" && old.messages[0].html.includes("Gespeicherte Karte") && old.messages[0].bot && old.messages[1].html.includes("Danke"));
+        check("Gespeichert: gekürzt wird gemeldet, entschieden heißt nur lesen", old.truncated && !client.applyChatService.Info(guild, current as never, null, { target: "channel", channelId: null }, true, "Mecry").writable);
+
+        const page = await client.applyChatService.History(guild, current as never, { before: "100000000000000002" });
+
+        check("Gespeichert: ?before blättert zurück", page.messages.length === 1 && page.messages[0].id === "100000000000000001" && !page.more);
+
+        // Zustände
+        const info = (submission: unknown, stored2: boolean, settings: { target: "shared" | "channel"; channelId: string | null } = { target: "channel", channelId: null }) => client.applyChatService.Info(guild, submission as never, null, settings, stored2, "Mecry");
+
+        check("Zustand: offen mit Kanal ist live und beschreibbar", info(base, false).kind === "live" && info(base, false).writable);
+        check("Zustand: entschieden mit Transcript ist gespeichert und nur lesen", info({ ...base, status: "declined" }, true).kind === "stored" && !info({ ...base, status: "declined" }, true).writable);
+        check("Zustand: offen, aber Kanal weg und kein Transcript heißt nichts zu zeigen", info({ ...base, channelId: "666" }, false).kind === "none" && !info({ ...base, channelId: "666" }, false).writable);
+        channels.set("777", { id: "777", name: "bewerbungen", type: ChannelType.GuildText });
+        check("Zustand: Sammelkanal hat keinen Verlauf und kein Schreibfeld, nennt den Kanal", info({ ...base, channelId: null }, false, { target: "shared", channelId: "777" }).kind === "shared" && info({ ...base, channelId: null }, false, { target: "shared", channelId: "777" }).channelName === "bewerbungen" && !info({ ...base, channelId: null }, false, { target: "shared", channelId: "777" }).writable);
+        loose.applyTranscripts.Has = async () => false;
+        check("Zustand: der Verlauf eines Sammelkanals ist leer", (await client.applyChatService.History(guild, { ...base, channelId: null } as never, {})).messages.length === 0);
+
+        // Leitung: Meldungen mit Nummer und Nachricht, nur für Bewerbungskanäle, nur wenn jemand zuhört
+        const emitted: Record<string, unknown>[] = [];
+        let watching = false;
+
+        loose.pulseService.WatchingApply = () => watching;
+        loose.pulseService.EmitApply = (_guild: string, data: Record<string, unknown>) => void emitted.push(data);
+        loose.applySubmissions.ByChannel = async (channelId: string) => (channelId === "555" ? base : null);
+
+        const fire = (channelId: string, event: "message" | "edit" | "delete") => (client.applyChatService as unknown as { OnMessage(message: unknown, event: string): Promise<void> }).OnMessage({ guildId: GUILD, channelId, id: "100000000000000009" }, event);
+
+        Object.defineProperty(client.databaseService, "Ready", { configurable: true, get: () => true });
+        await fire("555", "message");
+        check("Leitung: ohne Zuhörer keine Meldung (und keine Suche in der Datenbank)", emitted.length === 0);
+        watching = true;
+        await fire("555", "message");
+        await fire("555", "edit");
+        await fire("555", "delete");
+        await fire("888", "message");
+        check("Leitung: neu, bearbeitet, gelöscht mit Nummer der Bewerbung und der Nachricht; fremder Kanal nichts", emitted.map((entry) => `${entry.event}:${entry.id}:${entry.messageId}`).join() === "message:14:100000000000000009,edit:14:100000000000000009,delete:14:100000000000000009");
+    } finally {
+        for (const name of names) {
+            for (const key of Object.keys(loose[name])) if (!(key in keep[name])) delete loose[name][key];
+
+            Object.assign(loose[name], keep[name]);
+        }
+    }
+}
+
+function guildWithRoles(base: Guild): Guild {
+    return { ...(base as unknown as Record<string, unknown>), roles: { everyone: { id: GUILD }, cache: new Map() }, channels: { cache: new Map() }, id: GUILD } as unknown as Guild;
+}
+
 async function main(): Promise<void> {
     console.log("\n📋  Apply System\n");
 
@@ -2669,6 +3109,7 @@ async function main(): Promise<void> {
     await checkVia(client, form);
     await checkDecisionIds(client);
     await checkRemove(form);
+    await checkJ0069(client, form);
     await checkChannelFlow(form);
     await checkTranscript(client, form);
     checkRealign();
@@ -2682,6 +3123,7 @@ async function main(): Promise<void> {
     checkSearch(client);
     await checkListQueries(client);
     await checkProfile(client, form);
+    await checkChat(client);
     checkRankDetect();
     checkRankClaim();
     await checkRankFlow(client, form);

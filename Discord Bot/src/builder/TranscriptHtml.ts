@@ -462,7 +462,8 @@ function Button(raw: Raw): string {
 
     if (url) return `<a class="btn btn--5${disabled}" href="${Escape(url)}" ${LINK}>${inner}<span class="btn__out">↗</span></a>`;
 
-    return `<span class="btn btn--${style}${disabled}">${inner}</span>`;
+    // J-0069: Ein Knopf im Verlauf ist nur Anzeige - er löst nichts aus (Bewerbungen und Tickets).
+    return `<span class="btn btn--${style}${disabled}" aria-disabled="true" title="Nur Anzeige">${inner}</span>`;
 }
 
 function Select(raw: Raw): string {
@@ -733,11 +734,13 @@ export interface ILiveRender {
 export function RenderLive(
     messages: ITranscriptMessage[],
     mentions: ITranscript["mentions"],
-    references: ITranscriptMessage[] = []
+    references: ITranscriptMessage[] = [],
+    // J-0069: Ein gespeichertes Transcript bringt seine gesicherten Anhänge mit (media) und sagt, wo sie liegen (file).
+    stored?: { media: Record<string, string>; file: (stored: string) => string | null }
 ): ILiveRender[] {
     // Gebraucht werden hier nur Erwähnungen, Anhänge und die Nachrichten für Antworten.
-    const transcript = { mentions, media: {}, messages: [...references, ...messages] } as unknown as ITranscript;
-    const context: IContext = { transcript, options: { file: () => null, live: true }, message: null };
+    const transcript = { mentions, media: stored?.media ?? {}, messages: [...references, ...messages] } as unknown as ITranscript;
+    const context: IContext = { transcript, options: { file: stored?.file ?? (() => null), live: true }, message: null };
     let previous: ITranscriptMessage | null = null;
 
     return messages.map((message) => {

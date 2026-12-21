@@ -10,10 +10,12 @@
 import { BASE } from "../core/Base.js";
 import { icon } from "../core/Dom.js";
 import { applyGet, applyPost, applyUrl } from "../core/ApplyApi.js";
-import { avatar, linked, marked, pill, skeleton, statusPill, STATUS_TEXT, type ApplyState } from "../core/ApplyUi.js";
-import { ageText, apiQuery, attachmentKey, bytes, countMarks, dayOf, IApplyView, mentionText, plural, stamp, viewSearch, waiting } from "../core/ApplyView.js";
+import { avatar, linked, pill, skeleton, statusPill, STATUS_TEXT, type ApplyState } from "../core/ApplyUi.js";
+import { ageText, apiQuery, dayOf, IApplyView, plural, stamp, viewSearch, waiting } from "../core/ApplyView.js";
 import { ago, numbers } from "../core/Format.js";
 import { toast } from "../core/Toast.js";
+import { debounce, onApplyPulse, RESYNC } from "../core/Pulse.js";
+import { mountChannel } from "./ApplyChannel.js";
 import { button, confirmButton, el } from "../core/Ui.js";
 import type {
     IApplyDetailAnswer,
@@ -42,33 +44,18 @@ export interface IDetailHandle {
     sync: (view: IApplyView) => void;
 }
 
-/** Was vom Transcript gebraucht wird (ITranscript, ohne die Typen von discord.js). */
-interface ITx {
-    messages: {
-        id: string;
-        at: number;
-        content: string;
-        author: { id: string; name: string; avatar: string | null; bot: boolean; team?: boolean };
-        files: { name: string; size: number; type: string | null; url: string; width: number | null; height: number | null; description: string | null }[];
-        stickers: { name: string; url: string }[];
-    }[];
-    mentions: { users: Record<string, string>; roles: Record<string, { name: string; color: string | null }>; channels: Record<string, string> };
-    media: Record<string, string>;
-    truncated: boolean;
-}
-
 const NOTE_MAX = 500;
 const CHECKS: readonly [string, string][] = [
     ["read", "Antworten gelesen"],
     ["rank", "Rang geprüft"],
     ["profile", "Profil geprüft"],
-    ["transcript", "Transcript angesehen"],
+    ["transcript", "Kanal angesehen"],
 ];
 const SECTIONS: readonly [string, string][] = [
     ["answers", "Antworten"],
     ["profile", "Profil"],
     ["history", "Verlauf"],
-    ["transcript", "Transcript"],
+    ["transcript", "Kanal"],
 ];
 
 /** In einem Feld schreibt die Taste, und über einem offenen Fenster öffnet sich nichts (wie busy() in GuildSearch.ts). */
@@ -99,16 +86,14 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     let manualName = "";
     let rankTries = 0;
     let rankTimer: number | undefined;
-    let transcript: ITx | null = null;
-    let transcriptFailure = "";
-    let transcriptStarted = false;
-    let tx = { q: "", files: false, staff: false, at: 0 };
     let checked = new Set<string>();
     let noteDirty = false;
     let sending = false;
     let decisionError = "";
     let noteDraft = "";
     let conflict = false;
+    /** Diese Seite hat gerade selbst entschieden - dann ist die Meldung dazu kein Konflikt. */
+    let decidedHere = false;
     let removeHint = "";
     let destroyed = false;
 
@@ -127,12 +112,15 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     const rankBox = el("section", "apd__panel");
     const decision = el("section", "apd__panel apd__decision");
     const history = el("section", "apd__panel");
-    const transcriptBox = el("section", "apd__panel");
+    const transcriptBox = el("section", "apd__panel apd__kanal");
     const profile = el("details", "apd__prof");
-    const aside = el("aside", "apd__right", profile);
+    // J-0069: Die Entscheidung steht oben in der rechten Spalte und bleibt beim Lesen des Kanals im Blick (sticky).
+    const aside = el("aside", "apd__right", decision, profile);
     const status = el("p", "sr");
     const fail = el("div", "apd__fail");
     const cols = el("div", "apd__cols", left, aside);
+    // J-0069: Der Kanal-Block baut seine Teile einmal und führt sie nach (Verlauf, Strom und Entwurf bleiben bei jedem Neuzeichnen).
+    const channel = mountChannel({ guildId, id, box: transcriptBox, signal: abort.signal, say: (text) => void (status.textContent = text) });
 
     answers.id = "antworten";
     rankBox.id = "rang";
@@ -149,8 +137,8 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     decision.dataset.sec = "all";
     history.dataset.sec = "history";
     transcriptBox.dataset.sec = "transcript";
-    aside.dataset.sec = "profile";
-    left.append(band, kps, answers, rankBox, decision, history, transcriptBox);
+    profile.dataset.sec = "profile";
+    left.append(band, kps, transcriptBox, answers, rankBox, history);
     root.append(head, tabs, fail, cols, status);
     root.dataset.tab = "answers";
 
@@ -187,9 +175,59 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
 
         if (initial) {
             void loadRank(false);
-            watchTranscript();
+            watchChannel();
         }
     }
+
+    /**
+     * J-0069: Eine Meldung vom Server. Die Seite holt sich den Stand still nach und zeichnet nur neu, wenn sich Status,
+     * Entscheidung oder die Erlaubnis zum Entscheiden geändert haben - sonst bliebe beim Tippen der Notiz der Fokus nicht.
+     */
+    async function refresh(): Promise<void> {
+        if (destroyed || !data || sending) return;
+
+        const before = data;
+        const reply = await applyGet<IApplyDetailResponse>(applyUrl(guildId, `/${id}?${apiQuery(view, Date.now(), false)}`), abort.signal);
+
+        if (destroyed || reply.aborted) return;
+
+        if (!reply.ok || !reply.data) {
+            // Weg ist weg; ein Netzfehler zwischendurch stört die Seite nicht.
+            if (reply.status === 404) paintFailure(reply.error, reply.status);
+
+            return;
+        }
+
+        const next = reply.data;
+        const changed =
+            next.decision.status !== before.decision.status || next.decision.at !== before.decision.at || next.decision.by !== before.decision.by || next.decisions !== before.decisions || next.decision.note !== before.decision.note;
+
+        data = next;
+
+        if (!changed) return;
+
+        // Hat jemand anderes entschieden, während diese Seite offen war, sagt das Banner es.
+        if (before.decision.status === "open" && next.decision.status !== "open" && !decidedHere) conflict = true;
+
+        paintAll();
+        status.textContent = next.decision.status !== before.decision.status ? `Status geändert: ${STATUS_TEXT[next.decision.status as ApplyState]}.` : "Die Bewerbung wurde aktualisiert.";
+        void loadRemoveHint();
+    }
+
+    const refreshSoon = debounce(() => void refresh(), 300);
+    const unlisten = onApplyPulse(guildId, (_kind, event) => {
+        // Nachrichten im Kanal und der Zustand der Leitung gehören dem Kanal-Block, sie laden die Seite nicht neu.
+        if (["up", "down", "message", "edit", "delete"].includes(String(event.event))) {
+            if (event.id === id || event.id === undefined) channel.pulse(event);
+
+            return;
+        }
+
+        // Nummer 0 meint ein Formular, "resync" die Leitung nach einem Abbruch - beides kann diese Bewerbung betreffen.
+        if (event.event === RESYNC) channel.pulse(event);
+
+        if (event.event === RESYNC || event.id === id || event.id === 0) refreshSoon();
+    });
 
     function paintSkeleton(): void {
         head.replaceChildren(el("span", "apd__title", el("b", "", `Bewerbung #${id}`)));
@@ -199,7 +237,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         band.replaceChildren();
         kps.replaceChildren(...Array.from({ length: 6 }, () => el("div", "apd__kp", el("span", "sb apsk__line"))));
 
-        for (const box of [answers, rankBox, decision, history, transcriptBox]) box.replaceChildren(skeleton(3, "apd__sk"));
+        for (const box of [answers, rankBox, decision, history]) box.replaceChildren(skeleton(3, "apd__sk"));
 
         profile.replaceChildren(el("summary", "apd__profsum", icon("#i-user"), el("span", "", el("b", "", "Profil"))), el("div", "apd__profbody", skeleton(6, "apd__sk")));
     }
@@ -250,6 +288,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     /** Wer eine ungespeicherte Notiz hat, bestätigt das Verlassen. */
     function leave(run: () => void): void {
         if (noteDirty && !window.confirm("Die Notiz ist noch nicht gespeichert. Seite trotzdem verlassen?")) return;
+        if (channel.dirty() && !window.confirm("Im Schreibfeld steht eine Nachricht, die noch nicht gesendet ist. Seite trotzdem verlassen?")) return;
 
         run();
     }
@@ -291,7 +330,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             items.push(el("div", "apd__pager", previous, el("span", "", `${neighbors.index} von ${neighbors.total}`), next));
         }
 
-        if (result.status === "open") {
+        if (result.status === "open" && data.decisions) {
             const jump = el("a", "btn btn--quiet snitem__edit", "Zur Entscheidung");
 
             jump.href = "#entscheidung";
@@ -383,7 +422,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         const cases = info.modCases;
 
         kps.replaceChildren(
-            kp(best ? "Rang laut Rangabfrage" : "Rang", rankText),
+            kp("Rang", rankText),
             kp("Konto", created ? ageText(created, Date.now()) : "unbekannt", fresh ? "warn" : ""),
             kp("Level", info.level ? String(info.level.level) : "–"),
             kp("Mod-Fälle", cases.restricted ? (cases.total ? `${cases.total} (keine Berechtigung)` : "keine") : cases.total ? `${cases.open ? `${cases.open} offen / ` : ""}${cases.total}` : "keine", cases.open ? "bad" : ""),
@@ -442,7 +481,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         paintSlots();
     }
 
-    /** Was unter einer Antwort steht: der erkannte Tracker-Link und der Vergleich der Rangangabe mit Prime. */
+    /** Was unter einer Antwort steht: der erkannte Tracker-Link und der Vergleich der Rangangabe mit dem Rang. */
     function paintSlots(): void {
         if (!data) return;
 
@@ -465,7 +504,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
                             "",
                             el("b", "", source.kind === "tracker" ? "Tracker-Link erkannt" : "Epic-Name erkannt", " ", pill(`${source.platform === "epic" ? "Epic" : source.platform}: ${source.name}`, "ok", "#i-check")),
                             ...(source.url ? [el("span", "apd__trkurl", source.url.replace(/^https:\/\//, ""))] : []),
-                            el("small", "", "Die Ränge unten kommen direkt von der Rocket League API, nicht aus dem Tracker.")
+                            el("small", "", "Die Ränge stehen im Block „Rang“.")
                         ),
                         jump
                     )
@@ -477,7 +516,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             if (compare?.claim && compare.claim.answerId === answerId && compare.result !== "unknown" && compare.actual) {
                 const actual = `${compare.actual.tierName}${compare.actual.division ? ` Div ${compare.actual.division}` : ""} (${compare.actual.playlist})`;
 
-                items.push(compare.result === "match" ? pill(`Passt zur Rangabfrage: ${actual}`, "ok", "#i-check") : pill(`Rangabfrage: ${actual}`, "warn", "#i-warn", compare.result === "higher" ? "Die Angabe liegt über dem Rang laut Rocket League API." : "Die Angabe liegt unter dem Rang laut Rocket League API."));
+                items.push(compare.result === "match" ? pill(`Passt zum Rang: ${actual}`, "ok", "#i-check") : pill(`Rang: ${actual}`, "warn", "#i-warn", compare.result === "higher" ? "Die Angabe liegt über dem abgerufenen Rang." : "Die Angabe liegt unter dem abgerufenen Rang."));
             }
 
             slot.replaceChildren(...items);
@@ -513,7 +552,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
 
         rank = reply.data;
 
-        // Prime rechnet noch: nach der genannten Zeit noch einmal fragen, nicht öfter als achtmal.
+        // Der Rang wird noch berechnet: nach der genannten Zeit noch einmal fragen, nicht öfter als achtmal.
         if (rank.state === "loading" && rank.retryAfterMs !== null && rankTries < 8) {
             rankTries++;
             rankBusy = true;
@@ -582,32 +621,21 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         );
     }
 
+    /** Nur die drei Rangkarten (Duel, Doubles, Standard) - ohne Chips, Club und weitere Modi. */
     function cardBody(card: IApplyRankCard): HTMLElement[] {
         const best = bestEntry(card.ranks);
-        const top = el("div", "apd__chips", pill(rank?.source ? `${rank.source.kind === "tracker" ? "Aus Tracker-Link" : rank.source.kind === "manual" ? "Von Hand" : "Aus der Antwort"}: ${card.name}` : card.name, "ok", "#i-check"), pill(card.platform === "epic" ? "Epic" : card.platform), pill(`Reward-Level ${card.seasonLevel}`), ...card.linked.map((entry) => pill(`${entry.platform}: ${entry.name}`)));
-        const more = (title: string, rows: [string, string][]): HTMLElement =>
-            el("div", "", el("div", "lbl apd__sub", title), ...rows.map(([label, value]) => el("div", "apd__mini", el("span", "", label), el("b", "", value))));
-        const extras: [string, string][] = card.extras.map((entry) => [entry.label, entry.placement ? "Platzierung" : entry.tierName]);
 
-        if (card.tournament) extras.push(["Turnier", card.tournament.placement ? "Platzierung" : card.tournament.tierName]);
-
-        const sections: HTMLElement[] = [top, el("div", "apd__rkgrid", ...card.ranks.map((entry) => entryCard(entry, best !== null && entry.key === best.key)))];
-
-        if (extras.length || card.stats.length) sections.push(el("div", "apd__two", more("Weitere Modi", extras), more("Karriere", card.stats.map((entry): [string, string] => [entry.label, numbers.format(entry.value)]))));
-
-        if (card.club) sections.push(el("div", "apd__club", el("span", "lbl", "Ingame-Club"), el("b", "", `${card.club.name}${card.club.tag ? ` [${card.club.tag}]` : ""}`), el("span", "", `${card.club.members} Mitglieder${card.club.averageMMR ? ` · Ø ${numbers.format(card.club.averageMMR)} MMR` : ""}${card.club.playerIsMember ? " · Spieler ist Mitglied" : ""}`)));
-
-        return sections;
+        return [el("div", "apd__rkgrid", ...card.ranks.map((entry) => entryCard(entry, best !== null && entry.key === best.key)))];
     }
 
     function paintRank(): void {
-        const small = rank?.card && rank.storedAt ? `Rangabfrage · Abruf ${stamp(rank.storedAt)}` : "Rangabfrage";
-        const children: HTMLElement[] = [heading("Rang und Spielerdaten", small, "#i-gamepad")];
+        const small = rank?.card && rank.storedAt ? `Abruf ${stamp(rank.storedAt)}` : "";
+        const children: HTMLElement[] = [heading("Rang", small, "#i-gamepad")];
 
         rankBox.setAttribute("aria-busy", String(rankBusy));
 
         if (rankBusy && !rank?.card) {
-            children.push(skeleton(4, "apd__sk"), el("p", "hintline", "Die Rocket League API wird abgefragt …"));
+            children.push(skeleton(4, "apd__sk"), el("p", "hintline", "Rang wird abgefragt …"));
             rankBox.replaceChildren(...children);
 
             return;
@@ -637,28 +665,28 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         if (rankError) children.push(banner("warn", "#i-warn", "Neu abrufen ging nicht.", rankError));
 
         if (rank.state === "no_link") {
-            children.push(el("div", "tkempty--big apx__state", icon("#i-link"), el("b", "", "Kein Tracker-Link, kein Epic-Name gefunden."), el("span", "", "Epic-Name oder Tracker-Link von Hand eintragen, dann holt die Rocket League API die Ränge."), nameForm("Epic-Name oder Tracker-Link einfügen", "Abrufen")));
+            children.push(el("div", "tkempty--big apx__state", icon("#i-link"), el("b", "", "Kein Tracker-Link, kein Epic-Name gefunden."), el("span", "", "Epic-Name oder Tracker-Link von Hand eintragen, dann ruft der Bot die Ränge ab."), nameForm("Epic-Name oder Tracker-Link einfügen", "Abrufen")));
         } else if (rank.state === "not_found") {
-            children.push(banner("warn", "#i-warn", `„${rank.source?.name ?? manualName}“ gibt es bei der Rocket League API nicht.`, rank.message ?? "Epic-Name falsch geschrieben oder Konto privat?"), el("div", "apd__acts", nameForm("Anderen Namen prüfen", "Prüfen"), ...(rank.trackerUrl ? [trackerLink(rank.trackerUrl)] : [])));
+            children.push(banner("warn", "#i-warn", `Zu „${rank.source?.name ?? manualName}“ gibt es keinen Rang.`, rank.message ?? "Epic-Name falsch geschrieben oder Konto privat?"), el("div", "apd__acts", nameForm("Anderen Namen prüfen", "Prüfen"), ...(rank.trackerUrl ? [trackerLink(rank.trackerUrl)] : [])));
         } else if (rank.state === "denied") {
-            children.push(banner("bad", "#i-lock", "Die Rocket League API lehnt den Zugang ab.", rank.message ?? "Der Schlüssel ist abgelaufen oder ungültig."), ...(rank.card ? cardBody(rank.card) : []));
+            children.push(banner("bad", "#i-lock", "Der Rang-Abruf wurde abgelehnt.", rank.message ?? "Der Schlüssel ist abgelaufen oder ungültig."), ...(rank.card ? cardBody(rank.card) : []));
         } else if (rank.state === "prime_down" && !rank.card) {
-            children.push(banner("warn", "#i-warn", "Die Rocket League API ist gerade nicht erreichbar.", rank.message ?? "Es liegt noch kein gespeicherter Stand vor.", refresh));
+            children.push(banner("warn", "#i-warn", "Der Rang ist gerade nicht abrufbar.", rank.message ?? "Es liegt noch kein gespeicherter Stand vor.", refresh));
         } else if (rank.state === "loading" && !rank.card) {
-            children.push(banner("warn", "#i-clock", "Die Rocket League API rechnet noch.", "Die Antwort steht noch aus. Gleich noch einmal versuchen.", refresh));
+            children.push(banner("warn", "#i-clock", "Der Rang wird noch berechnet.", "Die Antwort steht noch aus. Gleich noch einmal versuchen.", refresh));
         } else if (rank.card) {
-            if (rank.stale) children.push(banner("warn", "#i-warn", `Stand von ${rank.storedAt ? stamp(rank.storedAt) : "früher"}.`, "Die Rocket League API antwortet nicht, die Werte sind echt, aber alt.", refresh));
+            if (rank.stale) children.push(banner("warn", "#i-warn", `Stand von ${rank.storedAt ? stamp(rank.storedAt) : "früher"}.`, "Der Abruf antwortet nicht, die Werte sind echt, aber alt.", refresh));
 
             const body = cardBody(rank.card);
 
-            if (!rank.stale) body[0].append(el("span", "apd__sp"), refresh);
+            if (!rank.stale) children[0].append(el("span", "apd__sp"), refresh);
 
             children.push(...body);
 
             if (rank.comparison?.result === "higher" || rank.comparison?.result === "lower") {
                 const claim = rank.comparison.claim;
 
-                children.push(banner("warn", "#i-warn", "Die Rangangabe weicht von der Rocket League API ab.", `${claim?.text ? `„${claim.text}“ ` : ""}${rank.comparison.tierDiff !== null ? `(${rank.comparison.tierDiff > 0 ? "+" : ""}${rank.comparison.tierDiff} Stufen)` : ""}`));
+                children.push(banner("warn", "#i-warn", "Die Rangangabe weicht vom abgerufenen Rang ab.", `${claim?.text ? `„${claim.text}“ ` : ""}${rank.comparison.tierDiff !== null ? `(${rank.comparison.tierDiff > 0 ? "+" : ""}${rank.comparison.tierDiff} Stufen)` : ""}`));
             }
         }
 
@@ -717,6 +745,14 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
                 })()
             );
             decision.replaceChildren(...children);
+
+            return;
+        }
+
+        // J-0069: Bei „nur ansehen“ steht hier nur der Hinweis - keine Notiz, keine Knöpfe, keine Tasten A und R.
+        if (!data.decisions) {
+            noteDirty = false;
+            decision.replaceChildren(...children, el("div", "apd__banner is-warn", icon("#i-lock"), el("span", "", el("b", "", "Nur zum Ansehen."), " Bei diesem Formular wird nicht angenommen oder abgelehnt.")));
 
             return;
         }
@@ -793,7 +829,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     }
 
     function ask(next: "accepted" | "declined"): void {
-        if (!data || sending || data.decision.status !== "open") return;
+        if (!data || sending || !data.decisions || data.decision.status !== "open") return;
 
         const text = noteDraft.trim();
 
@@ -837,6 +873,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
 
     async function send(next: "accepted" | "declined", text: string): Promise<void> {
         sending = true;
+        decidedHere = true;
         decisionError = "";
         paintDecision();
 
@@ -847,6 +884,8 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         if (destroyed) return;
 
         if (!reply.ok) {
+            decidedHere = false;
+
             // Hat jemand anders schon entschieden, zeigt die Seite den Stand und sperrt die Knöpfe.
             if (/schon entschieden/i.test(reply.error)) {
                 conflict = true;
@@ -930,257 +969,24 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     }
 
     /* ------------------------------------------------------------
-       Transcript: erst laden, wenn es in Sicht kommt
+       Kanal: erst laden, wenn er in Sicht kommt (Verlauf, Strom, Schreibfeld: pages/ApplyChannel.ts)
        ------------------------------------------------------------ */
-    function watchTranscript(): void {
-        if (!data || data.transcript.state !== "stored") return;
-
-        if (!("IntersectionObserver" in window)) return void loadTranscript();
+    function watchChannel(): void {
+        if (!("IntersectionObserver" in window)) return channel.start();
 
         const observer = new IntersectionObserver((entries) => {
             if (!entries.some((entry) => entry.isIntersecting)) return;
 
             observer.disconnect();
-            void loadTranscript();
+            channel.start();
         }, { rootMargin: "300px" });
 
         observer.observe(transcriptBox);
         abort.signal.addEventListener("abort", () => observer.disconnect());
     }
 
-    async function loadTranscript(): Promise<void> {
-        if (!data?.transcript.jsonUrl || transcriptStarted) return;
-
-        transcriptStarted = true;
-        paintTranscript();
-
-        const reply = await applyGet<ITx>(data.transcript.jsonUrl, abort.signal);
-
-        if (destroyed || reply.aborted) return;
-
-        if (!reply.ok || !reply.data) transcriptFailure = reply.error || "Das Transcript konnte nicht geladen werden.";
-        else transcript = reply.data;
-
-        paintTranscript();
-    }
-
-    function messageOf(entry: ITx["messages"][number], base: string, info: ITx): HTMLElement {
-        const time = el("small", "", stamp(entry.at));
-        const who = el("div", "apd__mh", el("b", "", entry.author.name), ...(entry.author.bot ? [pill("Bot", "staff")] : entry.author.team ? [pill("Staff", "staff")] : []), time);
-        const text = el("p", "apd__mt");
-        const body = el("div", "", who, text);
-        const content = mentionText(entry.content, info.mentions);
-
-        text.dataset.raw = content;
-        text.append(...marked(content, tx.q));
-
-        if (!content) text.hidden = true;
-
-        for (const file of entry.files) {
-            const key = attachmentKey(file.url);
-            const stored = key ? info.media[key] : undefined;
-            const src = stored ? `${base}/${encodeURIComponent(stored)}` : null;
-            const image = (file.type ?? "").startsWith("image/") || /\.(png|jpe?g|gif|webp|avif)$/i.test(file.name);
-
-            if (!src) {
-                body.append(el("p", "apd__gone", icon("#i-paperclip"), `Anhang nicht mehr verfügbar: ${file.name}`));
-            } else if (image) {
-                const picture = el("img", "apd__img");
-                const open = button("apd__thumb", picture);
-
-                picture.src = src;
-                picture.alt = file.description || file.name;
-                picture.loading = "lazy";
-                picture.decoding = "async";
-
-                if (file.width && file.height) {
-                    picture.width = file.width;
-                    picture.height = file.height;
-                }
-
-                open.setAttribute("aria-label", `${file.name} groß ansehen`);
-                open.addEventListener("click", () => zoom(src, file.description || file.name));
-                body.append(open);
-            } else {
-                const download = el("a", "btn btn--quiet snitem__edit", icon("#i-download"), "Herunterladen");
-
-                download.href = src;
-                download.download = file.name;
-                body.append(el("div", "apd__file", icon("#i-paperclip"), el("b", "", file.name), el("small", "", bytes(file.size)), download));
-            }
-        }
-
-        const box = el("div", "apd__msg", avatar(entry.author.name, entry.author.avatar?.startsWith("https://") ? entry.author.avatar : null, "apav apav--sm"), body);
-
-        box.dataset.id = entry.id;
-        box.dataset.files = String(entry.files.length + entry.stickers.length);
-        box.dataset.staff = String(Boolean(entry.author.team || entry.author.bot));
-
-        return box;
-    }
-
-    function zoom(src: string, name: string): void {
-        const dialog = el("dialog", "apd__dlg apd__dlg--img");
-        const picture = el("img", "");
-        const close = button("btn btn--quiet", icon("#i-x"), "Schließen");
-        const trigger = document.activeElement as HTMLElement | null;
-
-        picture.src = src;
-        picture.alt = name;
-        dialog.setAttribute("aria-label", name);
-        dialog.append(picture, el("div", "apd__acts", close));
-        document.body.append(dialog);
-        dialogs.add(dialog);
-        close.addEventListener("click", () => dialog.close());
-        dialog.addEventListener("click", (event) => event.target === dialog && dialog.close());
-        dialog.addEventListener("close", () => {
-            dialogs.delete(dialog);
-            dialog.remove();
-            trigger?.focus?.({ preventScroll: true });
-        });
-        dialog.showModal();
-        close.focus();
-    }
-
     function paintTranscript(): void {
-        if (!data) return;
-
-        const info = data.transcript;
-        const children: HTMLElement[] = [heading("Kanal-Transcript", info.channelName ? `#${info.channelName} · ${info.messages} Nachrichten · ${info.files} Anhänge` : "", "#i-scroll")];
-
-        transcriptBox.setAttribute("aria-busy", String(info.state === "stored" && !transcript && !transcriptFailure));
-
-        if (info.state !== "stored") {
-            const link = info.channelId ? el("a", "btn btn--quiet snitem__edit", icon("#i-external"), "Kanal in Discord") : null;
-
-            if (link) {
-                link.href = `https://discord.com/channels/${encodeURIComponent(guildId)}/${encodeURIComponent(info.channelId!)}`;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-            }
-
-            children.push(el("div", "tkempty--big apx__state", icon("#i-scroll"), el("b", "", "Noch kein Transcript."), el("span", "", info.state === "live" ? "Der Kanal ist noch offen. Das Transcript entsteht, wenn er geschlossen wird." : "Für diese Bewerbung wurde kein Transcript gespeichert."), ...(link ? [link] : [])));
-            transcriptBox.replaceChildren(...children);
-
-            return;
-        }
-
-        const full = info.pageUrl ? el("a", "btn btn--quiet snitem__edit", icon("#i-external"), "Vollbild öffnen") : null;
-        const download = info.downloadUrl ? el("a", "btn btn--quiet snitem__edit", icon("#i-download"), "Herunterladen") : null;
-
-        if (full) full.href = info.pageUrl!;
-        if (download) download.href = info.downloadUrl!;
-
-        if (transcriptFailure) {
-            const retry = button("btn btn--quiet snitem__edit", icon("#i-refresh"), "Erneut versuchen");
-
-            retry.addEventListener("click", () => {
-                transcriptStarted = false;
-                transcriptFailure = "";
-                void loadTranscript();
-            });
-            children.push(banner("warn", "#i-warn", "Das Transcript konnte nicht geladen werden.", transcriptFailure, retry), ...(full ? [el("div", "apd__acts", full)] : []));
-            transcriptBox.replaceChildren(...children);
-
-            return;
-        }
-
-        if (!transcript) {
-            children.push(...Array.from({ length: 4 }, () => skeleton(2, "apd__sk")));
-            transcriptBox.replaceChildren(...children);
-
-            return;
-        }
-
-        const search = el("input", "text apd__tq");
-        const count = el("span", "apd__tc");
-        const filesOnly = button("btn btn--quiet snitem__edit", "Nur Anhänge");
-        const staffOnly = button("btn btn--quiet snitem__edit", "Nur Staff");
-        const list = el("div", "apd__tlist");
-        const bar = el("div", "apd__tbar", search, filesOnly, staffOnly, count, ...(full ? [full] : []), ...(download ? [download] : []));
-        const base = info.pageUrl ?? "";
-        const messages = transcript.messages.map((entry) => messageOf(entry, base, transcript!));
-        let marks: HTMLElement[] = [];
-
-        search.type = "search";
-        search.placeholder = "Im Verlauf suchen";
-        search.maxLength = 100;
-        search.value = tx.q;
-        search.setAttribute("aria-label", "Im Verlauf suchen");
-        list.tabIndex = 0;
-        list.setAttribute("role", "region");
-        list.setAttribute("aria-label", "Transcript, scrollbar");
-        list.append(...messages);
-
-        const apply = (): void => {
-            const needle = tx.q.trim();
-            let total = 0;
-            let shown = 0;
-
-            transcript!.messages.forEach((entry, index) => {
-                const box = messages[index];
-                const text = box.querySelector<HTMLElement>(".apd__mt")!;
-                const content = text.dataset.raw ?? "";
-                const hits = needle ? countMarks(content, needle) + entry.files.filter((file) => file.name.toLowerCase().includes(needle.toLowerCase())).length : 0;
-                const visible = (!tx.files || box.dataset.files !== "0") && (!tx.staff || box.dataset.staff === "true") && (!needle || hits > 0);
-
-                box.hidden = !visible;
-                text.replaceChildren(...marked(content, needle));
-
-                if (visible) shown++;
-                if (visible) total += countMarks(content, needle);
-            });
-
-            marks = [...list.querySelectorAll<HTMLElement>(".apd__msg:not([hidden]) mark")];
-            tx.at = Math.min(tx.at, Math.max(0, marks.length - 1));
-            marks.forEach((mark, index) => mark.classList.toggle("is-cur", index === tx.at));
-            filesOnly.setAttribute("aria-pressed", String(tx.files));
-            staffOnly.setAttribute("aria-pressed", String(tx.staff));
-            count.textContent = needle ? (total ? `${tx.at + 1} von ${total}` : "Keine Treffer") : `${shown} von ${messages.length}`;
-            count.setAttribute("aria-live", "polite");
-
-            if (!shown) list.replaceChildren(el("p", "tkempty", "Nichts im Transcript passt zu den Filtern."), ...messages);
-            else if (list.firstElementChild?.tagName === "P") list.firstElementChild.remove();
-        };
-        const step = (by: number): void => {
-            if (!marks.length) return;
-
-            tx.at = (tx.at + by + marks.length) % marks.length;
-            marks.forEach((mark, index) => mark.classList.toggle("is-cur", index === tx.at));
-            marks[tx.at].scrollIntoView({ block: "nearest" });
-            count.textContent = `${tx.at + 1} von ${marks.length}`;
-        };
-
-        search.addEventListener("input", () => {
-            tx.q = search.value;
-            tx.at = 0;
-            apply();
-        });
-        search.addEventListener("keydown", (event) => {
-            if (event.key === "Enter") {
-                event.preventDefault();
-                step(event.shiftKey ? -1 : 1);
-            } else if (event.key === "Escape" && search.value) {
-                event.stopPropagation();
-                search.value = "";
-                tx.q = "";
-                apply();
-            }
-        });
-        filesOnly.addEventListener("click", () => {
-            tx.files = !tx.files;
-            apply();
-        });
-        staffOnly.addEventListener("click", () => {
-            tx.staff = !tx.staff;
-            apply();
-        });
-        children.push(
-            ...(transcript.truncated ? [el("p", "hintline is-warn", "Das Transcript ist gekürzt: die ältesten Nachrichten fehlen.")] : []),
-            el("div", "apd__tx", bar, list)
-        );
-        transcriptBox.replaceChildren(...children);
-        apply();
+        if (data) channel.update(data);
     }
 
     /* ------------------------------------------------------------
@@ -1356,7 +1162,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         event.preventDefault();
     };
     const onUnload = (event: BeforeUnloadEvent): void => {
-        if (!noteDirty) return;
+        if (!noteDirty && !channel.dirty()) return;
 
         event.preventDefault();
         event.returnValue = "";
@@ -1372,6 +1178,8 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         },
         destroy: () => {
             destroyed = true;
+            unlisten();
+            channel.destroy();
             abort.abort();
             window.clearTimeout(rankTimer);
             document.removeEventListener("keydown", onKey);

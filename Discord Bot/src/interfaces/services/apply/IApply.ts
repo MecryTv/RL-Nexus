@@ -35,6 +35,8 @@ export interface IFormSettings {
     minAccountDays: number;
     /** Ohne diese Rolle geht das Formular nicht. */
     requireRole: string | null;
+    /** J-0069: Annehmen und Ablehnen ist bei diesem Formular erlaubt. Aus: nur ansehen. Ab Werk an (alte Formulare). */
+    decisions: boolean;
 }
 
 export interface IApplyForm {

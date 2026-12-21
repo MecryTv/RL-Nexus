@@ -53,7 +53,7 @@ export interface ILiveMessage {
 
 /** Wer Live Tickets eines Servers gerade offen hat. */
 /** W-0011: Staff schreibt im Ticket unter eigenem Namen, nicht als Bot. */
-export function StaffDisplay(access: ILiveAccess): { name: string; avatar: string | null } | undefined {
+export function StaffDisplay(access: Pick<ILiveAccess, "actor">): { name: string; avatar: string | null } | undefined {
     return access.actor.staff ? { name: access.actor.name, avatar: null } : undefined;
 }
 

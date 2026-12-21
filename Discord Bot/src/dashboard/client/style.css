@@ -3374,6 +3374,8 @@ body.no-motion .hero__field .run{display:none}
 .ltvault__item.is-image{padding:0;overflow:hidden}
 .ltvault__item img{display:block;width:96px;height:96px;object-fit:cover}
 .ltlog{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:#313338}
+/* J-0069: der Verlauf auf der Bewerbungsseite hat denselben Discord-Grund (die einzige Fläche mit rohem Wert, siehe design/vorgaben.md). */
+.apd__log{background:#313338}
 .ltfresh{
   position:absolute;left:50%;bottom:118px;z-index:2;transform:translateX(-50%);
   display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--r-pill);
@@ -6636,4 +6638,53 @@ a.apd__mini:hover{color:var(--blue-soft)}
 }
 @media (prefers-reduced-motion:reduce){
   .apx__main,.apx__row,.apx__tile,.apx__sb{transition:none}
+}
+
+/* J-0069: Kanal-Block der Bewerbungsseite (Verlauf wie Live Tickets, Schreibfeld), Entscheidung oben rechts */
+.apd__right{display:grid;gap:14px;align-content:start}
+.apd__live svg{width:14px;height:14px}
+.apd__h .apd__live{margin-left:auto}
+.apd__h small ~ .apd__live{margin-left:12px}
+.ltlive.apd__live.is-ro,.ltlive.apd__live.is-info,.ltlive.apd__live.is-load{padding:3px 9px 2px;border:1px solid var(--line-strong)}
+.ltlive.apd__live.is-ro{color:var(--text-3)}
+.ltlive.apd__live.is-info{color:var(--blue-soft);border-color:color-mix(in srgb,var(--blue) 34%,transparent)}
+.ltlive.apd__live.is-load{color:var(--text-3);border-color:transparent}
+.ltlive.apd__live.is-ro::before,.ltlive.apd__live.is-info::before{display:none}
+.apd__logwrap{position:relative}
+.apd__log{display:block;overflow-y:auto;overscroll-behavior:contain;height:clamp(320px,55vh,640px)}
+.apd__logwrap .ltfresh{bottom:12px}
+.apd__ro{display:flex;align-items:flex-start;gap:12px;padding:12px 14px;font-size:13.5px;color:var(--text-2);border-top:1px solid var(--line);background:var(--glass)}
+.apd__ro svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--text-3)}
+.apd__draft{margin:0;padding:6px 14px 10px;font-size:13px;color:var(--text-3);white-space:pre-wrap;overflow-wrap:anywhere}
+.apd__draft b{font-weight:600;color:var(--text-2)}
+.apd__sam{margin:12px 14px;width:auto}
+.apd__sam .btn{flex:none;height:40px;padding:0 14px;font-size:11.5px}
+.apd__kanal{padding:0;overflow:hidden}
+.apd__kanal > .apd__h{margin:0;padding:14px 18px 12px}
+.apd__kanal > .apd__state:empty{display:none}
+.apd__kanal > .apd__state > .hintline,.apd__kanal > .apd__state > .apd__banner{margin:10px 14px}
+.apd__kanal .apd__tbar{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.apd__kanal .ltcompose .apd__err{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.apd__kanal .ltcompose .ltact__note{margin:0}
+.apd__tc.is-dim{margin-left:0;color:var(--text-3)}
+.apd__tbar .btn[aria-pressed="true"]{color:var(--text);background:var(--brand)}
+@media (max-width:1199px){
+  /* Eine Spalte: Profil zuerst, dann der Kanal und die Antworten, die Entscheidung zuletzt (wie vorher innerhalb der linken Spalte). */
+  .apd__right{display:contents}
+  .apd__prof{order:-1}
+  .apd__decision{order:1}
+}
+@media (max-width:699px){
+  /* Die feste Entscheidungsleiste bleibt im Reiter „Kanal“ weg, damit sie das Schreibfeld nicht verdeckt. */
+  .apd[data-tab="transcript"] .apd__decision{display:none}
+  .apd__log{height:clamp(240px,calc(100vh - 380px),520px)}
+}
+@media (max-width:619px){
+  .apd__tbar .apd__tq{flex:1 1 100%}
+  .apd__tbar .btn{flex:none}
+  .apd__tbar a.btn span{display:none}
+  .apd__tbar a.btn{min-width:40px;justify-content:center}
+}
+@media (pointer:coarse){
+  .apd__tbar .btn,.apd__tbar .apd__tq{min-height:44px}
 }

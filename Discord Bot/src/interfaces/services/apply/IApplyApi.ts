@@ -260,6 +260,54 @@ export interface IApplyTranscriptInfo {
     jsonUrl: string | null;
 }
 
+/**
+ * J-0069: Der Kanal-Block der Detailseite.
+ * live: eigener Kanal besteht, der Verlauf kommt aus Discord (offen: mit Strom und Schreibfeld, entschieden: nur lesen).
+ * stored: der Kanal ist zu, der Verlauf kommt aus dem gespeicherten Transcript.
+ * shared: die Bewerbung hat keinen eigenen Kanal, ihre Karte liegt im Sammelkanal.
+ * none: nichts zu zeigen (Kanal weg, kein Transcript).
+ */
+export type ApplyChannelKind = "live" | "stored" | "shared" | "none";
+
+export interface IApplyChannelInfo {
+    kind: ApplyChannelKind;
+    /** Offene Bewerbung mit bestehendem eigenem Kanal: nur dann Strom und Schreibfeld. */
+    writable: boolean;
+    /** Der eigene Kanal (live) bzw. der Sammelkanal (shared). */
+    channelId: string | null;
+    channelName: string | null;
+    /** So lang darf eine Nachricht sein. */
+    maxLength: number;
+    /** Name, unter dem im Kanal geschrieben wird ("Antwort als ..."). */
+    me: string;
+}
+
+/** J-0069: Eine Nachricht im Kanal-Verlauf, fertig gerendert (RenderLive) - nur den HTML-Teil setzt die Seite in ein Shadow DOM. */
+export interface IApplyChatMessage {
+    id: string;
+    at: number;
+    author: string;
+    reply: boolean;
+    html: string;
+    compact: string;
+    /** Das Team schrieb - Bots zählen nicht (für "Nur Staff"). */
+    staff: boolean;
+    bot: boolean;
+    /** Anhänge und Sticker (für "Nur Anhänge"). */
+    files: number;
+}
+
+export interface IApplyChatHistory {
+    kind: ApplyChannelKind;
+    messages: IApplyChatMessage[];
+    /** Es gibt ältere Nachrichten (mit before nachladen). */
+    more: boolean;
+    /** Nur im Stored-Fall: das Transcript ist gekürzt, die ältesten Nachrichten fehlen. */
+    truncated: boolean;
+    /** Das Aussehen für das Shadow DOM (LIVE_CSS) - nur bei der ersten Abfrage ohne before/only. */
+    css?: string;
+}
+
 export interface IApplyNeighbors {
     prev: number | null;
     next: number | null;
@@ -294,6 +342,8 @@ export interface IApplyDetailResponse {
     form: { id: number; name: string; emoji: string | null } | null;
     answers: IApplyDetailAnswer[];
     decision: { status: ApplyStatus; by: string | null; byName: string | null; at: number | null; note: string | null };
+    /** J-0069: Das Formular erlaubt Annehmen und Ablehnen. Aus: die Seite zeigt keine Knöpfe. */
+    decisions: boolean;
     history: IApplyHistoryEntry[];
     warnings: IApplyWarning[];
     /** Wartezeit in Millisekunden, nur bei offenen. */
@@ -301,6 +351,8 @@ export interface IApplyDetailResponse {
     neighbors: IApplyNeighbors;
     profile: IApplyUserProfile;
     transcript: IApplyTranscriptInfo;
+    /** J-0069: Was der Kanal-Block zeigen und tun darf - die Seite muss nichts raten. */
+    channel: IApplyChannelInfo;
     /** Was für die Rang-Karte erkannt wurde; die Daten kommen getrennt aus .../rank. null: nichts erkannt. */
     rankSource: IApplyRankSource | null;
     /** Fremde Hosts, die in den Antworten standen und bewusst nicht benutzt wurden. */

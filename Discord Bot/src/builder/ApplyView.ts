@@ -60,10 +60,14 @@ export function ApplyCard(client: BotClient, form: IApplyForm, submission: IAppl
 
     if (open) {
         card.subtext(`Eingegangen <t:${Math.floor(submission.createdAt / 1000)}:R>`);
-        card.buttons(
-            { customId: `${APPLY_PREFIX}:ja:${submission.id}`, label: "Annehmen", tone: "success" },
-            { customId: `${APPLY_PREFIX}:nein:${submission.id}`, label: "Ablehnen", tone: "danger" }
-        );
+
+        // J-0069: Bei „nur ansehen“ gibt es die Knöpfe nicht (Decide lehnt es zusätzlich ab).
+        if (form.settings.decisions !== false) {
+            card.buttons(
+                { customId: `${APPLY_PREFIX}:ja:${submission.id}`, label: "Annehmen", tone: "success" },
+                { customId: `${APPLY_PREFIX}:nein:${submission.id}`, label: "Ablehnen", tone: "danger" }
+            );
+        }
     } else {
         card.text(
             [

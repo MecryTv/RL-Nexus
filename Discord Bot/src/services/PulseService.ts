@@ -15,10 +15,32 @@ import { ForgetLogTargets } from "../utils/logtarget";
  * Live Tickets haben ihren eigenen Stream (LiveService): dort fließen ganze
  * Nachrichten, und wer was sehen darf, hängt am einzelnen Ticket.
  */
-export type PulseKind = "moderation" | "voice" | "sixmans" | "roulette" | "matchups" | "lft" | "clips" | "guild" | "levels" | "staff" | "guilds";
+export type PulseKind = "moderation" | "voice" | "sixmans" | "roulette" | "matchups" | "lft" | "clips" | "guild" | "levels" | "staff" | "guilds" | "apply";
+
+/**
+ * J-0069: Was bei "apply" in data steht. Nur Nummern und Stichworte, nie Namen oder Antworten - die holt die Seite
+ * über ihre Route, die Rechte prüft. "event" ist offen für Weiteres (der Live-Chat meldet "message", "edit" und "delete").
+ */
+export type ApplyEvent = "new" | "changed" | "decided" | "removed" | "message" | "edit" | "delete";
+
+export interface IApplyPulse extends Record<string, unknown> {
+    event: ApplyEvent;
+    /** Die Nummer der Bewerbung. */
+    id: number;
+    formId?: number;
+    status?: string;
+    /** J-0069: bei "message", "edit" und "delete" die Nachricht im Kanal der Bewerbung - ihren Inhalt holt die Seite über .../channel. */
+    messageId?: string;
+}
 
 /** Der persönliche Puls (W-0011) hängt unter diesem Schlüssel statt unter einer Server-ID. */
 const USER_KEY = "user:";
+
+/**
+ * J-0069: Der Puls der Bewerbungen hängt unter diesem Schlüssel + Server-ID. Er hat eine eigene Leitung mit eigener
+ * Rechteprüfung (ApplyGate: auch Prüfer, die nicht zum Team zählen), und eigene Zählung der offenen Fenster.
+ */
+const APPLY_KEY = "apply:";
 
 interface ISubscriber {
     userId: string;
@@ -31,6 +53,10 @@ const MAX_PER_USER = 4;
 
 /** Alle 25 Sekunden ein Doppelpunkt, damit kein Proxy die Leitung kappt. */
 const PING = 25_000;
+
+function GroupOf(key: string): "user" | "apply" | "guild" {
+    return key.startsWith(USER_KEY) ? "user" : key.startsWith(APPLY_KEY) ? "apply" : "guild";
+}
 
 export default class PulseService {
     private readonly client: BotClient;
@@ -97,12 +123,12 @@ export default class PulseService {
      * sonst wächst die Liste.
      */
     Subscribe(guildId: string, userId: string, send: ISubscriber["send"], ping: ISubscriber["ping"]): (() => void) | null {
-        // Persönlicher und Server-Puls zählen getrennt: ein Tab hat oft beide offen.
-        const personal = guildId.startsWith(USER_KEY);
+        // Persönlicher, Server- und Bewerbungs-Puls zählen getrennt: ein Tab hat oft alle offen.
+        const group = GroupOf(guildId);
         let open = 0;
 
         for (const [key, set] of this.subscribers) {
-            if (key.startsWith(USER_KEY) !== personal) continue;
+            if (GroupOf(key) !== group) continue;
 
             for (const subscriber of set) if (subscriber.userId === userId) open++;
         }
@@ -138,6 +164,20 @@ export default class PulseService {
 
     EmitUser(userId: string, kind: PulseKind, data: Record<string, unknown> = {}): void {
         this.Emit(`${USER_KEY}${userId}`, kind, data);
+    }
+
+    /** J-0069: Meldet einem Server, dass sich bei den Bewerbungen etwas getan hat. Nur Zuhörer mit Prüfer-Recht (siehe SubscribeApply). */
+    SubscribeApply(guildId: string, userId: string, send: ISubscriber["send"], ping: ISubscriber["ping"]): (() => void) | null {
+        return this.Subscribe(`${APPLY_KEY}${guildId}`, userId, send, ping);
+    }
+
+    EmitApply(guildId: string, data: IApplyPulse): void {
+        this.Emit(`${APPLY_KEY}${guildId}`, "apply", data);
+    }
+
+    /** J-0069: Hört gerade jemand auf die Bewerbungen dieses Servers? Spart die Suche nach der Bewerbung zu einem Kanal. */
+    WatchingApply(guildId: string): boolean {
+        return Boolean(this.subscribers.get(`${APPLY_KEY}${guildId}`)?.size);
     }
 
     /** Hat die Person gerade ein Dashboard-Fenster offen? */

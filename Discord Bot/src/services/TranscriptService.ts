@@ -339,6 +339,16 @@ export default class TranscriptService {
         return this.Lookup(guild, ids, await this.TeamOf(ticket), ticket.openerId);
     }
 
+    /**
+     * J-0069: Die Beteiligten im Kanal einer Bewerbung - wie in Application(): wer nicht die Person ist, die sich beworben
+     * hat, zählt zum Team (Bots nie, siehe Person).
+     */
+    async ApplyPeople(guild: Guild, messages: Message[], applicantId: string): Promise<Map<string, ITranscriptUser>> {
+        const ids = [applicantId, ...messages.filter((message) => !message.webhookId).map((message) => message.author.id)];
+
+        return this.Lookup(guild, ids, (member) => member.id !== applicantId, applicantId);
+    }
+
     /** Die Personen zu ids, höchstens MAX_LOOKUPS - team sagt, wer zum Team zählt. */
     private async Lookup(guild: Guild, ids: string[], team: (member: GuildMember) => boolean, openerId: string): Promise<Map<string, ITranscriptUser>> {
         const people = new Map<string, ITranscriptUser>();

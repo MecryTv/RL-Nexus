@@ -191,7 +191,7 @@ export default class ApplyDetailService {
     /* ----------------------------------------------------------
        Detail
        ---------------------------------------------------------- */
-    async Detail(guild: Guild, manage: boolean, id: number, query: Record<string, unknown>, view: IApplyView = VIEW_NONE, now = Date.now()): Promise<IApplyDetailResponse> {
+    async Detail(guild: Guild, manage: boolean, id: number, query: Record<string, unknown>, view: IApplyView = VIEW_NONE, now = Date.now(), me = ""): Promise<IApplyDetailResponse> {
         const submission = await this.client.applySubmissions.Get(id);
 
         if (!submission || submission.guildId !== guild.id) throw new ApplyError("Diese Bewerbung gibt es nicht.", 404, "Nicht gefunden");
@@ -206,6 +206,8 @@ export default class ApplyDetailService {
         const position = ids.indexOf(submission.id);
         const channel = submission.channelId ? guild.channels.cache.get(submission.channelId) : undefined;
         const transcript = this.TranscriptInfo(guild.id, submission, head, channel?.name ?? null);
+        const settings = await Safe("Einstellungen", this.client.applyService.Settings(guild.id), null);
+        const chat = this.client.applyChatService.Info(guild, submission, form, { target: settings?.target ?? "shared", channelId: settings?.channelId ?? null }, head !== null, me);
         const detected = DetectRankSource(submission.answers, form?.questions ?? []);
         const created = SnowflakeTime(submission.userId);
         const warnings: IApplyWarning[] = [];
@@ -221,6 +223,7 @@ export default class ApplyDetailService {
             form: form ? { id: form.id, name: form.name, emoji: form.emoji } : null,
             answers: this.Answers(form, submission),
             decision: { status: submission.status, by: submission.decidedBy, byName: submission.decidedName, at: submission.decidedAt, note: submission.note },
+            decisions: form?.settings.decisions !== false && form !== null,
             history: this.History(submission, transcript, head?.channelName ?? channel?.name ?? null),
             warnings,
             waitingMs: submission.status === "open" ? Math.max(0, now - submission.createdAt) : null,
@@ -232,6 +235,7 @@ export default class ApplyDetailService {
             },
             profile,
             transcript,
+            channel: chat,
             rankSource: detected.source,
             ignoredHosts: detected.ignoredHosts,
         };
@@ -416,7 +420,7 @@ export default class ApplyDetailService {
                 storedAt: null,
                 comparison: null,
                 retryAfterMs: null,
-                message: manual !== null && !source ? "Das ist weder ein Epic-Name noch ein Tracker-Link von einem erlaubten Host." : other ? "Die Rocket League API fragt nur Epic-Konten ab." : "Kein Tracker-Link und kein Epic-Name in den Antworten.",
+                message: manual !== null && !source ? "Das ist weder ein Epic-Name noch ein Tracker-Link von einem erlaubten Host." : other ? "Der Rang lässt sich nur für Epic-Konten abrufen." : "Kein Tracker-Link und kein Epic-Name in den Antworten.",
                 trackerUrl: source?.url ?? null,
             };
         }
@@ -436,9 +440,9 @@ export default class ApplyDetailService {
         const actual: IActualRank[] = (outcome.profile?.ranks ?? []).map((rank) => ({ key: rank.key, tier: rank.tier, division: rank.division }));
         const messages: Record<IOutcome["state"], string | null> = {
             ok: null,
-            not_found: `„${source.name}“ gibt es bei der Rocket League API nicht. Epic-Name falsch geschrieben oder Konto privat?`,
-            prime_down: card ? "Die Rocket League API antwortet nicht, gezeigt wird der gespeicherte Stand." : "Die Rocket League API antwortet gerade nicht.",
-            denied: developer ? `${PRIME_ACCESS_TEXT}${outcome.detail ? ` (${outcome.detail})` : ""} Neuer PRIME_API_TOKEN: https://prime.rocketplanet.gg/access` : "Die Rocket League API lehnt den Zugang ab. Die Details sehen nur Developer.",
+            not_found: `Zu „${source.name}“ gibt es keinen Rang. Epic-Name falsch geschrieben oder Konto privat?`,
+            prime_down: card ? "Der Abruf antwortet nicht, gezeigt wird der gespeicherte Stand." : "Der Abruf antwortet gerade nicht.",
+            denied: developer ? `${PRIME_ACCESS_TEXT}${outcome.detail ? ` (${outcome.detail})` : ""} Neuer PRIME_API_TOKEN: https://prime.rocketplanet.gg/access` : "Der Rang-Abruf wurde abgelehnt. Die Details sehen nur Developer.",
         };
 
         return {

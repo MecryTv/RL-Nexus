@@ -86,8 +86,12 @@ export function DefaultFormSettings(): IFormSettings {
         cooldownDays: 30,
         minAccountDays: 0,
         requireRole: null,
+        decisions: true,
     };
 }
+
+/** J-0069: Der Satz, wenn ein Formular keine Entscheidungen zulässt (Dashboard, Knopf in Discord). */
+export const DECISIONS_OFF = "Bei diesem Formular wird hier nicht angenommen oder abgelehnt. Die Bewerbungen sind nur zum Ansehen da.";
 
 export const APPLY_TARGETS: readonly ApplyTarget[] = ["shared", "channel"];
 export const AFTER_DECISIONS: readonly AfterDecision[] = ["delete", "close", "keep"];
