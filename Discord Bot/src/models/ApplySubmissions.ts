@@ -131,8 +131,9 @@ export function SearchOf(raw: string): { clause: string; values: unknown[] } | n
     const like = `%${EscapeLike(text)}%`;
 
     parts.push(`s.user_name LIKE ? ${LIKE}`);
-    // Nur die Werte der Antworten, nicht ihre Schlüssel ("id", "value").
-    parts.push(`JSON_EXTRACT(s.answers, '$[*].value') LIKE ? ${LIKE}`);
+    // Nur die Werte der Antworten, nicht ihre Schlüssel ("id", "value"), und je Antwort der echte Text:
+    // JSON_EXTRACT lieferte ihn maskiert (\", \\, \n), die Suche nach so einem Zeichen fände nichts.
+    parts.push(`EXISTS (SELECT 1 FROM JSON_TABLE(s.answers, '$[*]' COLUMNS (v LONGTEXT PATH '$.value' NULL ON EMPTY NULL ON ERROR)) jt WHERE jt.v LIKE ? ${LIKE})`);
     parts.push(`EXISTS (SELECT 1 FROM \`${TABLES.accounts}\` pa WHERE pa.user_id = s.user_id AND pa.display_name LIKE ? ${LIKE})`);
     values.push(like, like, like);
 

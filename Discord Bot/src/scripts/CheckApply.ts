@@ -1751,7 +1751,7 @@ function checkSearch(client: BotClient): void {
 
     const name = SearchOf("Nordlicht");
 
-    check("Name: durchsucht Name, Antwort-Werte und Epic-Konto", !!name && name.clause.includes("s.user_name LIKE") && name.clause.includes("JSON_EXTRACT(s.answers, '$[*].value')") && name.clause.includes("display_name LIKE"), name?.clause);
+    check("Name: durchsucht Name, Antwort-Werte und Epic-Konto", !!name && name.clause.includes("s.user_name LIKE") && name.clause.includes("JSON_TABLE(s.answers, '$[*]'") && name.clause.includes("PATH '$.value'") && name.clause.includes("display_name LIKE"), name?.clause);
     check("Antworten: nur die Werte, nicht die Schlüssel", !name!.clause.includes("s.answers LIKE"));
     check("Name: keine ID- und U-Code-Zweige", !name!.clause.includes("s.user_id = ?") && !name!.clause.includes("user_codes"));
 

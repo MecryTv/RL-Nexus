@@ -637,7 +637,7 @@ async function checkApplyList(client: BotClient, teamId: number): Promise<void> 
     const percent = await make(USER_B, "Bravo", [{ id: "q1", value: "100% Einsatz" }]);
     const under = await make(NEW_USER, "Charlie", [{ id: "q1", value: "snake_case Fan" }]);
     const slash = await make(USER_A, "Delta", [{ id: "q1", value: "Pfad C:\\temp \"zitat\" ä" }]);
-    const keyOnly = await make(USER_B, "Echo", [{ id: "q1", value: "nichts" }]);
+    const keyOnly = await make(USER_B, "Echo", [{ id: "q1", value: "nichts\nzweite Zeile" }]);
     const ids = async (q: string): Promise<number[]> => (await model.Ids(GUILD, { q })).sort((a, b) => a - b);
     const same = (a: number[], b: number[]): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -653,6 +653,7 @@ async function checkApplyList(client: BotClient, teamId: number): Promise<void> 
     check("Backslash im Suchtext: „C:\\temp“ findet die Antwort mit „C:\\temp“", (await ids("C:\\temp")).includes(slash.id), JSON.stringify(await ids("C:\\temp")));
     check("Umlaut in der Antwort wird gefunden", (await ids("ä")).includes(slash.id), JSON.stringify(await ids("ä")));
     check("Anführungszeichen in der Antwort (JSON maskiert sie)", (await ids("\"zitat\"")).includes(slash.id), JSON.stringify(await ids("\"zitat\"")));
+    check("Zeilenumbruch in der Antwort (JSON maskiert ihn als \\n)", same(await ids("nichts\nzweite"), [keyOnly.id]) && same(await ids("Zeile"), [keyOnly.id]), JSON.stringify(await ids("nichts\nzweite")));
     check("#Nummer trifft genau eine", same(await ids(`#${plain.id}`), [plain.id]));
     check("Discord-ID (18 Stellen) trifft genau die Bewerbung dieses Nutzers", same(await ids(NEW_USER), [under.id]), JSON.stringify(await ids(NEW_USER)));
 
