@@ -12,6 +12,7 @@ import { toast } from "../core/Toast.js";
 import { api, button, card, confirmButton, el, IPerson, IRole, loading, personPicker, radioTiles, rolePicker, row, select, stat, toggle } from "../core/Ui.js";
 import { sentOn } from "../core/Format.js";
 import { ILogTargets, ILogThread, logTargetSelect } from "../core/LogTarget.js";
+import { debounce, onApplyPulse } from "../core/Pulse.js";
 import { mountApplications } from "./GuildApplyInbox.js";
 
 type Status = "open" | "accepted" | "declined";
@@ -66,7 +67,6 @@ interface ISubmission {
 
 type Mode = "web" | "modal" | "dm";
 type Target = "shared" | "channel";
-type After = "delete" | "close" | "keep";
 
 interface ISettings {
     /** Wo man sich bewirbt (Plan 24). */
@@ -81,7 +81,6 @@ interface ISettings {
     target: Target;
     categoryId: string | null;
     channelName: string;
-    afterDecision: After;
     /** W-0047: Vor dem Löschen kommt der Kanal als Datei hierhin. W-0083: auch ein Forum-Beitrag. */
     transcriptChannelId: string | null;
     /** W-0083: Darf sich zum Testen beliebig oft bewerben. */
@@ -114,16 +113,10 @@ const MODES: [Mode, string, string, string][] = [
     ["dm", "DM von RL Nexus", "Der Bot schreibt dem Bewerber und stellt die Fragen nacheinander. Geantwortet wird im Chat.", "Fühlt sich an wie ein Gespräch"],
 ];
 
-/** Plan 30: wo die Karte landet und was danach mit dem eigenen Kanal passiert. */
+/** Plan 30: wo die Karte landet. J-0071: Der eigene Kanal wird nach der Entscheidung immer mit Transcript gelöscht. */
 const TARGETS: [Target, string, string, string][] = [
     ["shared", "Sammelkanal", "Alle Karten in einem Kanal. Wer den Kanal sieht, sieht jede Bewerbung.", "Wie bisher"],
     ["channel", "Eigener Kanal", "Für jede Bewerbung ein Kanal, nur für die Person und die Prüfer.", "Wie bei Tickets"],
-];
-
-const AFTERS: [After, string, string, string][] = [
-    ["close", "Für die Person schließen", "Die Prüfer behalten den Kanal, die Person sieht ihn nicht mehr.", "Vorgabe"],
-    ["delete", "Löschen", "Der Kanal ist sofort weg.", "Aufgeräumt"],
-    ["keep", "Offen lassen", "Alles bleibt. Aufräumen geht mit „Kanal löschen“ an der Karte.", "Zum Nachfragen"],
 ];
 
 /** So viele Zeichen nimmt Discord als Beschriftung im Fenster. */
@@ -166,6 +159,9 @@ function mount(guildId: string): void {
     let tab: "forms" | "settings" = "forms";
     let openForm: number | null = null;
 
+    // J-0071: Hat jemand an dieser Seite getippt oder gewählt, zeichnet eine Live-Meldung nicht neu - sonst gingen Eingaben und Fokus verloren.
+    let editing = false;
+
     const reload = async (): Promise<void> => {
         const answer = await call<IPayload>("");
 
@@ -174,6 +170,41 @@ function mount(guildId: string): void {
         data = answer;
         paint();
     };
+
+    // Live: Meldungen vom Server holen den Stand still nach. Mit offener Eingabe wird nur der Kopf (Zähler) aufgefrischt.
+    async function refreshLive(): Promise<void> {
+        if (!data || !host.isConnected) return;
+
+        const quiet = await call<IPayload>("");
+
+        if (!quiet || !host.isConnected) return;
+
+        data = quiet;
+
+        if (editing) {
+            const stats = host.querySelector(".tkhead");
+
+            if (stats) stats.replaceWith(head());
+
+            return;
+        }
+
+        paint();
+    }
+
+    const refreshSoon = debounce(() => void refreshLive(), 300);
+
+    host.addEventListener("input", () => (editing = true), true);
+    host.addEventListener("change", () => (editing = true), true);
+    host.addEventListener("click", () => (editing = true), true);
+
+    onApplyPulse(guildId, (_kind, event) => {
+        if (!host.isConnected) return;
+
+        if (["up", "down", "message", "edit", "delete"].includes(String(event.event))) return;
+
+        refreshSoon();
+    });
 
     /* ------------------------------------------------------------
        Kopf und Reiter
@@ -683,18 +714,13 @@ function mount(guildId: string): void {
             touch();
         });
 
+        // J-0071: Nach Annahme oder Ablehnung geht der eigene Kanal immer weg, vorher wird das Transcript gesichert.
+        const afterNote = el("p", "aplong", "Nach der Entscheidung wird der Kanal mit Transcript gelöscht. Klappt das Transcript nicht, bleibt er stehen, die Person verliert den Zugriff und er lässt sich mit „Kanal löschen“ an der Karte von Hand entfernen.");
         const deleteNote = el("p", "aplong");
-        const drawDeleteNote = (): void => {
-            const silent = data!.forms.filter((form) => !form.settings.dm).map((form) => `„${form.name}“`);
+        const silent = data!.forms.filter((form) => !form.settings.dm).map((form) => `„${form.name}“`);
 
-            deleteNote.hidden = draft.afterDecision !== "delete" || silent.length === 0;
-            deleteNote.textContent = `Bei ${silent.join(" und ")} ist die Nachricht an den Bewerber aus. Wird der Kanal gelöscht, erfährt die Person nichts von der Entscheidung.`;
-        };
-        const afterTiles = radioTiles(AFTERS, draft.afterDecision, "Nach der Entscheidung", (value) => {
-            draft.afterDecision = value;
-            drawDeleteNote();
-            touch();
-        });
+        deleteNote.hidden = silent.length === 0;
+        deleteNote.textContent = `Bei ${silent.join(" und ")} ist die Nachricht an den Bewerber aus. Wird der Kanal gelöscht, erfährt die Person nichts von der Entscheidung.`;
         // W-0083: Textkanäle und Forum-Beiträge, wie bei den Log-Kanälen.
         const transcriptPick = logTargetSelect(
             data!.targets,
@@ -751,8 +777,7 @@ function mount(guildId: string): void {
                     ? [
                           row("Kategorie", "Hier entstehen die Kanäle", categoryPick),
                           row("Kanalname", "{user}, {nummer} und {formular} gehen", nameField),
-                          el("span", "apopen__label", "Nach der Entscheidung"),
-                          afterTiles,
+                          afterNote,
                           deleteNote,
                           row("Transcript-Kanal", "Vor dem Löschen kommt der Kanal als Datei hierhin. Ohne Kanal kein Transcript", transcriptPick),
                       ]
@@ -766,7 +791,6 @@ function mount(guildId: string): void {
             touch();
         });
 
-        drawDeleteNote();
         drawTarget();
 
         // Das Panel: Kanal wählen und sofort senden, wie beim Ticket-Panel.
@@ -864,6 +888,7 @@ function mount(guildId: string): void {
     function paint(): void {
         if (!data) return;
 
+        editing = false;
         host.replaceChildren(head(), tabs(), ...(tab === "forms" ? forms() : settings()));
     }
 

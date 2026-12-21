@@ -333,14 +333,19 @@ export default class ApplySubmissions extends Model<IApplySubmissionRow> {
         return row ? ToSubmission(row) : null;
     }
 
-    async Decide(id: number, patch: Pick<IApplySubmission, "status" | "note" | "decidedBy" | "decidedName">): Promise<void> {
-        await this.Update([id], {
-            status: patch.status,
-            note: patch.note,
-            decided_by: patch.decidedBy,
-            decided_name: patch.decidedName,
-            decided_at: Date.now(),
-        });
+    /**
+     * Entscheiden, aber nur, solange die Bewerbung offen ist (J-0071): ein einziges bedingtes Update.
+     * false heißt, dass jemand anderes schneller war - dann darf nichts weiter passieren.
+     */
+    async Decide(id: number, patch: Pick<IApplySubmission, "status" | "note" | "decidedBy" | "decidedName">): Promise<boolean> {
+        const result = await this.db.Write(
+            `UPDATE \`${this.Table}\` SET status = ?, note = ?, decided_by = ?, decided_name = ?, decided_at = ? WHERE id = ? AND status = 'open'`,
+            [patch.status, patch.note, patch.decidedBy, patch.decidedName, Date.now(), id]
+        );
+
+        this.db.Bump(this.Table);
+
+        return result.affectedRows === 1;
     }
 
     async SetMessage(id: number, messageId: string | null): Promise<void> {

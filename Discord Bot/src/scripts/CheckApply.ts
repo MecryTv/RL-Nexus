@@ -9,12 +9,12 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { AttachmentBuilder, ButtonInteraction, ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, InteractionContextType, Message, MessageCreateOptions, PermissionFlagsBits, Role } from "discord.js";
+import { AttachmentBuilder, ButtonInteraction, ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, InteractionContextType, Message, MessageCreateOptions, PermissionFlagsBits, Role, Routes } from "discord.js";
 import ApplyCommand from "../commands/user/Apply";
 import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, DmQuestionView, DmSummaryView, IsApplyPanel } from "../builder/ApplyView";
 import BotClient from "../client/BotClient";
-import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DECISIONS_OFF, DefaultApplySettings, DefaultForm, DefaultFormSettings, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
+import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DECISIONS_OFF, DECIDED_ALREADY, DefaultApplySettings, DefaultForm, DefaultFormSettings, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
 import { IApplyForm, IApplyQuestion, IApplySettings, IApplySubmission } from "../interfaces/services/apply/IApply";
 import { CheckDmText, DmRealign, DmStep, EntryOf, FieldText, ModalParts, ModalTitle, RestartHint, SUMMARY } from "../services/ApplyFlow";
@@ -289,12 +289,16 @@ async function checkCloseWarning(): Promise<void> {
     loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => fallback;
     loose.moduleSettings.Save = async () => undefined;
 
-    const close = { target: "channel", afterDecision: "close" };
-    const noRoles = await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), close);
+    // J-0071: Der Kanal wird immer gelöscht - „Rollen verwalten“ ist dafür nicht nötig, „Kanäle verwalten“ schon. Alte Werte stören nicht.
+    const legacy = { target: "channel", afterDecision: "close" };
 
-    check("Schließen ohne „Rollen verwalten“: Warnung", noRoles.warning?.includes("Rollen verwalten") === true, String(noRoles.warning));
-    check("Mit allen Rechten: keine Warnung", (await service.SaveSettings(guild(null), close)).warning === null);
-    check("Löschen braucht „Rollen verwalten“ nicht", (await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), { target: "channel", afterDecision: "delete" })).warning === null);
+    check("Alter Wert „close“: keine Warnung zu Rollen", (await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), legacy)).warning === null);
+    check("Mit allen Rechten: keine Warnung", (await service.SaveSettings(guild(null), legacy)).warning === null);
+    check("Ohne „Kanäle verwalten“: Warnung", (await service.SaveSettings(guild(PermissionFlagsBits.ManageChannels), legacy)).warning?.includes("Kanäle verwalten") === true);
+
+    const saved = await service.SaveSettings(guild(null), { target: "channel", afterDecision: "keep" });
+
+    check("Alter Wert wird nicht mehr gespeichert", !("afterDecision" in saved.settings));
 }
 
 /** Plan 30: Wo die Karte landet - Sammelkanal oder eigener Kanal je Bewerbung. */
@@ -305,14 +309,14 @@ function checkChannelSettings(client: BotClient): void {
     const service = client.applyService;
     const defaults = DefaultApplySettings();
 
-    check("Ab Werk Sammelkanal wie bisher", defaults.target === "shared" && defaults.afterDecision === "close");
+    check("Ab Werk Sammelkanal wie bisher", defaults.target === "shared" && !("afterDecision" in defaults));
 
     const clean = service.CleanSettings(guild, { target: "channel", categoryId: VOICE, channelName: "  ", afterDecision: "boom" }, defaults);
 
     check("Kanal-Modus wird übernommen", clean.target === "channel");
     check("Ein Sprachkanal ist keine Kategorie", clean.categoryId === null);
     check("Leerer Name: Vorgabe", clean.channelName === DEFAULT_CHANNEL_NAME);
-    check("Unbekannte Wahl: bleibt wie vorher", clean.afterDecision === "close");
+    check("Alter Wert afterDecision wird ignoriert", !("afterDecision" in clean));
     check("Kategorie wird übernommen", service.CleanSettings(guild, { categoryId: CATEGORY }, defaults).categoryId === CATEGORY);
     check("Ohne Angabe bleibt die Kategorie", service.CleanSettings(guild, {}, { ...defaults, categoryId: CATEGORY }).categoryId === CATEGORY);
     check("Ab Werk kein Transcript-Kanal", defaults.transcriptChannelId === null);
@@ -1232,12 +1236,14 @@ async function checkChannelFlow(form: IApplyForm): Promise<void> {
     };
     const withRoom = { ...guild, iconURL: () => null, members: { cache: new Map(), fetch: async () => null }, channels: { cache: new Map<string, unknown>([["555", room]]) } } as unknown as Guild;
 
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "keep" });
-    check("Offen lassen: nichts passiert", calls.length === 0);
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "close" });
-    check("Schließen nimmt den Bewerber raus", calls.includes(`close:${USER}`) && !calls.includes("delete"));
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "delete" });
-    check("Löschen löscht den Kanal", calls.includes("delete") && stored["channel:8"] === null);
+    // J-0071: Egal, was früher gespeichert war - der Kanal wird immer gelöscht.
+    for (const old of ["keep", "close", "delete"]) {
+        calls.length = 0;
+        stored["channel:8"] = "555";
+        await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: old } as unknown as IApplySettings);
+        check(`Alter Wert „${old}“: Kanal wird gelöscht`, calls.includes("delete") && !calls.some((call) => call.startsWith("close:")) && stored["channel:8"] === null);
+    }
+
     check("Löschen vergisst auch die Karte darin", stored["message:8"] === null);
 }
 
@@ -1358,7 +1364,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     // Das Bild kommt aus dem Speicher statt von Discord.
     globalThis.fetch = (async (url: string) => (downloads.push(String(url)), new Response(new Uint8Array([137, 80, 78, 71])))) as typeof fetch;
 
-    const settings = { ...DefaultApplySettings(), target: "channel" as const, afterDecision: "delete" as const, transcriptChannelId: ARCHIVE };
+    const settings = { ...DefaultApplySettings(), target: "channel" as const, transcriptChannelId: ARCHIVE };
 
     try {
         await service.AfterDecision(guild, decided, settings);
@@ -1470,7 +1476,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     // Der Knopf „Kanal löschen“ an der Karte.
     archive.send = async (sent: MessageCreateOptions) => ((payload = sent), calls.push("transcript"), { id: "t2" });
     loose.applySubmissions.Get = async () => decided;
-    loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback, target: "channel", afterDecision: "close", transcriptChannelId: ARCHIVE });
+    loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback, target: "channel", transcriptChannelId: ARCHIVE });
 
     const replies: string[] = [];
     const interaction = {
@@ -1478,6 +1484,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
         guild,
         user: { id: DECIDER },
         member: { permissions: { has: () => true } },
+        deferReply: async () => undefined,
         reply: async (options: { content: string }) => void replies.push(options.content),
         editReply: async (options: { content: string } | string) => void replies.push(typeof options === "string" ? options : options.content),
     };
@@ -1495,6 +1502,173 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     await drop(interaction, 42);
     check("Knopf: Transcript geht nicht, Kanal bleibt", !calls.includes("delete"), calls.join(","));
     check("Knopf: und sagt warum", replies.some((reply) => reply.includes("Transcript")), replies.join(" | "));
+
+    // J-0071: Löschen scheitert, Kanal schon weg, Sperre gegen Doppeltes.
+    console.log("\n  — J-0071: Löschen und Entscheiden absichern —");
+
+    const send = async (sent: MessageCreateOptions) => ((payload = sent), calls.push("transcript"), { id: "t3" });
+    const realDelete = room.delete;
+    const realClose = room.permissionOverwrites.delete;
+    const lost = (code: number, text: string) => Object.assign(new Error(text), { code });
+
+    archive.send = send;
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    stored["message:42"] = "m9";
+    room.delete = async () => {
+        throw lost(50013, "Missing Permissions");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Delete wirft: AfterDecision wirft nicht", true),
+        (error) => check("Delete wirft: AfterDecision wirft nicht", false, String(error))
+    );
+    check("Delete wirft: Bewerber-Overwrite wird entfernt", calls.includes("close:" + USER), calls.join(","));
+    check("Delete wirft: Kanal und Karte bleiben in der Datenbank", stored["channel:42"] === "556" && stored["message:42"] === "m9");
+
+    // Auch das Entfernen des Rechts scheitert: das Recht wird verboten, nichts wirft.
+    const denied: unknown[] = [];
+
+    (room.permissionOverwrites as Record<string, unknown>).edit = async (id: string, patch: unknown) => void denied.push([id, patch]);
+    room.permissionOverwrites.delete = async () => {
+        throw lost(50013, "Missing Permissions");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Auch Overwrite-Entfernen scheitert: kein Fehler", true),
+        (error) => check("Auch Overwrite-Entfernen scheitert: kein Fehler", false, String(error))
+    );
+    check("  Ersatz: Sehen und Schreiben wird dem Bewerber verboten", JSON.stringify(denied) === JSON.stringify([[USER, { ViewChannel: false, SendMessages: false }]]), JSON.stringify(denied));
+    room.permissionOverwrites.delete = realClose;
+
+    // Unknown Channel (10003): schon weg, das gilt als gelöscht.
+    calls.length = 0;
+    room.delete = async () => {
+        throw lost(10003, "Unknown Channel");
+    };
+    await service.AfterDecision(guild, decided, settings);
+    check("Unknown Channel: gilt als gelöscht (Kanal und Karte vergessen)", stored["channel:42"] === null && stored["message:42"] === null, JSON.stringify(stored));
+    check("  und der Bewerber-Overwrite wird nicht mehr angefasst", !calls.some((call) => call.startsWith("close:")), calls.join(","));
+    room.delete = realDelete;
+
+    // Der Kanal liegt nicht im Cache: er wird von Discord geholt.
+    const cacheMap = (guild as unknown as { channels: { cache: Map<string, unknown>; fetch: unknown } }).channels;
+    const realFetch2 = cacheMap.fetch;
+    const rest: string[] = [];
+
+    (guild as unknown as { client: unknown }).client = {
+        rest: {
+            delete: async (route: string) => void rest.push(`delete ${route}`),
+            put: async (route: string) => void rest.push(`put ${route}`),
+        },
+    };
+    cacheMap.cache.delete("556");
+
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    cacheMap.fetch = async () => room;
+    await service.AfterDecision(guild, decided, settings);
+    check("Kanal nicht im Cache: per fetch geholt, Transcript und Löschen", calls.join(",") === "transcript,delete" && stored["channel:42"] === null, calls.join(","));
+
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    stored["message:42"] = "m9";
+    cacheMap.fetch = async () => {
+        throw lost(10003, "Unknown Channel");
+    };
+    await service.AfterDecision(guild, decided, settings);
+    check("Nicht im Cache, fetch: Unknown Channel → gilt als gelöscht (IDs null)", stored["channel:42"] === null && stored["message:42"] === null && calls.length === 0 && rest.length === 0, `${calls.join(",")} | ${rest.join(",")}`);
+
+    stored["channel:42"] = "556";
+    cacheMap.fetch = async () => {
+        throw lost(50001, "Missing Access");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Nicht im Cache, fetch scheitert anders: kein Fehler", true),
+        (error) => check("Nicht im Cache, fetch scheitert anders: kein Fehler", false, String(error))
+    );
+    check("  Bewerber wird über Discord ausgesperrt, IDs bleiben", rest.length === 1 && rest[0] === `delete ${Routes.channelPermission("556", USER)}` && stored["channel:42"] === "556", rest.join(","));
+    cacheMap.fetch = realFetch2;
+    cacheMap.cache.set("556", room);
+
+    // DropChannel auf eine offene Bewerbung: abgelehnt, nichts gesendet, nichts gelöscht.
+    let row = { ...decided, status: "open", decidedBy: null, decidedName: null, decidedAt: null, channelId: "556", messageId: "m9" } as IApplySubmission;
+
+    loose.applySubmissions.Get = async () => row;
+    loose.applySubmissions.SetChannel = async (_id: number, channel: string | null) => void (row = { ...row, channelId: channel });
+    calls.length = 0;
+    replies.length = 0;
+    await drop(interaction, 42);
+    check("DropChannel auf offene Bewerbung: abgelehnt", calls.length === 0 && replies.some((reply) => reply.includes("noch nicht entschieden")), `${calls.join(",")} | ${replies.join(" | ")}`);
+
+    // Doppelte Entscheidung: nur eine wirkt, die zweite bekommt „schon entschieden“, ohne Aufräumen.
+    const mine = { ...form, guildId: GUILD, name: "Coach" };
+    const actor = { id: DECIDER, displayName: "Joe", permissions: { has: () => true }, guild: { id: GUILD } } as unknown as GuildMember;
+    const lonely = { ...(guild as unknown as Record<string, unknown>), members: { cache: new Map(), fetch: async () => null } } as unknown as Guild;
+    const inner = service as unknown as Record<string, unknown>;
+    // Ein früherer Test hat Decide an dieser Instanz durch eine Attrappe ersetzt: hier muss die echte laufen.
+    const keep = { refresh: inner.Refresh, decide: Object.getOwnPropertyDescriptor(service, "Decide") };
+    let wins = 0;
+
+    delete inner.Decide;
+
+    inner.Refresh = async () => undefined;
+    loose.applyForms.Get = async () => mine;
+    loose.applySubmissions.Decide = async (_id: number, patch: Record<string, unknown>) => {
+        if (row.status !== "open") return false;
+
+        wins++;
+        row = { ...row, status: patch.status as IApplySubmission["status"], decidedBy: String(patch.decidedBy), decidedName: "Joe", decidedAt: Date.now() };
+
+        return true;
+    };
+
+    try {
+        calls.length = 0;
+        const both = await Promise.allSettled([service.Decide(lonely, actor, 42, "accepted", null), service.Decide(lonely, actor, 42, "declined", null)]);
+        const failed = both.filter((one): one is PromiseRejectedResult => one.status === "rejected");
+
+        check("Doppelte Entscheidung: nur eine wirkt", wins === 1 && both.filter((one) => one.status === "fulfilled").length === 1 && row.status === "accepted", `${wins} · ${both.map((one) => one.status).join(",")}`);
+        check("  die andere: klare Meldung „schon entschieden“", failed.length === 1 && failed[0].reason instanceof ApplyError && failed[0].reason.message === DECIDED_ALREADY, String(failed[0]?.reason));
+        check("  ein Transcript, ein Löschen", calls.join(",") === "transcript,delete", calls.join(","));
+
+        // Das Lesen sah noch „offen“, das bedingte Update traf aber 0 Zeilen (anderer Prozess war schneller).
+        const winner = row;
+
+        calls.length = 0;
+        loose.applySubmissions.Get = async () => ({ ...winner, status: "open" }) as IApplySubmission;
+        await rejects("0 betroffene Zeilen: „schon entschieden“", () => service.Decide(lonely, actor, 42, "declined", null), (error) => error.message === DECIDED_ALREADY && error.status === 409);
+        check("  keine DM, kein Archiv, kein Löschen", calls.length === 0 && wins === 1, calls.join(","));
+        loose.applySubmissions.Get = async () => row;
+
+        // Entscheidung und „Kanal löschen“ von Hand gleichzeitig: ein Transcript.
+        row = { ...decided, status: "open", decidedBy: null, decidedName: null, decidedAt: null, channelId: "556", messageId: "m9" } as IApplySubmission;
+        calls.length = 0;
+        wins = 0;
+
+        let dropping: Promise<void> | null = null;
+        let sends = 0;
+
+        archive.send = async (sent: MessageCreateOptions) => {
+            // Mitten im Archivieren der Entscheidung klickt jemand „Kanal löschen“.
+            if (sends++ === 0) {
+                dropping = drop(interaction, 42);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+
+            return send(sent);
+        };
+        replies.length = 0;
+        await service.Decide(lonely, actor, 42, "accepted", null);
+        await dropping;
+        check("Entscheiden + „Kanal löschen“ gleichzeitig: ein Transcript", calls.filter((call) => call === "transcript").length === 1 && sends === 1, `${sends} · ${calls.join(",")}`);
+        check("  und der Kanal wird einmal gelöscht", calls.filter((call) => call === "delete").length === 1, calls.join(","));
+        check("  der Knopf sagt, dass es den Kanal nicht mehr gibt", replies.some((reply) => reply.includes("nicht mehr")), replies.join(" | "));
+    } finally {
+        inner.Refresh = keep.refresh;
+        if (keep.decide) Object.defineProperty(service, "Decide", keep.decide);
+        archive.send = send;
+        room.delete = realDelete;
+        room.permissionOverwrites.delete = realClose;
+    }
 
     await rm(join(process.cwd(), "transcripts", GUILD, "apply-42"), { recursive: true, force: true });
 }
@@ -2754,8 +2928,12 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     fl.applyForms.Get = async () => store.form;
     fl.applySubmissions.Get = async () => store.row;
     fl.applySubmissions.Decide = async (_id: number, patch: Record<string, unknown>) => {
+        if (store.row.status !== "open") return false;
+
         store.decided++;
         store.row = { ...store.row, status: patch.status as IApplySubmission["status"], decidedBy: String(patch.decidedBy), decidedName: String(patch.decidedName), decidedAt: Date.now() };
+
+        return true;
     };
     fl.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback });
     privateService.Refresh = async () => undefined;
@@ -2829,9 +3007,20 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     here.length = 0;
     store.form = on;
     store.row = { ...open, id: 72 };
+    // J-0071: „decided“ geht sofort nach dem Speichern, vor Rolle, DM und Aufräumen; danach kommt „changed“ (Kanal, Transcript).
+    const realAfter = privateService.AfterDecision;
+    let heardBeforeCleanup = -1;
+
+    privateService.AfterDecision = async (...args: unknown[]) => {
+        heardBeforeCleanup = here.length;
+
+        return (realAfter as (...rest: unknown[]) => Promise<void>).apply(svc, args);
+    };
     await svc.Decide(decideGuild, actor, 72, "declined", "Passt nicht").catch((error) => check("Decide für die Meldung", false, String(error)));
-    check("Entscheidung: Meldung „decided“ mit Status", here.length === 1 && here[0].data.event === "decided" && here[0].data.id === 72 && here[0].data.status === "declined", JSON.stringify(here));
-    check("Eine Meldung enthält nur Nummer, Formular und Status - keine Namen, Antworten oder Notizen", Object.keys(here[0]?.data ?? {}).sort().join(",") === "event,formId,id,status", JSON.stringify(here[0]?.data));
+    privateService.AfterDecision = realAfter;
+    check("Entscheidung: Meldung „decided“ mit Status zuerst, danach „changed“", here.length === 2 && here[0].data.event === "decided" && here[0].data.id === 72 && here[0].data.status === "declined" && here[1].data.event === "changed" && here[1].data.id === 72, JSON.stringify(here));
+    check("Entscheidung: „decided“ liegt vor dem Aufräumen", heardBeforeCleanup === 1, String(heardBeforeCleanup));
+    check("Eine Meldung enthält nur Nummer, Formular und Status - keine Namen, Antworten oder Notizen", Object.keys(here[0]?.data ?? {}).sort().join(",") === "event,formId,id,status" && Object.keys(here[1]?.data ?? {}).sort().join(",") === "event,formId,id,status", JSON.stringify(here));
 
     here.length = 0;
     await rejects("Entscheidung bei „nur ansehen“ meldet nichts", async () => {
@@ -2858,6 +3047,18 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     here.length = 0;
     await svc.SaveForm(guildWithRoles(decideGuild), 7, { settings: { decisions: false } }, actor).catch((error) => check("SaveForm für die Meldung", false, String(error)));
     check("Formular geändert: Meldung „changed“ mit Nummer 0 und Formular", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0 && here[0].data.formId === 7, JSON.stringify(here));
+
+    // J-0071: Einstellungen, Panel, Forum-Beitrag und neues Formular melden sich ebenfalls.
+    const stubGuild = guildWithRoles(decideGuild);
+
+    fl.moduleSettings.Save = async () => undefined;
+    here.length = 0;
+    await svc.SaveSettings(stubGuild, { open: false }).catch((error) => check("SaveSettings für die Meldung", false, String(error)));
+    check("Einstellungen gespeichert: Meldung „changed“ mit Nummer 0", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0, JSON.stringify(here));
+
+    here.length = 0;
+    svc.NotifySettings(GUILD);
+    check("Forum-Beitrag (logthread): Meldung „changed“ mit Nummer 0", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0, JSON.stringify(here));
 
     check("Eine andere Guild hört nichts mit", elsewhere.length === 0, JSON.stringify(elsewhere));
     check("Der allgemeine Puls des Servers hört keine Bewerbungen", team.length === 0, JSON.stringify(team));
