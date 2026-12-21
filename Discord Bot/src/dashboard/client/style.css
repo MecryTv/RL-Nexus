@@ -1611,6 +1611,43 @@ body[data-page="guild"]{--shell:1440px}
 .navfind__foot{display:flex;gap:16px;padding:8px 16px;border-top:1px solid var(--line);font-size:11.5px;color:var(--text-3)}
 .navfind kbd{padding:1px 6px;border:1px solid var(--line);font:inherit;font-size:11px;color:var(--text-2)}
 @media (pointer:coarse){.navfind__hit{min-height:44px}.navfind__foot{display:none}}
+.navfind--wide{width:min(700px,calc(100vw - 32px))}
+.navfind__chip-box{display:contents}
+.navfind__chip{flex:none;padding:2px 8px;border:1px solid color-mix(in srgb,var(--blue) 40%,transparent);background:color-mix(in srgb,var(--blue) 9%,transparent);font-family:var(--f-label);font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--blue-soft)}
+.navfind__spin{flex:none;width:14px;height:14px;border:2px solid var(--line-strong);border-top-color:var(--brand);border-radius:50%;animation:navfindspin .8s linear infinite}
+@keyframes navfindspin{to{transform:rotate(360deg)}}
+.navfind__tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.navfind__tab{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:36px;padding:0 10px;border:0;border-bottom:2px solid transparent;background:none;font:inherit;font-family:var(--f-label);font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);cursor:pointer}
+.navfind__tab:hover{color:var(--text-2)}
+.navfind__tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--brand)}
+.navfind__tab:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.navfind__n{font-family:var(--f-accent);font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-2)}
+.navfind__key{padding:0 4px;font-size:10px;letter-spacing:0;text-transform:none;color:var(--text-3);opacity:.8}
+.navfind__group i{margin-left:8px;font-style:normal;font-family:var(--f-accent);font-variant-numeric:tabular-nums;color:var(--text-2)}
+.navfind__text{display:flex;flex-direction:column;min-width:0;flex:1}
+.navfind__t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.navfind__sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-3)}
+.navfind__hit .navfind__t{flex:0 1 auto;min-width:0}
+.navfind__avatar{width:22px;height:22px;flex:none;border-radius:50%;object-fit:cover}
+.navfind__hit code{font-family:var(--f-mono);font-size:12px;color:var(--blue-soft)}
+.navfind__state{flex:none;padding:1px 7px;border:1px solid var(--line-strong);font-family:var(--f-label);font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.navfind__state[data-state="ok"]{color:color-mix(in srgb,var(--live) 35%,#fff);border-color:color-mix(in srgb,var(--live) 40%,transparent);background:color-mix(in srgb,var(--live) 9%,transparent)}
+.navfind__state[data-state="warn"]{color:color-mix(in srgb,var(--warn) 35%,#fff);border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.navfind__state[data-state="bad"]{color:color-mix(in srgb,var(--loss) 35%,#fff);border-color:color-mix(in srgb,var(--loss) 40%,transparent);background:color-mix(in srgb,var(--loss) 9%,transparent)}
+.navfind__more{display:flex;align-items:center;gap:8px;color:var(--blue-soft);text-decoration:none}
+.navfind__more svg{width:13px;height:13px}
+.navfind__skel{height:44px;margin:2px 16px;background:linear-gradient(90deg,var(--glass),var(--glass-2),var(--glass));background-size:200% 100%;animation:skelpulse 1.2s ease-in-out infinite}
+.navfind__warn{margin:0;padding:10px 16px;font-size:13px;color:var(--warn)}
+.navfind__retry{margin-left:8px;padding:2px 10px;border:1px solid var(--line-strong);background:none;font:inherit;font-size:12px;color:var(--text);cursor:pointer}
+.navfind__retry:hover{border-color:var(--brand)}
+.navfind__retry:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.navfind__tip{margin:6px 16px 4px;font-size:12px;color:var(--text-3)}
+.navfind__empty p{margin:0 0 6px}
+.navfind__live{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.navfind[open]{display:flex;flex-direction:column}
+@media (prefers-reduced-motion:reduce){.navfind__spin,.navfind__skel{animation:none}}
+@media (max-width:620px){.navfind--wide{margin:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh}.navfind__foot{display:none}}
+@media (pointer:coarse){.navfind__tab{min-height:44px}}
 /* Ein festes Modul: der Schalter steht da, laesst sich aber nicht bewegen. */
 .modlist .modalways{display:block;margin-top:4px;color:var(--text-2)}
 /* W-0131: Hinweis und Sperre aus dem Admin Dashboard (Bot → Module). */
@@ -6228,3 +6265,4 @@ body.has-savebar #moduleCards{padding-bottom:84px}
   .tmch__disc{grid-template-columns:minmax(0,1fr)}
   .tmch__listbox{max-height:260px;border-right:0;border-bottom:1px solid #1e1f22}
 }
+.navfind__list[aria-busy="true"] [data-remote]{opacity:.6}

@@ -114,3 +114,59 @@ export class ShiftTap {
         return code === "ShiftRight" && since !== null && at - since <= this.limitMs;
     }
 }
+
+/** Ein Zeichen wie fold, nur eins zu eins: Groß/Klein, Akzente und Umlaute egal, „ß“ als „ss“. */
+function foldChar(character: string): string {
+    return character
+        .toLowerCase()
+        .replace(/ß/g, "ss")
+        .normalize("NFD")
+        .replace(/[̀-ͯ]/g, "");
+}
+
+export interface ISegment {
+    text: string;
+    mark: boolean;
+}
+
+/**
+ * Den Text in Stücke teilen, die Treffer sind markiert (J-0067). Jedes Wort der
+ * Eingabe einzeln, ohne Rücksicht auf Groß/Klein, Umlaute und Akzente - die
+ * Stücke zusammen ergeben immer genau den Originaltext. Gebaut wird später aus
+ * DOM-Knoten, nie aus HTML.
+ */
+export function highlight(text: string, query: string): ISegment[] {
+    const words = [...new Set(query.split(/\s+/).map((word) => [...word].map(foldChar).join("")).filter((word) => word.length > 0))];
+
+    if (!words.length || !text) return [{ text, mark: false }];
+
+    // Der gefaltete Text und zu jedem seiner Zeichen die Stelle im Original.
+    let folded = "";
+    const origin: number[] = [];
+
+    for (const [index, character] of [...text].entries()) {
+        for (const piece of foldChar(character)) {
+            folded += piece;
+            origin.push(index);
+        }
+    }
+
+    const marked = new Array<boolean>([...text].length).fill(false);
+
+    for (const word of words) {
+        for (let at = folded.indexOf(word); at >= 0; at = folded.indexOf(word, at + 1)) {
+            for (let offset = 0; offset < word.length; offset++) marked[origin[at + offset]] = true;
+        }
+    }
+
+    const segments: ISegment[] = [];
+
+    for (const [index, character] of [...text].entries()) {
+        const last = segments[segments.length - 1];
+
+        if (last && last.mark === marked[index]) last.text += character;
+        else segments.push({ text: character, mark: marked[index] });
+    }
+
+    return segments;
+}

@@ -59,6 +59,7 @@
         "check:teammove": "tsx src/scripts/CheckTeamMove.ts",
         "check:tryout": "tsx src/scripts/CheckTryout.ts",
         "icons:teams": "tsx src/scripts/RenderTeamIcons.ts",
+        "check:search": "tsx src/scripts/CheckSearch.ts",
         "check:tickets": "tsx src/scripts/CheckTickets.ts",
         "check:userdata": "tsx src/scripts/CheckUserdata.ts",
         "check:voice": "tsx src/scripts/CheckVoice.ts",
