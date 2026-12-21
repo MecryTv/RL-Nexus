@@ -78,7 +78,7 @@ export function renderRankRoles(guildId: string): void {
             stat("#i-gamepad", "Playlists an", `${on} / ${data!.playlists.length}`, on ? "is-ok" : "is-warn"),
             stat("#i-shield", "Rollen zugeordnet", String(mapped())),
             stat("#i-list-checks", "Ränge", `${steps().length} je Playlist`),
-            stat("#i-stats", "Prime", data!.prime ? "verbunden" : "aus", data!.prime ? "is-ok" : "is-warn")
+            stat("#i-stats", "Rangabfrage", data!.prime ? "verbunden" : "aus", data!.prime ? "is-ok" : "is-warn")
         );
     }
 
@@ -91,7 +91,7 @@ export function renderRankRoles(guildId: string): void {
                     "div",
                     "notice",
                     icon("#i-warn"),
-                    el("span", "", "Der Bot ist gerade nicht mit Prime verbunden und kommt an keine Ränge. Der Befehl sagt das dann auch.")
+                    el("span", "", "Der Bot ist gerade nicht mit der Rocket League API verbunden und kommt an keine Ränge. Der Befehl sagt das dann auch.")
                 )
             );
         }

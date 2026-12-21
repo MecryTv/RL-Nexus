@@ -177,7 +177,7 @@ async function checkCache(client: BotClient): Promise<void> {
     check("  als alt markiert", rescued?.stale === true, String(rescued?.stale));
 
     // W-0146 (Review I2): Antwortet Prime gar nicht (Zeit, Verbindung), heißt der alte Stand „down“ - der Team-Abgleich hört dann auf.
-    prime.cause = new PrimeError("Prime antwortet nicht (10000 ms)", "Timeout");
+    prime.cause = new PrimeError("Die Rocket League API antwortet nicht (10000 ms)", "Timeout");
 
     if (entry) entry.at = Date.now() - PRIME_CACHE_TTL - 1000;
 
@@ -295,7 +295,7 @@ async function checkAccess(client: BotClient): Promise<void> {
         () => Promise.reject(HttpError(401, UNAUTHORIZED)),
         () => Promise.reject(HttpError(403, "")),
         () => Promise.reject(HttpError(403, "<html>Cloudflare</html>")),
-        () => Promise.reject(new PrimeError("Prime antwortet nicht (10000 ms)", "Timeout")),
+        () => Promise.reject(new PrimeError("Die Rocket League API antwortet nicht (10000 ms)", "Timeout")),
     ]) {
         (probe as unknown as { Query: () => Promise<unknown> }).Query = answer;
         await probe.Probe();
@@ -462,7 +462,7 @@ async function checkAccessMessage(): Promise<void> {
     check("  als Bild mit Alt-Text", files[0]?.name === "prime-zugang.png" && json.includes("attachment://prime-zugang.png") && json.includes(JSON.stringify(PrimeAccessAlt(locked)).slice(1, 60)), json.slice(0, 200));
     check("  mit Zeitstempel, der live zählt", json.includes(`<t:${Math.floor(locked.at / 1000)}:R>`), json.slice(0, 300));
     check("  sagt, wohin der neue Schlüssel gehört", json.includes("`PRIME_API_TOKEN`"));
-    check("  Knopf zur Prime-Kontoseite", json.includes(PRIME_ACCESS_URL) && json.includes("Prime-Konto öffnen"));
+    check("  Knopf zur Prime-Kontoseite", json.includes(PRIME_ACCESS_URL) && json.includes("API-Konto öffnen"));
     check("  der Schlüssel selbst steht nirgends", !json.includes("geheimer-pruef-schluessel"));
 
     sent.length = 0;
@@ -520,7 +520,7 @@ async function checkAccessWatch(): Promise<void> {
     let watch = new PrimeAccessWatch(fake());
 
     await run(watch, refused, t0);
-    check("Erste Ablehnung: rote DM", dms.length === 1 && dms[0]!.includes("Prime-Zugang abgelaufen"), `${dms.length} DMs`);
+    check("Erste Ablehnung: rote DM", dms.length === 1 && dms[0]!.includes("API-Zugang abgelaufen"), `${dms.length} DMs`);
     check("  sie nennt, was Prime sagt", dms[0]?.includes("401 · The Prime API token is not valid.") === true);
     check("  und dass ohne Ablaufdatum keine Vorwarnung kam", dms[0]?.includes("Vorwarnungen ausgeblieben, kein Ablaufdatum eingetragen") === true, dms[0]?.slice(0, 300));
 
@@ -539,7 +539,7 @@ async function checkAccessWatch(): Promise<void> {
     check("Ein Ausfall ohne Ablehnung ändert nichts", dms.length === 2, `${dms.length} DMs`);
 
     await run(watch, "ok", t0 + DAY + 4 * HOUR);
-    check("Erste erfolgreiche Abfrage: grüne DM", dms.length === 3 && dms[2]!.includes("Prime-Zugang wieder da"), `${dms.length} DMs`);
+    check("Erste erfolgreiche Abfrage: grüne DM", dms.length === 3 && dms[2]!.includes("API-Zugang wieder da"), `${dms.length} DMs`);
     check("  mit der Dauer der Sperre und den abgelehnten Anfragen", dms[2]?.includes("1 Tag 4 Std.") === true && dms[2]?.includes("5 Anfragen") === true, dms[2]?.slice(0, 400));
 
     await run(watch, "ok", t0 + DAY + 5 * HOUR);
@@ -568,7 +568,7 @@ async function checkAccessWatch(): Promise<void> {
     check("Gelb: 8 Tage vorher noch nichts", dms.length === 0, `${dms.length} DMs`);
 
     await watch.Tick(t0 + 3 * DAY + 60_000);
-    check("  7 Tage vorher die erste Warnung", dms.length === 1 && dms[0]!.includes("Prime-Zugang läuft bald ab") && dms[0]!.includes("Erste Warnung"), `${dms.length} DMs`);
+    check("  7 Tage vorher die erste Warnung", dms.length === 1 && dms[0]!.includes("API-Zugang läuft bald ab") && dms[0]!.includes("Erste Warnung"), `${dms.length} DMs`);
 
     await watch.Tick(t0 + 5 * DAY);
     check("  dazwischen nichts", dms.length === 1, `${dms.length} DMs`);
@@ -634,10 +634,10 @@ async function checkAccessWatch(): Promise<void> {
 
     for (let index = 0; index < 10; index++) await run(watch, index % 2 === 0 ? refused : "ok", t0 + index * 60_000);
 
-    check("Flattern: 10 Wechsel in 10 Minuten ergeben höchstens 1 Rot und 1 Grün", count("Prime-Zugang abgelaufen") <= 1 && count("Prime-Zugang wieder da") <= 1, `${count("Prime-Zugang abgelaufen")} rot, ${count("Prime-Zugang wieder da")} grün`);
+    check("Flattern: 10 Wechsel in 10 Minuten ergeben höchstens 1 Rot und 1 Grün", count("API-Zugang abgelaufen") <= 1 && count("API-Zugang wieder da") <= 1, `${count("API-Zugang abgelaufen")} rot, ${count("API-Zugang wieder da")} grün`);
 
     await run(watch, refused, t0 + DAY + 60_000);
-    check("  einen Tag nach dem letzten Rot meldet eine neue Sperre wieder", count("Prime-Zugang abgelaufen") === 2, `${count("Prime-Zugang abgelaufen")} rot`);
+    check("  einen Tag nach dem letzten Rot meldet eine neue Sperre wieder", count("API-Zugang abgelaufen") === 2, `${count("API-Zugang abgelaufen")} rot`);
 
     // Review M3: bot_state.value fasst 255 Zeichen. Auch ein langer Grund mit Anführungszeichen
     // und Backslashes darf den Eintrag nicht sprengen - er gehört gar nicht hinein.
@@ -659,7 +659,7 @@ async function checkAccessWatch(): Promise<void> {
     await run(restarted, refused, t0 + 60_000);
     db.ready = true;
     await run(restarted, refused, t0 + 90_000);
-    check("Neustart, Datenbank erst später bereit: keine doppelte rote DM", count("Prime-Zugang abgelaufen") === 1, `${count("Prime-Zugang abgelaufen")} rot`);
+    check("Neustart, Datenbank erst später bereit: keine doppelte rote DM", count("API-Zugang abgelaufen") === 1, `${count("API-Zugang abgelaufen")} rot`);
 
     // Kommt sie gar nicht, gilt nach zwei Minuten der Speicher - sonst bliebe jede DM aus.
     state.clear();
@@ -669,7 +669,7 @@ async function checkAccessWatch(): Promise<void> {
 
     await run(without, refused, t0);
     await run(without, refused, t0 + 3 * 60_000);
-    check("  ohne Datenbank nach zwei Minuten trotzdem Rot", count("Prime-Zugang abgelaufen") === 1, `${count("Prime-Zugang abgelaufen")} rot`);
+    check("  ohne Datenbank nach zwei Minuten trotzdem Rot", count("API-Zugang abgelaufen") === 1, `${count("API-Zugang abgelaufen")} rot`);
 
     // Review M2: Ist Discord noch nicht verbunden, gilt eine DM nicht als geschickt - beim nächsten Mal erneut.
     state.clear();
@@ -681,13 +681,13 @@ async function checkAccessWatch(): Promise<void> {
     await run(offline, refused, t0);
     discord.ready = true;
     await run(offline, refused, t0 + 5 * 60_000);
-    check("Discord erst später verbunden: Rot kommt beim nächsten Mal", count("Prime-Zugang abgelaufen") === 1, `${count("Prime-Zugang abgelaufen")} rot`);
+    check("Discord erst später verbunden: Rot kommt beim nächsten Mal", count("API-Zugang abgelaufen") === 1, `${count("API-Zugang abgelaufen")} rot`);
 
     discord.ready = false;
     await run(offline, "ok", t0 + 10 * 60_000);
     discord.ready = true;
     await run(offline, "ok", t0 + 15 * 60_000);
-    check("  Grün ebenso", count("Prime-Zugang wieder da") === 1, `${count("Prime-Zugang wieder da")} grün`);
+    check("  Grün ebenso", count("API-Zugang wieder da") === 1, `${count("API-Zugang wieder da")} grün`);
 
     const soon = `${new Date(t0 + 6 * DAY).toISOString().slice(0, 16)}Z`;
     const yellow = new PrimeAccessWatch(fake(soon, { ready: true }, discord));
@@ -696,7 +696,7 @@ async function checkAccessWatch(): Promise<void> {
     await yellow.Tick(t0 + HOUR);
     discord.ready = true;
     await yellow.Tick(t0 + HOUR + 10 * 60_000);
-    check("  Gelb ebenso", count("Prime-Zugang läuft bald ab") === 1, `${count("Prime-Zugang läuft bald ab")} gelb`);
+    check("  Gelb ebenso", count("API-Zugang läuft bald ab") === 1, `${count("API-Zugang läuft bald ab")} gelb`);
 
     // Kann der Zustand nicht gespeichert werden, geht die DM trotzdem raus und der Fehler ins Log.
     state.clear();
@@ -719,7 +719,7 @@ async function checkAccessWatch(): Promise<void> {
         logger.warn = realWarn;
     }
 
-    check("Speichern scheitert: Rot geht trotzdem raus, der Fehler steht im Log", count("Prime-Zugang abgelaufen") === 1 && warned.some((line) => line.includes("Datenbank weg")), `${count("Prime-Zugang abgelaufen")} rot | ${warned.join(" | ")}`);
+    check("Speichern scheitert: Rot geht trotzdem raus, der Fehler steht im Log", count("API-Zugang abgelaufen") === 1 && warned.some((line) => line.includes("Datenbank weg")), `${count("API-Zugang abgelaufen")} rot | ${warned.join(" | ")}`);
 
     // W-0146: Die Team-Übersicht fragt vor dem Auffrischen, ob Prime gerade ablehnt - auch gleich nach einem Neustart.
     state.clear();
@@ -1075,7 +1075,7 @@ async function checkFallback(): Promise<void> {
     console.log("\n  — /rank bei Ausfall: gespeicherter Stand —");
 
     const DOWN = "Rocket League antwortet gerade nicht. Versuch es später noch einmal.";
-    const state = { failure: new PrimeError("Prime antwortet nicht (10000 ms)", "Timeout") as Error, profile: null as IPrimeProfile | null, missing: false };
+    const state = { failure: new PrimeError("Die Rocket League API antwortet nicht (10000 ms)", "Timeout") as Error, profile: null as IPrimeProfile | null, missing: false };
     const db = { Ready: true };
     // Linked: das Konto, dessen Karte /rank me dem Nutzer zeigen würde.
     const accounts = {
@@ -1115,7 +1115,7 @@ async function checkFallback(): Promise<void> {
     state.failure = HttpError(502, "<html>");
     check("Anderer Fehler: Stand als alt (true)", (await fetch("w0150acc", true))?.stale === true);
 
-    state.failure = new PrimeError("Prime antwortet nicht (10000 ms)", "Timeout");
+    state.failure = new PrimeError("Die Rocket League API antwortet nicht (10000 ms)", "Timeout");
 
     const unknown = await fetch("Fremd", true);
 

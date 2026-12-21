@@ -537,7 +537,7 @@ export default class ApplyDetailService {
 
             if (type === "Unconfigured") return { state: "prime_down", profile: stored, stale: stored !== null, detail: "PRIME_API_TOKEN fehlt" };
 
-            logger.warn(`📋 Rang-Karte: Prime für "${name}" nicht erreichbar (${detail ?? "unbekannt"})`);
+            logger.warn(`📋 Rang-Karte: Rangabfrage für "${name}" nicht erreichbar (${detail ?? "unbekannt"})`);
 
             return { state: "prime_down", profile: stored, stale: stored !== null, detail };
         }

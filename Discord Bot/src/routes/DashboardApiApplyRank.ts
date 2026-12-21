@@ -17,7 +17,7 @@ export default class DashboardApiApplyRank extends Route {
         super(client, {
             method: "GET",
             path: `${DASHBOARD_PATH}/api/guild/:id/apply/:sub/rank`,
-            description: "Rang-Karte (Prime) zu einer Bewerbung",
+            description: "Rang-Karte (Rocket League API) zu einer Bewerbung",
             prefixed: false,
             requiresAuth: false,
             rateLimit: { max: 30, timeWindow: "1 minute" },

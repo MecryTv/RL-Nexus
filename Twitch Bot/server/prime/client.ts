@@ -133,7 +133,7 @@ function http2Transport(token: string): PrimeTransport {
             request.setEncoding("utf8");
             request.setTimeout(TIMEOUT, () => {
                 request.close(http2.constants.NGHTTP2_CANCEL);
-                settle(() => reject(new PrimeError(`Prime antwortet nicht (${TIMEOUT} ms)`, "Timeout")));
+                settle(() => reject(new PrimeError(`Die Rocket League API antwortet nicht (${TIMEOUT} ms)`, "Timeout")));
             });
             request.on("response", (headers) => {
                 status = Number(headers[":status"] ?? 0);
@@ -172,11 +172,11 @@ export function createPrime(token: string, transport: PrimeTransport = http2Tran
             const page = contentType.toLowerCase().includes("text/html") || text.trimStart().startsWith("<");
             const type: PrimeErrorType = status === 401 || (status === 403 && !page) ? "Access" : status === 429 || status === 503 ? "Busy" : "HTTP";
 
-            throw new PrimeError(`Prime antwortete mit ${status}${reason ? `: ${reason}` : ""}`, type);
+            throw new PrimeError(`Die Rocket League API antwortete mit ${status}${reason ? `: ${reason}` : ""}`, type);
         }
 
-        if (!envelope) throw new PrimeError("Prime hat kein gültiges JSON geschickt", "Parse");
-        if (envelope.Error) throw new PrimeError(reason || "Prime meldet einen Fehler", NOT_FOUND.has(String(error.Type)) ? "NotFound" : "HTTP");
+        if (!envelope) throw new PrimeError("Die Rocket League API hat kein gültiges JSON geschickt", "Parse");
+        if (envelope.Error) throw new PrimeError(reason || "Die Rocket League API meldet einen Fehler", NOT_FOUND.has(String(error.Type)) ? "NotFound" : "HTTP");
 
         return object(envelope.Result);
     }

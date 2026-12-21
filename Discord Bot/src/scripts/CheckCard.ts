@@ -320,7 +320,7 @@ async function checkPrimeAccess(): Promise<void> {
     const locked = cards[1]![1];
     const alt = PrimeAccessAlt(locked);
 
-    check("Alt-Text nennt Titel, Zeitpunkt und Konto", alt.startsWith("Prime-Zugang abgelaufen.") && alt.includes("23:00 Uhr") && alt.includes("Konto: Nexus EMB"), alt);
+    check("Alt-Text nennt Titel, Zeitpunkt und Konto", alt.startsWith("API-Zugang abgelaufen.") && alt.includes("23:00 Uhr") && alt.includes("Konto: Nexus EMB"), alt);
     check("  und die drei Schritte", alt.includes("1. Zugang auf prime.rocketplanet.gg erneuern") && alt.includes("3. Bot-Container neu erstellen"), alt);
     check("  und die 24 Stunden ab 20:00 gestern", alt.includes("Letzte 24 Stunden ab 20:00 gestern: 4 Stunden in Ordnung, 20 Stunden gesperrt"), alt);
     check("Gelb: noch 7 Tage, am 26.11.2026 um 19:52 Uhr", PrimeAccessAlt(cards[0]![1]).includes("Läuft ab in 7 Tagen, am 26.11.2026 um 19:52 Uhr"), PrimeAccessAlt(cards[0]![1]));

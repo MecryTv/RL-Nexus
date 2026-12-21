@@ -144,7 +144,7 @@ export function HttpError(status: number, raw: string, contentType = "", secret 
     const access = status === 401 || (status === 403 && !html && type !== "CrossSiteRequest");
     const body = (secret ? raw.split(secret).join("…") : raw).replace(/\s+/g, " ").trim().slice(0, 200);
 
-    return new PrimeError(`Prime antwortete mit ${status}${reason ? `: ${reason}` : ""}`, access ? "Access" : "HTTP", status, reason, body);
+    return new PrimeError(`Die Rocket League API antwortete mit ${status}${reason ? `: ${reason}` : ""}`, access ? "Access" : "HTTP", status, reason, body);
 }
 
 const NOT_FOUND = new Set(["InvalidPlayer", "PlayerNotFound", "NotFound"]);
@@ -248,7 +248,7 @@ export default class PrimeService implements IPrimeService {
             request.setEncoding("utf8");
             request.setTimeout(PRIME_TIMEOUT, () => {
                 request.close(http2.constants.NGHTTP2_CANCEL);
-                settle(new PrimeError(`Prime antwortet nicht (${PRIME_TIMEOUT} ms)`, "Timeout"));
+                settle(new PrimeError(`Die Rocket League API antwortet nicht (${PRIME_TIMEOUT} ms)`, "Timeout"));
             });
 
             request.on("response", (headers) => {
@@ -273,7 +273,7 @@ export default class PrimeService implements IPrimeService {
                 try {
                     envelope = JSON.parse(raw) as IRawEnvelope<T>;
                 } catch {
-                    settle(new PrimeError("Prime hat kein gültiges JSON geschickt", "Parse", status));
+                    settle(new PrimeError("Die Rocket League API hat kein gültiges JSON geschickt", "Parse", status));
                     return;
                 }
 
@@ -284,7 +284,7 @@ export default class PrimeService implements IPrimeService {
                 }
 
                 if (envelope.Result === undefined) {
-                    settle(new PrimeError("Prime hat kein Result geliefert", "Empty", status));
+                    settle(new PrimeError("Die Rocket League API hat kein Result geliefert", "Empty", status));
                     return;
                 }
 
@@ -335,7 +335,7 @@ export default class PrimeService implements IPrimeService {
             if (locked) this.Alarm(error);
             this.access.Note(locked ? error : "other");
             if (!hit) throw error;
-            if (!locked) logger.warn(`🎮 Prime nicht erreichbar, alter Stand für "${wanted}": ${String(error)}`);
+            if (!locked) logger.warn(`🎮 Rangabfrage nicht erreichbar, alter Stand für "${wanted}": ${String(error)}`);
 
             // W-0146: "down" heißt, Prime antwortet gerade gar nicht - der Team-Abgleich hört dann auf.
             return hit.value ? { ...hit.value, stale: locked ? "access" : PrimeDown(error) ? "down" : true } : hit.value;
@@ -372,7 +372,7 @@ export default class PrimeService implements IPrimeService {
         // Ohne Grund von Prime den Rumpf dazu - so sieht man beim nächsten Mal, was Prime sagt.
         const detail = error.reason ? error.message : `${error.message}, Rumpf ${error.body ? `„${error.body}“` : "leer"}`;
 
-        logger.error(`🎮 Prime lehnt den Zugang ab (${detail}). Keine Ränge, bis ein neuer PRIME_API_TOKEN in der .env steht: https://prime.rocketplanet.gg/access`);
+        logger.error(`🎮 Die Rocket League API lehnt den Zugang ab (${detail}). Keine Ränge, bis ein neuer PRIME_API_TOKEN in der .env steht: https://prime.rocketplanet.gg/access`);
     }
 
     /**

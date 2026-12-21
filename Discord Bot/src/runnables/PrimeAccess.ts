@@ -12,7 +12,7 @@ export default class PrimeAccess extends Runnable {
     constructor(client: BotClient) {
         super(client, {
             name: "PrimeAccess",
-            description: "Prüft den Prime-Zugang und meldet den Developern einen nahen oder schon erfolgten Ablauf",
+            description: "Prüft den API-Zugang und meldet den Developern einen nahen oder schon erfolgten Ablauf",
             type: TaskTypes.INTERVAL,
             expression: "10m",
         });
