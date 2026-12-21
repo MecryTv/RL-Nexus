@@ -5,6 +5,7 @@ import { DivisionName, TierName, TRACKED_PLAYLISTS } from "../constants/Prime";
 import { ReadTryoutResult } from "../constants/Tryout";
 import { TicketNumber } from "../constants/Tickets";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
+import { ITranscriptFilter } from "./TicketTranscripts";
 import { IApplySubmission } from "../interfaces/services/apply/IApply";
 import { IApplyEarlier, IApplyModCase, IApplyRowInfo, IApplyRowRank, IApplyRowTeam, IApplyTeamEntry, IApplyTicketEntry, IApplyTryoutEntry } from "../interfaces/services/apply/IApplyApi";
 import { IApplySubmissionRow } from "./ApplySubmissions";
@@ -91,23 +92,29 @@ export default class ApplyInsights extends Model<IApplySubmissionRow> {
         return info;
     }
 
-    /** Die Mod-Fälle einer Person: Zahlen und die letzten (ohne ausgeblendete). */
-    async CasesOf(guildId: string, userId: string, limit = 10): Promise<{ open: number; total: number; latest: IApplyModCase[] }> {
+    /**
+     * Die Mod-Fälle einer Person: Zahlen und die letzten (ohne ausgeblendete).
+     * Ohne details (kein Recht auf Moderation) nur die Zahlen - Grund und Moderator verlassen die Datenbank nicht.
+     */
+    async CasesOf(guildId: string, userId: string, limit = 10, details = false): Promise<{ open: number; total: number; latest: IApplyModCase[]; restricted: boolean }> {
         const [counts, latest] = await Promise.all([
             this.db.One<{ total: number | string; open: number | string | null }>(
                 `SELECT COUNT(*) AS total, SUM(active = 1) AS open FROM \`${TABLES.modCases}\` WHERE guild_id = ? AND target_id = ? AND hidden_at IS NULL`,
                 [guildId, userId]
             ),
-            this.db.Query<{ number: number; action: string; reason: string | null; active: number; moderator_name: string; created_at: number | string }>(
-                `SELECT number, action, reason, active, moderator_name, created_at FROM \`${TABLES.modCases}\`
+            details
+                ? this.db.Query<{ number: number; action: string; reason: string | null; active: number; moderator_name: string; created_at: number | string }>(
+                      `SELECT number, action, reason, active, moderator_name, created_at FROM \`${TABLES.modCases}\`
                  WHERE guild_id = ? AND target_id = ? AND hidden_at IS NULL ORDER BY number DESC LIMIT ?`,
-                [guildId, userId, limit]
-            ),
+                      [guildId, userId, limit]
+                  )
+                : Promise.resolve([]),
         ]);
 
         return {
             open: Number(counts?.open ?? 0),
             total: Number(counts?.total ?? 0),
+            restricted: !details,
             latest: latest.map((row) => ({
                 number: Number(row.number),
                 action: row.action,
@@ -173,20 +180,63 @@ export default class ApplyInsights extends Model<IApplySubmissionRow> {
         };
     }
 
-    /** Die Tickets einer Person (als Ersteller) mit dem Link auf ihr Transcript, falls es eins gibt. */
-    async TicketsOf(guildId: string, userId: string, limit = 10): Promise<{ total: number; list: IApplyTicketEntry[] }> {
+    /**
+     * Die Tickets einer Person (als Ersteller). Ohne visible (kein Recht auf Tickets) nur die Anzahl.
+     * Mit visible nur Tickets mit Transcript in den Themen, die dieser Nutzer sehen darf (wie die Liste der Transcripts);
+     * die Links gibt es nur dort.
+     */
+    async TicketsOf(guildId: string, userId: string, visible: ITranscriptFilter | null = null, limit = 10): Promise<{ total: number; list: IApplyTicketEntry[]; restricted: boolean }> {
+        if (visible === null) {
+            const count = await this.db.One<{ total: number | string }>(`SELECT COUNT(*) AS total FROM \`${TABLES.tickets}\` WHERE guild_id = ? AND opener_id = ?`, [guildId, userId]);
+
+            return { total: Number(count?.total ?? 0), list: [], restricted: true };
+        }
+
+        const values: unknown[] = [guildId, userId];
+        let scope = "";
+
+        if (!visible.all) {
+            const option = "JSON_UNQUOTE(JSON_EXTRACT(tt.meta, '$.optionId'))";
+            const system = "JSON_UNQUOTE(JSON_EXTRACT(tt.meta, '$.systemId'))";
+            const parts: string[] = [];
+
+            for (const entry of visible.systems) {
+                if (entry.include?.length === 0) continue;
+
+                const part = [`${system} = ?`];
+
+                values.push(String(entry.systemId));
+
+                if (entry.include) {
+                    part.push(`${option} IN (${Marks(entry.include.length)})`);
+                    values.push(...entry.include);
+                }
+
+                if (entry.exclude?.length) {
+                    part.push(`${option} NOT IN (${Marks(entry.exclude.length)})`);
+                    values.push(...entry.exclude);
+                }
+
+                parts.push(`(${part.join(" AND ")})`);
+            }
+
+            if (parts.length === 0) return { total: 0, list: [], restricted: false };
+
+            scope = ` AND tt.ticket_id IS NOT NULL AND (${parts.join(" OR ")})`;
+        }
+
+        const from = `FROM \`${TABLES.tickets}\` t LEFT JOIN \`${TABLES.ticketTranscripts}\` tt ON tt.ticket_id = t.id WHERE t.guild_id = ? AND t.opener_id = ?${scope}`;
         const [count, rows] = await Promise.all([
-            this.db.One<{ total: number | string }>(`SELECT COUNT(*) AS total FROM \`${TABLES.tickets}\` WHERE guild_id = ? AND opener_id = ?`, [guildId, userId]),
+            this.db.One<{ total: number | string }>(`SELECT COUNT(*) AS total ${from}`, values),
             this.db.Query<{ id: number; number: number; code: string | null; status: string; created_at: Date | string; closed_at: Date | string | null; has_transcript: number | string }>(
-                `SELECT t.id, t.number, t.code, t.status, t.created_at, t.closed_at, (tt.ticket_id IS NOT NULL) AS has_transcript
-                 FROM \`${TABLES.tickets}\` t LEFT JOIN \`${TABLES.ticketTranscripts}\` tt ON tt.ticket_id = t.id
-                 WHERE t.guild_id = ? AND t.opener_id = ? ORDER BY t.id DESC LIMIT ?`,
-                [guildId, userId, limit]
+                `SELECT t.id, t.number, t.code, t.status, t.created_at, t.closed_at, (tt.ticket_id IS NOT NULL) AS has_transcript ${from} ORDER BY t.id DESC LIMIT ?`,
+                [...values, limit]
             ),
         ]);
 
         return {
             total: Number(count?.total ?? 0),
+            restricted: false,
             list: rows.map((row) => ({
                 id: Number(row.id),
                 label: TicketNumber(Number(row.number), row.code),

@@ -11,7 +11,7 @@ import { BASE } from "../core/Base.js";
 import { icon } from "../core/Dom.js";
 import { applyGet, applyPost, applyUrl } from "../core/ApplyApi.js";
 import { avatar, linked, marked, pill, skeleton, statusPill, STATUS_TEXT, type ApplyState } from "../core/ApplyUi.js";
-import { ageText, apiQuery, attachmentKey, bytes, countMarks, dayOf, IApplyView, mentionText, stamp, viewSearch, waiting } from "../core/ApplyView.js";
+import { ageText, apiQuery, attachmentKey, bytes, countMarks, dayOf, IApplyView, mentionText, plural, stamp, viewSearch, waiting } from "../core/ApplyView.js";
 import { ago, numbers } from "../core/Format.js";
 import { toast } from "../core/Toast.js";
 import { button, confirmButton, el } from "../core/Ui.js";
@@ -386,7 +386,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             kp(best ? "Rang (Prime)" : "Rang", rankText),
             kp("Konto", created ? ageText(created, Date.now()) : "unbekannt", fresh ? "warn" : ""),
             kp("Level", info.level ? String(info.level.level) : "–"),
-            kp("Mod-Fälle", cases.total ? `${cases.open ? `${cases.open} offen / ` : ""}${cases.total}` : "keine", cases.open ? "bad" : ""),
+            kp("Mod-Fälle", cases.restricted ? (cases.total ? `${cases.total} (keine Berechtigung)` : "keine") : cases.total ? `${cases.open ? `${cases.open} offen / ` : ""}${cases.total}` : "keine", cases.open ? "bad" : ""),
             kp("Frühere", info.earlier.total ? (info.earlier.declined ? `${info.earlier.declined}× abgelehnt` : `${info.earlier.total} Bewerbung${info.earlier.total === 1 ? "" : "en"}`) : "–"),
             kp("Team", info.teams.length ? info.teams.map((team) => team.name).join(", ") : "–")
         );
@@ -1271,10 +1271,14 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
                 "Moderation",
                 true,
                 [...(info.modCases.open ? [pill(`${info.modCases.open} offen`, "bad")] : []), pill(`${info.modCases.total} gesamt`)],
-                ...(info.modCases.latest.length
-                    ? info.modCases.latest.slice(0, 3).map((entry) => el("div", "apd__mini", entry.active ? pill("Offen", "bad") : pill("Erledigt", "mute"), el("span", "", `Fall #${entry.number} · ${entry.action}`), el("small", "", dayOf(entry.createdAt))))
-                    : [el("p", "apd__ok", "Keine Fälle.")]),
+                ...(info.modCases.restricted
+                    ? [el("p", "hintline", `Keine Berechtigung: ${plural(info.modCases.total, "Fall", "Fälle")}${info.modCases.open ? `, davon ${info.modCases.open} offen` : ""}.`)]
+                    : info.modCases.latest.length
+                      ? info.modCases.latest.slice(0, 3).map((entry) => el("div", "apd__mini", entry.active ? pill("Offen", "bad") : pill("Erledigt", "mute"), el("span", "", `Fall #${entry.number} · ${entry.action}`), el("small", "", dayOf(entry.createdAt))))
+                      : [el("p", "apd__ok", "Keine Fälle.")]),
                 (() => {
+                    if (info.modCases.restricted) return el("span", "");
+
                     const link = el("a", "aplink-out", "Zur Moderation", icon("#i-external"));
 
                     link.href = `${BASE}/guild/${encodeURIComponent(guildId)}/moderation`;
@@ -1313,7 +1317,9 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
                 "Tickets",
                 false,
                 [pill(String(info.tickets.total))],
-                ...(info.tickets.list.length
+                ...(info.tickets.restricted
+                    ? [el("p", "hintline", `Keine Berechtigung: ${plural(info.tickets.total, "Ticket", "Tickets")}.`)]
+                    : info.tickets.list.length
                     ? info.tickets.list.slice(0, 3).map((entry) => {
                           const line = [el("span", "", entry.label), el("small", "", `${entry.status} · ${dayOf(entry.createdAt)}`)];
 

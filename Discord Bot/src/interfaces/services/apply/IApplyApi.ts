@@ -237,9 +237,11 @@ export interface IApplyUserProfile {
     ranks: IApplyStoredRank[];
     teams: IApplyTeamEntry[];
     tryouts: IApplyTryoutEntry[];
-    modCases: { open: number; total: number; latest: IApplyModCase[] };
+    /** restricted: kein Recht auf Moderation - nur die Zahlen, latest ist leer. */
+    modCases: { open: number; total: number; latest: IApplyModCase[]; restricted: boolean };
     earlier: { total: number; accepted: number; declined: number; open: number; list: IApplyEarlier[] };
-    tickets: { total: number; list: IApplyTicketEntry[] };
+    /** restricted: kein Recht auf Tickets - nur die Anzahl, list ist leer. */
+    tickets: { total: number; list: IApplyTicketEntry[]; restricted: boolean };
 }
 
 export interface IApplyTranscriptInfo {

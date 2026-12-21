@@ -30,6 +30,7 @@ import { STATUS_LABELS } from "../constants/Apply";
 import { IApplySubmission } from "../interfaces/services/apply/IApply";
 import { ITicket, ITicketConfig } from "../interfaces/services/tickets/ITicket";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
+import { PackTranscript } from "../models/ApplyTranscripts";
 import { ITranscriptEntry } from "../models/TicketTranscripts";
 import { ITicketContext } from "./TicketService";
 import { ModuleValue } from "../utils/moduleFlags";
@@ -70,6 +71,9 @@ function Participants(list: ITranscriptMessage[]): ITranscriptUser[] {
 
     return [...participants.values()];
 }
+
+/** Der Name des Not-Archivs im Ordner einer Bewerbung. */
+export const EMERGENCY_FILE = "notfall.json.zlib";
 
 /** Der Ordner der Anhänge einer Bewerbung: apply-<nr> - getrennt von den Ticket-Ordnern, deren Namen nur Zahlen sind. */
 export function ApplyDirectoryKey(submissionId: number): string {
@@ -673,6 +677,8 @@ export default class TranscriptService {
             bar: { back: `${DASHBOARD_PATH}/guild/${submission.guildId}/apply`, download: `${base}?download=1` },
             embed,
             apply: { decision: STATUS_LABELS[submission.status] },
+            // Die Seite läuft unter CSP 'self' data: - Externes erscheint als Link-Text.
+            localOnly: true,
         });
     }
 
@@ -685,6 +691,27 @@ export default class TranscriptService {
             RenderTranscript(transcript, { file: (stored) => inline.get(stored) ?? `${online}/${stored}`, apply: { decision: STATUS_LABELS[submission.status] } }),
             "utf8"
         );
+    }
+
+    /**
+     * J-0067: Das Not-Archiv einer Bewerbung, wenn die Datenbank das Transcript nicht nimmt: der Verlauf ohne Anhang-Angaben
+     * als gepackte Datei im Ordner der Bewerbung (apply-<nr>/notfall.json.zlib). Er wird nie ausgeliefert (ApplyFilePath kennt
+     * den Namen nicht), ein Admin kann ihn von Hand einspielen. Räumt DeleteApply mit weg. Das Ergebnis sagt, ob die Datei steht.
+     */
+    async SaveEmergency(guildId: string, submissionId: number, transcript: ITranscript): Promise<boolean> {
+        try {
+            const { data } = PackTranscript(transcript);
+            const directory = this.Directory(guildId, ApplyDirectoryKey(submissionId));
+
+            await mkdir(directory, { recursive: true });
+            await writeFile(path.join(directory, EMERGENCY_FILE), data);
+
+            return true;
+        } catch (error) {
+            logger.error(`📋 Not-Archiv für Bewerbung #${submissionId} auf ${guildId}: ${error instanceof Error ? error.message : String(error)}`);
+
+            return false;
+        }
     }
 
     /** Die gesicherten Anhänge einer entfernten Bewerbung wegräumen (die Zeile geht per Fremdschlüssel mit). */

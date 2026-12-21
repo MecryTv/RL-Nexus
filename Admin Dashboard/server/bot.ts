@@ -147,6 +147,27 @@ export async function botForgetUser(config: IConfig, userId: string, byId: strin
     }
 }
 
+/** Ein Ordner mit gesicherten Anhängen einer Bewerbung beim Bot: transcripts/<guildId>/apply-<submissionId>/. */
+export interface IApplyFolder {
+    readonly guildId: string;
+    readonly submissionId: number;
+}
+
+/**
+ * J-0067: Nach der Löschung einer Person die Anhang-Ordner ihrer Bewerbungen beim Bot löschen. Die Dateien liegen
+ * auf der Platte des Bots, das Admin Dashboard hat keinen Zugriff darauf - deshalb der interne Aufruf (wie botForgetUser,
+ * gleiche Anmeldung). Der Bot löscht nur Ordner, deren Bewerbung nicht mehr in der Datenbank steht. false: nicht (ganz) erreicht.
+ */
+export async function botDeleteApplyFiles(config: IConfig, byId: string, folders: readonly IApplyFolder[]): Promise<boolean> {
+    if (folders.length === 0) return true;
+
+    try {
+        return (await callBot(config, byId, "/admin/apply-files/delete", "POST", { body: { folders }, timeout: 15_000 })).ok;
+    } catch {
+        return false;
+    }
+}
+
 /** Stößt den Neustart an. false heißt: Der Bot hat nicht angenommen oder antwortet nicht. */
 export async function restartBot(config: IConfig, userId: string): Promise<boolean> {
     try {

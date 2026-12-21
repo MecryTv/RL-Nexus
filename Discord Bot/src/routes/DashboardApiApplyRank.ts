@@ -40,7 +40,7 @@ export default class DashboardApiApplyRank extends Route {
         const developer = session ? (await this.client.dashboardService.GroupOf(session.userId)) === "developer" : false;
 
         try {
-            return reply.send(await this.client.applyDetailService.Rank(access.guild, Number(sub), (request.query ?? {}) as Record<string, string>, developer));
+            return reply.send(await this.client.applyDetailService.Rank(access.guild, Number(sub), (request.query ?? {}) as Record<string, string>, developer, session?.userId ?? ""));
         } catch (error) {
             if (error instanceof ApplyError) return reply.code(error.status).send({ error: error.message });
 

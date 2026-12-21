@@ -47,10 +47,8 @@ function escape(value: unknown): string {
 
 const when = (iso: string | number | null): string => (iso === null ? "ohne Zeit" : WHEN.format(new Date(iso)));
 
-/** Ticket-Verläufe als Chat: Nachrichten mit Autor, Zeit und Text. */
-function transcripts(exported: Exported): string {
-    const rows = exported.tickets?.["ticket_transcripts.opener_id"] ?? [];
-
+/** Verläufe als Chat: Nachrichten mit Autor, Zeit und Text. Tickets und (J-0067) Kanäle von Bewerbungen. */
+function chats(rows: readonly Record<string, unknown>[], title: (row: Record<string, unknown>) => string): string {
     return rows
         .map((row) => {
             const messages = (row.data as { messages?: unknown } | undefined)?.messages;
@@ -60,9 +58,18 @@ function transcripts(exported: Exported): string {
                 .map((message: { author?: { name?: unknown }; at?: number; content?: unknown }) => `<p><b>${escape(message.author?.name ?? "?")}</b> <small>${typeof message.at === "number" && message.at > 1_000_000 ? when(message.at) : ""}</small><br>${escape(message.content)}</p>`)
                 .join("");
 
-            return `<details><summary>Verlauf von Ticket ${escape(row.number ?? "")}</summary><div class="chat">${lines}</div></details>`;
+            return `<details><summary>${escape(title(row))}</summary><div class="chat">${lines}</div></details>`;
         })
         .join("");
+}
+
+function transcripts(exported: Exported): string {
+    return chats(exported.tickets?.["ticket_transcripts.opener_id"] ?? [], (row) => `Verlauf von Ticket ${row.number ?? ""}`);
+}
+
+/** J-0067: Die Kanal-Verläufe der Bewerbungen (apply_transcripts) - gehören zur Auskunft wie die der Tickets. */
+function applyTranscripts(exported: Exported): string {
+    return chats(exported.bewerbungen?.["apply_transcripts.opener_id"] ?? [], (row) => `Kanal-Verlauf von Bewerbung ${row.submission_id ?? ""}`);
 }
 
 export function copyHtml(input: ICopyInput): string {
@@ -81,7 +88,7 @@ export function copyHtml(input: ICopyInput): string {
             return `<section class="area" id="bereich-${area.id}">
 <h2>${escape(area.label)} <span${keep ? ' class="keep"' : ""}>${keep ? "bleibt bei Löschung" : `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`}</span></h2>
 <table><thead><tr><th>Was</th><th>Wann</th><th>Server</th></tr></thead><tbody>${table}</tbody></table>
-${area.id === "tickets" ? transcripts(input.exported) : ""}
+${area.id === "tickets" ? transcripts(input.exported) : area.id === "bewerbungen" ? applyTranscripts(input.exported) : ""}
 ${keep ? `<p class="note">${escape(keep)}</p>` : ""}
 ${raw ? `<details><summary>Rohdaten anzeigen (alle Spalten)</summary><pre>${escape(JSON.stringify(raw, null, 2))}</pre></details>` : ""}
 </section>`;

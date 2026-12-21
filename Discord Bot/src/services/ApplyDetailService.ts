@@ -33,6 +33,7 @@ import {
 } from "../interfaces/services/apply/IApplyApi";
 import { IPrimeProfile, IPrimeRank } from "../interfaces/services/prime/IPrimeService";
 import { IApplyFilter } from "../models/ApplySubmissions";
+import { IApplyView, VIEW_NONE } from "../utils/applygate";
 import { CompareRank, DetectRankSource, FindRankClaim, IActualRank, ReadManual } from "../utils/applyrank";
 import logger from "../utils/logger";
 import { ApplyError } from "./ApplyService";
@@ -45,6 +46,14 @@ const OUTCOME_TTL = 60_000;
 
 /** Wie oft ein Spieler höchstens von Hand neu geholt werden darf. */
 const REFRESH_EVERY = 60_000;
+
+/**
+ * Wie viele neue Namen (also echte Fragen an Prime, kein Treffer aus dem Gedächtnis) je Minute erlaubt sind:
+ * je Server und je Sitzung. Ohne das ließe sich mit vielen Namen das Prime-Kontingent leerfragen.
+ */
+export const RANK_NEW_PER_GUILD = 20;
+export const RANK_NEW_PER_SESSION = 8;
+const RANK_WINDOW = 60_000;
 
 /** Wie lange die Rang-Route höchstens auf Prime wartet, bevor sie „loading“ sagt. */
 const DEFAULT_WAIT = 4_000;
@@ -138,6 +147,8 @@ export default class ApplyDetailService {
     private flights = new Map<string, Promise<IOutcome>>();
     private outcomes = new LRUCache<string, IOutcome>({ max: 300, ttl: OUTCOME_TTL });
     private refreshed = new LRUCache<string, number>({ max: 300, ttl: REFRESH_EVERY });
+    /** Die Zeitpunkte der letzten neuen Namen, je Server ("g:<id>") und je Sitzung ("s:<server>:<nutzer>"). */
+    private asked = new Map<string, number[]>();
 
     constructor(client: BotClient) {
         this.client = client;
@@ -180,7 +191,7 @@ export default class ApplyDetailService {
     /* ----------------------------------------------------------
        Detail
        ---------------------------------------------------------- */
-    async Detail(guild: Guild, manage: boolean, id: number, query: Record<string, unknown>, now = Date.now()): Promise<IApplyDetailResponse> {
+    async Detail(guild: Guild, manage: boolean, id: number, query: Record<string, unknown>, view: IApplyView = VIEW_NONE, now = Date.now()): Promise<IApplyDetailResponse> {
         const submission = await this.client.applySubmissions.Get(id);
 
         if (!submission || submission.guildId !== guild.id) throw new ApplyError("Diese Bewerbung gibt es nicht.", 404, "Nicht gefunden");
@@ -188,7 +199,7 @@ export default class ApplyDetailService {
         const form = await this.client.applyForms.Get(submission.formId).catch(() => null);
         const filter = this.ParseFilter(query, now);
         const [profile, ids, head] = await Promise.all([
-            this.Profile(guild, submission, now),
+            this.Profile(guild, submission, view, now),
             Safe("Liste", this.client.applySubmissions.Ids(guild.id, filter, 2000, now), [] as number[]),
             Safe("Transcript", this.client.applyTranscripts.Head(submission.id), null),
         ]);
@@ -309,7 +320,7 @@ export default class ApplyDetailService {
      * Tryouts, Mod-Fälle, frühere Bewerbungen und Tickets. Jede Quelle darf
      * einzeln ausfallen - dann ist nur ihr Teil leer.
      */
-    async Profile(guild: Guild, submission: IApplySubmission, now = Date.now()): Promise<IApplyUserProfile> {
+    async Profile(guild: Guild, submission: IApplySubmission, view: IApplyView = VIEW_NONE, now = Date.now()): Promise<IApplyUserProfile> {
         const { client } = this;
         const userId = submission.userId;
         const insights = client.applyInsights;
@@ -322,9 +333,9 @@ export default class ApplyDetailService {
             Safe("Ränge", client.ranks.Of(userId), []),
             Safe("Teams", insights.TeamsOf(guild.id, userId), []),
             Safe("Tryouts", insights.TryoutsOf(guild.id, userId), []),
-            Safe("Mod-Fälle", insights.CasesOf(guild.id, userId), { open: 0, total: 0, latest: [] }),
+            Safe("Mod-Fälle", insights.CasesOf(guild.id, userId, 10, view.cases), { open: 0, total: 0, latest: [], restricted: !view.cases }),
             Safe("Bewerbungen", insights.EarlierOf(guild.id, userId, submission.id), { total: 0, accepted: 0, declined: 0, open: 0, list: [] }),
-            Safe("Tickets", insights.TicketsOf(guild.id, userId), { total: 0, list: [] }),
+            Safe("Tickets", insights.TicketsOf(guild.id, userId, view.tickets), { total: 0, list: [], restricted: view.tickets === null }),
         ]);
 
         return {
@@ -383,7 +394,7 @@ export default class ApplyDetailService {
      * ersetzt, was in den Antworten steht - für „von Hand eintragen“. Gefragt wird
      * immer Prime unter seiner festen Adresse; aus einer Antwort wird nur der Name gelesen.
      */
-    async Rank(guild: Guild, submissionId: number, query: { name?: unknown; refresh?: unknown; wait?: unknown }, developer: boolean): Promise<IApplyRankResponse> {
+    async Rank(guild: Guild, submissionId: number, query: { name?: unknown; refresh?: unknown; wait?: unknown }, developer: boolean, by = ""): Promise<IApplyRankResponse> {
         const submission = await this.client.applySubmissions.Get(submissionId);
 
         if (!submission || submission.guildId !== guild.id) throw new ApplyError("Diese Bewerbung gibt es nicht.", 404, "Nicht gefunden");
@@ -411,7 +422,7 @@ export default class ApplyDetailService {
         }
 
         const wait = query.wait === undefined ? DEFAULT_WAIT : Math.min(MAX_WAIT, Math.max(0, Number(query.wait) || 0));
-        const outcome = await Within(this.Outcome(source.name, query.refresh === "1" || query.refresh === true), wait);
+        const outcome = await Within(this.Outcome(source.name, query.refresh === "1" || query.refresh === true, guild.id, by), wait);
 
         if (!outcome) {
             return { state: "loading", source, card: null, stale: false, storedAt: null, comparison: null, retryAfterMs: 1500, message: null, trackerUrl: source.url };
@@ -448,8 +459,11 @@ export default class ApplyDetailService {
      * (PrimeService hat daneben seinen eigenen Cache mit dem Alter aus den Einstellungen).
      * refresh wirft beide weg, höchstens alle REFRESH_EVERY je Name.
      */
-    private Outcome(name: string, refresh: boolean): Promise<IOutcome> {
+    private Outcome(name: string, refresh: boolean, guildId = "", by = ""): Promise<IOutcome> {
         const key = name.toLowerCase();
+
+        // Nur eine wirklich neue Frage an Prime zählt gegen das Kontingent.
+        if ((refresh && !this.refreshed.has(key)) || (!this.outcomes.has(key) && !this.flights.has(key))) this.Spend(guildId, by);
 
         if (refresh && !this.refreshed.has(key)) {
             this.refreshed.set(key, Date.now());
@@ -476,6 +490,23 @@ export default class ApplyDetailService {
         this.flights.set(key, flight);
 
         return flight;
+    }
+
+    /** Einen neuen Namen verbuchen - oder mit 429 abweisen, wenn der Server oder die Sitzung in der letzten Minute genug gefragt hat. */
+    private Spend(guildId: string, by: string, now = Date.now()): void {
+        const keys: [string, number][] = [[`g:${guildId}`, RANK_NEW_PER_GUILD], [`s:${guildId}:${by}`, RANK_NEW_PER_SESSION]];
+        const lists = keys.map(([key, max]) => ({ key, max, list: (this.asked.get(key) ?? []).filter((at) => now - at < RANK_WINDOW) }));
+
+        for (const { key, max, list } of lists) {
+            this.asked.set(key, list);
+
+            if (list.length >= max) throw new ApplyError("Gerade zu viele neue Rang-Abfragen. Bitte in einer Minute noch einmal.", 429, "Zu viele Abfragen");
+        }
+
+        for (const { list } of lists) list.push(now);
+
+        // Alte Schlüssel nicht ewig halten.
+        if (this.asked.size > 500) for (const [key, list] of this.asked) if (list.every((at) => now - at >= RANK_WINDOW)) this.asked.delete(key);
     }
 
     /** Eine Abfrage bei Prime in einen der Zustände übersetzen. Wirft nie. */

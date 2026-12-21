@@ -5,12 +5,9 @@ import { FastifyReply, FastifyRequest } from "fastify";
 import BotClient from "../client/BotClient";
 import Route from "../structures/Route";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
-import { INLINE_TYPES, STORED_FILE } from "../constants/Transcripts";
+import { APPLY_PAGE_POLICY, INLINE_TYPES, STORED_FILE } from "../constants/Transcripts";
 import { ApplyGate } from "../utils/applygate";
 
-// Die Seite zeigt fremden Text: kein Skript, keine Formulare, nicht einbettbar von außen.
-const PAGE_POLICY =
-    "default-src 'none'; img-src 'self' https: data:; media-src 'self' https: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 /**
  * J-0067: Das gespeicherte Transcript einer Bewerbung. ohne Zusatz die HTML-Ansicht
@@ -81,7 +78,7 @@ export default class DashboardApplyTranscript extends Route {
 
         return reply
             .header("Content-Type", "text/html; charset=utf-8")
-            .header("Content-Security-Policy", PAGE_POLICY)
+            .header("Content-Security-Policy", APPLY_PAGE_POLICY)
             .header("X-Content-Type-Options", "nosniff")
             .header("X-Robots-Tag", "noindex, nofollow")
             .header("Referrer-Policy", "no-referrer")

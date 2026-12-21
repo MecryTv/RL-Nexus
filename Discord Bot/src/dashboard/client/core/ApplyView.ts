@@ -200,7 +200,7 @@ export function dayOf(ms: number): string {
     return DAY_ONLY.format(ms);
 }
 
-function plural(count: number, one: string, many: string): string {
+export function plural(count: number, one: string, many: string): string {
     return `${count} ${count === 1 ? one : many}`;
 }
 

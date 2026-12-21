@@ -55,6 +55,7 @@ import {
     IFormSettings,
     QuestionKind,
 } from "../interfaces/services/apply/IApply";
+import { ITranscript } from "../interfaces/services/tickets/ITranscript";
 import logger from "../utils/logger";
 import { IsLogTarget, SendLog, WarmLogTarget } from "../utils/logtarget";
 import { NewRoleProblem } from "../utils/rolegate";
@@ -774,10 +775,34 @@ export default class ApplyService {
         return true;
     }
 
+    /** Wartezeiten vor dem 2. und 3. Versuch, das Transcript zu speichern (ms). Kurz genug, dass die Entscheidung im Dashboard nicht hängt. */
+    SaveRetryMs: number[] = [5_000, 30_000];
+
+    /** Das Transcript speichern, bei Fehlern mit Wiederholung. Das Ergebnis sagt, ob es in der Datenbank steht. */
+    private async SaveTranscript(guild: Guild, submission: IApplySubmission, transcript: ITranscript): Promise<boolean> {
+        const attempts = this.SaveRetryMs.length + 1;
+
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            try {
+                await this.client.applyTranscripts.Save(submission.id, transcript);
+
+                return true;
+            } catch (error) {
+                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id} nicht gespeichert (Versuch ${attempt}/${attempts}): ${error instanceof Error ? error.message : String(error)}`);
+
+                if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, this.SaveRetryMs[attempt - 1]));
+            }
+        }
+
+        return false;
+    }
+
     /**
-     * Das Transcript in die Datenbank und - mit targetId - in den Transcript-Kanal.
-     * Das Ergebnis sagt, ob der Kanal gehen darf: mit Transcript-Kanal nur, wenn die
-     * Datei dort angekommen ist (wie bisher), sonst nur, wenn die Datenbank es hat.
+     * Das Transcript in die Datenbank (mit Wiederholung) und - mit targetId - in den Transcript-Kanal.
+     * Klappt die Datenbank auch beim letzten Versuch nicht, kommt das Not-Archiv: der Verlauf ohne Anhang-Angaben, noch
+     * einmal in die Datenbank und als Datei auf die Platte (TranscriptService.SaveEmergency), dazu logger.error.
+     * Das Ergebnis sagt, ob der Kanal gehen darf: mit Transcript-Kanal nur, wenn die Datei dort angekommen ist
+     * (wie bisher), sonst nur, wenn irgendeine Kopie steht (Datenbank, gekürzte Datenbank oder Not-Archiv).
      */
     private async Archive(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, targetId: string | null): Promise<boolean> {
         if (!channel.isTextBased()) return false;
@@ -795,16 +820,24 @@ export default class ApplyService {
         });
 
         // Die Datenbank zuerst: auch wenn Discord die Datei nicht nimmt, soll das Gespräch im Dashboard lesbar bleiben.
-        const saved = await this.client.applyTranscripts.Save(submission.id, transcript).then(
-            () => true,
-            (error) => {
-                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id} nicht gespeichert: ${error instanceof Error ? error.message : String(error)}`);
+        let kept = await this.SaveTranscript(guild, submission, transcript);
 
-                return false;
-            }
-        );
+        if (!kept) {
+            logger.error(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: Datenbank nimmt es nicht, Not-Archiv wird geschrieben.`);
 
-        if (!targetId) return saved;
+            const lean: ITranscript = { ...transcript, messages: transcript.messages.map((message) => ({ ...message, embeds: [], components: [], files: [], stickers: [], reactions: [] })) };
+            const again = await this.client.applyTranscripts.Save(submission.id, lean).then(
+                () => true,
+                () => false
+            );
+            const onDisk = await this.client.transcriptService.SaveEmergency(guild.id, submission.id, lean);
+
+            kept = again || onDisk;
+
+            if (!kept) logger.error(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: auch das Not-Archiv ist gescheitert.`);
+        }
+
+        if (!targetId) return kept;
 
         // ponytail: über 10 MB nimmt Discord die Datei nicht - der Kanal bleibt dann, bis jemand ihn von Hand löscht.
         if (!file) return false;

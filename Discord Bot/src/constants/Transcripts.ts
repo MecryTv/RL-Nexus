@@ -22,6 +22,13 @@ export const MAX_TRANSCRIPT_BYTES = 100 * 1024 * 1024;
 export const TRANSCRIPT_INLINE_BYTES = 6 * 1024 * 1024;
 export const MAX_DISCORD_UPLOAD = 10 * 1024 * 1024;
 
+/**
+ * J-0067: Der gepackte Verlauf einer Bewerbung in der Datenbank. MEDIUMBLOB fasst 16 MiB und
+ * MariaDB nimmt je Abfrage standardmäßig 16 MiB (max_allowed_packet) - 8 MiB lassen Luft für den Rest der Zeile.
+ * Was größer ist, wird vor dem Speichern gekürzt (ShrinkTranscript).
+ */
+export const APPLY_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
+
 /** Nur von hier lädt der Bot Anhänge herunter - nie von einer Adresse aus einer Nachricht. */
 export const ATTACHMENT_HOSTS = ["cdn.discordapp.com", "media.discordapp.net"];
 
@@ -59,3 +66,7 @@ export function AttachmentKey(url: string): string | null {
 
     return /^\/(ephemeral-)?attachments\//.test(parsed.pathname) ? parsed.pathname : null;
 }
+
+// Die Seite zeigt fremden Text: kein Skript, keine Formulare, nicht einbettbar von außen, nichts von außen laden (Externes zeigt das Transcript als Link-Text, siehe localOnly).
+export const APPLY_PAGE_POLICY =
+    "default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";

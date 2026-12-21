@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { PERSON_COLUMN, USERDATA_AREA_IDS, USERDATA_AREAS, USERDATA_DEFAULTS, activityWeeks, basisText, discordSince, germanLabel, sourcesOf, type IUserdataSource } from "../../shared/userdata.ts";
 import { buildApp } from "../app.ts";
-import { signToken } from "../bot.ts";
+import { botDeleteApplyFiles, signToken } from "../bot.ts";
 import { SESSION_COOKIE, seal } from "../session.ts";
 import { postDirectMessage, removeButtons } from "../discord.ts";
 import { createCanvas } from "@napi-rs/canvas";
 import { registerFonts } from "../status/image.ts";
 import { DM_KINDS, deletionMessage, renderDeletionImage, tileLabel, type IDmInput } from "../userdata/dm.ts";
 import type { TransactionQuery } from "../db.ts";
-import { erasePerson, eraseSql, eraseValues } from "../userdata/erase.ts";
+import { applyFolders, dropsApplyFiles, erasePerson, eraseSql, eraseValues } from "../userdata/erase.ts";
 import { scrubServer, scrubTables } from "../userdata/backups.ts";
 import { copyHtml } from "../userdata/copy.ts";
 import { matchSql, matchValue } from "../userdata/find.ts";
@@ -195,6 +195,91 @@ export async function checkUserdata(): Promise<void> {
             result.kept.filter((entry) => entry.area === "teamprotokoll").map((entry) => [entry.rows, entry.basis, entry.years]),
             [[2, "interesse", 1]]
         );
+    });
+
+    await check("Kopie als HTML (J-0067): der Kanal-Verlauf einer Bewerbung steht in der Auskunft, auch hier als Text", () => {
+        const html = copyHtml({
+            id: "276088889339543553",
+            name: "Mi",
+            at: new Date("2026-11-02T20:59:00.000Z"),
+            rows: [{ area: "bewerbungen", table: "apply_transcripts", role: "person", label: "Kanal-Verlauf von Bewerbung 14", guildId: "9", guildName: null, at: "2026-10-12T17:02:00.000Z" }],
+            exported: { bewerbungen: { "apply_transcripts.opener_id": [{ submission_id: 14, data: { messages: [{ author: { name: "Nordlicht" }, at: 1, content: "Mein Rang <b>GC</b>" }] } }] } },
+            kept: {},
+        });
+
+        assert.match(html, /Kanal-Verlauf von Bewerbung 14/);
+        assert.match(html, /<details><summary>Kanal-Verlauf von Bewerbung 14<\/summary>/);
+        assert.match(html, /Nordlicht/);
+        assert.match(html, /Mein Rang &lt;b&gt;GC&lt;\/b&gt;/);
+        assert.ok(!html.includes("<b>GC</b>"), "HTML aus Daten wird Text");
+    });
+
+    await check("Löschen (J-0067): die Anhang-Ordner der Bewerbungen stehen vor dem Löschen fest, ohne Doppelte", async () => {
+        const statements: string[] = [];
+        const run = (async (sql: string) => {
+            statements.push(sql);
+
+            if (sql.includes("FROM apply_submissions")) return [{ g: "9", s: 14 }, { g: "9", s: "15" }];
+            if (sql.includes("FROM apply_transcripts")) return [{ g: "9", s: 14 }, { g: "10", s: 3 }];
+
+            return [];
+        }) as TransactionQuery;
+
+        assert.deepEqual(await applyFolders("111111111111111111", run), [
+            { guildId: "9", submissionId: 14 },
+            { guildId: "9", submissionId: 15 },
+            { guildId: "10", submissionId: 3 },
+        ]);
+        assert.ok(statements.every((sql) => sql.startsWith("SELECT")), "gelesen wird nur");
+
+        const missing = (async () => {
+            throw Object.assign(new Error("Table doesn't exist"), { errno: 1146 });
+        }) as TransactionQuery;
+
+        assert.deepEqual(await applyFolders("111111111111111111", missing), [], "ohne Tabelle nichts zu löschen");
+    });
+
+    await check("Löschen (J-0067): Anhänge gehen nur mit, wenn der Bereich Bewerbungen nicht bleibt", () => {
+        const rule = (keep: boolean) => [{ area: "bewerbungen" as const, label: "Bewerbungen", keep, note: null, basis: null, law: null, years: null }];
+
+        assert.equal(dropsApplyFiles(rule(false)), true);
+        assert.equal(dropsApplyFiles([]), true);
+        assert.equal(dropsApplyFiles(rule(true)), false);
+    });
+
+    await check("Löschen (J-0067): der Bot bekommt die Ordner über den internen Aufruf mit Admin-Token, nur Ordner, nie Pfade", async () => {
+        const real = globalThis.fetch;
+        const sent: { url: string; method?: string; auth: string; body: string }[] = [];
+        let status = 200;
+
+        globalThis.fetch = (async (url: string, init: RequestInit) => {
+            sent.push({ url: String(url), method: init.method, auth: String((init.headers as Record<string, string>).Authorization), body: String(init.body) });
+
+            return { ok: status < 400, status } as Response;
+        }) as typeof fetch;
+
+        try {
+            const folders = [{ guildId: "9", submissionId: 14 }];
+
+            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), true);
+            assert.equal(sent[0].url, `${config.botApiUrl}/dcapi/admin/apply-files/delete`);
+            assert.equal(sent[0].method, "POST");
+            assert.match(sent[0].auth, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+            assert.deepEqual(JSON.parse(sent[0].body), { folders });
+
+            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", []), true, "ohne Ordner kein Aufruf");
+            assert.equal(sent.length, 1);
+
+            status = 503;
+            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), false, "Bot lehnt ab: bleibt offen, die Uhr versucht es wieder");
+
+            globalThis.fetch = (async () => {
+                throw new Error("ECONNREFUSED");
+            }) as typeof fetch;
+            assert.equal(await botDeleteApplyFiles(config, "222222222222222222", folders), false, "Bot nicht erreichbar: bleibt offen");
+        } finally {
+            globalThis.fetch = real;
+        }
     });
 
     await check("Kopie als HTML: eine Datei mit allem, Texte aus der Datenbank sind entschärft", () => {

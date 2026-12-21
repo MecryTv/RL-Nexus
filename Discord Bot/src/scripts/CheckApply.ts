@@ -25,9 +25,17 @@ import DashboardApiApply from "../routes/DashboardApiApply";
 import { SetFlags } from "../utils/moduleFlags";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
 import { join } from "node:path";
 import { BerlinMidnight, OrderOf, SearchOf, WhereOf } from "../models/ApplySubmissions";
+import type ApplyInsights from "../models/ApplyInsights";
 import { RowRank } from "../models/ApplyInsights";
+import ApplyTranscripts, { PackTranscript } from "../models/ApplyTranscripts";
+import { ApplyViewOf, IApplyView, VIEW_NONE } from "../utils/applygate";
+import { RANK_NEW_PER_GUILD, RANK_NEW_PER_SESSION } from "../services/ApplyDetailService";
+import { APPLY_PAGE_POLICY, APPLY_TRANSCRIPT_MAX_BYTES } from "../constants/Transcripts";
+import { RenderTranscript } from "../builder/TranscriptHtml";
+import { randomBytes } from "node:crypto";
 import { EscapeLike, ParseStatus, ParseWhen, SnowflakeTime, STATUS_LABELS } from "../constants/Apply";
 import { TABLES } from "../constants/Database";
 import { CompareRank, DetectRankSource, FindRankClaim, IActualRank, ParseRankClaim, ReadManual, ValidEpicName } from "../utils/applyrank";
@@ -1390,19 +1398,55 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     check("Ansicht: Anhänge über die Route der Bewerbung, Entscheidung im Kopf", page.includes(`${base}/0.png`) && page.includes("Angenommen") && page.includes("Hallo, hier mein Rank"), page.slice(0, 200));
     check("Datei zum Mitnehmen: Bild eingebettet", (await client.transcriptService.ApplyFile(saved[0].transcript, { id: 42, guildId: GUILD, status: "accepted" })).toString("utf8").includes("data:image/png;base64,"));
 
-    // Speichern scheitert: ohne Transcript-Kanal bleibt der Kanal (sonst wäre das Gespräch weg), mit Kanal reicht die Datei dort.
+    // J-0067: Speichern scheitert - erst Wiederholung mit Frist, dann das Not-Archiv, dann darf der Kanal gehen.
     const save = loose.applyTranscripts.Save;
+    const emergency = join(process.cwd(), "transcripts", GUILD, "apply-42", "notfall.json.zlib");
+    let saves = 0;
 
+    (service as unknown as { SaveRetryMs: number[] }).SaveRetryMs = [0, 0];
+    await rm(emergency, { force: true });
     loose.applyTranscripts.Save = async () => {
+        saves++;
         throw new Error("Keine Datenbankverbindung.");
     };
     calls.length = 0;
     await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
-    check("DB scheitert, kein Transcript-Kanal: Kanal bleibt, Bewerber ist raus", calls.join(",") === `close:${USER}`, calls.join(","));
+    check("DB scheitert: 3 Versuche, dann noch einmal gekürzt (Not-Archiv)", saves === 4, String(saves));
+    check("DB scheitert: Not-Archiv liegt auf der Platte, Kanal wird gelöscht", existsSync(emergency) && calls.join(",") === "delete", calls.join(","));
+    check("Not-Archiv: gepackter Verlauf ohne Anhang-Angaben, wird nie als Anhang ausgeliefert", (() => {
+        const lost = JSON.parse(inflateSync(readFileSync(emergency)).toString("utf8")) as ITranscript;
+
+        return lost.messages.length >= 2 && lost.messages.every((message) => message.files.length === 0) && client.transcriptService.ApplyFilePath(GUILD, 42, "notfall.json.zlib") === null;
+    })());
+
+    // Zwei Fehler, dann klappt es: kein Not-Archiv.
+    await rm(emergency, { force: true });
+    saves = 0;
+    loose.applyTranscripts.Save = async () => {
+        if (++saves < 3) throw new Error("Zeitüberschreitung");
+    };
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
+    check("Wiederholung: im dritten Versuch gespeichert, kein Not-Archiv, Kanal gelöscht", saves === 3 && !existsSync(emergency) && calls.join(",") === "delete", `${saves} ${calls.join(",")}`);
+
+    // Mit Transcript-Kanal: Datei dort angekommen, auch wenn die Datenbank nichts nimmt.
+    loose.applyTranscripts.Save = async () => {
+        throw new Error("Keine Datenbankverbindung.");
+    };
     calls.length = 0;
     await service.AfterDecision(guild, decided, settings);
     check("DB scheitert, Datei im Transcript-Kanal angekommen: Kanal darf gehen", calls.join(",") === "transcript,delete", calls.join(","));
+
+    // Auch das Not-Archiv scheitert: dann bleibt der Kanal, sonst wäre das Gespräch weg.
+    const realEmergency = loose.transcriptService.SaveEmergency;
+
+    loose.transcriptService.SaveEmergency = async () => false;
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
+    check("Gar keine Kopie: Kanal bleibt, Bewerber ist raus", calls.join(",") === `close:${USER}`, calls.join(","));
+    loose.transcriptService.SaveEmergency = realEmergency;
     loose.applyTranscripts.Save = save;
+    await rm(emergency, { force: true });
 
     // Review-Gedanke: Geht das Transcript schief, wäre das Gespräch mit dem Löschen weg.
     calls.length = 0;
@@ -1928,14 +1972,24 @@ async function checkProfile(client: BotClient, form: IApplyForm): Promise<void> 
     loose.ranks.Of = async () => [{ playlist: 13, tier: 14, division: 0, mmr: 1187, matches: 902 }, { playlist: 10, tier: 0, division: 0, mmr: 0, matches: 0 }, { playlist: 61, tier: 9, division: 0, mmr: 700, matches: 3 }];
     loose.applyInsights.TeamsOf = async () => [{ id: 5, name: "Alpha", tag: "ALP", role: "player" }];
     loose.applyInsights.TryoutsOf = async () => [{ id: 1, teamId: 5, teamName: "Bravo", createdAt: 1, endedAt: 2, result: "rejected" }];
-    loose.applyInsights.CasesOf = async () => ({ open: 2, total: 4, latest: [{ number: 7, action: "warn", reason: "Spam", active: true, moderatorName: "Mod", createdAt: 3 }] });
+    const seen: { details: boolean; tickets: unknown }[] = [];
+    let ticketsSeen: unknown = undefined;
+
+    loose.applyInsights.CasesOf = async (_guild: string, _user: string, _limit: number, details: boolean) => (
+        seen.push({ details, tickets: undefined }),
+        { open: 2, total: 4, restricted: !details, latest: details ? [{ number: 7, action: "warn", reason: "Spam", active: true, moderatorName: "Mod", createdAt: 3 }] : [] }
+    );
     loose.applyInsights.EarlierOf = async () => ({ total: 1, accepted: 0, declined: 1, open: 0, list: [{ id: 6, formName: "Spieler", status: "declined", createdAt: 1, decidedAt: 2, decidedName: "Mod" }] });
-    loose.applyInsights.TicketsOf = async () => ({ total: 1, list: [{ id: 2210, label: "#12", status: "closed", createdAt: 1, closedAt: 2, transcriptUrl: "/dashboard/transcript/2210" }] });
+    loose.applyInsights.TicketsOf = async (_guild: string, _user: string, visible: unknown) => (
+        (ticketsSeen = visible),
+        { total: 1, restricted: visible === null, list: visible === null ? [] : [{ id: 2210, label: "#12", status: "closed", createdAt: 1, closedAt: 2, transcriptUrl: "/dashboard/transcript/2210" }] }
+    );
     loose.applyInsights.CodeOf = async () => "U-7QK2";
     loose.applyInsights.Messages30d = async () => 212;
 
     try {
-        const profile = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission);
+        const FULL: IApplyView = { cases: true, tickets: { all: true } };
+        const profile = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, FULL);
 
         check("Profil: Discord live (Name, Bild, Konto, Beitritt, U-Code)", profile.discord.inGuild && profile.discord.displayName === "Nordlicht" && profile.discord.username === "nordlicht_rl" && profile.discord.accountCreatedAt === created && profile.discord.joinedAt === created + DAY && profile.discord.userCode === "U-7QK2" && !!profile.discord.avatarUrl);
         check("Profil: Rollen ohne @everyone, höchste zuerst, Farbe 0 → null", profile.discord.roles.map((entry) => entry.name).join() === "Verifiziert,Mitglied" && profile.discord.roles[1].color === null, JSON.stringify(profile.discord.roles));
@@ -1944,11 +1998,21 @@ async function checkProfile(client: BotClient, form: IApplyForm): Promise<void> 
         check("Profil: gespeicherte Ränge nur der drei Ranked-Playlists, ohne Unranked", profile.ranks.length === 1 && profile.ranks[0].playlist === "3v3" && profile.ranks[0].tierName === "Diamant II", JSON.stringify(profile.ranks));
         check("Profil: Teams, Tryouts, Mod-Fälle, frühere Bewerbungen, Tickets", profile.teams[0].name === "Alpha" && profile.tryouts[0].result === "rejected" && profile.modCases.open === 2 && profile.earlier.declined === 1 && profile.tickets.list[0].transcriptUrl === "/dashboard/transcript/2210");
 
+        // J-0067: Ohne Rechte nur die Zahlen - Grund, Moderator und Transcript-Links kommen gar nicht erst aus der Abfrage.
+        const reduced = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission);
+
+        check("Profil ohne Rechte (Standard): Fälle nur als Zahl, kein Grund, kein Moderator", reduced.modCases.restricted && reduced.modCases.total === 4 && reduced.modCases.open === 2 && reduced.modCases.latest.length === 0 && !JSON.stringify(reduced).includes("Spam") && !JSON.stringify(reduced).includes("moderatorName"), JSON.stringify(reduced.modCases));
+        check("Profil ohne Rechte: Tickets nur als Anzahl, keine Links", reduced.tickets.restricted && reduced.tickets.total === 1 && reduced.tickets.list.length === 0 && !JSON.stringify(reduced.tickets).includes("transcript"), JSON.stringify(reduced.tickets));
+        check("Profil ohne Rechte: die Abfragen bekamen details = false und kein Ticket-Recht", seen[seen.length - 1].details === false && ticketsSeen === null);
+        check("Profil mit Rechten: Fälle mit Grund, Tickets mit Link", !profile.modCases.restricted && profile.modCases.latest[0].reason === "Spam" && !profile.tickets.restricted);
+        await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, { cases: false, tickets: { all: false, systems: [{ systemId: 3 }] } });
+        check("Nur Tickets erlaubt: Fälle bleiben zu, die Themen-Auswahl kommt bei der Abfrage an", seen[seen.length - 1].details === false && JSON.stringify(ticketsSeen) === JSON.stringify({ all: false, systems: [{ systemId: 3 }] }));
+
         loose.applyInsights.TicketsOf = async () => {
             throw new Error("Tabelle fehlt");
         };
 
-        const broken = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission);
+        const broken = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, FULL);
 
         check("Eine Quelle fällt aus: nur ihr Teil ist leer", broken.tickets.total === 0 && broken.tickets.list.length === 0 && broken.level?.level === 7 && broken.modCases.open === 2);
 
@@ -1968,7 +2032,7 @@ async function checkProfile(client: BotClient, form: IApplyForm): Promise<void> 
         check("Discord kennt das Konto nicht: Alter bleibt aus der ID", !unknown.discord.inGuild && unknown.discord.username === null && unknown.discord.accountCreatedAt === SnowflakeTime(USER));
 
         // Detail
-        loose.applyInsights.TicketsOf = async () => ({ total: 0, list: [] });
+        loose.applyInsights.TicketsOf = async () => ({ total: 0, list: [], restricted: false });
         loose.applySubmissions.Get = async (id: number) => (id === 14 ? submission : id === 99 ? { ...submission, id: 99, guildId: "999999999999999999" } : null);
         loose.applySubmissions.Ids = async () => [20, 14, 9];
         loose.applyForms.Get = async () => ({
@@ -1981,7 +2045,10 @@ async function checkProfile(client: BotClient, form: IApplyForm): Promise<void> 
         loose.applyTranscripts.Head = async () => ({ submissionId: 14, guildId: GUILD, channelName: "bewerbung-nordlicht", meta: { messages: 12, files: 2 }, closedAt: created + 5 * DAY });
 
         const guild = guildWith(new Map([[USER, member]]));
-        const detail = await client.applyDetailService.Detail(guild, true, 14, { status: "open" });
+        const detail = await client.applyDetailService.Detail(guild, true, 14, { status: "open" }, FULL);
+        const plain = await client.applyDetailService.Detail(guild, true, 14, { status: "open" });
+
+        check("Detail ohne Rechte: Hinweis-Zähler bleibt, Profil ist reduziert", plain.warnings.some((entry) => entry.kind === "open_cases" && entry.value === 2) && plain.profile.modCases.restricted && plain.profile.modCases.latest.length === 0, JSON.stringify(plain.profile.modCases));
         const failure = (id: number) => client.applyDetailService.Detail(guild, false, id, {}).then(() => null, (error: ApplyError) => error);
 
         check("Detail: Antworten in der Reihenfolge der Fragen, unbeantwortet leer, gelöschte Frage am Ende", detail.answers.map((entry) => `${entry.id}:${entry.value === "" ? "-" : "x"}`).join() === `${form.questions[0].id}:x,epic:-,gone:x` && detail.answers[2].kind === "unknown" && detail.answers[0].label === "Wie lange spielst du?", JSON.stringify(detail.answers.map((entry) => entry.id)));
@@ -2145,6 +2212,7 @@ async function checkRankFlow(client: BotClient, form: IApplyForm): Promise<void>
     console.log("\n  — J-0067: Rang-Karte über Prime —");
 
     const TOKEN = "SECRET-PRIME-TOKEN-123";
+    const LIMIT_GUILD = "90071992547409950";
     const loose = client as unknown as Record<string, Record<string, unknown>>;
     const config = client.config as unknown as Record<string, string>;
     const keep = { profile: loose.primeService.Profile, forget: loose.primeService.Forget, lookup: loose.primeSnapshots.Lookup, get: loose.applySubmissions.Get, forms: loose.applyForms.Get, token: config.PRIME_API_TOKEN, fetch: globalThis.fetch };
@@ -2154,7 +2222,9 @@ async function checkRankFlow(client: BotClient, form: IApplyForm): Promise<void>
     let answer: (name: string) => Promise<IPrimeProfile | null> = async () => PrimeProfile();
     let answers: { id: string; value: string }[] = [];
     const guild = guildWith(new Map());
-    const rank = (query: Record<string, unknown>, developer = false) => client.applyDetailService.Rank(guild, 14, query, developer);
+    let sessions = 0;
+    // Jeder Aufruf aus einer anderen Sitzung: das Kontingent je Sitzung prüft weiter unten ein eigener Block.
+    const rank = (query: Record<string, unknown>, developer = false) => client.applyDetailService.Rank(guild, 14, query, developer, `t${++sessions}`);
 
     config.PRIME_API_TOKEN = TOKEN;
     globalThis.fetch = (async (url: string) => (fetched.push(String(url)), new Response("{}"))) as typeof fetch;
@@ -2295,6 +2365,42 @@ async function checkRankFlow(client: BotClient, form: IApplyForm): Promise<void>
 
         check("Nie ein Aufruf einer Adresse aus den Antworten", fetched.length === 0, fetched.join());
         check("Unbekannte Bewerbung: 404", (await client.applyDetailService.Rank(guild, 5, {}, false).then(() => null, (error: ApplyError) => error))?.status === 404);
+
+        // J-0067: Kontingent für neue Namen - je Sitzung und je Server, nur echte Fragen an Prime zählen.
+        loose.applySubmissions.Get = async (id: number) => (id === 15 ? ({ id: 15, formId: form.id, guildId: LIMIT_GUILD, userId: USER, userName: "x", answers: [], status: "open", createdAt: Date.now() } as unknown as IApplySubmission) : null);
+
+        const other = { id: LIMIT_GUILD } as unknown as Guild;
+        const name = (nth: number) => `Spieler${String(nth).padStart(2, "0")}`;
+        const ask = (nth: number, by: string) => client.applyDetailService.Rank(other, 15, { name: name(nth) }, false, by).then(() => null, (error: ApplyError) => error);
+        let blocked: ApplyError | null = null;
+
+        asked.length = 0;
+
+        for (let nth = 1; nth <= RANK_NEW_PER_SESSION; nth++) blocked = (await ask(nth, "s1")) ?? blocked;
+
+        check(`Rang-Limit: ${RANK_NEW_PER_SESSION} neue Namen je Sitzung gehen durch`, blocked === null && asked.length === RANK_NEW_PER_SESSION, String(asked.length));
+
+        const over = await ask(RANK_NEW_PER_SESSION + 1, "s1");
+
+        check("Rang-Limit: der nächste neue Name der Sitzung wird mit 429 abgewiesen, Prime nicht gefragt", over?.status === 429 && asked.length === RANK_NEW_PER_SESSION, String(over?.status));
+        asked.length = 0;
+        await ask(1, "s1");
+        check("Rang-Limit: ein schon bekannter Name kostet nichts (kommt aus dem Gedächtnis)", asked.length === 0 && (await ask(1, "s1")) === null);
+
+        let spent = RANK_NEW_PER_SESSION;
+        let session = 1;
+
+        while (spent + RANK_NEW_PER_SESSION <= RANK_NEW_PER_GUILD) {
+            session++;
+            for (let nth = 1; nth <= RANK_NEW_PER_SESSION; nth++) await ask(session * 100 + nth, `s${session}`);
+            spent += RANK_NEW_PER_SESSION;
+        }
+
+        for (let nth = 1; spent < RANK_NEW_PER_GUILD; nth++, spent++) await ask(900 + nth, "sx");
+
+        const guildOver = await ask(999, "frische-sitzung");
+
+        check(`Rang-Limit: ${RANK_NEW_PER_GUILD} neue Namen je Server und Minute, danach auch eine frische Sitzung 429`, guildOver?.status === 429, String(guildOver?.status));
     } finally {
         globalThis.fetch = keep.fetch;
         config.PRIME_API_TOKEN = keep.token;
@@ -2303,6 +2409,152 @@ async function checkRankFlow(client: BotClient, form: IApplyForm): Promise<void>
         Object.assign(loose.applySubmissions, { Get: keep.get });
         Object.assign(loose.applyForms, { Get: keep.forms });
     }
+}
+
+/** J-0067 (Nacharbeit): Rechte im Profil, Kürzung großer Transcripts, Seite ohne externe Bilder. */
+async function checkHardening(client: BotClient): Promise<void> {
+    console.log("\n  — J-0067: Nacharbeit (Rechte, Größe, CSP) —");
+
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    // Die echten Methoden: checkProfile hat sie am Objekt durch Stubs ersetzt.
+    const real = Object.getPrototypeOf(client.applyInsights) as ApplyInsights;
+    const insights = {
+        CasesOf: (...args: Parameters<ApplyInsights["CasesOf"]>) => real.CasesOf.apply(client.applyInsights, args),
+        TicketsOf: (...args: Parameters<ApplyInsights["TicketsOf"]>) => real.TicketsOf.apply(client.applyInsights, args),
+    };
+
+    // Die Abfragen selbst: ohne Recht verlassen Grund, Moderator und Links die Datenbank gar nicht erst.
+    let capture = CaptureDb(client, (sql) => (sql.includes("COUNT(*)") ? { total: 4, open: "1" } : sql.includes("reason") ? [{ number: 7, action: "warn", reason: "Spam", active: 1, moderator_name: "Mod", created_at: 5 }] : []));
+
+    try {
+        const bare = await insights.CasesOf(GUILD, USER);
+
+        check("CasesOf ohne details: eine Abfrage, nur Zahlen", capture.calls.length === 1 && bare.restricted && bare.total === 4 && bare.open === 1 && bare.latest.length === 0, String(capture.calls.length));
+        check("CasesOf ohne details: weder Grund noch Moderator im SQL", !capture.calls.some((call) => /reason|moderator_name/.test(call.sql)));
+        capture.calls.length = 0;
+
+        const full = await insights.CasesOf(GUILD, USER, 10, true);
+
+        check("CasesOf mit details: Grund und Moderator", capture.calls.length === 2 && !full.restricted && full.latest[0].reason === "Spam" && full.latest[0].moderatorName === "Mod");
+    } finally {
+        capture.restore();
+    }
+
+    capture = CaptureDb(client, (sql) => (sql.includes("COUNT(*)") ? { total: 3 } : [{ id: 2210, number: 12, code: null, status: "closed", created_at: new Date(1), closed_at: null, has_transcript: 1 }]));
+
+    try {
+        const none = await insights.TicketsOf(GUILD, USER, null);
+
+        check("TicketsOf ohne Recht: eine Abfrage, nur die Anzahl, keine Transcript-Tabelle", capture.calls.length === 1 && none.restricted && none.total === 3 && none.list.length === 0 && !capture.calls[0].sql.includes(TABLES.ticketTranscripts), capture.calls[0]?.sql);
+        capture.calls.length = 0;
+
+        const all = await insights.TicketsOf(GUILD, USER, { all: true });
+
+        check("TicketsOf mit allem: Liste mit Transcript-Link", !all.restricted && all.list[0].transcriptUrl === `${DASHBOARD_PATH}/transcript/2210` && capture.calls.every((call) => marks(call.sql) === call.params.length));
+        capture.calls.length = 0;
+
+        const some = await insights.TicketsOf(GUILD, USER, { all: false, systems: [{ systemId: 3, include: ["a", "b"] }, { systemId: 4, exclude: ["x"] }] });
+
+        check("TicketsOf mit Themen: nur Tickets mit Transcript in diesen Systemen und Themen", capture.calls.length === 2 && capture.calls.every((call) => call.sql.includes("tt.ticket_id IS NOT NULL") && call.sql.includes("$.systemId") && marks(call.sql) === call.params.length && call.params.includes("3") && call.params.includes("a") && call.params.includes("x")) && !some.restricted, capture.calls[0]?.sql);
+        capture.calls.length = 0;
+
+        const nothing = await insights.TicketsOf(GUILD, USER, { all: false, systems: [] });
+
+        check("TicketsOf ohne sichtbare Themen: nichts, keine Abfrage", capture.calls.length === 0 && nothing.total === 0 && nothing.list.length === 0);
+    } finally {
+        capture.restore();
+    }
+
+    // Das Gate: dieselben Regeln wie die Suche (AllowedKinds).
+    const keep = { settings: loose.settings.Of, access: loose.liveService.Access, visible: loose.transcriptService.Visible };
+    let modules = ["apply", "moderation"];
+    const supporter = { member: { id: USER }, systems: [] };
+
+    loose.settings.Of = async () => ({ modules });
+    loose.liveService.Access = async () => supporter;
+    loose.transcriptService.Visible = () => ({ all: false, systems: [{ systemId: 3 }] });
+
+    const card = (over: object) => ({ role: "Moderator", canManage: false, canSupport: false, canModerate: false, canReview: true, ...over }) as never;
+    const view = (over: object, id = GUILD) => ApplyViewOf(client, USER, card(over), id);
+
+    try {
+        check("Gate: Prüfer ohne Moderation und Support sieht nur Zahlen", JSON.stringify(await view({})) === JSON.stringify(VIEW_NONE));
+        check("Gate: ohne Karte nichts", JSON.stringify(await ApplyViewOf(client, USER, null, GUILD)) === JSON.stringify(VIEW_NONE));
+        check("Gate: Moderator sieht die Fälle, aber keine Tickets", JSON.stringify(await view({ canModerate: true })) === JSON.stringify({ cases: true, tickets: null }));
+        check("Gate: Moderation-Modul aus → keine Fälle", (await view({ canModerate: true }, "1")).cases === true && ((modules = ["apply"]), (await view({ canModerate: true })).cases === false));
+        modules = ["apply", "moderation"];
+        check("Gate: Support sieht nur die Themen seiner Rollen", JSON.stringify((await view({ canSupport: true })).tickets) === JSON.stringify({ all: false, systems: [{ systemId: 3 }] }));
+        check("Gate: Verwalter sieht alles", JSON.stringify(await view({ canManage: true, canSupport: true, canModerate: true })) === JSON.stringify({ cases: true, tickets: { all: true } }));
+        check("Gate: Staff ohne das extra Ja sieht nichts Privates", JSON.stringify(await view({ canManage: true, canSupport: true, canModerate: true, staff: { private: false } })) === JSON.stringify(VIEW_NONE));
+        check("Gate: Staff ohne Freigabe nichts", JSON.stringify(await view({ role: "Staff", canSupport: true, canModerate: true })) === JSON.stringify(VIEW_NONE));
+    } finally {
+        loose.settings.Of = keep.settings;
+        loose.liveService.Access = keep.access;
+        loose.transcriptService.Visible = keep.visible;
+    }
+
+    // Größe: unter MEDIUMBLOB / max_allowed_packet bleiben, gekürzt mit Vermerk.
+    const person = { id: USER, name: "Kandidat", avatar: null, bot: false, color: null };
+    const message = (id: number, content: string) => ({ id: String(id), type: 0, author: person, at: 1_000_000 + id, edited: null, content, reply: null, embeds: [{ title: "x".repeat(50) }], components: [], files: [{ name: "a.png", size: 1, type: "image/png", url: "https://cdn.discordapp.com/attachments/1/2/a.png", width: null, height: null, spoiler: false, description: null }], stickers: [], reactions: [] });
+    const noise = () => randomBytes(1500).toString("base64");
+    const big = {
+        version: 1,
+        ticketId: 42,
+        number: 42,
+        code: null,
+        guild: { id: GUILD, name: "Dev", icon: null },
+        channel: { id: "1", name: "bewerbung" },
+        meta: { optionId: "apply", option: "Coach", contact: "direct", opener: person, claimer: null, closer: null, reason: null, members: [], openedAt: 1, closedAt: 2, messages: 400, files: 400, participants: [] },
+        messages: Array.from({ length: 400 }, (_, index) => message(index + 1, noise())),
+        mentions: { users: {}, roles: {}, channels: {} },
+        media: {},
+        truncated: false,
+    } as unknown as ITranscript;
+    const small = PackTranscript(big);
+
+    check("Grenze: 8 MiB, unter MEDIUMBLOB (16 MiB) und dem Standard von max_allowed_packet", APPLY_TRANSCRIPT_MAX_BYTES === 8 * 1024 * 1024);
+    check("Kürzung: was passt, bleibt unberührt", !small.shrunk && small.transcript === big && small.data.length < APPLY_TRANSCRIPT_MAX_BYTES);
+
+    const limit = Math.floor(small.data.length / 3);
+    const cut = PackTranscript(big, limit);
+
+    check("Kürzung: unter dem Limit, mit Vermerk, truncated gesetzt", cut.shrunk && cut.data.length <= limit && cut.transcript.truncated && cut.transcript.messages[0].author.name === "Hinweis" && cut.transcript.messages[0].content.startsWith("Gekürzt"), `${cut.data.length} / ${limit}`);
+    check("Kürzung: die neuesten Nachrichten bleiben, die ältesten gehen, Anhang-Angaben und Embeds weg", cut.transcript.messages[cut.transcript.messages.length - 1].id === "400" && cut.transcript.messages.length < 401 && cut.transcript.messages.every((entry) => entry.embeds.length === 0 && entry.files.length === 0), String(cut.transcript.messages.length));
+    check("Kürzung: der Vermerk nennt, wie viele Nachrichten fehlen", /ältesten \d+ Nachrichten fehlen/.test(cut.transcript.messages[0].content), cut.transcript.messages[0].content);
+
+    const pieces: Record<string, unknown>[] = [];
+    const model = Object.create(ApplyTranscripts.prototype) as { Upsert: (row: Record<string, unknown>) => Promise<void>; Save: (id: number, transcript: ITranscript) => Promise<void> };
+
+    model.Upsert = async (row) => void pieces.push(row);
+    await model.Save(42, big);
+    check("Save: ein Verlauf über dem Limit wird gekürzt gespeichert, nie größer als erlaubt", (pieces[0].data as Buffer).length <= APPLY_TRANSCRIPT_MAX_BYTES);
+
+    // Die Seite: nichts von außen laden.
+    const withOutside = {
+        ...big,
+        guild: { ...big.guild, icon: "https://cdn.discordapp.com/icons/1/i.png" },
+        messages: [
+            {
+                ...message(1, "Moin <:blob:123456789012345678>"),
+                author: { ...person, avatar: "https://cdn.discordapp.com/avatars/1/a.png" },
+                embeds: [{ title: "T", author: { name: "A", icon_url: "https://cdn.discordapp.com/embed/a.png" }, image: { url: "https://example.com/pic.png" }, thumbnail: { url: "https://example.com/t.png" }, footer: { text: "F", icon_url: "https://example.com/f.png" } }],
+                stickers: [{ name: "Winken", url: "https://media.discordapp.net/stickers/1.png" }],
+            },
+        ],
+        media: {},
+    } as unknown as ITranscript;
+    const base = { file: () => null, apply: { decision: "Angenommen" } };
+    const page = RenderTranscript(withOutside, { ...base, localOnly: true });
+    const open = RenderTranscript(withOutside, base);
+
+    check("Seite: kein Bild, kein Medium und kein Hintergrundbild von außen", !/(src|url\()=?["']?\(?['"]?https?:/i.test(page.replace(/<a [^>]*href=[^>]*>/g, "")) && !/src="https?:/i.test(page) && !/url\('https?:/i.test(page), page.match(/(src="https?:[^"]*|url\('https?:[^)]*)/g)?.join(" "));
+    check("Seite: externe Bilder als Link-Text, eigene Emojis als :name:, Sticker als Link", page.includes("[Bild]") && page.includes(":blob:") && page.includes("[Sticker: Winken]") && page.includes('href="https://example.com/pic.png"'), page.slice(0, 200));
+    check("Seite: Avatare werden zu Initialen", page.includes("K</span>") || page.includes(">KA<") || !page.includes("avatars/1/a.png"));
+    check("Download-Datei (ohne localOnly) bleibt wie bisher", open.includes('src="https://cdn.discordapp.com/emojis/') && open.includes("avatars/1/a.png"));
+    check("Tickets/Live nicht betroffen: Option ist aus, solange sie nicht gesetzt ist", RenderTranscript(withOutside, { file: () => null }).includes("https://example.com/pic.png"));
+    check("CSP: img-src und media-src nur 'self' und data:, nichts mit https:", /img-src 'self' data:;/.test(APPLY_PAGE_POLICY) && /media-src 'self' data:;/.test(APPLY_PAGE_POLICY) && !APPLY_PAGE_POLICY.includes("https:") && APPLY_PAGE_POLICY.includes("default-src 'none'"), APPLY_PAGE_POLICY);
+    check("CSP: die Route sendet diese Richtlinie", readFileSync(join(process.cwd(), "src", "routes", "DashboardApplyTranscript.ts"), "utf8").includes('.header("Content-Security-Policy", APPLY_PAGE_POLICY)'));
+    check("Seite der Bewerbung (ApplyPage) lädt nichts von außen", !/src="https?:/i.test(client.transcriptService.ApplyPage(withOutside, { id: 42, guildId: GUILD, status: "accepted" })));
 }
 
 function checkMigration(): void {
@@ -2369,6 +2621,7 @@ async function main(): Promise<void> {
     checkRankDetect();
     checkRankClaim();
     await checkRankFlow(client, form);
+    await checkHardening(client);
     checkMigration();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
