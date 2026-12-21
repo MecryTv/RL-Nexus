@@ -351,3 +351,171 @@ Verbindlich für die Umsetzung, Dateien unter `design/entwuerfe/`:
 - Nicht gewählt und entfernt: Board-Liste, Suchseite mit Schnellfenster, Tabelle, Karten, Split-View.
 
 Offen vor der Umsetzung: aus welchen Antwortfeldern Link oder Epic-Name gelesen werden, und ein Dashboard-Aufruf für `PrimeService` (Epic-Name oder 32-stellige Konto-ID).
+
+---
+
+# Teil J-0069: Bewerbungs-Detailansicht mit Live-Verlauf und Schreibfeld, Live-Posteingang
+
+Dieser Teil ergänzt die Vorgaben von J-0067 oben und ersetzt dort nur, was hier ausdrücklich genannt ist. Es wurde kein Code geändert. **Der bestehende Look bleibt**, es gibt kein neues Design-System.
+
+Grundlage, gelesen: `style.css` (Tokens, `.lt*` Live Tickets, `.apx*` Liste, `.apd*` Detailseite), `pages/GuildLive.ts`, `pages/GuildApplyDetail.ts` (`paintTranscript`), `pages/GuildApplyInbox.ts`, `builder/TranscriptHtml.ts` (`RenderLive`, `LIVE_CSS`), Bild `nachtrag-1-1.png`. Die Regeln des Skills ui-ux-pro-max (Kontrast 4.5:1, Fokus, Ziele ab 44 px, Reduced Motion, Zustände nie nur per Farbe) sind eingearbeitet. Farben, Schriften und Stil kommen aus dem Bestand, nicht aus der Skill-Datenbank.
+
+## A. Befund zum Ist-Stand
+
+- Der Block „Kanal-Transcript“ (`paintTranscript`) zeichnet jede Nachricht selbst (`.apd__msg`: Avatar, Name, Zeit, Text, Anhänge, Sticker). **Embeds und Components V2 fehlen.** Eine reine Bot-Karte erscheint deshalb nur als Avatar, Name und Zeit (Bild: „RL Nexus Development · BOT · 21.12.2026, 16:51“ ohne Inhalt, „1 Nachrichten“).
+- Live Tickets zeigen den Verlauf anders: Der Server liefert je Nachricht fertiges HTML (`RenderLive`, mit Embeds, Komponenten, Antworten, Erwähnungen). Der Client setzt es in ein **Shadow DOM** (`.ltlog`, Look des Discord-Transcripts, `LIVE_CSS`). Die Verbindung läuft per `EventSource` (`ready`, `message`, `edit`, `remove`). Dazu gehören der Status „Live“ bzw. „Verbindung weg, verbinde neu …“, der Knopf „Neue Nachrichten“ und das Schreibfeld `.ltcompose`.
+- **Entscheidung:** Die Detailansicht nutzt dieselbe Darstellung wie Live Tickets, nicht die eigene Nachrichtenzeichnung. Gleicher Renderer, gleiche Bausteine, gleiches Aussehen. Die eigene `.apd__msg`-Darstellung entfällt als Hauptansicht.
+
+## B. Aufbau der Detailseite (ändert Abschnitt 7 nur beim Transcript)
+
+Spalten, Kopf, Antworten, Entscheidung, Verlauf und Profil bleiben wie in Abschnitt 7 und 13. Der Block „Kanal-Transcript“ wird zum Block **„Kanal“** (`.apd__panel`, `data-sec="transcript"` unverändert lassen, der Reiter in der schmalen Ansicht heißt „Kanal“). Er steht in der linken Spalte an derselben Stelle wie heute.
+
+Aufbau von oben nach unten in einer Karte:
+
+1. **Kopfzeile** (`.apd__h`, Symbol `#i-scroll`): Titel „KANAL“ (Rajdhani), rechts `small` mit `#bewerbung-miqorl-10 · 12 Nachrichten · 2 Anhänge`, daneben der Verbindungsstatus (Abschnitt C).
+2. **Bedienleiste** (`.apd__tbar`, bleibt, Abschnitt F).
+3. **Verlauf** im Shadow DOM wie `.ltlog`, feste Höhe, eigener Scroll.
+4. **Schreibzone**, je nach Zustand: Schreibfeld, Nur-Lesen-Band oder Sammelkanal-Hinweis (Abschnitte C bis E).
+
+Höhe des Verlaufs: `clamp(320px, 55vh, 640px)` auf breiten Schirmen. Die Seite scrollt weiter, der Verlauf in sich, wie bei Live Tickets. Im Vollbild füllt die Karte `100vh` abzüglich Kopf. Schmal (unter 700 px) nimmt der Reiter „Kanal“ die Höhe abzüglich Kopf, Reiterleiste und Schreibzone.
+
+Der Verlauf wird wie bisher das Transcript **erst bei Sicht geladen** (IntersectionObserver). Ist die Bewerbung offen und hat einen Kanal, verbindet sich der Live-Strom beim ersten Sichtbarwerden und bleibt verbunden, solange die Seite offen ist.
+
+## C. Zustände des Kanal-Blocks
+
+Jeder Zustand hat Text und Symbol, nie nur Farbe. Die Anzeige sitzt rechts in der Kopfzeile als Chip nach dem Muster `.ltlive` (Punkt 8 px, Rajdhani 12 px / 600, `.1em`, Großbuchstaben).
+
+| Zustand | Chip | Farbe | Verlauf | Schreibzone |
+|---|---|---|---|---|
+| Live verbunden (offen oder ausstehend, eigener Kanal) | „LIVE“ mit Punkt | `--live` | live, Neues unten | Schreibfeld |
+| Verbindung getrennt, verbindet neu | „VERBINDUNG WEG, VERBINDE NEU …“ | `--warn` (`.ltlive.is-off`) | bleibt stehen, nichts leeren | Feld sichtbar, Senden gesperrt (Abschnitt E) |
+| Lädt (erste Verbindung) | „VERBINDE …“ | `--text-3` | 4 Skelettnachrichten (`.sb`) | Feld gesperrt, `aria-busy` |
+| Kanal geschlossen oder Bewerbung entschieden | „ENTSCHIEDEN“ bzw. „KANAL GESCHLOSSEN“, Symbol `#i-archive` | `--text-3`, Rahmen `--line-strong` | gespeichertes Transcript, nur lesen, kein Strom | Nur-Lesen-Band |
+| Sammelkanal ohne eigenen Kanal | „SAMMELKANAL“, Symbol `#i-message` | `--blue-soft` | keiner | Hinweis, kein Feld |
+| Kein Transcript gespeichert | „KEIN VERLAUF“ | `--text-3` | `.tkempty--big`: „Für diese Bewerbung wurde kein Transcript gespeichert.“ | Nur-Lesen-Band |
+| Fehler beim Laden | „NICHT GELADEN“ | `--warn` | Banner (`banner("warn", …)`) mit „Erneut versuchen“ | gesperrt |
+| Keine Berechtigung | Text „Dafür fehlt dir die Berechtigung.“ | `--text-3` | keiner | kein Feld |
+
+Texte:
+
+- **Nur-Lesen-Band** (Muster `.apd__banner`, neutral: Rahmen `--line-strong`, Fläche `--glass`, Text `--text-2`, Symbol `#i-archive`): „Der Kanal ist geschlossen. Die Bewerbung wurde am 21.12.2026, 16:51 von Name angenommen. Der Verlauf ist nur zum Lesen.“ Bei Ablehnung entsprechend „abgelehnt“. `--loss` steht nur am Statuschip, nicht am Band. Ohne Entscheidung, aber mit geschlossenem Kanal: „Der Kanal ist geschlossen. Der Verlauf ist nur zum Lesen.“
+- **Sammelkanal-Hinweis** (Ton Blau wie `.apd__trk`: Rahmen `--blue` 34 %, Fläche `--blue` 7 %, Text `--blue-soft` aufgehellt): „Diese Bewerbung hat keinen eigenen Kanal. Die Antworten stehen im Sammelkanal #name. Einen Verlauf und ein Schreibfeld gibt es hier nicht.“ Darunter der Knopf „Kanal in Discord“ (`.btn--quiet`, `target=_blank`, `rel="noopener noreferrer"`), wenn die Kanal-ID bekannt ist.
+- Zustände wechseln **ohne Neuladen**, etwa wenn während des Schreibens entschieden wird. Das Schreibfeld wird zum Nur-Lesen-Band, der Entwurf bleibt als Text stehen und trägt den Vermerk „Entwurf wird nicht gesendet“. Nichts geht still verloren.
+
+## D. Verlauf: was angezeigt wird
+
+Alles, was im Kanal steht, erscheint: **Bot-Nachrichten, Embeds, Components V2, Systemmeldungen, Antworten, Erwähnungen, Anhänge, Sticker.** Der Client filtert und kürzt nichts außer über die Bedienleiste.
+
+- Renderer wie Live Tickets: Der Server rendert per `RenderLive`, der Client hängt das HTML in ein Shadow DOM (`attachShadow` mit `mode:"open"`, Stil `LIVE_CSS`). Entschiedene Bewerbungen nutzen aus dem gespeicherten Transcript **dieselbe Hülle**, damit offen und entschieden gleich aussehen. Kein zweiter Nachrichten-Look.
+- Das Shadow DOM behält den dunklen Discord-Look (wie `.ltlog` heute, Grundton `#313338`). Es ist die einzige Fläche mit rohen Farben und gewollt: Sie bildet Discord ab und gehört nicht zum Dashboard-Theme. Der Rahmen drumherum nutzt nur Tokens.
+- Bot-Nachrichten tragen das vorhandene Etikett „BOT“ (Pill in `--purple`, wie im Bild), Staff das Etikett „STAFF“ (`.pill--staff`). Der Text steht immer dabei.
+- Systemmeldungen (Beitritt, Pin, Umbenennung): eigene Zeile mit Symbol, `--text-3`, Zeit daneben, keine Avatar-Zeile.
+- Antworten: Zitatzeile über der Nachricht mit Name und Auszug. Ist das Ziel nicht geladen, steht dort „Antwort auf eine ältere Nachricht“ (Text des Renderers).
+- Erwähnungen als Chips mit Anzeigename, nie die rohe ID. Unbekannte: „@unbekannt“ bzw. „#unbekannt“.
+- Embeds: Farbbalken links, Titel, Beschreibung, Felder, Bild, Fußzeile wie im Renderer. Links mit `rel="noopener noreferrer"`.
+- Components V2: Container, Textblöcke, Trenner, Medien und Buttons **nur als Anzeige**. Buttons sind nicht bedienbar (`aria-disabled="true"`, Cursor `default`, `title` „Nur Anzeige“). Entschieden wird nur in der Entscheidungskarte.
+- Anhänge: Bilder lazy, höchstens 240 px hoch, Klick öffnet die Großansicht (`dialog`, `.apd__dlg--img`, Esc schließt, Fokus zurück). Andere Dateien als Zeile mit Symbol, Name, Größe. Fehlende: „Anhang nicht mehr verfügbar“.
+- Inhalte sind nie ungeprüftes HTML. HTML kommt nur aus dem Renderer, der escaped. Nutzertext im Client nur per `textContent`.
+- Gekürzte Transcripts: Hinweis „Das Transcript ist gekürzt: die ältesten Nachrichten fehlen.“ (`hintline is-warn`). Ältere Nachrichten über „Ältere laden“ (Muster `.more` aus `GuildLive`), die Scrollposition bleibt dabei erhalten.
+
+### Live-Verhalten im Verlauf
+
+- Steht der Verlauf unten (innerhalb 80 px), läuft er mit neuen Nachrichten mit. Sonst bleibt die Position, und der Knopf **„N neue Nachrichten“** (`.ltfresh`, Pille unten mittig, `--blue`, Symbol `#i-down`) erscheint. Klick scrollt nach unten. Der Verlauf trägt `role="log"`, `aria-live="polite"`, `aria-label="Verlauf des Kanals"`.
+- Bearbeitete und gelöschte Nachrichten ändern sich an Ort und Stelle (`edit`, `remove`). Gelöschte werden zur Zeile „Nachricht gelöscht“ in `--text-3`, damit der Verlauf nachvollziehbar bleibt.
+- Neue Nachrichten blenden in 140 ms ein, nur über `opacity`. Mit `prefers-reduced-motion` entfällt das.
+- Nach dem Wiederverbinden holt der Client Verpasstes nach (wie `resync()` in `GuildLive`), ohne Doppelte.
+
+## E. Schreibfeld
+
+Gilt **nur für offene oder ausstehende Bewerbungen mit eigenem Kanal.** Aufbau wie `.ltcompose` in Live Tickets, nichts Neues:
+
+- Zeile: Anhang, Galerie und Emoji, Textfeld, Senden. Das Textfeld wächst bis 180 px, die Ziele sind 44 × 44 px, Senden ist `btn btn--primary` mit Symbol `#i-arrow`.
+- Platzhalter „Antwort als {Name} …“. Die Hinweiszeile (`.ltcompose__hint`, 11.5 px, `--text-3`) lautet: „Enter sendet, Shift+Enter macht eine neue Zeile. In Discord steht dein Name mit „via Dashboard“.“ Der Zeichenzähler (`.ltcompose__count`, `--warn`) erscheint ab 90 % des Limits.
+- Senden: Knopf gesperrt, Text „Sende …“, `aria-busy`. Bei Fehler bleibt der Text im Feld, der Fehler steht direkt darunter (`role="alert"`, `--loss`, 12.5 px) mit Grund und „Erneut senden“. Bei Erfolg wird das Feld geleert, der Fokus bleibt darin, und die Nachricht kommt über den Live-Strom, nie doppelt angelegt.
+- Getrennte Verbindung: Das Feld bleibt benutzbar, damit nichts verloren geht. „Senden“ ist gesperrt, die Hinweiszeile sagt „Warte auf Verbindung …“ in `--warn`. Nach dem Verbinden ist es wieder aktiv.
+- Kein Ton und kein Toast beim eigenen Senden. Nur Fehler werden gemeldet.
+- Leer oder nur Leerzeichen: „Senden“ gesperrt, kein Fehlertext.
+- Ungesendeter Text: beim Verlassen der Seite Hinweis nach dem SaveBar-Muster. Der Entwurf liegt pro Bewerbung im Speicher, nicht in `localStorage`.
+- Die Nachricht sieht auch die Person, die sich beworben hat. Vor dem ersten Senden steht einmalig über dem Feld: „Diese Nachricht sieht auch die Person, die sich beworben hat.“ (Ton `.ltact__note`, schließbar, gilt für die Sitzung). Internes gehört in „Notiz für das Team“.
+- Mobil (unter 620 px): Textfeld volle Breite oben, Senden rechts darunter, Hinweiszeile ausgeblendet, wie `.ltcompose` heute. Die feste untere Entscheidungsleiste (unter 700 px) bleibt im Reiter „Kanal“ ausgeblendet, damit sie das Schreibfeld nicht verdeckt. Die Entscheidung liegt im Reiter „Antworten“.
+
+## F. Bedienleiste (vorhanden, bleibt)
+
+Suche, „Nur Anhänge“, „Nur Staff“, Zähler, „Vollbild öffnen“ und „Herunterladen“ bleiben in dieser Reihenfolge, Aufbau wie `.apd__tbar`. Sie wirken künftig auf den **Verlauf im Shadow DOM**, nicht auf die alte Eigenzeichnung.
+
+- **Suche** („Im Verlauf suchen“, `type=search`, höchstens 100 Zeichen): durchsucht Text, Embed-Titel und -Beschreibungen, Felder, Komponenten-Texte, Dateinamen und Anzeigenamen. Treffer mit `<mark>` (im Shadow DOM mit eigener Regel, getönter Hintergrund **und fett**). Zähler „2 von 7“ bzw. „Keine Treffer“ (`aria-live="polite"`). Enter und Umschalt+Enter springen vor und zurück, Esc leert. Der aktuelle Treffer hat einen Rahmen (`mark.is-cur`).
+- **Nur Anhänge** (`aria-pressed`): nur Nachrichten mit Anhang oder Sticker. **Nur Staff**: nur Nachrichten des Teams. Bot-Nachrichten gelten nicht als Staff und fallen heraus, das steht im `title` („Nachrichten des Teams, ohne Bot“). Aktiv heißt `--brand`-Fläche wie bei `.apd__tbar .btn[aria-pressed="true"]`.
+- **Filter und Live:** Neue Nachrichten, die einem aktiven Filter nicht entsprechen, bleiben unsichtbar und erscheinen nur im Zähler als „+1 ausgeblendet“ in `--text-3`. „Neue Nachrichten“ zählt nur sichtbare. Beim Filtern springt die Scrollposition nicht.
+- **Leer durch Filter:** „Nichts im Verlauf passt zu den Filtern.“ mit Knopf „Filter zurücksetzen“.
+- **Vollbild öffnen** führt im selben Tab auf die bestehende Transcript-Seite, Zurück kommt hierher. Gibt es noch kein gespeichertes Transcript, entfällt der Knopf, damit es keinen toten Link gibt. **Herunterladen** gibt es nur mit gespeichertem Transcript (`download`-Attribut). Beide sind `btn btn--quiet` mit Symbol und sichtbarem Text.
+- Schmal (unter 620 px): Suche volle Breite in der ersten Zeile, die Knöpfe darunter in einer Zeile. „Vollbild“ und „Herunterladen“ zeigen dann nur das Symbol, `aria-label` und `title` bleiben. Ziele ab 44 px bei `pointer:coarse`.
+
+## G. Annehmen und Ablehnen je Formular (ändert die Entscheidungskarte)
+
+Jedes Formular schaltet **Annehmen** und **Ablehnen** einzeln ein oder aus.
+
+- Ist ein Knopf aus, **gibt es ihn nicht.** Er ist nicht ausgegraut, nicht per CSS versteckt, nicht im Tab-Weg und nicht per Tastenkürzel erreichbar, und es bleibt keine Lücke im Layout. `A` und `R` aus Abschnitt 7 gelten nur für vorhandene Knöpfe.
+- Sind **beide** aus, zeigt die Entscheidungskarte keine Knöpfe und keine Begründungsfelder. Stattdessen steht dort: „Für dieses Formular ist keine Entscheidung im Dashboard vorgesehen.“ (`--text-3`, Symbol `#i-info`). Die Notiz für das Team bleibt, soweit erlaubt. Der Kopf-Knopf „Zur Entscheidung“ entfällt, „Zur Notiz“ bleibt nur, wenn eine Notiz möglich ist.
+- Gibt es nur **einen** Knopf, steht er allein und linksbündig, 44 px hoch. Die Töne bleiben (`.apd__yes` grün, `.apd__no` rot), es entsteht kein neues Aussehen. Bei nur „Ablehnen“ bleibt die Begründung Pflicht. Bei nur „Annehmen“ entfallen die Felder, die zu Ablehnen gehören.
+- Entschiedene Bewerbungen zeigen immer das Ergebnis (Statuschip und „Angenommen von … am …“), unabhängig von der Einstellung.
+- Ändert sich die Einstellung bei offener Seite, wirkt das beim nächsten Neuladen der Bewerbungsdaten. Der Server prüft immer zusätzlich, ein fehlender Knopf ist keine Sperre. Antwortet der Server „nicht vorgesehen“, erscheint „Das Formular lässt diese Entscheidung nicht zu.“ (`role="alert"`) und die Karte lädt neu.
+- Die Liste ist nicht betroffen: Entschieden wird weiterhin nur in der Detailansicht.
+
+## H. Live-Aktualisierung des Posteingangs (ändert Abschnitt 6 nur beim Verhalten)
+
+Neue und geänderte Bewerbungen erscheinen ohne Neuladen. Das Layout aus Abschnitt 13 bleibt: Filter links, Gruppen Dringend, Wartet, Zuletzt entschieden.
+
+**Verbindung**
+
+- Derselbe Chip wie bei Live Tickets (`.ltlive`: „LIVE“ bzw. „VERBINDUNG WEG, VERBINDE NEU …“) steht in der Ergebniszeile (`.apx__rline`) rechts vor „Aktualisiere …“, auch bei leerer Liste.
+- Bei Abbruch bleibt die Liste stehen und der Chip wird `--warn`. Nach dem Wiederverbinden holt der Client die Änderungen mit einer Neuabfrage der aktuellen Seite samt Filtern nach. Es gibt kein Leeren und kein Skelett.
+
+**Neue Bewerbungen** (passend zu Filter und Suche)
+
+- Die Zeile erscheint **an ihrem sortierten Platz** in der passenden Gruppe, nicht pauschal oben. Liegt sie oberhalb des sichtbaren Bereichs, springt nichts: Der Client gleicht die Höhe aus und zeigt oben in der Liste die Pille „N neue Bewerbungen“ (Muster `.ltfresh`, `--blue`, Symbol `#i-up`). Klick scrollt hin.
+- **Dezente Markierung** neuer und geänderter Zeilen: ein Punkt vor dem Namen (8 px rund, `--blue`, mit Ring wie `.ltlive::before`) plus Text für Screenreader (`<span class="sr">Neu</span>` bzw. „Geändert“). Dazu ein einmaliger Rahmen, der in 1,6 s ausblendet (Muster `.galtile.is-new::after`, Farbe `--blue` statt `--brand`, damit er nicht mit Warnungen verwechselt wird). Es gibt kein Aufleuchten der ganzen Fläche, keinen Ton, keinen Toast, kein Blinken und keine animierte Verschiebung der anderen Zeilen.
+- Der Punkt bleibt, bis die Zeile geöffnet oder die Liste verlassen wird (Sitzungszustand, nicht gespeichert).
+- **Geänderte Bewerbungen** (Status, Prüfer, neue Kanalnachricht, Entscheidung): Die Zeile aktualisiert sich an Ort und Stelle, Markierung „Geändert“. Wechselt der Status, wandert sie in ihre neue Gruppe. Damit die Zeile nicht unter dem Cursor wegspringt, **bleibt sie, solange Maus oder Fokus darauf liegen**, und rückt erst nach 1,5 s ohne beides um. Der Fokus wird nie gestohlen.
+- Passt eine geänderte Zeile nicht mehr zum Filter, verschwindet sie erst nach derselben Frist. Solange sie sichtbar ist, steht in der Ergebniszeile „1 Bewerbung passt nicht mehr zum Filter“ (`aria-live="polite"`).
+- Kennzahlen, Reiter-Zähler und Gruppenköpfe aktualisieren sich leise, ohne Zahlenanimation (`font-variant-numeric:tabular-nums` verhindert Zittern).
+- Die Seitenzahl ändert sich nicht unter dem Nutzer. Würde eine neue Zeile die Reihenfolge der aktuellen Seite verschieben, steht in der Ergebniszeile „1 weitere Bewerbung, Liste aktualisieren“.
+- Screenreader: `aria-live="polite"` mit „Neue Bewerbung von Name“, höchstens eine Ansage je 5 s und gesammelt („3 neue Bewerbungen“).
+- Reduced Motion: Die Rahmen-Ausblendung entfällt, der Punkt bleibt stehen, keine Einblendung.
+- Tab-Titel: Wie bei ungelesenen Tickets in `GuildLive` zeigt er „(N) …“, nur wenn der Tab im Hintergrund liegt und N neue offene Bewerbungen da sind.
+- Kommt die erste Bewerbung in eine leere Liste, ersetzt sie den Leer-Zustand ohne Layoutsprung.
+
+## I. Tokens, Schriften, Abstände (Kurzfassung)
+
+Alles aus `:root`, nichts Neues.
+
+- **Farben:** Flächen `--panel-fill` und `--bg-panel`, Linien `--line` und `--line-strong`, Text `--text`, `--text-2`, `--text-3`. Live `--live`, getrennt und Warnung `--warn`, neu, Hinweis und Fokus `--blue` und `--blue-soft`, Marke und aktive Filter `--brand`, abgelehnt und Fehler `--loss`, Bot und Staff `--purple`. Einzige Ausnahme mit rohen Werten ist das Shadow DOM des Verlaufs (Discord-Look aus `LIVE_CSS`).
+- **Schriften:** Oxanium für Text, Rajdhani in gesperrten Großbuchstaben für Labels, Chips und Zustände, Orbitron für Kennzahlen, `--f-mono` für IDs und Kanalnamen.
+- **Ecken:** Radius 0, Schnitt über `--bevel` bzw. `--cut-sm` bei Knöpfen und Chips. Rund bleiben nur Avatare und Statuspunkte.
+- **Abstände:** 4-px-Raster. Karten 16 bis 18 px innen (`.apd__panel`), Abschnitte 16 px Lücke, Bedienleiste 8 px Lücke, Schreibzone 10 × 14 px (wie `.ltcompose`), Listenzeilen 6 px Lücke.
+- **Größen:** Text nie unter 12 px (die Rajdhani-Labels mit 11 px sind Bestand). Touch-Ziele ab 44 px bei `pointer:coarse`, sonst 36 bis 40 px wie im Bestand.
+- **Bewegung:** 140 bis 260 ms über `--t-fast` und `--t-mid`, nur `opacity`, `transform`, Farbe. `prefers-reduced-motion` schaltet alles ab.
+- **Symbole** aus dem Sprite (`icon("#i-…")`): `#i-scroll` Kanal, `#i-message` Sammelkanal, `#i-archive` geschlossen, `#i-arrow` Senden, `#i-down` und `#i-up` Neues, `#i-external`, `#i-download`, `#i-warn`, `#i-info`. Keine Emojis als Symbole.
+
+## J. UX-Regeln (verbindlich)
+
+1. Ein Look für Kanalverläufe: der von Live Tickets. Keine zweite Eigenzeichnung für Nachrichten.
+2. Nichts im Kanal fehlt: Bot, Embeds, Komponenten, Systemmeldungen, Antworten und Erwähnungen erscheinen. Eine Bot-Karte darf nie leer wirken.
+3. Der Zustand ist immer sichtbar (Chip oben rechts im Block) und immer mit Text. Ein Verbindungsverlust ist sichtbar, aber ruhig (`--warn`, kein Alarm).
+4. Eingaben gehen nie verloren, auch nicht bei Verbindungsverlust, Fehler oder Zustandswechsel.
+5. Schreiben nur, wo es geht. Sonst steht ein Band mit Grund da, nie ein totes Feld.
+6. Knöpfe, die ein Formular nicht erlaubt, existieren nicht.
+7. Neues erscheint dezent und verschiebt nichts unter dem Cursor: Markierung statt Animation, Scrollposition halten, Fokus nie stehlen.
+8. Der Posteingang aktualisiert sich ohne Neuladen und leert sich dabei nie.
+9. Filter und Suche gelten auch für neu hereinkommende Nachrichten und Bewerbungen.
+10. Alles per Tastatur bedienbar, Fokusring `--blue` bleibt. `role="log"` für den Verlauf, `aria-live="polite"` für Neues, `role="alert"` für Fehler.
+11. Inhalte von außen (Antworten, Nachrichten, Embeds) sind nie ungeprüftes HTML.
+12. Bestehende Tokens und Bausteine zuerst. Neue Klassen nur mit Präfix `apd` oder `apx`, wenn nichts passt (zum Beispiel `.apd__log`, `.apd__live`, `.apd__ro`, `.apx__new`).
+
+## K. Offene Punkte für die Umsetzung
+
+- Für die Detailseite braucht der Server einen Live-Strom nach dem Muster von `LiveService` (`ready`, `message`, `edit`, `remove`) und für die Liste einen Strom für neue und geänderte Bewerbungen. Beides gibt es heute nur für Tickets.
+- Die Detailseite braucht Zustandsfelder: eigener Kanal ja oder nein, Kanal offen oder geschlossen, Entscheidung, Kanalname und ob Annehmen und Ablehnen für das Formular erlaubt sind. Sie gehören in `IApplyApi`, damit der Client nichts raten muss.
+- Das Schreiben in den Bewerbungskanal braucht einen eigenen Endpunkt mit Rechteprüfung und Limit (Muster `GuildLive`: Anhänge, Länge, „via Dashboard“).
+- Gespeicherte Transcripts enthalten Embeds und Components womöglich nicht als Daten. Prüfen, ob `RenderLive` aus dem gespeicherten Transcript dieselbe Qualität liefert (die Bot-Nachricht im Bild zeigt keinen Inhalt).
+- Die Definition von „Nur Staff“ in Bezug auf Bots klären (Vorschlag oben: Bot zählt nicht als Staff).
+- Nach Änderungen an `src/dashboard/client/` das Bundle neu bauen und einchecken (`npm run build:dashboard`).
