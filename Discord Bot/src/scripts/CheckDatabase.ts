@@ -23,6 +23,7 @@ import { DAY_MS, HOUR_MS, SplitSpan } from "../constants/Activity";
 import { PERMANENT_MODULES } from "../constants/Modules";
 import { BETA_USERS_SQL, LoadFlags, ModuleOpen } from "../utils/moduleFlags";
 import DashboardService from "../services/DashboardService";
+import { LikeAll } from "../utils/guildsearch";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -617,6 +618,101 @@ async function checkAccounts(client: BotClient): Promise<void> {
 
 }
 
+/**
+ * J-0067: Die SQL-Teile der Bewerbungsliste und der Suche gegen echtes MariaDB:
+ * JSON_EXTRACT(...) LIKE, die EXISTS-Unterabfragen, CAST(user_id AS UNSIGNED) >> 22
+ * und LIKE mit % _ \\ im Suchtext.
+ */
+async function checkApplyList(client: BotClient, teamId: number): Promise<void> {
+    console.log("\n  — Bewerbungen: Liste und Suche —");
+
+    const db = client.databaseService;
+    const model = client.applySubmissions;
+    const form = await client.applyForms.Create({ guildId: GUILD, createdBy: USER_A, name: "Prüfformular" });
+    const NEW_USER = String((BigInt(Date.now() - 1420070400000 - 3 * 86_400_000) << 22n));
+    const make = (userId: string, name: string, answers: { id: string; value: string }[]) =>
+        model.Create({ formId: form.id, guildId: GUILD, userId, userName: name, answers });
+
+    const plain = await make(USER_A, "Alpha", [{ id: "q1", value: "Ich spiele Diamond" }]);
+    const percent = await make(USER_B, "Bravo", [{ id: "q1", value: "100% Einsatz" }]);
+    const under = await make(NEW_USER, "Charlie", [{ id: "q1", value: "snake_case Fan" }]);
+    const slash = await make(USER_A, "Delta", [{ id: "q1", value: "Pfad C:\\temp \"zitat\" ä" }]);
+    const keyOnly = await make(USER_B, "Echo", [{ id: "q1", value: "nichts" }]);
+    const ids = async (q: string): Promise<number[]> => (await model.Ids(GUILD, { q })).sort((a, b) => a - b);
+    const same = (a: number[], b: number[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+    check("Suche im Antworttext (JSON_EXTRACT LIKE)", same(await ids("Diamond"), [plain.id]), JSON.stringify(await ids("Diamond")));
+    check("Suche trifft den Namen", same(await ids("charl"), [under.id]));
+    check("Schlüssel der Antworten („value“, „q1“) werden nicht durchsucht", (await ids("value")).length === 0 && (await ids("q1")).length === 0, JSON.stringify(await ids("q1")));
+    check("% ist nur ein Zeichen: nur „100% Einsatz“", same(await ids("%"), [percent.id]), JSON.stringify(await ids("%")));
+    check("„_“ ist nur ein Zeichen: nur „snake_case“", same(await ids("_"), [under.id]), JSON.stringify(await ids("_")));
+    check("„100%“ findet seine Bewerbung", same(await ids("100%"), [percent.id]));
+    check("Muster „D_amond“ trifft nichts", (await ids("D_amond")).length === 0);
+    check("„\\“ ist nur ein Zeichen", (await ids("\\")).length >= 1 && !(await ids("\\")).includes(plain.id), JSON.stringify(await ids("\\")));
+    // Die Sortierung der Spalte ist accent-insensitiv (unicode_ci): „ä“ findet auch „a“. Wichtig ist, dass der Treffer dabei ist.
+    check("Backslash im Suchtext: „C:\\temp“ findet die Antwort mit „C:\\temp“", (await ids("C:\\temp")).includes(slash.id), JSON.stringify(await ids("C:\\temp")));
+    check("Umlaut in der Antwort wird gefunden", (await ids("ä")).includes(slash.id), JSON.stringify(await ids("ä")));
+    check("Anführungszeichen in der Antwort (JSON maskiert sie)", (await ids("\"zitat\"")).includes(slash.id), JSON.stringify(await ids("\"zitat\"")));
+    check("#Nummer trifft genau eine", same(await ids(`#${plain.id}`), [plain.id]));
+    check("Discord-ID (18 Stellen) trifft genau die Bewerbung dieses Nutzers", same(await ids(NEW_USER), [under.id]), JSON.stringify(await ids(NEW_USER)));
+
+    await db.Write(`DELETE FROM \`${TABLES.accounts}\` WHERE user_id = ?`, [USER_B]);
+    await client.accounts.Link(USER_B, "epic", "EpicPruefName");
+    await db.Write(`UPDATE \`${TABLES.accounts}\` SET display_name = ? WHERE user_id = ? AND platform = 'epic'`, ["Epic_Anzeige%", USER_B]);
+    check("Suche im Namen des Epic-Kontos (EXISTS)", same(await ids("Epic_Anzeige"), [percent.id, keyOnly.id].sort((a, b) => a - b)), JSON.stringify(await ids("Epic_Anzeige")));
+    check("Epic-Name: „_“ und „%“ sind keine Muster", (await ids("Epic%Anzeige")).length === 0 && (await ids("EpicXAnzeige")).length === 0);
+
+    await db.Write(`INSERT INTO \`${TABLES.userCodes}\` (user_id, code) VALUES (?, ?)`, [USER_A, "PR7F"]);
+    check("U-Code findet die Bewerbungen des Nutzers", same(await ids("U-PR7F"), [plain.id, slash.id].sort((a, b) => a - b)), JSON.stringify(await ids("U-PR7F")));
+
+    // Hinweise: jede EXISTS-Abfrage und der Konto-Alter-Ausdruck.
+    const hint = async (name: "open_case" | "declined_before" | "team_member" | "new_account"): Promise<number[]> => (await model.Ids(GUILD, { hints: [name] })).sort((a, b) => a - b);
+
+    check("Konto-Alter: nur die frische ID (CAST ... >> 22)", same(await hint("new_account"), [under.id]), JSON.stringify(await hint("new_account")));
+    check("Teammitglied (EXISTS über Mitglieder und Teams)", same(await hint("team_member"), [plain.id, slash.id].sort((a, b) => a - b)), JSON.stringify(await hint("team_member")));
+
+    await db.Write(
+        `INSERT INTO \`${TABLES.modCases}\` (guild_id, number, action, target_id, target_name, moderator_id, moderator_name, source, details, evidence, notes, created_at) VALUES (?, 1, 'warn', ?, 'Alpha', ?, 'Mod', 'dashboard', '{}', '[]', '[]', ?)`,
+        [GUILD, USER_A, USER_B, Date.now()]
+    );
+    check("Offener Fall (EXISTS über mod_cases)", same(await hint("open_case"), [plain.id, slash.id].sort((a, b) => a - b)), JSON.stringify(await hint("open_case")));
+
+    await db.Write(`UPDATE \`${TABLES.modCases}\` SET hidden_at = ? WHERE guild_id = ?`, [Date.now(), GUILD]);
+    check("Ausgeblendeter Fall zählt nicht mehr", (await hint("open_case")).length === 0);
+
+    await model.Decide(plain.id, { status: "declined", note: null, decidedBy: USER_B, decidedName: "Mod" });
+    check("Früher abgelehnt (EXISTS über frühere Bewerbungen)", same(await hint("declined_before"), [slash.id]), JSON.stringify(await hint("declined_before")));
+
+    const counts = await model.Counts(GUILD, {});
+    check("Zähler: Status", counts.status.all === 5 && counts.status.declined === 1 && counts.status.open === 4, JSON.stringify(counts.status));
+    check("Zähler: Hinweise stimmen mit der Liste überein", counts.hints.new_account === 1 && counts.hints.declined_before === 1 && counts.hints.team_member === 2 && counts.hints.open_case === 0, JSON.stringify(counts.hints));
+    check("Zähler: Prüfer", counts.reviewers[USER_B] === 1 && counts.noReviewer === 4, JSON.stringify(counts.reviewers));
+
+    const filtered = await model.Counts(GUILD, { q: "%" });
+    check("Zähler mit Suche „%“: Antwort „100%“ und Epic-Name „…%“, sonst nichts", filtered.status.all === 2, JSON.stringify(filtered.status));
+
+    const page = await model.Page(GUILD, { q: "_", status: "open", sort: "urgency", limit: 10 });
+    check("Seite: Suche, Status und Dringlichkeit zusammen (alle Sortierungen laufen)", page.total === 3 && page.rows.some((row) => row.id === under.id), JSON.stringify(page.total));
+
+    for (const sort of ["urgency", "new", "old", "decided"] as const) {
+        const result = await model.Page(GUILD, { sort, hints: ["team_member"], reviewer: "none", from: 0, to: Date.now() + 1000, formId: form.id });
+        check(`Sortierung „${sort}“ läuft gegen MariaDB`, result.rows.length >= 0 && result.total === 1, String(result.total));
+    }
+
+    check("Statistik läuft", (await model.Stats(GUILD)).open === 4);
+
+    // Die globale Suche des Dashboards (guildsearch): % und _ als Text.
+    const like = LikeAll(["s.user_name", "s.user_id"], "100%");
+    const hits = await db.Query<{ id: number }>(`SELECT s.id FROM \`${TABLES.applySubmissions}\` s WHERE s.guild_id = ? AND ${like.sql}`, [GUILD, ...like.values]);
+    check("Globale Suche: „%“ im Namen ist Text (kein Treffer bei Namen ohne %)", hits.length === 0, JSON.stringify(hits));
+
+    const lone = LikeAll(["s.user_name"], "_");
+    const loneHits = await db.Query<{ id: number }>(`SELECT s.id FROM \`${TABLES.applySubmissions}\` s WHERE s.guild_id = ? AND ${lone.sql}`, [GUILD, ...lone.values]);
+    check("Globale Suche: „_“ allein trifft keine Namen ohne Unterstrich", loneHits.length === 0, JSON.stringify(loneHits));
+
+    void teamId;
+}
+
 async function checkMatches(client: BotClient, teamId: number): Promise<void> {
     console.log("\n  — Matches —");
 
@@ -856,6 +952,10 @@ async function cleanup(client: BotClient): Promise<void> {
     const service = client.databaseService;
 
     // Reihenfolge zählt: matches zeigt auf teams, team_members hängt daran.
+    await service.Write(`DELETE FROM \`${TABLES.applySubmissions}\` WHERE guild_id = ?`, [GUILD]);
+    await service.Write(`DELETE FROM \`${TABLES.applyForms}\` WHERE guild_id = ?`, [GUILD]);
+    await service.Write(`DELETE FROM \`${TABLES.modCases}\` WHERE guild_id = ?`, [GUILD]);
+    await service.Write(`DELETE FROM \`${TABLES.userCodes}\` WHERE user_id IN (?, ?)`, [USER_A, USER_B]);
     await service.Write(`DELETE FROM \`${TABLES.matches}\` WHERE guild_id = ?`, [GUILD]);
     await service.Write(`DELETE FROM \`${TABLES.teams}\` WHERE guild_id = ?`, [GUILD]);
     await service.Write(`DELETE FROM \`${TABLES.settings}\` WHERE guild_id = ?`, [GUILD]);
@@ -916,6 +1016,7 @@ async function main(): Promise<void> {
         await checkNotifications(client);
         await checkCooldown(client);
         await checkAccounts(client);
+        await checkApplyList(client, teamId);
         await checkMatches(client, teamId);
         await checkCache(client);
         await checkActivity(client);
