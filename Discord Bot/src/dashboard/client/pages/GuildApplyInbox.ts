@@ -38,6 +38,7 @@ import { numbers } from "../core/Format.js";
 import { button, el, select } from "../core/Ui.js";
 import type { ApplyHint, ApplySort, IApplyListResponse, IApplyListRow } from "../../../interfaces/services/apply/IApplyApi";
 import { mountDetail, IDetailHandle } from "./GuildApplyDetail.js";
+import { debounce, onApplyPulse } from "../core/Pulse.js";
 
 const DEBOUNCE_MS = 250;
 const STATUS_TABS: readonly [ViewStatus, string][] = [
@@ -115,15 +116,19 @@ export function mountApplications(guildId: string): void {
     /* ------------------------------------------------------------
        Laden
        ------------------------------------------------------------ */
-    async function load(): Promise<void> {
+    /** quiet (J-0069, Live): ohne Ladezustand und ohne Fehlerseite - Filter, Suche, Seite und Fokus bleiben, wie sie sind. */
+    async function load(quiet = false): Promise<void> {
         controller?.abort();
 
         const mine = ++sequence;
         const mineController = new AbortController();
 
         controller = mineController;
-        busy = true;
-        paintMain();
+
+        if (!quiet) {
+            busy = true;
+            paintMain();
+        }
 
         const reply = await applyGet<IApplyListResponse>(applyUrl(guildId, `?${apiQuery(view, Date.now())}`), mineController.signal);
 
@@ -131,6 +136,10 @@ export function mountApplications(guildId: string): void {
         if (mine !== sequence || reply.aborted) return;
 
         busy = false;
+
+        // Ein stiller Abruf, der scheitert, ändert nichts: die nächste Meldung oder ein Klick lädt wieder.
+        if (quiet && (!reply.ok || !reply.data)) return;
+
         note.hidden = true;
 
         if (!reply.ok || !reply.data) {
@@ -148,7 +157,7 @@ export function mountApplications(guildId: string): void {
         for (const [id, name] of Object.entries(data.counts.reviewerNames ?? {})) NAMES.set(id, name);
 
         // Nichts offen und kein Status gewählt: dann gleich alle zeigen, statt einer leeren Liste.
-        if (fallbackAllowed && view.status === "open" && data.open === 0 && data.counts.status.all > 0) {
+        if (!quiet && fallbackAllowed && view.status === "open" && data.open === 0 && data.counts.status.all > 0) {
             fallbackAllowed = false;
             view = { ...view, status: "all" };
             writeUrl(true);
@@ -161,6 +170,14 @@ export function mountApplications(guildId: string): void {
         live.textContent = `${numbers.format(data.total)} ${data.total === 1 ? "Bewerbung" : "Bewerbungen"}`;
         paintAll();
     }
+
+    // J-0069: Meldungen vom Server (neu, geändert, entschieden, entfernt) laden die Liste still nach. Mehrere dicht
+    // hintereinander zählen einmal. In der Bewerbung selbst kümmert sich deren Seite darum.
+    const reload = debounce(() => {
+        if (detailOf === null && host.contains(root) && here()) void load(true);
+    });
+
+    onApplyPulse(guildId, () => reload());
 
     function writeUrl(replace: boolean): void {
         const target = addressOf(view, null);

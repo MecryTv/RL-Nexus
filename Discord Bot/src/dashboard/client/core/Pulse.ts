@@ -19,13 +19,26 @@ type Handler = (kind: string, data: Record<string, unknown>) => void;
 interface IStream {
     source: EventSource;
     listeners: Map<string, Set<Handler>>;
+    /** Der Neuaufbau nach einer Leitung, die der Browser aufgegeben hat (z. B. nach 429 oder 5xx). */
+    retry: number | undefined;
+    /** Die Leitung war weg: beim nächsten "ready" wissen die Seiten, dass sie etwas verpasst haben könnten. */
+    down: boolean;
+    closed: boolean;
 }
+
+/** Wartezeit, bevor eine aufgegebene Leitung neu aufgebaut wird. */
+const RETRY_MS = 5000;
+
+/** Das Stichwort, das eine Seite bekommt, wenn die Leitung wieder steht: sie lädt dann sicherheitshalber neu. */
+export const RESYNC = "resync";
 
 const KINDS = ["moderation", "voice", "sixmans", "roulette", "matchups", "lft", "clips", "guild", "levels", "staff"] as const;
 
 /** Der persönliche Puls (W-0011): Anfragen vom Staff, ein frisch eingeladener Server. */
 const MY_KINDS = ["staff", "guilds"] as const;
 const ME = "@me";
+
+const APPLY_KINDS = ["apply"] as const;
 
 const streams = new Map<string, IStream>();
 
@@ -35,6 +48,16 @@ const streams = new Map<string, IStream>();
  */
 export function onPulse(guildId: string, kinds: readonly string[], handler: Handler): () => void {
     return listen(guildId, `${BASE}/api/guild/${encodeURIComponent(guildId)}/pulse`, KINDS, kinds, handler);
+}
+
+/**
+ * J-0069: Der Puls der Bewerbungen (Posteingang und Detailseite). Eigene Leitung, weil dort auch Prüfer zuhören dürfen,
+ * die nicht zum Team gehören. Meldung: kind "apply" mit data.event "new" | "changed" | "decided" | "removed" und der
+ * Nummer data.id (0: ein Formular hat sich geändert). Nach einem Abbruch kommt einmal data.event "resync".
+ * Der spätere Live-Chat hängt sich mit neuen Werten für data.event an dieselbe Leitung.
+ */
+export function onApplyPulse(guildId: string, handler: Handler): () => void {
+    return listen(`apply:${guildId}`, `${BASE}/api/guild/${encodeURIComponent(guildId)}/apply/live`, APPLY_KINDS, APPLY_KINDS, handler);
 }
 
 /** Dasselbe für den persönlichen Puls: gilt auf jeder Seite, egal welcher Server. */
@@ -57,6 +80,8 @@ function listen(key: string, address: string, known: readonly string[], kinds: r
 
         // Hört niemand mehr zu, kann die Leitung weg.
         if ([...stream.listeners.values()].every((set) => set.size === 0)) {
+            stream.closed = true;
+            window.clearTimeout(stream.retry);
             stream.source.close();
             streams.delete(key);
         }
@@ -68,8 +93,21 @@ function open(key: string, address: string, known: readonly string[]): IStream {
 
     if (found) return found;
 
-    const source = new EventSource(address);
-    const stream: IStream = { source, listeners: new Map() };
+    const stream: IStream = { source: connect(address), listeners: new Map(), retry: undefined, down: false, closed: false };
+
+    bind(stream, address, known);
+    streams.set(key, stream);
+
+    return stream;
+}
+
+function connect(address: string): EventSource {
+    return new EventSource(address);
+}
+
+/** Hängt die Zuhörer an die aktuelle Leitung; bei einer neuen Leitung (nach einem Abbruch) ein weiteres Mal. */
+function bind(stream: IStream, address: string, known: readonly string[]): void {
+    const source = stream.source;
 
     for (const kind of known) {
         source.addEventListener(kind, (event) => {
@@ -89,9 +127,30 @@ function open(key: string, address: string, known: readonly string[]): IStream {
         });
     }
 
-    streams.set(key, stream);
+    // Der Server schickt nach jedem (Neu-)Aufbau "ready". War die Leitung vorher weg, kann etwas verpasst worden sein.
+    source.addEventListener("ready", () => {
+        if (!stream.down) return;
 
-    return stream;
+        stream.down = false;
+
+        for (const kind of known) for (const handler of stream.listeners.get(kind) ?? []) handler(kind, { event: RESYNC });
+    });
+
+    source.addEventListener("error", () => {
+        stream.down = true;
+
+        // CONNECTING: der Browser versucht es selbst weiter. CLOSED: er hat aufgegeben (Fehlercode vom Server) - dann bauen wir neu auf.
+        if (source.readyState !== EventSource.CLOSED || stream.closed || stream.retry !== undefined) return;
+
+        stream.retry = window.setTimeout(() => {
+            stream.retry = undefined;
+
+            if (stream.closed) return;
+
+            stream.source = connect(address);
+            bind(stream, address, known);
+        }, RETRY_MS);
+    });
 }
 
 /**

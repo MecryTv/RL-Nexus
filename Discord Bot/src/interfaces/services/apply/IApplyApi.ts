@@ -294,6 +294,8 @@ export interface IApplyDetailResponse {
     form: { id: number; name: string; emoji: string | null } | null;
     answers: IApplyDetailAnswer[];
     decision: { status: ApplyStatus; by: string | null; byName: string | null; at: number | null; note: string | null };
+    /** J-0069: Das Formular erlaubt Annehmen und Ablehnen. Aus: die Seite zeigt keine Knöpfe. */
+    decisions: boolean;
     history: IApplyHistoryEntry[];
     warnings: IApplyWarning[];
     /** Wartezeit in Millisekunden, nur bei offenen. */

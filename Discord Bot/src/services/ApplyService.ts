@@ -16,6 +16,7 @@ import {
 import BotClient from "../client/BotClient";
 import { ILimitHit } from "../builder/LimitReply";
 import { ModuleValue } from "../utils/moduleFlags";
+import type { ApplyEvent } from "./PulseService";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, IsApplyPanel } from "../builder/ApplyView";
 import {
     AFTER_DECISIONS,
@@ -39,6 +40,7 @@ import {
     MAX_NAME,
     MAX_NOTE,
     STAFF_ONLY,
+    DECISIONS_OFF,
     STATUS_LABELS,
 } from "../constants/Apply";
 import {
@@ -346,6 +348,7 @@ export default class ApplyService {
             cooldownDays: Int(raw.cooldownDays, 0, 365, previous.cooldownDays),
             minAccountDays: Int(raw.minAccountDays, 0, 365, previous.minAccountDays),
             requireRole: role(raw.requireRole, previous.requireRole),
+            decisions: typeof raw.decisions === "boolean" ? raw.decisions : previous.decisions,
         };
     }
 
@@ -374,6 +377,8 @@ export default class ApplyService {
         this.CheckAcceptRole(member, clean.settings.acceptRole, previous.settings.acceptRole);
         await this.client.applyForms.Save(id, clean);
         await this.RefreshPanel(guild).catch(() => undefined);
+        // Nummer 0: das Formular selbst hat sich geändert (etwa „Entscheidungen“), nicht eine Bewerbung.
+        this.Notify(guild.id, "changed", { id: 0, formId: id });
 
         return this.Form(guild.id, id);
     }
@@ -393,6 +398,7 @@ export default class ApplyService {
 
         await this.client.applySubmissions.RemoveOfForm(id);
         await this.client.applyForms.Remove(id);
+        this.Notify(guild.id, "removed", { id: 0, formId: id });
         // Die Transcripts gehen per Fremdschlüssel mit, die gesicherten Anhänge liegen auf der Platte.
         await Promise.all(gone.map((submission) => this.client.transcriptService.DeleteApply(guild.id, submission).catch(() => undefined)));
         await this.RefreshPanel(guild).catch(() => undefined);
@@ -597,7 +603,10 @@ export default class ApplyService {
 
         if (last?.status === "open") throw new ApplyError(OpenText(form.name, last.createdAt));
 
-        if (last?.status === "declined" && form.settings.cooldownDays && last.decidedAt) {
+        // J-0069: Developer und Dev Tester testen auf dem Dev-Server ohne Pause nach einer Absage.
+        const skipCooldown = await this.IsDevTester(guildId, userId);
+
+        if (!skipCooldown && last?.status === "declined" && form.settings.cooldownDays && last.decidedAt) {
             const free = last.decidedAt + form.settings.cooldownDays * DAY;
 
             if (Date.now() < free) {
@@ -608,6 +617,29 @@ export default class ApplyService {
         if (last?.status === "accepted") throw new ApplyError(`Du bist für „${form.name}“ hier schon angenommen.`);
 
         return { guild, member, form, settings };
+    }
+
+    /**
+     * J-0069: Developer (DEV_USER_IDs) und Dev Tester (dashboard_groups) - aber nur auf DEV_GUILD_ID. Ohne DEV_GUILD_ID
+     * gibt es keine Ausnahme. Gilt allein für die Pause nach einer Absage, alle anderen Prüfungen bleiben.
+     */
+    async IsDevTester(guildId: string, userId: string): Promise<boolean> {
+        const dev = this.client.config.DEV_GUILD_ID;
+
+        if (!dev || guildId !== dev) return false;
+
+        const group = await this.client.dashboardService.GroupOf(userId).catch(() => null);
+
+        return group === "developer" || group === "devtester";
+    }
+
+    /** J-0069: Sagt offenen Dashboards, dass sich bei den Bewerbungen etwas getan hat (nur Nummern, siehe PulseService). */
+    private Notify(guildId: string, event: ApplyEvent, submission: Pick<IApplySubmission, "id" | "formId"> & { status?: string }): void {
+        try {
+            this.client.pulseService.EmitApply(guildId, { event, id: submission.id, formId: submission.formId, ...(submission.status ? { status: submission.status } : {}) });
+        } catch {
+            // Eine Meldung darf nie eine Bewerbung aufhalten.
+        }
     }
 
     /**
@@ -638,6 +670,7 @@ export default class ApplyService {
         const channelId = await this.Post(guild, form, submission).catch(() => null);
 
         logger.user(`📋 Bewerbung #${submission.id} auf ${guildId} für "${form.name}" (von ${userId})`);
+        this.Notify(guildId, "new", submission);
 
         return { ...submission, channelId };
     }
@@ -879,6 +912,9 @@ export default class ApplyService {
 
         const form = await this.Form(guild.id, submission.formId);
 
+        // J-0069: Für Dashboard und Knopf in Discord dieselbe Sperre - die Karte allein hält niemanden auf.
+        if (!form.settings.decisions) throw new ApplyError(DECISIONS_OFF, 403, "Nur ansehen");
+
         await this.client.applySubmissions.Decide(id, {
             status,
             note: Text(note, MAX_NOTE) || null,
@@ -908,6 +944,7 @@ export default class ApplyService {
         await this.AfterDecision(guild, done, await this.Settings(guild.id)).catch(() => undefined);
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} ${status === "accepted" ? "angenommen" : "abgelehnt"} (von ${actor.id})`);
+        this.Notify(guild.id, "decided", done);
 
         return done;
     }
@@ -984,6 +1021,7 @@ export default class ApplyService {
         await this.client.transcriptService.DeleteApply(guild.id, id).catch(() => undefined);
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} entfernt (von ${actor.id})`);
+        this.Notify(guild.id, "removed", submission);
 
         return { left };
     }
