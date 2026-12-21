@@ -97,7 +97,7 @@ export function OverviewPage(): JSX.Element {
             {me && me.hadStream && (
                 <div className={styles.notes}>
                     <BotHint setup={me.setup} />
-                    {data?.stale && <Note tone="warn">{data.updatedAt === null ? "Prime antwortet gerade nicht. Sobald Werte kommen, stehen sie hier." : `Ränge zuletzt um ${formatTime(data.updatedAt)} geholt. Prime antwortet gerade nicht, es geht von allein weiter.`}</Note>}
+                    {data?.stale && <Note tone="warn">{data.updatedAt === null ? "Die Rocket League API antwortet gerade nicht. Sobald Werte kommen, stehen sie hier." : `Ränge zuletzt um ${formatTime(data.updatedAt)} geholt. Die Rocket League API antwortet gerade nicht, es geht von allein weiter.`}</Note>}
                 </div>
             )}
 

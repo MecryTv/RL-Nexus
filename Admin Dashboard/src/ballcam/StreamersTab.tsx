@@ -116,7 +116,7 @@ export function StreamersTab({ view, reload }: { readonly view: IBallcamView; re
                 />
                 <Metric label="Gerade live" value={streamers.filter((one) => one.live && one.state === "active").length} />
                 <Metric label="Bot-Konto" value={pulse?.botLogin ? <span className={styles.ok}>{pulse.botLogin}</span> : <span className={styles.bad}>nicht angemeldet</span>} />
-                <Metric label="Prime" value={pulse === null || pulse.primeOk === null ? <span className={styles.quiet}>noch nicht gefragt</span> : pulse.primeOk ? <span className={styles.ok}>antwortet</span> : <span className={styles.bad}>gestört</span>} />
+                <Metric label="Rangabfrage" value={pulse === null || pulse.primeOk === null ? <span className={styles.quiet}>noch nicht gefragt</span> : pulse.primeOk ? <span className={styles.ok}>antwortet</span> : <span className={styles.bad}>gestört</span>} />
                 <Metric
                     label="Ballcam"
                     value={

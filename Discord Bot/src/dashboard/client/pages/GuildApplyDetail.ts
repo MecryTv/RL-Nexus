@@ -383,7 +383,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         const cases = info.modCases;
 
         kps.replaceChildren(
-            kp(best ? "Rang (Prime)" : "Rang", rankText),
+            kp(best ? "Rang laut Rangabfrage" : "Rang", rankText),
             kp("Konto", created ? ageText(created, Date.now()) : "unbekannt", fresh ? "warn" : ""),
             kp("Level", info.level ? String(info.level.level) : "–"),
             kp("Mod-Fälle", cases.restricted ? (cases.total ? `${cases.total} (keine Berechtigung)` : "keine") : cases.total ? `${cases.open ? `${cases.open} offen / ` : ""}${cases.total}` : "keine", cases.open ? "bad" : ""),
@@ -465,7 +465,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
                             "",
                             el("b", "", source.kind === "tracker" ? "Tracker-Link erkannt" : "Epic-Name erkannt", " ", pill(`${source.platform === "epic" ? "Epic" : source.platform}: ${source.name}`, "ok", "#i-check")),
                             ...(source.url ? [el("span", "apd__trkurl", source.url.replace(/^https:\/\//, ""))] : []),
-                            el("small", "", "Die Ränge unten kommen direkt von Prime, nicht aus dem Tracker.")
+                            el("small", "", "Die Ränge unten kommen direkt von der Rocket League API, nicht aus dem Tracker.")
                         ),
                         jump
                     )
@@ -477,7 +477,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             if (compare?.claim && compare.claim.answerId === answerId && compare.result !== "unknown" && compare.actual) {
                 const actual = `${compare.actual.tierName}${compare.actual.division ? ` Div ${compare.actual.division}` : ""} (${compare.actual.playlist})`;
 
-                items.push(compare.result === "match" ? pill(`Passt zu Prime: ${actual}`, "ok", "#i-check") : pill(`Prime: ${actual}`, "warn", "#i-warn", compare.result === "higher" ? "Die Angabe liegt über dem Rang bei Prime." : "Die Angabe liegt unter dem Rang bei Prime."));
+                items.push(compare.result === "match" ? pill(`Passt zur Rangabfrage: ${actual}`, "ok", "#i-check") : pill(`Rangabfrage: ${actual}`, "warn", "#i-warn", compare.result === "higher" ? "Die Angabe liegt über dem Rang laut Rocket League API." : "Die Angabe liegt unter dem Rang laut Rocket League API."));
             }
 
             slot.replaceChildren(...items);
@@ -601,13 +601,13 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     }
 
     function paintRank(): void {
-        const small = rank?.card && rank.storedAt ? `Prime · Abruf ${stamp(rank.storedAt)}` : "Prime";
+        const small = rank?.card && rank.storedAt ? `Rangabfrage · Abruf ${stamp(rank.storedAt)}` : "Rangabfrage";
         const children: HTMLElement[] = [heading("Rang und Spielerdaten", small, "#i-gamepad")];
 
         rankBox.setAttribute("aria-busy", String(rankBusy));
 
         if (rankBusy && !rank?.card) {
-            children.push(skeleton(4, "apd__sk"), el("p", "hintline", "Prime wird abgefragt …"));
+            children.push(skeleton(4, "apd__sk"), el("p", "hintline", "Die Rocket League API wird abgefragt …"));
             rankBox.replaceChildren(...children);
 
             return;
@@ -637,17 +637,17 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         if (rankError) children.push(banner("warn", "#i-warn", "Neu abrufen ging nicht.", rankError));
 
         if (rank.state === "no_link") {
-            children.push(el("div", "tkempty--big apx__state", icon("#i-link"), el("b", "", "Kein Tracker-Link, kein Epic-Name gefunden."), el("span", "", "Epic-Name oder Tracker-Link von Hand eintragen, dann holt Prime die Ränge."), nameForm("Epic-Name oder Tracker-Link einfügen", "Abrufen")));
+            children.push(el("div", "tkempty--big apx__state", icon("#i-link"), el("b", "", "Kein Tracker-Link, kein Epic-Name gefunden."), el("span", "", "Epic-Name oder Tracker-Link von Hand eintragen, dann holt die Rocket League API die Ränge."), nameForm("Epic-Name oder Tracker-Link einfügen", "Abrufen")));
         } else if (rank.state === "not_found") {
-            children.push(banner("warn", "#i-warn", `„${rank.source?.name ?? manualName}“ gibt es bei Prime nicht.`, rank.message ?? "Epic-Name falsch geschrieben oder Konto privat?"), el("div", "apd__acts", nameForm("Anderen Namen prüfen", "Prüfen"), ...(rank.trackerUrl ? [trackerLink(rank.trackerUrl)] : [])));
+            children.push(banner("warn", "#i-warn", `„${rank.source?.name ?? manualName}“ gibt es bei der Rocket League API nicht.`, rank.message ?? "Epic-Name falsch geschrieben oder Konto privat?"), el("div", "apd__acts", nameForm("Anderen Namen prüfen", "Prüfen"), ...(rank.trackerUrl ? [trackerLink(rank.trackerUrl)] : [])));
         } else if (rank.state === "denied") {
-            children.push(banner("bad", "#i-lock", "Prime lehnt den Zugang ab.", rank.message ?? "Der Schlüssel ist abgelaufen oder ungültig."), ...(rank.card ? cardBody(rank.card) : []));
+            children.push(banner("bad", "#i-lock", "Die Rocket League API lehnt den Zugang ab.", rank.message ?? "Der Schlüssel ist abgelaufen oder ungültig."), ...(rank.card ? cardBody(rank.card) : []));
         } else if (rank.state === "prime_down" && !rank.card) {
-            children.push(banner("warn", "#i-warn", "Prime ist gerade nicht erreichbar.", rank.message ?? "Es liegt noch kein gespeicherter Stand vor.", refresh));
+            children.push(banner("warn", "#i-warn", "Die Rocket League API ist gerade nicht erreichbar.", rank.message ?? "Es liegt noch kein gespeicherter Stand vor.", refresh));
         } else if (rank.state === "loading" && !rank.card) {
-            children.push(banner("warn", "#i-clock", "Prime rechnet noch.", "Die Antwort steht noch aus. Gleich noch einmal versuchen.", refresh));
+            children.push(banner("warn", "#i-clock", "Die Rocket League API rechnet noch.", "Die Antwort steht noch aus. Gleich noch einmal versuchen.", refresh));
         } else if (rank.card) {
-            if (rank.stale) children.push(banner("warn", "#i-warn", `Stand von ${rank.storedAt ? stamp(rank.storedAt) : "früher"}.`, "Prime antwortet nicht, die Werte sind echt, aber alt.", refresh));
+            if (rank.stale) children.push(banner("warn", "#i-warn", `Stand von ${rank.storedAt ? stamp(rank.storedAt) : "früher"}.`, "Die Rocket League API antwortet nicht, die Werte sind echt, aber alt.", refresh));
 
             const body = cardBody(rank.card);
 
@@ -658,7 +658,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             if (rank.comparison?.result === "higher" || rank.comparison?.result === "lower") {
                 const claim = rank.comparison.claim;
 
-                children.push(banner("warn", "#i-warn", "Die Rangangabe weicht von Prime ab.", `${claim?.text ? `„${claim.text}“ ` : ""}${rank.comparison.tierDiff !== null ? `(${rank.comparison.tierDiff > 0 ? "+" : ""}${rank.comparison.tierDiff} Stufen)` : ""}`));
+                children.push(banner("warn", "#i-warn", "Die Rangangabe weicht von der Rocket League API ab.", `${claim?.text ? `„${claim.text}“ ` : ""}${rank.comparison.tierDiff !== null ? `(${rank.comparison.tierDiff > 0 ? "+" : ""}${rank.comparison.tierDiff} Stufen)` : ""}`));
             }
         }
 

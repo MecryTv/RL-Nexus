@@ -53,7 +53,7 @@ async function checkSnapshot(): Promise<void> {
         primeService: {
             IsConfigured: true,
             Profile: async (name: string) => {
-                if (name === "Kaputt") throw new Error("Prime antwortet nicht.");
+                if (name === "Kaputt") throw new Error("Die Rocket League API antwortet nicht.");
 
                 return name === "Vyrox.Nico" ? Profile("Vyrox.Nico", "acc-1") : null;
             },
@@ -83,9 +83,9 @@ function checkLogic(): void {
     console.log("\n  — Erkennen, umbenennen, Platzhalter —");
 
     const found = Snapshot();
-    const missing = Snapshot({ name: null, tier: null, mmr: { "1v1": null, "2v2": null, "3v3": null }, error: "Prime kennt diesen Namen nicht.", missing: true, accountId: null });
-    const errorOnly = Snapshot({ name: null, error: "Prime antwortet nicht.", accountId: null });
-    const neverFound = Snapshot({ name: null, error: "Prime kennt diesen Namen nicht.", missing: true, accountId: null });
+    const missing = Snapshot({ name: null, tier: null, mmr: { "1v1": null, "2v2": null, "3v3": null }, error: "Die Rocket League API kennt diesen Namen nicht.", missing: true, accountId: null });
+    const errorOnly = Snapshot({ name: null, error: "Die Rocket League API antwortet nicht.", accountId: null });
+    const neverFound = Snapshot({ name: null, error: "Die Rocket League API kennt diesen Namen nicht.", missing: true, accountId: null });
 
     check("Vorher gefunden, jetzt „kennt nicht“: gone", NameLost(found, missing) === "gone");
     check("Nie gefunden: nichts", NameLost(neverFound, missing) === null && NameLost(undefined, missing) === null);
@@ -211,7 +211,7 @@ const CAPTAIN = "90071992547412003";
 const COCAPTAIN = "90071992547412004";
 
 interface IWorldOptions {
-    /** Was Prime je Name oder Konto-ID antwortet. "throw": Prime antwortet nicht. */
+    /** Was Prime je Name oder Konto-ID antwortet. "throw": Die Rocket League API antwortet nicht. */
     prime: Record<string, IPrimeProfile | null | "throw">;
     accountId: string | null;
     linked: boolean;
@@ -286,7 +286,7 @@ function World(options: IWorldOptions) {
 
         asked.push(query);
 
-        if (reply === "throw") throw new Error("Prime antwortet nicht.");
+        if (reply === "throw") throw new Error("Die Rocket League API antwortet nicht.");
 
         return reply === undefined ? (query === "Zen" ? Profile("Zen", "acc-zen") : query === "Kyro" ? Profile("Kyro", "acc-kyro") : null) : reply;
     };
@@ -361,7 +361,7 @@ async function checkLost(): Promise<void> {
     const held = failing.snapshot(1);
 
     check("Prime wirft beim Selbst-Holen: alter Stand bleibt, keine DM, kein Fall", JSON.stringify({ ...held, at: failing.previous.at }) === JSON.stringify(failing.previous) && failing.dms.length === 0 && failing.cases.size === 0, JSON.stringify(held));
-    // W-0146 (Review M3): sonst wäre der Spieler bei jedem Lauf der Team-Übersicht gleich wieder fällig. „Prime jetzt abfragen“ fragt trotzdem sofort.
+    // W-0146 (Review M3): sonst wäre der Spieler bei jedem Lauf der Team-Übersicht gleich wieder fällig. „Rangabfrage jetzt starten“ fragt trotzdem sofort.
     check("  die Uhrzeit rückt vor, der Spieler ist nicht bei jedem Lauf gleich wieder fällig", held.at > failing.previous.at, String(held.at));
 
 
@@ -372,7 +372,7 @@ async function checkLost(): Promise<void> {
     check("  der nächste Abgleich gleich danach fragt nicht erneut", askedAccount() === first, failing.asked.join(","));
 
     await failing.service.Sync(failing.loaded(), true);
-    check("  mit „Prime jetzt abfragen“ (force) wird trotzdem gleich wieder gefragt", askedAccount() > first, failing.asked.join(","));
+    check("  mit „Rangabfrage jetzt starten“ (force) wird trotzdem gleich wieder gefragt", askedAccount() > first, failing.asked.join(","));
 
     const ask = World({ prime: { "Vyrox.Nico": null }, accountId: null, linked: false });
 

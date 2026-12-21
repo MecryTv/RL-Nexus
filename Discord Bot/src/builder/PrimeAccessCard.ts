@@ -50,9 +50,9 @@ const DAY = 24 * HOUR;
 const C = { bg: "#2b2d31", tile: "#232428", line: "#3a3c42", text: "#f2f3f5", soft: "#dbdee1", dim: "#b5bac1", ok: "#23a55a", down: "#f23f43" };
 
 const LOOK: Readonly<Record<PrimeAccessState, { color: string; icon: "clock" | "lock" | "check"; title: string; sub: string; label: string; word: string }>> = {
-    soon: { color: "#f0b232", icon: "clock", title: "Prime-Zugang läuft bald ab", sub: "Danach liefert /rank keine Ränge mehr", label: "Läuft ab in", word: "Bald" },
-    locked: { color: "#f23f43", icon: "lock", title: "Prime-Zugang abgelaufen", sub: "Prime lehnt den Schlüssel ab, /rank liefert keine Ränge", label: "Abgelehnt seit", word: "Gesperrt" },
-    back: { color: "#23a55a", icon: "check", title: "Prime-Zugang wieder da", sub: "Ränge kommen wieder an, alles läuft", label: "Gesperrt war es", word: "Läuft" },
+    soon: { color: "#f0b232", icon: "clock", title: "API-Zugang läuft bald ab", sub: "Danach liefert /rank keine Ränge mehr", label: "Läuft ab in", word: "Bald" },
+    locked: { color: "#f23f43", icon: "lock", title: "API-Zugang abgelaufen", sub: "Die Rocket League API lehnt den Schlüssel ab, /rank liefert keine Ränge", label: "Abgelehnt seit", word: "Gesperrt" },
+    back: { color: "#23a55a", icon: "check", title: "API-Zugang wieder da", sub: "Ränge kommen wieder an, alles läuft", label: "Gesperrt war es", word: "Läuft" },
 };
 
 /** Die Farbe des Zustands, auch für den Rand der DM. */
@@ -133,13 +133,13 @@ function stepsOf(card: IPrimeAccessCard): string[] {
 }
 
 function confirmOf(card: IPrimeAccessCard): string {
-    return `Ränge kommen wieder an. In der Zeit hat Prime ${plural(card.refused, "Anfrage", "Anfragen")} abgelehnt.`;
+    return `Ränge kommen wieder an. In der Zeit hat die Rocket League API ${plural(card.refused, "Anfrage", "Anfragen")} abgelehnt.`;
 }
 
 function tilesOf(card: IPrimeAccessCard): [string, string][] {
     return [
         ["Konto", card.account],
-        ["Prime sagt", card.answer],
+        ["API sagt", card.answer],
         ["Zuletzt erfolgreich", when(card.lastOk, card.now)],
     ];
 }

@@ -183,7 +183,7 @@ export default class RankRoleService {
                 return null;
             }));
 
-        if (!profile) throw new RankRoleError(`Prime kennt **${epicName}** gerade nicht. Versuch es später noch einmal.`);
+        if (!profile) throw new RankRoleError(`Die Rocket League API kennt **${epicName}** gerade nicht. Versuch es später noch einmal.`);
 
         const changes: IRankRoleChange[] = [];
         const add = new Set<string>();

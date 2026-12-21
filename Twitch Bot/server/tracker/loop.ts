@@ -89,7 +89,7 @@ export function createTracker(deps: ITrackerDeps): ITracker {
         primeOk = false;
         if (error instanceof PrimeError && error.type === "Busy") skip = BUSY_TICKS;
 
-        log(error instanceof PrimeError ? `Prime (${error.type})` : "Prime", error);
+        log(error instanceof PrimeError ? `Rangabfrage (${error.type})` : "Rangabfrage", error);
     }
 
     /** Öffnet, verlängert und schließt die Sessions. Zurück kommen die, die danach offen sind. */

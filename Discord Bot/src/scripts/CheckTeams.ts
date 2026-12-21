@@ -2584,7 +2584,7 @@ async function checkRefresh(client: BotClient): Promise<void> {
         check("Nächster Lauf holt den Rest, der Stand in der Fußzeile ändert sich: bearbeitet", (await service.AutoRefresh(guild))?.edited === chain.length && prime.calls === 1, `${prime.calls} · ${log}`);
 
         age(45);
-        prime.error = new PrimeError("Prime antwortet nicht (10000 ms)", "Timeout");
+        prime.error = new PrimeError("Die Rocket League API antwortet nicht (10000 ms)", "Timeout");
         reset();
         check("Prime antwortet nicht: nicht bearbeitet, die Ränge im Kanal bleiben", (await service.AutoRefresh(guild))?.edited === 0 && log.length === 0, `${prime.calls} · ${log}`);
         check("  nach der ersten Zeitüberschreitung fragt der Abgleich nicht weiter (Review I2)", prime.calls === 1, `${prime.calls}`);

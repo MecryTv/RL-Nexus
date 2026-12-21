@@ -132,7 +132,7 @@ export const MODULES: IModule[] = [
     {
         id: "teams",
         name: "RL Team-Übersicht",
-        description: "Kader mit Captain, Co-Captain, Stamm, Ersatz und Trial. Die Ränge holt der Bot aus Prime, von Hand kommt nur der Peak.",
+        description: "Kader mit Captain, Co-Captain, Stamm, Ersatz und Trial. Die Ränge holt der Bot über die Rocket League API, von Hand kommt nur der Peak.",
         icon: "#i-shield-users",
         category: "rocket-league",
         parts: [
