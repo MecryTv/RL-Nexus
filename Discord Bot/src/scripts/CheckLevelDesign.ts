@@ -258,7 +258,7 @@ function boardPage(count: number, page = 1, start = 1, total = count): IBoardPag
         need: 100,
     }));
 
-    return { period: "all", page, pages: Math.max(1, Math.ceil(total / 10)), total, entries, range: null, viewer: null, sum: { xp: 0, voiceMinutes: 0 } };
+    return { period: "all", page, pages: Math.max(1, Math.ceil(total / 10)), total, entries, range: null, viewer: null, sum: { xp: 0, messages: 0, voiceMinutes: 0 } };
 }
 
 async function checkBoardRender(): Promise<void> {

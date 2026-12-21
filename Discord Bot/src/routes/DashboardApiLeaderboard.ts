@@ -79,7 +79,7 @@ export default class DashboardApiLeaderboard extends Route {
                 accent: settings.boardStyle?.accent ?? "#8a4dff",
             },
             period,
-            kpi: { members: board.total, xp: board.sum.xp, voiceMinutes: board.sum.voiceMinutes },
+            kpi: { members: board.total, xp: board.sum.xp, messages: board.sum.messages, voiceMinutes: board.sum.voiceMinutes },
             total: board.total,
             offset: (board.page - 1) * CHUNK,
             entries: board.entries.map(out),

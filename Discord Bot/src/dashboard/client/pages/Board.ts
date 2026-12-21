@@ -38,7 +38,7 @@ interface IBoard {
     /** Plan 35: aus dem Stil des Ranglisten-Bilds. */
     style?: { background: string | null; dim: number; accent: string };
     period: Period;
-    kpi: { members: number; xp: number; voiceMinutes: number };
+    kpi: { members: number; xp: number; messages: number; voiceMinutes: number };
     total: number;
     offset: number;
     entries: IEntry[];
@@ -64,9 +64,9 @@ function trend(value: IEntry["trend"]): HTMLElement {
     return el("span", `arena__trend ${value > 0 ? "is-up" : "is-down"}`, `${value > 0 ? "▲" : "▼"} ${Math.abs(value)}`);
 }
 
-/** Punkte immer mit Beschriftung - eine nackte Zahl gibt es nicht. */
-function points(xp: number): HTMLElement {
-    return el("span", "arena__points", el("b", "", NUMBER.format(xp)), el("small", "", "Punkte"));
+/** J-0068: Nachrichten (Platz und Level laufen weiter über die Punkte), immer mit Beschriftung - eine nackte Zahl gibt es nicht. */
+function points(messages: number): HTMLElement {
+    return el("span", "arena__points", el("b", "", NUMBER.format(messages)), el("small", "", "Nachrichten"));
 }
 
 function since(at: number): string {
@@ -150,12 +150,12 @@ export async function renderBoard(): Promise<void> {
         const section = el(
             "section",
             "arena__hero",
-            el("div", "arena__id", badge, el("div", "", el("h1", "", board.guild.name), el("p", "", "Punkte fürs Schreiben und für die Zeit im Sprachkanal"))),
+            el("div", "arena__id", badge, el("div", "", el("h1", "", board.guild.name), el("p", "", "Rangliste nach Aktivität im Chat und im Sprachkanal"))),
             el(
                 "div",
                 "arena__kpis",
-                el("div", "", el("b", "", NUMBER.format(board.kpi.members)), el("span", "", "Mitglieder mit Punkten")),
-                el("div", "", el("b", "", NUMBER.format(board.kpi.xp)), el("span", "", `Punkte ${scope}`)),
+                el("div", "", el("b", "", NUMBER.format(board.kpi.members)), el("span", "", "Mitglieder in der Rangliste")),
+                el("div", "", el("b", "", NUMBER.format(board.kpi.messages)), el("span", "", `Nachrichten ${scope}`)),
                 el("div", "", el("b", "", VoiceHours(board.kpi.voiceMinutes)), el("span", "", `Voice ${scope}`))
             )
         );
@@ -227,7 +227,7 @@ export async function renderBoard(): Promise<void> {
 
                               return pick;
                           })
-                        : [el("span", "", "Niemand mit diesem Namen hat im Zeitraum Punkte.")])
+                        : [el("span", "", "Niemand mit diesem Namen steht im Zeitraum in der Rangliste.")])
                 );
             }, 300);
         });
@@ -247,8 +247,8 @@ export async function renderBoard(): Promise<void> {
                 el("em", "", String(entry.rank)),
                 face({ name: entry.name, avatar: entry.avatar }, "travatar arena__pdava"),
                 el("b", "", entry.name),
-                el("span", "", `Level ${entry.level} · ${NUMBER.format(entry.messages)} Nachr. · ${VoiceHours(entry.voiceMinutes)}`),
-                points(entry.xp),
+                el("span", "", `Level ${entry.level} · ${VoiceHours(entry.voiceMinutes)} Voice`),
+                points(entry.messages),
                 trend(entry.trend)
             );
         const order = [top.find((entry) => entry.rank === 2), top.find((entry) => entry.rank === 1), top.find((entry) => entry.rank === 3)].filter((entry): entry is IEntry => Boolean(entry));
@@ -264,10 +264,10 @@ export async function renderBoard(): Promise<void> {
             `arena__row${entry.me ? " is-me" : ""}`,
             el("span", "arena__place", String(entry.rank)),
             face({ name: entry.name, avatar: entry.avatar }, "travatar arena__ava"),
-            el("span", "arena__who", el("b", "", entry.name, ...(entry.me ? [el("span", "arena__you", "Du")] : [])), el("small", "", `${NUMBER.format(entry.messages)} Nachr. · ${VoiceText(entry.voiceMinutes)}`)),
+            el("span", "arena__who", el("b", "", entry.name, ...(entry.me ? [el("span", "arena__you", "Du")] : [])), el("small", "", `${VoiceText(entry.voiceMinutes)} Voice`)),
             el("span", "arena__level", el("small", "", "LVL"), el("b", "", String(entry.level))),
             el("span", "arena__bar", fill),
-            points(entry.xp),
+            points(entry.messages),
             trend(entry.trend)
         );
 
@@ -288,7 +288,7 @@ export async function renderBoard(): Promise<void> {
 
         const me = board.viewer;
 
-        if (!me) return el("div", "arena__dock is-out", el("span", "", period === "all" ? "Noch keine Punkte auf diesem Server." : `Im Zeitraum ${PERIOD_LABEL[period]} noch keine Punkte.`));
+        if (!me) return el("div", "arena__dock is-out", el("span", "", period === "all" ? "Noch kein Platz auf diesem Server." : `Im Zeitraum ${PERIOD_LABEL[period]} noch kein Platz.`));
 
         const go = el("button", "arena__go", "Zu meinem Platz");
 
@@ -302,7 +302,7 @@ export async function renderBoard(): Promise<void> {
             face({ name: me.name, avatar: me.avatar }, "travatar arena__ava"),
             el("span", "arena__who", el("b", "", me.name), el("small", "", `Dein Platz · ${PERIOD_LABEL[period]}`)),
             el("span", "arena__level", el("small", "", "LVL"), el("b", "", String(me.level))),
-            points(me.xp),
+            points(me.messages),
             trend(me.trend),
             go
         );
@@ -335,7 +335,7 @@ export async function renderBoard(): Promise<void> {
         bodyHost.replaceChildren(
             ...(loaded.length
                 ? [...(lift ? [lift] : []), el("div", "arena__list", ...rows), ...(loaded.length < last.total ? [more] : [])]
-                : [empty("Noch keine Punkte", period === "all" ? "Sobald jemand schreibt oder im Sprachkanal sitzt, steht er hier." : "In diesem Zeitraum hat noch niemand Punkte gesammelt.")])
+                : [empty("Noch niemand in der Rangliste", period === "all" ? "Sobald jemand schreibt oder im Sprachkanal sitzt, steht er hier." : "In diesem Zeitraum war noch niemand aktiv.")])
         );
         dockHost.replaceChildren(bar);
 

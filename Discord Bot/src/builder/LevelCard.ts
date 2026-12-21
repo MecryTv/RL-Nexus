@@ -160,10 +160,10 @@ export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
     ctx.font = "600 20px Rajdhani";
     ctx.textAlign = "left";
     ctx.fillStyle = COLORS.textDim;
-    ctx.fillText(`${number(data.into)} / ${number(data.need)} bis Level ${data.level + 1}`, barX, barY + barH + 26);
+    ctx.fillText(`${data.need > 0 ? Math.min(100, Math.floor((data.into / data.need) * 100)) : 100} % bis Level ${data.level + 1}`, barX, barY + barH + 26);
 
     ctx.textAlign = "right";
-    ctx.fillText(`${number(data.xp)} Punkte${data.total ? ` · von ${number(data.total)}` : ""}`, right, barY + barH + 26);
+    ctx.fillText(`${number(data.messages)} Nachrichten${data.total ? ` · von ${number(data.total)}` : ""}`, right, barY + barH + 26);
 
     return canvas.toBuffer("image/png");
 }

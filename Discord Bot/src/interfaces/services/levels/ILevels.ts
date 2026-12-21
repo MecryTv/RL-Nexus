@@ -166,7 +166,7 @@ export interface IBoardPage {
     /** Wer fragt, sofern er im Zeitraum Punkte hat. */
     viewer: IBoardEntry | null;
     /** Summe aller im Zeitraum - für die Zahlen im Kopf der Web-Rangliste. */
-    sum: { xp: number; voiceMinutes: number };
+    sum: { xp: number; messages: number; voiceMinutes: number };
 }
 
 /** Plan 37: Punkte von Hand - add ist geben und abziehen (amount mit Vorzeichen). */

@@ -412,9 +412,9 @@ export function renderLeaderboard(guildId: string): void {
                     "div",
                     "plrow__main",
                     el("div", "plrow__top", el("b", "", entry.name), trend(entry.trend)),
-                    el("span", "gwrow__facts", `Level ${entry.level} · ${NUMBER.format(entry.xp)} Punkte · ${NUMBER.format(entry.messages)} Nachrichten · ${VoiceText(entry.voiceMinutes)} Voice`)
+                    el("span", "gwrow__facts", `${NUMBER.format(entry.messages)} Nachrichten · Level ${entry.level} · ${VoiceText(entry.voiceMinutes)} Voice`)
                 ),
-                el("div", "plbars", el("div", "plbar", el("span", "plbar__label", `${NUMBER.format(entry.into)} / ${NUMBER.format(entry.need)}`), el("span", "plbar__track", fill), el("span", "plbar__value", `L${entry.level + 1}`)))
+                el("div", "plbars", el("div", "plbar", el("span", "plbar__label", `${share} %`), el("span", "plbar__track", fill), el("span", "plbar__value", `L${entry.level + 1}`)))
             );
         });
 

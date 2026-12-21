@@ -280,7 +280,7 @@ export async function RenderLeaderboard(input: ILeaderboardInput, hooks: ILeader
         ctx.fillText(Fit(ctx, entry.name, slot.width - 30), center, textTop + 34);
         ctx.font = "600 19px Rajdhani";
         ctx.fillStyle = COLORS.textDim;
-        ctx.fillText(`Level ${entry.level} · ${NUMBER.format(entry.xp)} Punkte`, center, textTop + 60);
+        ctx.fillText(`Level ${entry.level} · ${NUMBER.format(entry.messages)} Nachrichten`, center, textTop + 60);
         DrawTrend(ctx, entry.trend, center + 30, textTop + 88);
     }
 
@@ -324,10 +324,10 @@ export async function RenderLeaderboard(input: ILeaderboardInput, hooks: ILeader
         ctx.fillText(String(entry.level), right - 230, y + 58);
         ctx.font = `700 25px ${font}`;
         ctx.fillStyle = COLORS.text;
-        ctx.fillText(NUMBER.format(entry.xp), right - 82, y + 38);
+        ctx.fillText(NUMBER.format(entry.messages), right - 82, y + 38);
         ctx.font = "600 15px Rajdhani";
         ctx.fillStyle = COLORS.textDim;
-        ctx.fillText("PUNKTE", right - 82, y + 60);
+        ctx.fillText("NACHRICHTEN", right - 82, y + 60);
 
         DrawTrend(ctx, entry.trend, right - 16, y + 46);
     });

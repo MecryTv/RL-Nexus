@@ -86,7 +86,7 @@ export function CountsForPoints(content: string): boolean {
     return rest.length >= MIN_CHARS;
 }
 
-export const LEVEL_PLACEHOLDER_KEYS =["user", "user.name", "user.id", "level", "level.old", "xp", "xp.next", "rank", "guild", "channel"] as const;
+export const LEVEL_PLACEHOLDER_KEYS =["user", "user.name", "user.id", "level", "level.old", "messages", "level.progress", "xp", "xp.next", "rank", "guild", "channel"] as const;
 
 /** Plan 43: Platzhalter der Boost-Ankündigung - dieselben wie BOOST_PLACEHOLDERS im Dashboard. */
 export const BOOST_PLACEHOLDER_KEYS = ["boost", "boost.factor", "boost.start", "boost.end", "boost.end.relative", "guild"] as const;
@@ -144,7 +144,7 @@ export function UpMode(settings: Pick<ILevelSettings, "upMode" | "message">): "i
 export function DefaultLevelMessage(): IMessageDoc {
     return {
         accent: LEVELS_ACCENT,
-        blocks: [{ type: "text", body: "## 🎉 Level {level}!\n{user} ist aufgestiegen, weiter so.\n-# {xp} Punkte · Platz {rank}" }],
+        blocks: [{ type: "text", body: "## 🎉 Level {level}!\n{user} ist aufgestiegen, weiter so.\n-# {messages} Nachrichten · Platz {rank}" }],
     };
 }
 
