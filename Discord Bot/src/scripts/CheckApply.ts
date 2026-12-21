@@ -14,7 +14,7 @@ import ApplyCommand from "../commands/user/Apply";
 import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, DmQuestionView, DmSummaryView, IsApplyPanel } from "../builder/ApplyView";
 import BotClient from "../client/BotClient";
-import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DECISIONS_OFF, DefaultApplySettings, DefaultForm, DefaultFormSettings, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
+import { APPLY_FLOW_PREFIX, ApplyLink, ChannelName, CooldownText, OpenText, DEFAULT_CHANNEL_NAME, DECISIONS_OFF, DECIDED_ALREADY, DefaultApplySettings, DefaultForm, DefaultFormSettings, DRAFT_TTL, MAX_CHOICES, NextQuestionId, RECEIVED, STAFF_ONLY } from "../constants/Apply";
 import { DASHBOARD_PATH } from "../constants/Dashboard";
 import { IApplyForm, IApplyQuestion, IApplySettings, IApplySubmission } from "../interfaces/services/apply/IApply";
 import { CheckDmText, DmRealign, DmStep, EntryOf, FieldText, ModalParts, ModalTitle, RestartHint, SUMMARY } from "../services/ApplyFlow";
@@ -1484,6 +1484,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
         guild,
         user: { id: DECIDER },
         member: { permissions: { has: () => true } },
+        deferReply: async () => undefined,
         reply: async (options: { content: string }) => void replies.push(options.content),
         editReply: async (options: { content: string } | string) => void replies.push(typeof options === "string" ? options : options.content),
     };
@@ -1501,6 +1502,133 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     await drop(interaction, 42);
     check("Knopf: Transcript geht nicht, Kanal bleibt", !calls.includes("delete"), calls.join(","));
     check("Knopf: und sagt warum", replies.some((reply) => reply.includes("Transcript")), replies.join(" | "));
+
+    // J-0071: Löschen scheitert, Kanal schon weg, Sperre gegen Doppeltes.
+    console.log("\n  — J-0071: Löschen und Entscheiden absichern —");
+
+    const send = async (sent: MessageCreateOptions) => ((payload = sent), calls.push("transcript"), { id: "t3" });
+    const realDelete = room.delete;
+    const realClose = room.permissionOverwrites.delete;
+    const lost = (code: number, text: string) => Object.assign(new Error(text), { code });
+
+    archive.send = send;
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    stored["message:42"] = "m9";
+    room.delete = async () => {
+        throw lost(50013, "Missing Permissions");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Delete wirft: AfterDecision wirft nicht", true),
+        (error) => check("Delete wirft: AfterDecision wirft nicht", false, String(error))
+    );
+    check("Delete wirft: Bewerber-Overwrite wird entfernt", calls.includes("close:" + USER), calls.join(","));
+    check("Delete wirft: Kanal und Karte bleiben in der Datenbank", stored["channel:42"] === "556" && stored["message:42"] === "m9");
+
+    // Auch das Entfernen des Rechts scheitert: das Recht wird verboten, nichts wirft.
+    const denied: unknown[] = [];
+
+    (room.permissionOverwrites as Record<string, unknown>).edit = async (id: string, patch: unknown) => void denied.push([id, patch]);
+    room.permissionOverwrites.delete = async () => {
+        throw lost(50013, "Missing Permissions");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Auch Overwrite-Entfernen scheitert: kein Fehler", true),
+        (error) => check("Auch Overwrite-Entfernen scheitert: kein Fehler", false, String(error))
+    );
+    check("  Ersatz: Sehen und Schreiben wird dem Bewerber verboten", JSON.stringify(denied) === JSON.stringify([[USER, { ViewChannel: false, SendMessages: false }]]), JSON.stringify(denied));
+    room.permissionOverwrites.delete = realClose;
+
+    // Unknown Channel (10003): schon weg, das gilt als gelöscht.
+    calls.length = 0;
+    room.delete = async () => {
+        throw lost(10003, "Unknown Channel");
+    };
+    await service.AfterDecision(guild, decided, settings);
+    check("Unknown Channel: gilt als gelöscht (Kanal und Karte vergessen)", stored["channel:42"] === null && stored["message:42"] === null, JSON.stringify(stored));
+    check("  und der Bewerber-Overwrite wird nicht mehr angefasst", !calls.some((call) => call.startsWith("close:")), calls.join(","));
+    room.delete = realDelete;
+
+    // DropChannel auf eine offene Bewerbung: abgelehnt, nichts gesendet, nichts gelöscht.
+    let row = { ...decided, status: "open", decidedBy: null, decidedName: null, decidedAt: null, channelId: "556", messageId: "m9" } as IApplySubmission;
+
+    loose.applySubmissions.Get = async () => row;
+    loose.applySubmissions.SetChannel = async (_id: number, channel: string | null) => void (row = { ...row, channelId: channel });
+    calls.length = 0;
+    replies.length = 0;
+    await drop(interaction, 42);
+    check("DropChannel auf offene Bewerbung: abgelehnt", calls.length === 0 && replies.some((reply) => reply.includes("noch nicht entschieden")), `${calls.join(",")} | ${replies.join(" | ")}`);
+
+    // Doppelte Entscheidung: nur eine wirkt, die zweite bekommt „schon entschieden“, ohne Aufräumen.
+    const mine = { ...form, guildId: GUILD, name: "Coach" };
+    const actor = { id: DECIDER, displayName: "Joe", permissions: { has: () => true }, guild: { id: GUILD } } as unknown as GuildMember;
+    const lonely = { ...(guild as unknown as Record<string, unknown>), members: { cache: new Map(), fetch: async () => null } } as unknown as Guild;
+    const inner = service as unknown as Record<string, unknown>;
+    // Ein früherer Test hat Decide an dieser Instanz durch eine Attrappe ersetzt: hier muss die echte laufen.
+    const keep = { refresh: inner.Refresh, decide: Object.getOwnPropertyDescriptor(service, "Decide") };
+    let wins = 0;
+
+    delete inner.Decide;
+
+    inner.Refresh = async () => undefined;
+    loose.applyForms.Get = async () => mine;
+    loose.applySubmissions.Decide = async (_id: number, patch: Record<string, unknown>) => {
+        if (row.status !== "open") return false;
+
+        wins++;
+        row = { ...row, status: patch.status as IApplySubmission["status"], decidedBy: String(patch.decidedBy), decidedName: "Joe", decidedAt: Date.now() };
+
+        return true;
+    };
+
+    try {
+        calls.length = 0;
+        const both = await Promise.allSettled([service.Decide(lonely, actor, 42, "accepted", null), service.Decide(lonely, actor, 42, "declined", null)]);
+        const failed = both.filter((one): one is PromiseRejectedResult => one.status === "rejected");
+
+        check("Doppelte Entscheidung: nur eine wirkt", wins === 1 && both.filter((one) => one.status === "fulfilled").length === 1 && row.status === "accepted", `${wins} · ${both.map((one) => one.status).join(",")}`);
+        check("  die andere: klare Meldung „schon entschieden“", failed.length === 1 && failed[0].reason instanceof ApplyError && failed[0].reason.message === DECIDED_ALREADY, String(failed[0]?.reason));
+        check("  ein Transcript, ein Löschen", calls.join(",") === "transcript,delete", calls.join(","));
+
+        // Das Lesen sah noch „offen“, das bedingte Update traf aber 0 Zeilen (anderer Prozess war schneller).
+        const winner = row;
+
+        calls.length = 0;
+        loose.applySubmissions.Get = async () => ({ ...winner, status: "open" }) as IApplySubmission;
+        await rejects("0 betroffene Zeilen: „schon entschieden“", () => service.Decide(lonely, actor, 42, "declined", null), (error) => error.message === DECIDED_ALREADY && error.status === 409);
+        check("  keine DM, kein Archiv, kein Löschen", calls.length === 0 && wins === 1, calls.join(","));
+        loose.applySubmissions.Get = async () => row;
+
+        // Entscheidung und „Kanal löschen“ von Hand gleichzeitig: ein Transcript.
+        row = { ...decided, status: "open", decidedBy: null, decidedName: null, decidedAt: null, channelId: "556", messageId: "m9" } as IApplySubmission;
+        calls.length = 0;
+        wins = 0;
+
+        let dropping: Promise<void> | null = null;
+        let sends = 0;
+
+        archive.send = async (sent: MessageCreateOptions) => {
+            // Mitten im Archivieren der Entscheidung klickt jemand „Kanal löschen“.
+            if (sends++ === 0) {
+                dropping = drop(interaction, 42);
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+
+            return send(sent);
+        };
+        replies.length = 0;
+        await service.Decide(lonely, actor, 42, "accepted", null);
+        await dropping;
+        check("Entscheiden + „Kanal löschen“ gleichzeitig: ein Transcript", calls.filter((call) => call === "transcript").length === 1 && sends === 1, `${sends} · ${calls.join(",")}`);
+        check("  und der Kanal wird einmal gelöscht", calls.filter((call) => call === "delete").length === 1, calls.join(","));
+        check("  der Knopf sagt, dass es den Kanal nicht mehr gibt", replies.some((reply) => reply.includes("nicht mehr")), replies.join(" | "));
+    } finally {
+        inner.Refresh = keep.refresh;
+        if (keep.decide) Object.defineProperty(service, "Decide", keep.decide);
+        archive.send = send;
+        room.delete = realDelete;
+        room.permissionOverwrites.delete = realClose;
+    }
 
     await rm(join(process.cwd(), "transcripts", GUILD, "apply-42"), { recursive: true, force: true });
 }
@@ -2760,8 +2888,12 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     fl.applyForms.Get = async () => store.form;
     fl.applySubmissions.Get = async () => store.row;
     fl.applySubmissions.Decide = async (_id: number, patch: Record<string, unknown>) => {
+        if (store.row.status !== "open") return false;
+
         store.decided++;
         store.row = { ...store.row, status: patch.status as IApplySubmission["status"], decidedBy: String(patch.decidedBy), decidedName: String(patch.decidedName), decidedAt: Date.now() };
+
+        return true;
     };
     fl.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback });
     privateService.Refresh = async () => undefined;

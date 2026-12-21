@@ -40,6 +40,7 @@ import {
     MAX_NOTE,
     STAFF_ONLY,
     DECISIONS_OFF,
+    DECIDED_ALREADY,
     STATUS_LABELS,
 } from "../constants/Apply";
 import {
@@ -406,6 +407,25 @@ export default class ApplyService {
        Das Panel in Discord (Plan 24)
        ---------------------------------------------------------- */
     private readonly sending = new Set<string>();
+
+    /** J-0071: Eine Schlange je Bewerbung. Entscheiden, Aufräumen und „Kanal löschen“ laufen nacheinander, nie gleichzeitig. */
+    private readonly locks = new Map<number, Promise<void>>();
+
+    private async Locked<T>(id: number, work: () => Promise<T>): Promise<T> {
+        const run = (this.locks.get(id) ?? Promise.resolve()).then(work);
+        const tail = run.then(
+            () => undefined,
+            () => undefined
+        );
+
+        this.locks.set(id, tail);
+
+        try {
+            return await run;
+        } finally {
+            if (this.locks.get(id) === tail) this.locks.delete(id);
+        }
+    }
 
     private async PanelView(guild: Guild, settings: IApplySettings): Promise<MessageCreateOptions> {
         return ApplyPanelView(guild, settings, await this.Forms(guild.id), ApplyLink(this.client.server.BaseURL, guild.id));
@@ -787,14 +807,27 @@ export default class ApplyService {
 
         if (await this.DropRoom(guild, channel, submission, settings, `Bewerbung #${submission.id} entschieden`)) return;
 
-        await channel.permissionOverwrites.delete(submission.userId, `Bewerbung #${submission.id} entschieden`);
+        // Der Kanal bleibt: Die Person muss draußen sein. Geht das Entfernen ihres Rechts schief, wird es verboten.
+        const reason = `Bewerbung #${submission.id} entschieden`;
+
+        try {
+            await channel.permissionOverwrites.delete(submission.userId, reason);
+        } catch (error) {
+            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Recht des Bewerbers ließ sich nicht entfernen: ${error instanceof Error ? error.message : String(error)}`);
+
+            try {
+                await channel.permissionOverwrites.edit(submission.userId, { ViewChannel: false, SendMessages: false }, { reason });
+            } catch (again) {
+                logger.error(`📋 Bewerbung #${submission.id} auf ${guild.id}: Bewerber ist nicht ausgesperrt: ${again instanceof Error ? again.message : String(again)}`);
+            }
+        }
     }
 
     /**
      * Den eigenen Kanal löschen (W-0047). Vorher wird das Gespräch gesichert: in
      * der Datenbank (J-0067, apply_transcripts) und, wenn ein Transcript-Kanal
-     * eingestellt ist, als HTML-Datei dorthin. Klappt das nicht, bleibt der Kanal
-     * stehen und das Ergebnis ist false - sonst wäre das Gespräch weg.
+     * eingestellt ist, als HTML-Datei dorthin. Klappt das nicht (oder das Löschen selbst),
+     * bleibt der Kanal stehen und das Ergebnis ist false. Ein schon gelöschter Kanal zählt als Erfolg.
      */
     private async DropRoom(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, settings: IApplySettings, reason: string): Promise<boolean> {
         const archived = await this.Archive(guild, channel, submission, settings.transcriptChannelId).catch((error) => {
@@ -805,9 +838,23 @@ export default class ApplyService {
 
         if (!archived) return false;
 
-        await channel.delete(reason);
-        await this.client.applySubmissions.SetChannel(submission.id, null);
-        await this.client.applySubmissions.SetMessage(submission.id, null);
+        try {
+            await channel.delete(reason);
+        } catch (error) {
+            // 10003: Unknown Channel - der Kanal ist schon weg, das Ziel ist erreicht.
+            if ((error as { code?: unknown }).code !== 10003) {
+                logger.warn(`📋 Kanal von Bewerbung #${submission.id} auf ${guild.id} ließ sich nicht löschen: ${error instanceof Error ? error.message : String(error)}`);
+
+                return false;
+            }
+        }
+
+        try {
+            await this.client.applySubmissions.SetChannel(submission.id, null);
+            await this.client.applySubmissions.SetMessage(submission.id, null);
+        } catch (error) {
+            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Kanal gelöscht, aber nicht in der Datenbank vergessen: ${error instanceof Error ? error.message : String(error)}`);
+        }
 
         return true;
     }
@@ -909,22 +956,30 @@ export default class ApplyService {
     async Decide(guild: Guild, actor: GuildMember, id: number, status: Exclude<ApplyStatus, "open">, note: unknown): Promise<IApplySubmission> {
         if (!(await this.CanReview(actor))) throw new ApplyError(STAFF_ONLY);
 
+        // J-0071: Pro Bewerbung nur einer zur Zeit - auch gegen „Kanal löschen“ von Hand.
+        return this.Locked(id, () => this.DecideLocked(guild, actor, id, status, note));
+    }
+
+    private async DecideLocked(guild: Guild, actor: GuildMember, id: number, status: Exclude<ApplyStatus, "open">, note: unknown): Promise<IApplySubmission> {
         const submission = await this.client.applySubmissions.Get(id);
 
         if (!submission || submission.guildId !== guild.id) throw new ApplyError("Diese Bewerbung gibt es nicht.");
-        if (submission.status !== "open") throw new ApplyError("Darüber ist schon entschieden.");
+        if (submission.status !== "open") throw new ApplyError(DECIDED_ALREADY, 409, "Schon entschieden");
 
         const form = await this.Form(guild.id, submission.formId);
 
         // J-0069: Für Dashboard und Knopf in Discord dieselbe Sperre - die Karte allein hält niemanden auf.
         if (!form.settings.decisions) throw new ApplyError(DECISIONS_OFF, 403, "Nur ansehen");
 
-        await this.client.applySubmissions.Decide(id, {
+        // Das Update gilt nur für offene Bewerbungen. Hat sonst jemand (anderer Prozess) schneller entschieden, passiert nichts weiter.
+        const won = await this.client.applySubmissions.Decide(id, {
             status,
             note: Text(note, MAX_NOTE) || null,
             decidedBy: actor.id,
             decidedName: actor.displayName,
         });
+
+        if (!won) throw new ApplyError(DECIDED_ALREADY, 409, "Schon entschieden");
 
         const done = (await this.client.applySubmissions.Get(id))!;
 
@@ -949,7 +1004,9 @@ export default class ApplyService {
         }
 
         await this.Refresh(guild, form, done).catch(() => undefined);
-        await this.AfterDecision(guild, done, await this.Settings(guild.id)).catch(() => undefined);
+        await this.AfterDecision(guild, done, await this.Settings(guild.id)).catch((error: unknown) => {
+            logger.warn(`📋 Bewerbung #${id} auf ${guild.id}: Aufräumen nach der Entscheidung ist gescheitert: ${error instanceof Error ? error.message : String(error)}`);
+        });
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} ${status === "accepted" ? "angenommen" : "abgelehnt"} (von ${actor.id})`);
         // Kanal und Transcript haben sich geändert: Detail und Kanal-Block laden neu.
@@ -1070,25 +1127,32 @@ export default class ApplyService {
             return;
         }
 
-        const submission = await this.client.applySubmissions.Get(id);
-        const channel = submission?.guildId === interaction.guildId && submission.channelId ? interaction.guild.channels.cache.get(submission.channelId) : null;
+        // Transcript und Löschen dauern - Discord wartet nur 3 Sekunden auf die erste Antwort.
+        await interaction.deferReply({ flags: 64 });
 
-        if (!submission || !channel) {
-            await interaction.reply({ content: "Diesen Kanal gibt es nicht mehr.", flags: 64 });
+        // J-0071: Entscheiden und Aufräumen laufen nicht gleichzeitig mit diesem Knopf - sonst gäbe es zwei Transcripts.
+        const answer = await this.Locked(id, async (): Promise<{ text: string; submission: IApplySubmission | null }> => {
+            const submission = await this.client.applySubmissions.Get(id);
 
-            return;
-        }
+            if (!submission || submission.guildId !== interaction.guildId) return { text: "Diesen Kanal gibt es nicht mehr.", submission: null };
+            if (submission.status === "open") return { text: "Über diese Bewerbung ist noch nicht entschieden. Den Kanal löscht erst die Entscheidung.", submission };
 
-        await interaction.reply({ content: "Der Kanal wird gelöscht.", flags: 64 });
+            const channel = submission.channelId ? interaction.guild.channels.cache.get(submission.channelId) : null;
 
-        const dropped = await this.DropRoom(interaction.guild, channel, submission, await this.Settings(interaction.guildId), `Bewerbung #${id}: Kanal gelöscht von ${interaction.user.id}`).catch(() => null);
+            if (!channel) return { text: "Diesen Kanal gibt es nicht mehr.", submission };
 
-        this.Notify(interaction.guildId, "changed", submission);
+            const dropped = await this.DropRoom(interaction.guild, channel, submission, await this.Settings(interaction.guildId), `Bewerbung #${id}: Kanal gelöscht von ${interaction.user.id}`).catch(() => null);
 
-        if (dropped === false) {
-            await interaction.editReply({ content: "Das Transcript ließ sich nicht senden, deshalb bleibt der Kanal. Darf ich im Transcript-Kanal schreiben und Dateien anhängen?" }).catch(() => undefined);
-        } else if (dropped === null) {
-            await interaction.editReply({ content: "Den Kanal konnte ich nicht löschen. Mir fehlt wohl „Kanäle verwalten“." }).catch(() => undefined);
-        }
+            if (dropped === true) return { text: "Der Kanal ist gelöscht.", submission };
+
+            return {
+                text: "Das Transcript oder das Löschen ging nicht, deshalb bleibt der Kanal. Darf ich im Transcript-Kanal schreiben und Dateien anhängen, und habe ich „Kanäle verwalten“?",
+                submission,
+            };
+        });
+
+        await interaction.editReply({ content: answer.text }).catch(() => undefined);
+
+        if (answer.submission) this.Notify(interaction.guildId, "changed", answer.submission);
     }
 }
