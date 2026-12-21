@@ -402,22 +402,20 @@ ${inbox()}`
 
 // ================= Entwurf B2: B, kombiniert mit der aktuellen großen Seite =================
 const rank = `<section class="apd__panel" id="rang" data-sec="rank">
-  <h2 class="apd__h">${ic("gamepad")}<span>Rang und Spielerdaten</span><small>Prime · Abruf 21.12.2026, 07:52</small></h2>
-  <div class="apd__chips">${pillTone("ok", "check", "Aus Tracker-Link: Nordlicht_RL")}<span class="pill appill">Epic</span><span class="pill appill">Reward-Level 142</span><span class="apd__sp"></span><button class="btn btn--quiet snitem__edit">${ic("refresh")}Neu abrufen</button></div>
+  <h2 class="apd__h">${ic("gamepad")}<span>Rang</span></h2>
   <div class="apd__rkgrid">
     <div class="apd__rk"><span class="lbl">Duel · 1v1</span><b class="apd__rkt">Platinum II</b><span class="apd__rkd">Division III</span><div class="apd__bar"><i style="width:41%"></i></div><div class="apd__rkm"><span class="mono">782 MMR</span><span>214 Spiele</span><span class="apd__up">▲ 2 Siege</span></div></div>
     <div class="apd__rk"><span class="lbl">Doubles · 2v2</span><b class="apd__rkt">Diamond I</b><span class="apd__rkd">Division II</span><div class="apd__bar"><i style="width:53%"></i></div><div class="apd__rkm"><span class="mono">1015 MMR</span><span>388 Spiele</span><span class="apd__dn">▼ 1 Niederl.</span></div></div>
     <div class="apd__rk is-best"><span class="lbl">Standard · 3v3</span><b class="apd__rkt">Diamond II</b><span class="apd__rkd">Division I</span><div class="apd__bar"><i style="width:62%"></i></div><div class="apd__rkm"><span class="mono">1187 MMR</span><span>902 Spiele</span><span class="apd__up">▲ 4 Siege</span></div></div>
   </div>
-  <div class="apd__club"><span class="lbl">Ingame-Club</span><b>NORDWIND [NWD]</b><span>6 Mitglieder · Ø 1 090 MMR · Spieler ist Mitglied</span></div>
 </section>`;
-const tracker = `<div class="apd__qa"><span class="lbl">Tracker-Link</span><div class="apd__trk">${ic("link")}<div><b>Tracker-Link erkannt ${pillTone("ok", "check", "Epic: Nordlicht_RL")}</b><span class="apd__trkurl">rocketleague.tracker.network/rocket-league/profile/epic/Nordlicht_RL/overview</span><small>Die Ränge unten kommen direkt von Prime, nicht aus dem Tracker.</small></div><a class="btn btn--quiet snitem__edit" href="#rang">Zu den Rängen</a></div></div>`;
+const tracker = `<div class="apd__qa"><span class="lbl">Tracker-Link</span><div class="apd__trk">${ic("link")}<div><b>Tracker-Link erkannt ${pillTone("ok", "check", "Epic: Nordlicht_RL")}</b><span class="apd__trkurl">rocketleague.tracker.network/rocket-league/profile/epic/Nordlicht_RL/overview</span><small>Die Ränge stehen im Block „Rang“.</small></div><a class="btn btn--quiet snitem__edit" href="#rang">Zu den Rängen</a></div></div>`;
 const bannerMod = `<div class="apd__banner is-warn" role="status">${ic("warn")}<span><b>Offene Mod-Fälle (2) und Konto erst 12 Tage alt.</b> Vor der Entscheidung das Profil prüfen.</span><a href="#">Zum Fall</a></div>`;
 const answersFull = answers().replace("</section>", `${tracker}</section>`);
 
 const B2 = page(
   "Entwurf B2 · Kanal neben der Entscheidung, auf der aktuellen großen Seite",
-  `<div class="mk-note"><b>B, kombiniert mit der aktuellen großen Seite.</b> Unverändert aus der heutigen Seite: Kopf, sechs Kennzahlen, Warnband, Antworten mit Tracker-Link, Rang und Spielerdaten (Prime), Verlauf, Profil rechts, Entscheidungskarte. Neu: Der Kanal steht als erster Block der linken Spalte (live, mit Schreibfeld). Die Entscheidung sitzt oben in der rechten Spalte, über dem Profil, und bleibt beim Lesen des Kanals im Blick (sticky). Nichts wurde gekürzt oder eingeklappt.</div>`,
+  `<div class="mk-note"><b>B, kombiniert mit der aktuellen großen Seite.</b> Unverändert aus der heutigen Seite: Kopf, sechs Kennzahlen, Warnband, Antworten mit Tracker-Link, Rang, Verlauf, Profil rechts, Entscheidungskarte. Neu: Der Kanal steht als erster Block der linken Spalte (live, mit Schreibfeld). Die Entscheidung sitzt oben in der rechten Spalte, über dem Profil, und bleibt beim Lesen des Kanals im Blick (sticky). Nichts wurde gekürzt oder eingeklappt.</div>`,
   `${head()}
 <div class="apd" style="margin-top:14px"><div class="apd__cols"><div class="apd__left">
 ${kps}
@@ -443,7 +441,8 @@ ${switches((c) => c)}
 <div class="mk-sec">Live-Posteingang (Skizze)</div>
 ${inbox()}`
 );
-writeFileSync(join(HERE, "entwurf-b2.html"), B2);
+const b2 = B2.replaceAll("Rang (Prime)", "Rang").replaceAll("Passt zu Prime: Diamond II", "Passt zum Rang: Diamond II").replaceAll("Passt zu Prime", "Passt zum Rang").replaceAll("Rang und Spielerdaten (Prime)", "Rang").replaceAll("Rang und Spielerdaten", "Rang");
+writeFileSync(join(HERE, "entwurf-b2.html"), b2);
 writeFileSync(join(HERE, "entwurf-a.html"), A);
 writeFileSync(join(HERE, "entwurf-b.html"), B);
 writeFileSync(join(HERE, "entwurf-c.html"), C);
