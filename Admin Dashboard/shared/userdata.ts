@@ -124,6 +124,7 @@ export const USERDATA_AREAS: readonly IUserdataAreaDef[] = [
         icon: "file-text",
         sources: [
             { table: "apply_submissions", column: "user_id", role: "person", guild: G, time: ms("created_at"), label: "CONCAT('Bewerbung · ', status)", name: "user_name", words: true },
+            { table: "apply_transcripts", column: "opener_id", role: "person", guild: G, time: ms("closed_at"), label: "CONCAT('Kanal-Verlauf von Bewerbung ', submission_id)", name: "opener_name", packed: ["data"] },
             { table: "lft_requests", column: "user_id", role: "person", guild: G, time: ms("created_at"), label: "title", name: "user_name" },
             { table: "staff_grants", column: "staff_id", role: "person", guild: G, time: ms("created_at"), label: `CONCAT('Staff-Freigabe · ', ${text("status")})`, words: true },
         ],
@@ -305,6 +306,7 @@ export const USERDATA_AREAS: readonly IUserdataAreaDef[] = [
             { table: "tickets", column: "notes", role: "json", guild: G, time: "created_at", label: "CONCAT('Notiz in Ticket ', number)" },
             { table: "tickets", column: "anonymous", role: "json", guild: G, time: "created_at", label: "CONCAT('Ticket ', number, ' anonym beantwortet')" },
             { table: "ticket_transcripts", column: "meta", role: "json", guild: G, time: "created_at", label: "CONCAT('Im Verlauf von Ticket ', number)" },
+            { table: "apply_transcripts", column: "meta", role: "json", guild: G, time: ms("closed_at"), label: "CONCAT('Im Kanal-Verlauf von Bewerbung ', submission_id)" },
             { table: "mod_cases", column: "notes", role: "json", guild: G, time: ms("created_at"), label: "CONCAT('Notiz zu Fall ', number)" },
             { table: "staff_grants", column: "data", role: "json", guild: G, time: ms("created_at"), label: "'Bei einer Staff-Freigabe gefragt'" },
         ],

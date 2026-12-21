@@ -204,3 +204,14 @@ npm run check:apply   # Formular saeubern, Antworten pruefen, Karte, Panel, Fens
 ```
 
 Ob die DM wirklich ankommt, ob Fenster und Knöpfe in Discord so aussehen wie gedacht, sieht nur ein echter Server — wer dem Bot das Schreiben verbietet, bekommt keine.
+
+## Liste, Detail und Rang-Karte (J-0067)
+
+Der Vertrag mit allen Parametern und Antwortformen steht als Typen in `src/interfaces/services/apply/IApplyApi.ts`.
+
+- `GET /dashboard/api/guild/:id/apply` — Liste mit Suche (`q`: Name, Discord-ID, U-Code, `#Nr`, Antworten, Epic-Name), `status` (auch `all`; `denied`/`pending` gelten als `declined`/`open`), `form`, `from`/`to`/`days`, `reviewer`, `hint`, `sort`. Je Zeile `info` (Rang, Teams, offene Mod-Fälle, frühere Ablehnungen) in einem gebündelten Abruf, dazu `counts` und `stats`.
+- `GET .../apply/:sub` — eine Bewerbung mit Antworten, Entscheidung, Verlauf, Nutzerprofil und Transcript-Angaben.
+- `GET .../apply/:sub/rank` — die Rang-Karte über Prime, getrennt geladen (Zustände `loading`, `ok`, `not_found`, `prime_down`, `denied`, `no_link`). Aus den Antworten wird nur der Epic-Name gelesen (Tracker-Link nur von `rocketleague.tracker.network` und `tracker.gg`); gefragt wird immer Prime unter seiner festen Adresse.
+- `GET .../apply/:sub/transcript[/<datei>]` — das gespeicherte Transcript als HTML (`?embed=1`, `?download=1`, `?format=json`) und seine gesicherten Anhänge.
+
+Das Transcript eines Bewerbungskanals landet beim Löschen in `apply_transcripts` (Migration `068`), die Anhänge unter `transcripts/<server>/apply-<nr>/`. Das Discord-Log bleibt wie bisher. Ist kein Transcript-Kanal eingestellt und das Speichern scheitert, bleibt der Kanal stehen.
