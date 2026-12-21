@@ -137,7 +137,13 @@ export default class DashboardApiApply extends Route {
             case "logthread":
                 onlyManage();
 
-                return { ok: true, thread: await CreateLogThread(guild, body.forumId, "Bewerbungen", "📋 Hier landen die Transcripts der Bewerbungen.") };
+            {
+                const thread = await CreateLogThread(guild, body.forumId, "Bewerbungen", "📋 Hier landen die Transcripts der Bewerbungen.");
+
+                service.NotifySettings(guild.id);
+
+                return { ok: true, thread };
+            }
 
             // Gesendet wird sofort, nicht erst mit Speichern - wie beim Ticket-Panel.
             case "panel":

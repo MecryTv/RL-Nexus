@@ -202,9 +202,25 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         const changed =
             next.decision.status !== before.decision.status || next.decision.at !== before.decision.at || next.decision.by !== before.decision.by || next.decisions !== before.decisions || next.decision.note !== before.decision.note;
 
+        // J-0071: Kanal gelöscht, Transcript gesichert: nur Kanal-Block und Verlauf neu zeichnen, die Notiz im Schreibfeld bleibt.
+        const channelMoved =
+            next.channel.kind !== before.channel.kind ||
+            next.channel.channelName !== before.channel.channelName ||
+            next.channel.writable !== before.channel.writable ||
+            next.transcript.state !== before.transcript.state ||
+            next.history.length !== before.history.length;
+
         data = next;
 
-        if (!changed) return;
+        if (!changed) {
+            if (channelMoved) {
+                paintHistory();
+                paintTranscript();
+                status.textContent = next.channel.kind !== before.channel.kind ? "Der Kanal ist gelöscht, das Transcript ist gesichert." : "Die Bewerbung wurde aktualisiert.";
+            }
+
+            return;
+        }
 
         // Hat jemand anderes entschieden, während diese Seite offen war, sagt das Banner es.
         if (before.decision.status === "open" && next.decision.status !== "open" && !decidedHere) conflict = true;

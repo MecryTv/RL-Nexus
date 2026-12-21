@@ -89,9 +89,6 @@ export interface IApplyPanel {
 /** Wo die Karte landet (Plan 30): im Sammelkanal wie bisher oder in einem eigenen Kanal je Bewerbung. */
 export type ApplyTarget = "shared" | "channel";
 
-/** Was nach der Entscheidung mit dem eigenen Kanal passiert. */
-export type AfterDecision = "delete" | "close" | "keep";
-
 /** Was im Modul gilt - eine Zeile je Server in module_settings. */
 export interface IApplySettings {
     /** Wo man sich bewirbt. Gilt für alle Formulare. */
@@ -109,7 +106,6 @@ export interface IApplySettings {
     categoryId: string | null;
     /** Name des eigenen Kanals mit {user}, {nummer} und {formular}. */
     channelName: string;
-    afterDecision: AfterDecision;
     /** Vor dem Löschen kommt der eigene Kanal als HTML-Datei hierhin (W-0047). null: kein Transcript. */
     transcriptChannelId: string | null;
     /** W-0083: Wer sich zum Testen beliebig oft bewerben darf - ohne „läuft noch“, Pause und „schon angenommen“. */

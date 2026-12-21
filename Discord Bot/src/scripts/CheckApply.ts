@@ -289,12 +289,16 @@ async function checkCloseWarning(): Promise<void> {
     loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => fallback;
     loose.moduleSettings.Save = async () => undefined;
 
-    const close = { target: "channel", afterDecision: "close" };
-    const noRoles = await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), close);
+    // J-0071: Der Kanal wird immer gelöscht - „Rollen verwalten“ ist dafür nicht nötig, „Kanäle verwalten“ schon. Alte Werte stören nicht.
+    const legacy = { target: "channel", afterDecision: "close" };
 
-    check("Schließen ohne „Rollen verwalten“: Warnung", noRoles.warning?.includes("Rollen verwalten") === true, String(noRoles.warning));
-    check("Mit allen Rechten: keine Warnung", (await service.SaveSettings(guild(null), close)).warning === null);
-    check("Löschen braucht „Rollen verwalten“ nicht", (await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), { target: "channel", afterDecision: "delete" })).warning === null);
+    check("Alter Wert „close“: keine Warnung zu Rollen", (await service.SaveSettings(guild(PermissionFlagsBits.ManageRoles), legacy)).warning === null);
+    check("Mit allen Rechten: keine Warnung", (await service.SaveSettings(guild(null), legacy)).warning === null);
+    check("Ohne „Kanäle verwalten“: Warnung", (await service.SaveSettings(guild(PermissionFlagsBits.ManageChannels), legacy)).warning?.includes("Kanäle verwalten") === true);
+
+    const saved = await service.SaveSettings(guild(null), { target: "channel", afterDecision: "keep" });
+
+    check("Alter Wert wird nicht mehr gespeichert", !("afterDecision" in saved.settings));
 }
 
 /** Plan 30: Wo die Karte landet - Sammelkanal oder eigener Kanal je Bewerbung. */
@@ -305,14 +309,14 @@ function checkChannelSettings(client: BotClient): void {
     const service = client.applyService;
     const defaults = DefaultApplySettings();
 
-    check("Ab Werk Sammelkanal wie bisher", defaults.target === "shared" && defaults.afterDecision === "close");
+    check("Ab Werk Sammelkanal wie bisher", defaults.target === "shared" && !("afterDecision" in defaults));
 
     const clean = service.CleanSettings(guild, { target: "channel", categoryId: VOICE, channelName: "  ", afterDecision: "boom" }, defaults);
 
     check("Kanal-Modus wird übernommen", clean.target === "channel");
     check("Ein Sprachkanal ist keine Kategorie", clean.categoryId === null);
     check("Leerer Name: Vorgabe", clean.channelName === DEFAULT_CHANNEL_NAME);
-    check("Unbekannte Wahl: bleibt wie vorher", clean.afterDecision === "close");
+    check("Alter Wert afterDecision wird ignoriert", !("afterDecision" in clean));
     check("Kategorie wird übernommen", service.CleanSettings(guild, { categoryId: CATEGORY }, defaults).categoryId === CATEGORY);
     check("Ohne Angabe bleibt die Kategorie", service.CleanSettings(guild, {}, { ...defaults, categoryId: CATEGORY }).categoryId === CATEGORY);
     check("Ab Werk kein Transcript-Kanal", defaults.transcriptChannelId === null);
@@ -1232,12 +1236,14 @@ async function checkChannelFlow(form: IApplyForm): Promise<void> {
     };
     const withRoom = { ...guild, iconURL: () => null, members: { cache: new Map(), fetch: async () => null }, channels: { cache: new Map<string, unknown>([["555", room]]) } } as unknown as Guild;
 
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "keep" });
-    check("Offen lassen: nichts passiert", calls.length === 0);
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "close" });
-    check("Schließen nimmt den Bewerber raus", calls.includes(`close:${USER}`) && !calls.includes("delete"));
-    await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "delete" });
-    check("Löschen löscht den Kanal", calls.includes("delete") && stored["channel:8"] === null);
+    // J-0071: Egal, was früher gespeichert war - der Kanal wird immer gelöscht.
+    for (const old of ["keep", "close", "delete"]) {
+        calls.length = 0;
+        stored["channel:8"] = "555";
+        await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: old } as unknown as IApplySettings);
+        check(`Alter Wert „${old}“: Kanal wird gelöscht`, calls.includes("delete") && !calls.some((call) => call.startsWith("close:")) && stored["channel:8"] === null);
+    }
+
     check("Löschen vergisst auch die Karte darin", stored["message:8"] === null);
 }
 
@@ -1358,7 +1364,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     // Das Bild kommt aus dem Speicher statt von Discord.
     globalThis.fetch = (async (url: string) => (downloads.push(String(url)), new Response(new Uint8Array([137, 80, 78, 71])))) as typeof fetch;
 
-    const settings = { ...DefaultApplySettings(), target: "channel" as const, afterDecision: "delete" as const, transcriptChannelId: ARCHIVE };
+    const settings = { ...DefaultApplySettings(), target: "channel" as const, transcriptChannelId: ARCHIVE };
 
     try {
         await service.AfterDecision(guild, decided, settings);
@@ -1470,7 +1476,7 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     // Der Knopf „Kanal löschen“ an der Karte.
     archive.send = async (sent: MessageCreateOptions) => ((payload = sent), calls.push("transcript"), { id: "t2" });
     loose.applySubmissions.Get = async () => decided;
-    loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback, target: "channel", afterDecision: "close", transcriptChannelId: ARCHIVE });
+    loose.moduleSettings.Of = async (_guild: string, _module: string, fallback: object) => ({ ...fallback, target: "channel", transcriptChannelId: ARCHIVE });
 
     const replies: string[] = [];
     const interaction = {
@@ -2829,9 +2835,20 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     here.length = 0;
     store.form = on;
     store.row = { ...open, id: 72 };
+    // J-0071: „decided“ geht sofort nach dem Speichern, vor Rolle, DM und Aufräumen; danach kommt „changed“ (Kanal, Transcript).
+    const realAfter = privateService.AfterDecision;
+    let heardBeforeCleanup = -1;
+
+    privateService.AfterDecision = async (...args: unknown[]) => {
+        heardBeforeCleanup = here.length;
+
+        return (realAfter as (...rest: unknown[]) => Promise<void>).apply(svc, args);
+    };
     await svc.Decide(decideGuild, actor, 72, "declined", "Passt nicht").catch((error) => check("Decide für die Meldung", false, String(error)));
-    check("Entscheidung: Meldung „decided“ mit Status", here.length === 1 && here[0].data.event === "decided" && here[0].data.id === 72 && here[0].data.status === "declined", JSON.stringify(here));
-    check("Eine Meldung enthält nur Nummer, Formular und Status - keine Namen, Antworten oder Notizen", Object.keys(here[0]?.data ?? {}).sort().join(",") === "event,formId,id,status", JSON.stringify(here[0]?.data));
+    privateService.AfterDecision = realAfter;
+    check("Entscheidung: Meldung „decided“ mit Status zuerst, danach „changed“", here.length === 2 && here[0].data.event === "decided" && here[0].data.id === 72 && here[0].data.status === "declined" && here[1].data.event === "changed" && here[1].data.id === 72, JSON.stringify(here));
+    check("Entscheidung: „decided“ liegt vor dem Aufräumen", heardBeforeCleanup === 1, String(heardBeforeCleanup));
+    check("Eine Meldung enthält nur Nummer, Formular und Status - keine Namen, Antworten oder Notizen", Object.keys(here[0]?.data ?? {}).sort().join(",") === "event,formId,id,status" && Object.keys(here[1]?.data ?? {}).sort().join(",") === "event,formId,id,status", JSON.stringify(here));
 
     here.length = 0;
     await rejects("Entscheidung bei „nur ansehen“ meldet nichts", async () => {
@@ -2858,6 +2875,18 @@ async function checkJ0069(client: BotClient, form: IApplyForm): Promise<void> {
     here.length = 0;
     await svc.SaveForm(guildWithRoles(decideGuild), 7, { settings: { decisions: false } }, actor).catch((error) => check("SaveForm für die Meldung", false, String(error)));
     check("Formular geändert: Meldung „changed“ mit Nummer 0 und Formular", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0 && here[0].data.formId === 7, JSON.stringify(here));
+
+    // J-0071: Einstellungen, Panel, Forum-Beitrag und neues Formular melden sich ebenfalls.
+    const stubGuild = guildWithRoles(decideGuild);
+
+    fl.moduleSettings.Save = async () => undefined;
+    here.length = 0;
+    await svc.SaveSettings(stubGuild, { open: false }).catch((error) => check("SaveSettings für die Meldung", false, String(error)));
+    check("Einstellungen gespeichert: Meldung „changed“ mit Nummer 0", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0, JSON.stringify(here));
+
+    here.length = 0;
+    svc.NotifySettings(GUILD);
+    check("Forum-Beitrag (logthread): Meldung „changed“ mit Nummer 0", here.length === 1 && here[0].data.event === "changed" && here[0].data.id === 0, JSON.stringify(here));
 
     check("Eine andere Guild hört nichts mit", elsewhere.length === 0, JSON.stringify(elsewhere));
     check("Der allgemeine Puls des Servers hört keine Bewerbungen", team.length === 0, JSON.stringify(team));

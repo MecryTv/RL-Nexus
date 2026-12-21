@@ -19,7 +19,6 @@ import { ModuleValue } from "../utils/moduleFlags";
 import type { ApplyEvent } from "./PulseService";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, IsApplyPanel } from "../builder/ApplyView";
 import {
-    AFTER_DECISIONS,
     APPLY_MODES,
     APPLY_MODULE,
     APPLY_TARGETS,
@@ -44,7 +43,6 @@ import {
     STATUS_LABELS,
 } from "../constants/Apply";
 import {
-    AfterDecision,
     ApplyMode,
     ApplyStatus,
     ApplyTarget,
@@ -199,7 +197,6 @@ export default class ApplyService {
                       ? raw.categoryId
                       : null,
             channelName: raw.channelName === undefined ? previous.channelName : Text(raw.channelName, MAX_CHANNEL_NAME) || DEFAULT_CHANNEL_NAME,
-            afterDecision: AFTER_DECISIONS.includes(raw.afterDecision as AfterDecision) ? (raw.afterDecision as AfterDecision) : previous.afterDecision,
             transcriptChannelId:
                 raw.transcriptChannelId === undefined
                     ? previous.transcriptChannelId
@@ -219,16 +216,16 @@ export default class ApplyService {
 
         await this.client.moduleSettings.Save(guild.id, APPLY_MODULE, settings);
         await this.RefreshPanel(guild).catch(() => undefined);
+        // J-0071: Id 0 - die Einstellungen haben sich geändert, nicht eine Bewerbung.
+        this.Notify(guild.id, "changed", { id: 0, formId: 0 });
 
         const can = (flag: bigint): boolean => Boolean(guild.members.me?.permissions.has(flag));
         const warning =
             settings.target !== "channel"
                 ? null
                 : !can(PermissionFlagsBits.ManageChannels)
-                  ? "Mir fehlt „Kanäle verwalten“. Bis das da ist, landen die Karten im Sammelkanal."
-                  : settings.afterDecision === "close" && !can(PermissionFlagsBits.ManageRoles)
-                    ? "Mir fehlt „Rollen verwalten“. Ohne kann ich die Person nach der Entscheidung nicht aus ihrem Kanal nehmen."
-                    : null;
+                  ? "Mir fehlt „Kanäle verwalten“. Bis das da ist, landen die Karten im Sammelkanal und der Kanal lässt sich nach der Entscheidung nicht löschen."
+                  : null;
 
         return { settings, warning };
     }
@@ -366,6 +363,7 @@ export default class ApplyService {
 
         logger.user(`📋 Bewerbungs-Formular "${form.name}" auf ${guild.id} angelegt (von ${member.id})`);
         await this.RefreshPanel(guild).catch(() => undefined);
+        this.Notify(guild.id, "changed", { id: 0, formId: form.id });
 
         return form;
     }
@@ -492,6 +490,7 @@ export default class ApplyService {
 
         await this.SavePanel(guild.id, panel);
         logger.user(`📋 Bewerbungs-Panel auf ${guild.id} in ${channelId}`);
+        this.Notify(guild.id, "changed", { id: 0, formId: 0 });
 
         return { url: message.url, panel };
     }
@@ -633,6 +632,11 @@ export default class ApplyService {
         return group === "developer" || group === "devtester";
     }
 
+    /** J-0071: Für Schreibaktionen außerhalb des Dienstes (etwa den neuen Forum-Beitrag): Einstellungen haben sich geändert. */
+    NotifySettings(guildId: string): void {
+        this.Notify(guildId, "changed", { id: 0, formId: 0 });
+    }
+
     /** J-0069: Sagt offenen Dashboards, dass sich bei den Bewerbungen etwas getan hat (nur Nummern, siehe PulseService). */
     private Notify(guildId: string, event: ApplyEvent, submission: Pick<IApplySubmission, "id" | "formId"> & { status?: string }): void {
         try {
@@ -770,18 +774,18 @@ export default class ApplyService {
     }
 
     /**
-     * Was nach der Entscheidung mit dem eigenen Kanal passiert (Plan 30):
-     * löschen, für den Bewerber schließen oder stehen lassen.
+     * Was nach der Entscheidung mit dem eigenen Kanal passiert (J-0071): immer
+     * mit Transcript löschen. Ging das Transcript nicht, bleibt der Kanal und
+     * die Person wird ausgesperrt; „Kanal löschen“ an der Karte bleibt der Handweg.
      */
     async AfterDecision(guild: Guild, submission: IApplySubmission, settings: IApplySettings): Promise<void> {
-        if (!submission.channelId || settings.afterDecision === "keep") return;
+        if (!submission.channelId) return;
 
         const channel = guild.channels.cache.get(submission.channelId);
 
         if (!channel || !("permissionOverwrites" in channel)) return;
 
-        // Ging das Transcript nicht, bleibt der Kanal - dann wenigstens wie „schließen“.
-        if (settings.afterDecision === "delete" && (await this.DropRoom(guild, channel, submission, settings, `Bewerbung #${submission.id} entschieden`))) return;
+        if (await this.DropRoom(guild, channel, submission, settings, `Bewerbung #${submission.id} entschieden`)) return;
 
         await channel.permissionOverwrites.delete(submission.userId, `Bewerbung #${submission.id} entschieden`);
     }
@@ -923,6 +927,10 @@ export default class ApplyService {
         });
 
         const done = (await this.client.applySubmissions.Get(id))!;
+
+        // J-0071: Das Dashboard sieht die Entscheidung sofort, vor Rolle, DM und Aufräumen.
+        this.Notify(guild.id, "decided", done);
+
         const member = guild.members.cache.get(submission.userId) ?? (await guild.members.fetch(submission.userId).catch(() => null));
 
         if (status === "accepted" && form.settings.acceptRole && member) {
@@ -944,7 +952,8 @@ export default class ApplyService {
         await this.AfterDecision(guild, done, await this.Settings(guild.id)).catch(() => undefined);
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} ${status === "accepted" ? "angenommen" : "abgelehnt"} (von ${actor.id})`);
-        this.Notify(guild.id, "decided", done);
+        // Kanal und Transcript haben sich geändert: Detail und Kanal-Block laden neu.
+        this.Notify(guild.id, "changed", done);
 
         return done;
     }
@@ -1073,6 +1082,8 @@ export default class ApplyService {
         await interaction.reply({ content: "Der Kanal wird gelöscht.", flags: 64 });
 
         const dropped = await this.DropRoom(interaction.guild, channel, submission, await this.Settings(interaction.guildId), `Bewerbung #${id}: Kanal gelöscht von ${interaction.user.id}`).catch(() => null);
+
+        this.Notify(interaction.guildId, "changed", submission);
 
         if (dropped === false) {
             await interaction.editReply({ content: "Das Transcript ließ sich nicht senden, deshalb bleibt der Kanal. Darf ich im Transcript-Kanal schreiben und Dateien anhängen?" }).catch(() => undefined);

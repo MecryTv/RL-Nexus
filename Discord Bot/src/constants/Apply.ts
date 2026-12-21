@@ -1,6 +1,6 @@
 import { DASHBOARD_PATH } from "./Dashboard";
 import { ApplyHint, ApplyListStatus, ApplySort } from "../interfaces/services/apply/IApplyApi";
-import { AfterDecision, ApplyMode, ApplyStatus, ApplyTarget, IApplyForm, IApplyQuestion, IApplySettings, IFormSettings, QuestionKind } from "../interfaces/services/apply/IApply";
+import { ApplyMode, ApplyStatus, ApplyTarget, IApplyForm, IApplyQuestion, IApplySettings, IFormSettings, QuestionKind } from "../interfaces/services/apply/IApply";
 
 /**
  * Apply System: Grenzen, Vorgaben und die Beschriftungen. Siehe docs/Apply.md.
@@ -94,7 +94,6 @@ export function DefaultFormSettings(): IFormSettings {
 export const DECISIONS_OFF = "Bei diesem Formular wird hier nicht angenommen oder abgelehnt. Die Bewerbungen sind nur zum Ansehen da.";
 
 export const APPLY_TARGETS: readonly ApplyTarget[] = ["shared", "channel"];
-export const AFTER_DECISIONS: readonly AfterDecision[] = ["delete", "close", "keep"];
 
 /** So heißt ein eigener Kanal, wenn der Server nichts anderes einstellt. */
 export const DEFAULT_CHANNEL_NAME = "bewerbung-{user}";
@@ -112,7 +111,6 @@ export function DefaultApplySettings(): IApplySettings {
         target: "shared",
         categoryId: null,
         channelName: DEFAULT_CHANNEL_NAME,
-        afterDecision: "close",
         transcriptChannelId: null,
         testerId: null,
     };
