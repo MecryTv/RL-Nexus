@@ -1505,83 +1505,113 @@ try {
             }
         });
 
-        await check("Löschung (J-0067): Anhang-Liste bleibt bei Teilerfolg stehen, kaputte Zeile hält die Runde nicht auf, Erfolg leert die Spalte", async () => {
-            const FILER = "9999999999999999970";
-            const BROKEN = "9999999999999999969";
-            const folder = (submissionId: number) => ({ guildId: ERASE_GUILD, submissionId });
-            const mk = async (userId: string, raw: string): Promise<number> => {
-                const planned = await planDeletion({ userId, userName: "check Anhang", dueAt: later(), reason: "check:db", by: { id: USERS.admin, name: "nutzer1" } });
+        await check("Löschung (J-0067): Spalte userdata_deletions.apply_files aus Migration 033 existiert", async () => {
+            const rows = await query<{ n: number }[]>("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'userdata_deletions' AND COLUMN_NAME = 'apply_files'");
 
-                await query("UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [raw, planned.id]);
+            assert.equal(Number(rows[0].n), 1, "Spalte apply_files fehlt, Migration 033 nicht eingespielt");
+        });
 
-                return planned.id;
-            };
-            const column = async (id: number): Promise<string | null> => (await query<{ apply_files: string | null }[]>("SELECT apply_files FROM userdata_deletions WHERE id = ?", [id]))[0].apply_files;
+        // Jeder Fall bekommt eine eigene Person (offene Löschung je Person ist einmalig) und räumt selbst auf.
+        const APPLY = {
+            partial: "9999999999999999960",
+            down: "9999999999999999961",
+            broken: "9999999999999999962",
+            good: "9999999999999999963",
+            gone: "9999999999999999964",
+            big: "9999999999999999965",
+        };
+        const applyFolder = (submissionId: number) => ({ guildId: ERASE_GUILD, submissionId });
+        const applyColumn = async (id: number): Promise<string | null> => (await query<{ apply_files: string | null }[]>("SELECT apply_files FROM userdata_deletions WHERE id = ?", [id]))[0].apply_files;
+        const applyMake = async (userId: string, raw: string): Promise<number> => {
+            const planned = await planDeletion({ userId, userName: "check Anhang", dueAt: later(), reason: "check:db", by: { id: USERS.admin, name: "nutzer1" } });
+
+            await query("UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [raw, planned.id]);
+
+            return planned.id;
+        };
+        /** Bot nachgestellt: lebende Bewerbungen werden übersprungen, down antwortet 503. Räumt die Löschungen der Personen am Ende weg. */
+        const withApplyBot = async (users: string[], run: (bot: { sizes: number[]; warned: string[]; alive: Set<number>; down: boolean }) => Promise<void>): Promise<void> => {
             const real = globalThis.fetch;
-            const sizes: number[] = [];
-            let alive = new Set<number>([2]);
-            let down = false;
-            const warned: string[] = [];
             const warn = console.warn;
+            const bot = { sizes: [] as number[], warned: [] as string[], alive: new Set<number>(), down: false };
 
             globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
                 const { folders } = JSON.parse(String(init?.body)) as { folders: { guildId: string; submissionId: number }[] };
 
-                sizes.push(folders.length);
+                bot.sizes.push(folders.length);
 
-                if (down) return new Response("{}", { status: 503 });
+                if (bot.down) return new Response("{}", { status: 503 });
 
-                return new Response(JSON.stringify({ removed: folders.filter((entry) => !alive.has(entry.submissionId)).length, skipped: folders.filter((entry) => alive.has(entry.submissionId)) }), { status: 200, headers: { "Content-Type": "application/json" } });
+                return new Response(JSON.stringify({ removed: folders.filter((entry) => !bot.alive.has(entry.submissionId)).length, skipped: folders.filter((entry) => bot.alive.has(entry.submissionId)) }), { status: 200, headers: { "Content-Type": "application/json" } });
             }) as typeof fetch;
-            console.warn = (...args: unknown[]) => void warned.push(args.join(" "));
-
-            const ids: number[] = [];
+            console.warn = (...args: unknown[]) => void bot.warned.push(args.join(" "));
 
             try {
-                // Teilerfolg: Nr. 2 lebt beim Bot noch, 1 und 3 sind weg.
-                const partial = await mk(FILER, JSON.stringify([folder(1), folder(2), folder(3)]));
-
-                ids.push(partial);
-                assert.equal(await dropApplyFiles(config, partial, USERS.admin), false);
-                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)], "nur der übersprungene Ordner bleibt");
-
-                // Bot nicht erreichbar: alles bleibt.
-                down = true;
-                assert.equal(await dropApplyFiles(config, partial, USERS.admin), false);
-                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)]);
-                down = false;
-
-                // Eine Zeile mit kaputtem JSON, danach eine gute: die Runde läuft bis zur guten durch.
-                const broken = await mk(BROKEN, "{das ist kein json");
-                const good = await mk(`${FILER.slice(0, -1)}8`, JSON.stringify([folder(5)]));
-
-                ids.push(broken, good);
-                sizes.length = 0;
-                await retryApplyFiles(config);
-                assert.equal(await column(broken), null, "kaputte Liste: Spalte geleert");
-                assert.ok(warned.some((line) => line.includes(String(broken))), "und im Protokoll");
-                assert.equal(await column(good), null, "gute Zeile in derselben Runde erledigt");
-                assert.deepEqual(JSON.parse((await column(partial)) as string), [folder(2)], "lebende Bewerbung bleibt offen");
-
-                // Bewerbung ist inzwischen weg: der Rest geht, die Spalte wird geleert.
-                alive = new Set();
-                await retryApplyFiles(config);
-                assert.equal(await column(partial), null);
-
-                // Große Liste: Stücke zu höchstens 200.
-                sizes.length = 0;
-
-                const big = await mk(FILER, JSON.stringify(Array.from({ length: 450 }, (_, index) => folder(index + 10))));
-
-                ids.push(big);
-                assert.equal(await dropApplyFiles(config, big, USERS.admin), true);
-                assert.deepEqual(sizes, [200, 200, 50]);
-                assert.equal(await column(big), null);
+                await run(bot);
             } finally {
                 globalThis.fetch = real;
                 console.warn = warn;
-                for (const id of ids) await query("DELETE FROM userdata_deletions WHERE id = ?", [id]);
+                await query(`DELETE FROM userdata_deletions WHERE user_id IN (${users.map(() => "?").join(", ")})`, users);
             }
+        };
+
+        await check("Löschung (J-0067): Teilerfolg lässt nur den übersprungenen Ordner stehen", async () => {
+            await withApplyBot([APPLY.partial], async (bot) => {
+                bot.alive = new Set([2]);
+
+                const id = await applyMake(APPLY.partial, JSON.stringify([applyFolder(1), applyFolder(2), applyFolder(3)]));
+
+                assert.equal(await dropApplyFiles(config, id, USERS.admin), false);
+                assert.deepEqual(JSON.parse((await applyColumn(id)) as string), [applyFolder(2)], "nur der übersprungene Ordner bleibt");
+            });
+        });
+
+        await check("Löschung (J-0067): Bot nicht erreichbar lässt die Liste unverändert", async () => {
+            await withApplyBot([APPLY.down], async (bot) => {
+                const list = JSON.stringify([applyFolder(1), applyFolder(2)]);
+                const id = await applyMake(APPLY.down, list);
+
+                bot.down = true;
+                assert.equal(await dropApplyFiles(config, id, USERS.admin), false);
+                assert.deepEqual(JSON.parse((await applyColumn(id)) as string), JSON.parse(list));
+            });
+        });
+
+        await check("Löschung (J-0067): kaputtes JSON hält die Runde nicht auf, gute Zeile wird erledigt", async () => {
+            await withApplyBot([APPLY.broken, APPLY.good], async (bot) => {
+                const broken = await applyMake(APPLY.broken, "{das ist kein json");
+                const good = await applyMake(APPLY.good, JSON.stringify([applyFolder(5)]));
+
+                await retryApplyFiles(config);
+                assert.equal(await applyColumn(broken), null, "kaputte Liste: Spalte geleert");
+                assert.ok(bot.warned.some((line) => line.includes(String(broken))), "und im Protokoll");
+                assert.equal(await applyColumn(good), null, "gute Zeile in derselben Runde erledigt");
+            });
+        });
+
+        await check("Löschung (J-0067): retryApplyFiles lässt lebende Bewerbung offen und leert die Spalte, sobald sie weg ist", async () => {
+            await withApplyBot([APPLY.gone], async (bot) => {
+                bot.alive = new Set([2]);
+
+                const id = await applyMake(APPLY.gone, JSON.stringify([applyFolder(2)]));
+
+                await retryApplyFiles(config);
+                assert.deepEqual(JSON.parse((await applyColumn(id)) as string), [applyFolder(2)], "lebende Bewerbung bleibt offen");
+
+                bot.alive = new Set();
+                await retryApplyFiles(config);
+                assert.equal(await applyColumn(id), null);
+            });
+        });
+
+        await check("Löschung (J-0067): große Liste wird in Stücken zu höchstens 200 gesendet", async () => {
+            await withApplyBot([APPLY.big], async (bot) => {
+                const id = await applyMake(APPLY.big, JSON.stringify(Array.from({ length: 450 }, (_, index) => applyFolder(index + 10))));
+
+                assert.equal(await dropApplyFiles(config, id, USERS.admin), true);
+                assert.deepEqual(bot.sizes, [200, 200, 50]);
+                assert.equal(await applyColumn(id), null);
+            });
         });
     } finally {
         await eraseTidy();
