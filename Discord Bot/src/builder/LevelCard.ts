@@ -163,7 +163,7 @@ export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
     ctx.fillText(`${LevelPercent(data.into, data.need)} % bis Level ${data.level + 1}`, barX, barY + barH + 26);
 
     ctx.textAlign = "right";
-    ctx.fillText(data.total ? `von ${number(data.total)}` : "", right, barY + barH + 26);
+    ctx.fillText(data.rank > 0 && data.total ? `Platz ${data.rank} von ${number(data.total)}` : "", right, barY + barH + 26);
 
     return canvas.toBuffer("image/png");
 }

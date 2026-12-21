@@ -167,12 +167,12 @@ export function LevelFromXp(xp: number, base: number): number {
     return Math.min(MAX_LEVEL, Math.max(0, level));
 }
 
-/** Wie weit jemand im aktuellen Level ist: 0 bis 1. */
 /** Fortschritt in ganzen Prozent, immer abgerundet: nie 100 %, solange das Level nicht erreicht ist. */
 export function LevelPercent(into: number, need: number): number {
     return need > 0 ? Math.max(0, Math.min(100, Math.floor((into / need) * 100))) : 100;
 }
 
+/** Wie weit jemand im aktuellen Level ist: 0 bis 1. */
 export function LevelProgress(xp: number, base: number): { level: number; into: number; need: number; share: number } {
     const level = LevelFromXp(xp, base);
     const start = XpForLevel(level, base);
