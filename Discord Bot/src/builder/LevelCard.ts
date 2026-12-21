@@ -1,7 +1,7 @@
 import { SKRSContext2D, createCanvas, loadImage } from "@napi-rs/canvas";
 import { RegisterFonts } from "./RankCard";
 import { COLORS } from "../constants/RankCard";
-import { LEVELS_ACCENT, VoiceText } from "../constants/Levels";
+import { LEVELS_ACCENT, LevelPercent, VoiceText } from "../constants/Levels";
 
 /**
  * Die Level-Karte als PNG - Avatar, Level, Platz und ein Fortschrittsbalken.
@@ -49,6 +49,17 @@ function number(value: number): string {
 /** Plan 34: die Unterzeile - „1.248 Nachrichten · 2.310 Min. im Voice (38,5 Std.)“. */
 export function CardLine(messages: number, voiceMinutes: number): string {
     return `${number(messages)} Nachrichten · ${VoiceText(voiceMinutes).replace(" (", " im Voice (")}`;
+}
+
+/** Kürzt den Text mit „…“, bis er in die Breite passt (Schrift ist im Kontext schon gesetzt). */
+function FitText(ctx: { measureText(text: string): { width: number } }, text: string, max: number): string {
+    if (ctx.measureText(text).width <= max) return text;
+
+    let cut = text;
+
+    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1);
+
+    return `${cut.trimEnd()}…`;
 }
 
 export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
@@ -111,26 +122,42 @@ export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
     const left = ax + size + 32;
     const right = WIDTH - PAD - 34;
 
+    // Rechts zuerst messen: Platz und Level rutschen nach Breite zusammen, der Text links bekommt den Rest.
+    const placeText = data.rank > 0 ? `#${data.rank}` : "–";
+    const levelText = String(data.level);
+
+    ctx.font = "800 46px Oxanium";
+
+    const placeW = ctx.measureText(placeText).width;
+    const levelW = ctx.measureText(levelText).width;
+
+    ctx.font = "600 22px Rajdhani";
+
+    const placeBlock = Math.max(placeW, ctx.measureText("PLATZ").width);
+    const levelBlock = Math.max(levelW, ctx.measureText("LEVEL").width);
+    const levelRight = right - placeBlock - 32;
+    const textMax = Math.max(80, levelRight - levelBlock - 28 - left);
+
     ctx.fillStyle = COLORS.text;
     ctx.font = "800 40px Oxanium";
     ctx.textAlign = "left";
-    ctx.fillText(data.name.slice(0, 20), left, ay + 44);
+    ctx.fillText(FitText(ctx, data.name.slice(0, 20), textMax), left, ay + 44);
 
     ctx.font = "600 20px Rajdhani";
     ctx.fillStyle = COLORS.textDim;
-    ctx.fillText(CardLine(data.messages, data.voiceMinutes), left, ay + 74);
+    ctx.fillText(FitText(ctx, CardLine(data.messages, data.voiceMinutes), textMax), left, ay + 74);
 
     ctx.textAlign = "right";
     ctx.font = "600 22px Rajdhani";
     ctx.fillStyle = COLORS.textDim;
-    ctx.fillText("LEVEL", right - 96, ay + 30);
+    ctx.fillText("LEVEL", levelRight, ay + 30);
     ctx.fillText("PLATZ", right, ay + 30);
 
     ctx.font = "800 46px Oxanium";
     ctx.fillStyle = LEVELS_ACCENT;
-    ctx.fillText(String(data.level), right - 96, ay + 74);
+    ctx.fillText(levelText, levelRight, ay + 74);
     ctx.fillStyle = data.rank === 1 ? COLORS.red : COLORS.blue;
-    ctx.fillText(data.rank > 0 ? `#${data.rank}` : "–", right, ay + 74);
+    ctx.fillText(placeText, right, ay + 74);
 
     // Fortschrittsbalken
     const barX = left;
@@ -160,10 +187,10 @@ export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
     ctx.font = "600 20px Rajdhani";
     ctx.textAlign = "left";
     ctx.fillStyle = COLORS.textDim;
-    ctx.fillText(`${number(data.into)} / ${number(data.need)} bis Level ${data.level + 1}`, barX, barY + barH + 26);
+    ctx.fillText(`${LevelPercent(data.into, data.need)} % bis Level ${data.level + 1}`, barX, barY + barH + 26);
 
     ctx.textAlign = "right";
-    ctx.fillText(`${number(data.xp)} Punkte${data.total ? ` · von ${number(data.total)}` : ""}`, right, barY + barH + 26);
+    ctx.fillText(data.rank > 0 && data.total ? `Platz ${data.rank} von ${number(data.total)}` : "", right, barY + barH + 26);
 
     return canvas.toBuffer("image/png");
 }

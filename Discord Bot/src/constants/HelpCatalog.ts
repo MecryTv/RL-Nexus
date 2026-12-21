@@ -362,7 +362,7 @@ export const HELP_CATALOG: HelpCatalog = {
         emoji: "📈",
         area: "always",
         module: "levels",
-        what: "Punkte und Level für Nachrichten und Zeit im Sprachkanal, dazu die Rangliste des Servers.",
+        what: "Level für Nachrichten und Zeit im Sprachkanal, dazu die Rangliste des Servers. Gezeigt werden die Nachrichten, gerechnet wird mit Punkten.",
         tip: `Punkte je Aktion und Boosts: ${LIMITS}`,
         subs: {
             rang: {

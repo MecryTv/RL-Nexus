@@ -59,7 +59,7 @@ const TEMPLATE_LABEL: Record<string, string> = { klassisch: "Klassisch", mittig:
 const BACKGROUND_LABEL = { image: "Bild", color: "Farbe", gradient: "Verlauf" } as const;
 const KEYS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 /** Die Platzhalter der Zeile über dem Aufstiegs-Bild - dieselben wie in der Text-Nachricht. */
-const LINE_PLACEHOLDERS = ["user", "user.name", "level", "level.old", "xp", "xp.next", "rank", "guild", "channel"];
+const LINE_PLACEHOLDERS = ["user", "user.name", "level", "level.old", "messages", "level.progress", "xp", "xp.next", "rank", "guild", "channel"];
 
 const ICONS: Record<IDesignElement["type"], string> = {
     text: "M4 7V4h16v3M9 20h6M12 4v16",
@@ -1207,6 +1207,8 @@ export function levelStudio(host: HTMLElement, options: ILevelStudioOptions): { 
                 .replaceAll("{level}", values.level ?? "")
                 .replaceAll("{xp.next}", values["xp.need"] ?? "")
                 .replaceAll("{xp}", values.xp ?? "")
+                .replaceAll("{messages}", values.messages ?? "")
+                .replaceAll("{level.progress}", values["level.progress"] ?? "")
                 .replaceAll("{rank}", values.rank ?? "")
                 .replaceAll("{guild}", values.guild ?? "")
                 .replaceAll("{channel}", "#allgemein");

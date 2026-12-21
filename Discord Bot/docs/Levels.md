@@ -71,6 +71,8 @@ Im Dashboard steht unter *Level System*, was nachgetragen wurde.
 
 ## Aufsteigen
 
+**Anzeige (J-0068):** Überall, wo der Bot eine Kennzahl zeigt – Web-Rangliste, Rang-Karte, Aufstieg, Ranglisten-Bild und Dashboard –, stehen die **Nachrichten**, nicht die Punkte. Der Fortschritt zum nächsten Level steht in Prozent. Gerechnet wird weiter mit Punkten: Level, Fortschritt, Platz und die Sortierung der Rangliste. Gespeicherte eigene Vorlagen mit `{xp}` zeigen weiter Punkte.
+
 Wer genug Punkte hat, steigt auf. Dann passiert zweierlei:
 
 **Belohnungsrollen** — bis zu 25 Stück, je eine ab einem Level. Zwei Arten:
@@ -84,8 +86,9 @@ Im Dashboard gibt es dazu **Rollen nachtragen**: Der Bot geht alle durch, die da
 
 | | | | |
 |---|---|---|---|
-| `{user}` | Erwähnung | `{xp}` | Punkte insgesamt |
-| `{user.name}` | Name | `{xp.next}` | Punkte bis zum nächsten Level |
+| `{user}` | Erwähnung | `{messages}` | Nachrichten insgesamt (J-0068: die Standard-Nachricht zeigt sie statt der Punkte) |
+| `{user.name}` | Name | `{level.progress}` | Fortschritt zum nächsten Level in Prozent, ohne „%“ |
+| `{xp}` | Punkte insgesamt (bleibt für eigene Vorlagen) | `{xp.next}` | Punkte bis zum nächsten Level (bleibt für eigene Vorlagen) |
 | `{user.id}` | ID | `{rank}` | Platz in der Rangliste |
 | `{level}` | Neues Level | `{guild}` | Server-Name |
 | `{level.old}` | Altes Level | `{channel}` | Kanal, in dem es passiert ist |
@@ -142,11 +145,11 @@ Platzhalter auf Karte und Bild:
 |---|---|---|---|
 | `{user.name}` | Anzeigename | `{xp.into}` | Punkte im aktuellen Level |
 | `{user.tag}` | Discord-Name | `{xp.need}` | Punkte, die das Level braucht |
-| `{guild}` | Server-Name | `{xp.percent}` | Fortschritt in % |
+| `{guild}` | Server-Name | `{xp.percent}` / `{level.progress}` | Fortschritt in % (Standardvorlagen: `{level.progress}`) |
 | `{level}` | Level | `{rank}` / `{rank.total}` | Platz / Mitglieder mit Punkten |
-| `{level.old}` | Altes Level (nur Aufstieg) | `{messages}` | Nachrichten |
+| `{level.old}` | Altes Level (nur Aufstieg) | `{messages}` | Nachrichten (Standardvorlagen zeigen sie als Kennzahl) |
 | `{level.next}` | Nächstes Level | `{voice}` / `{voice.hours}` | Voice-Minuten / „38,5 Std.“ |
-| `{xp}` | Punkte | `{boost}` | Während doppelter Punkte „2× XP bis Freitag 23:00“, sonst leer |
+| `{xp}` | Punkte (nur für eigene Vorlagen) | `{boost}` | Während doppelter Punkte „2× XP bis Freitag 23:00“, sonst leer |
 
 Unsere Schriften kennen keinen Pfeil – „→“ zeichnet der Bot als Linie mit Spitze.
 
@@ -185,15 +188,15 @@ und jeder mit dem Link sieht sie – ohne Discord-Login, ohne Konto. **Der Schal
 
 Die Seite (Plan 34, Variante A „Arena“):
 
-- **Kopf** mit Server-Icon, Name und drei Zahlen zum Zeitraum: Mitglieder mit Punkten, Punkte, Voice-Stunden.
+- **Kopf** mit Server-Icon, Name und drei Zahlen zum Zeitraum: Mitglieder in der Rangliste, Nachrichten, Voice-Stunden.
 - **Reiter** Lifetime / 7 Tage / 30 Tage, „Stand: vor n Min.“ und ein **Suchfeld**, das zum Platz einer Person springt.
-- **Podium** für Platz 1 bis 3, darunter alle weiteren Plätze mit Level, Fortschritt, Punkten (immer beschriftet) und Trend. **Weitere Plätze laden** holt je 50, bis alle da sind.
+- **Podium** für Platz 1 bis 3, darunter alle weiteren Plätze mit Level, Fortschritt, Nachrichten (immer beschriftet) und Trend. **Weitere Plätze laden** holt je 50, bis alle da sind.
 - Die Seite holt **jede Minute** den neuen Stand, ohne Neuladen. (Die Rangliste im Dashboard zieht schneller nach, siehe unten.)
 - **Kopf im Stil des Ranglisten-Bilds** (Plan 35): Hintergrund aus der Galerie, abgedunkelt, und der Akzent als Schein. Die API gibt dafür `style` mit der öffentlichen `/images/…`-Adresse heraus – nur Galerie-Pfade.
 - **Eigener Platz:** Wer im Dashboard mit Discord angemeldet ist, sieht unten eine Leiste mit seinem Platz (Cyan) und „Zu meinem Platz“; die eigene Zeile trägt „Du“. Die Leiste klebt beim Scrollen am unteren Rand (Plan 43: die Hülle `arena__dockhost` klebt, nicht die Leiste selbst). Steht die eigene Zeile gerade im Bild, blendet sich die Leiste aus. Ohne Anmeldung steht dort „Mit Discord anmelden“.
 - **Vorschau beim Teilen:** Open-Graph-Tags mit dem Podium-Bild (`/rangliste/<id>/bild.png`), nur solange die Rangliste öffentlich ist. Der Servername darin ist entschärft.
 
-Zu sehen sind Platz, Anzeigename, Profilbild, Level, Punkte, Nachrichten und Voice-Zeit, sonst nichts – auch keine Discord-IDs; die eigene Zeile erkennt die Seite an `me`. Die Antwort hängt am Cookie (`Vary: Cookie`), nach dem Anmelden kommt also nicht die alte aus dem Cache. Die Aktualisierung wartet, solange jemand sucht oder nachlädt; Steuerung und Suchfeld bleiben stehen. Antworten mit eigenem Platz sind persönlich (`Cache-Control: private, no-store`), alle anderen werden 60 Sekunden öffentlich gecacht.
+Zu sehen sind Platz, Anzeigename, Profilbild, Level, Nachrichten, Punkte und Voice-Zeit, sonst nichts – auch keine Discord-IDs; die eigene Zeile erkennt die Seite an `me`. Die Antwort hängt am Cookie (`Vary: Cookie`), nach dem Anmelden kommt also nicht die alte aus dem Cache. Die Aktualisierung wartet, solange jemand sucht oder nachlädt; Steuerung und Suchfeld bleiben stehen. Antworten mit eigenem Platz sind persönlich (`Cache-Control: private, no-store`), alle anderen werden 60 Sekunden öffentlich gecacht.
 
 ---
 

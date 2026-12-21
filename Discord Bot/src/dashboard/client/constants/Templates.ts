@@ -168,8 +168,8 @@ export const TEMPLATES: Record<TemplateScope, ITemplate[]> = {
         {
             id: "default",
             name: "Standard",
-            hint: "Kurz, mit Punkten und Platz",
-            body: { doc: card(BLUE, "## 🎉 Level {level}!\n{user} ist aufgestiegen, weiter so.\n-# {xp} Punkte · Platz {rank}") },
+            hint: "Kurz, mit Nachrichten und Platz",
+            body: { doc: card(BLUE, "## 🎉 Level {level}!\n{user} ist aufgestiegen, weiter so.\n-# {messages} Nachrichten · Platz {rank}") },
         },
         {
             id: "hype",
@@ -180,7 +180,7 @@ export const TEMPLATES: Record<TemplateScope, ITemplate[]> = {
                     GREEN,
                     "# ⚡ LEVEL {level}\n{user} war fleißig.",
                     "---",
-                    "**{xp}** Punkte insgesamt · Platz **{rank}**\n-# Noch {xp.next} Punkte bis zum nächsten Level"
+                    "**{messages}** Nachrichten insgesamt · Platz **{rank}**\n-# {level.progress} % bis zum nächsten Level"
                 ),
             },
         },
@@ -199,7 +199,7 @@ export const TEMPLATES: Record<TemplateScope, ITemplate[]> = {
                     RED,
                     "## RANG UP\n**{user.name}** steigt von Level {level.old} auf **{level}**.",
                     "---",
-                    "-# {xp} Punkte · Platz {rank} auf {guild}"
+                    "-# {messages} Nachrichten · Platz {rank} auf {guild}"
                 ),
             },
         },
@@ -207,7 +207,7 @@ export const TEMPLATES: Record<TemplateScope, ITemplate[]> = {
             id: "plain",
             name: "Nur Text",
             hint: "Eine Zeile ohne Karte, gut für belebte Kanäle",
-            body: { kind: "text", content: "🎉 {user} ist jetzt **Level {level}** · {xp} Punkte · Platz {rank}" },
+            body: { kind: "text", content: "🎉 {user} ist jetzt **Level {level}** · {messages} Nachrichten · Platz {rank}" },
         },
     ],
 
