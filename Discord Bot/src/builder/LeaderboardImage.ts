@@ -311,7 +311,7 @@ export async function RenderLeaderboard(input: ILeaderboardInput, hooks: ILeader
         ctx.fillText(Fit(ctx, entry.name, 380), PAD + 158, y + 33);
         ctx.font = "600 18px Rajdhani";
         ctx.fillStyle = COLORS.textDim;
-        ctx.fillText(`${NUMBER.format(entry.messages)} Nachr. · ${VoiceText(entry.voiceMinutes)}`, PAD + 158, y + 58);
+        ctx.fillText(VoiceText(entry.voiceMinutes), PAD + 158, y + 58);
 
         const right = WIDTH - PAD;
 

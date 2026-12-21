@@ -140,7 +140,7 @@ async function checkRender(): Promise<void> {
     const drawn: string[] = [];
 
     await RenderDesign(CARD_TEMPLATES.klassisch(), SAMPLE, CARD_SCALE, { onText: (line) => drawn.push(line) });
-    check("Platzhalter werden eingesetzt", drawn.includes("1.248 Nachrichten · 2.310 Min. im Voice (38,5 Std.)") && drawn.includes("MecryTv | Joe") && drawn.includes("#3"), drawn.join(" | "));
+    check("Platzhalter werden eingesetzt", drawn.includes("2.310 Min. im Voice (38,5 Std.)") && drawn.filter((line) => line.includes("1.248")).length === 1 && drawn.includes("MecryTv | Joe") && drawn.includes("#3"), drawn.join(" | "));
 
     // Review Focus 1: Das Bild wurde aus der Galerie gelöscht.
     const gone = "default/rocketleague/rlranks/Gibt es nicht.png";

@@ -140,6 +140,19 @@ function checkMath(): void {
     check("Der Anteil passt", Math.abs(progress.share - 0.5) < 0.001, String(progress.share));
 
     check("Prozent wird abgerundet (99,6 % → 99)", LevelPercent(996, 1000) === 99 && LevelPercent(1000, 1000) === 100 && LevelPercent(0, 0) === 100);
+    check("Prozent: Einzelfälle (29/100, 57/100, 87/300, 996/1000)", LevelPercent(29, 100) === 29 && LevelPercent(57, 100) === 57 && LevelPercent(87, 300) === 29 && LevelPercent(996, 1000) === 99, `${LevelPercent(29, 100)}/${LevelPercent(57, 100)}/${LevelPercent(87, 300)}/${LevelPercent(996, 1000)}`);
+
+    const percentBad: string[] = [];
+
+    for (const need of [100, 300, 1000, 9900]) {
+        for (let into = 0; into < need; into++) {
+            const exact = Math.floor((into * 100) / need);
+
+            if (LevelPercent(into, need) !== exact) percentBad.push(`${into}/${need}: ${LevelPercent(into, need)} statt ${exact}`);
+        }
+    }
+
+    check("Prozent ist für alle ganzen Zahlen exakt abgerundet", percentBad.length === 0, percentBad.slice(0, 3).join("; "));
 
     const steep = LevelProgress(1_800, 250);
 
@@ -1677,7 +1690,7 @@ async function checkDesignBot(): Promise<void> {
 
     check(
         "Platzhalter der Karte",
-        values["user.name"] === "Lara" && values.xp === "8.606" && values.messages === "1.248" && values.voice === "2.310" && values["voice.hours"] === "38,5 Std." && values["level.old"] === "11" && values.rank === "3" && values["rank.total"] === "214" && values.boost === "" && values["level.progress"] === String(Math.floor(LevelProgress(8606, 100).share * 100)),
+        values["user.name"] === "Lara" && values.xp === "8.606" && values.messages === "1.248" && values.voice === "2.310" && values["voice.hours"] === "38,5 Std." && values["level.old"] === "11" && values.rank === "3" && values["rank.total"] === "214" && values.boost === "" && values["level.progress"] === String(LevelPercent(LevelProgress(8606, 100).into, LevelProgress(8606, 100).need)),
         JSON.stringify(values)
     );
 

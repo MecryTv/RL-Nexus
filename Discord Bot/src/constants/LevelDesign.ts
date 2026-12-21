@@ -75,7 +75,7 @@ const TRACK = "#2b2838";
 /** Die heutige Karte (builder/LevelCard.ts, constants/RankCard.ts). */
 const TODAY = { accent: "#8a4dff", blue: "#00afff", text: "#f2f4f7", dim: "#a8b0bc", panel: "#080d12", track: "#171c22" };
 
-const LINE = "{messages} Nachrichten · {voice} Min. im Voice ({voice.hours})";
+const LINE = "{voice} Min. im Voice ({voice.hours})";
 const TO_NEXT = "{level.progress} % bis Level {level.next}";
 
 const night = (): IDesignBackground => ({ mode: "gradient", image: null, dim: 40, color: "#0b0f1a", to: "#1d1240", shape: "rect", cut: 16, border: null, borderWidth: 0 });
@@ -313,7 +313,7 @@ export function BoardDesignC(): IBoardDesign {
                 line("platz", "Platz", "{rank}", 14, 39, 24, { font: "Oxanium", weight: 700, color: "medal", maxWidth: 40 }),
                 { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 56, y: 11, opacity: 1, size: 38, shape: "circle", ring: 0, ringColor: "medal" },
                 line("name", "Name", "{name}", 106, 28, 20, { font: "Oxanium", weight: 700, color: BOARD.text, maxWidth: 172 }),
-                line("zahlen", "Nachrichten · Voice", "{messages} Nachr. · {voice.hours}", 106, 49, 15, { maxWidth: 172 }),
+                line("zahlen", "Nachrichten · Voice", "{voice} Min. im Voice ({voice.hours})", 106, 49, 15, { maxWidth: 172 }),
                 line("lvl", "LVL", "LVL", 318, 23, 12, { align: "right", maxWidth: 40 }),
                 line("level", "Level", "{level}", 318, 48, 22, { font: "Oxanium", weight: 800, color: "accent", align: "right", maxWidth: 60 }),
                 line("punkte", "Nachrichten", "{messages}", 398, 31, 21, { font: "Oxanium", weight: 700, color: BOARD.text, align: "right", maxWidth: 76 }),
