@@ -12,6 +12,7 @@
  * (Ereignis "live:transcript" am document).
  */
 
+import { parse } from "../core/SafeHtml.js";
 import { BASE } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { failureText } from "../core/Gallery.js";
@@ -169,33 +170,6 @@ function bytes(size: number): string {
 function avatar(person: { name: string; avatar: string | null }): HTMLElement {
     // W-0141: dasselbe Bild wie überall, als <img loading="lazy"> (core/Ui.ts).
     return face(person);
-}
-
-/**
- * Das HTML kommt vom Bot, und TranscriptHtml escapt jeden Text darin. Trotzdem
- * fliegt raus, was in einer Nachricht nie vorkommt: Skripte, Event-Handler,
- * Links mit fremden Protokollen.
- */
-function parse(html: string): DocumentFragment {
-    const template = document.createElement("template");
-
-    template.innerHTML = html;
-
-    for (const node of template.content.querySelectorAll("script, style, iframe, object, embed, form, link, meta, base")) node.remove();
-
-    for (const node of template.content.querySelectorAll("*")) {
-        for (const attribute of [...node.attributes]) {
-            const name = attribute.name.toLowerCase();
-            // W-0114: Browser streichen Tab und Zeilenumbruch aus Adressen ("/\t/host" wird "//host"), "/\host" lesen sie als "//host".
-            const value = attribute.value.replace(/[\t\r\n]/g, "").trim().toLowerCase();
-            // Alles, was eine Adresse trägt, auch xlink:href in SVG und action an Formularknöpfen.
-            const foreign = ["href", "src", "xlink:href", "action", "formaction"].includes(name) && !/^(https?:|#|\/(?![\/\\]))/.test(value);
-
-            if (name.startsWith("on") || name === "srcdoc" || foreign) node.removeAttribute(attribute.name);
-        }
-    }
-
-    return template.content;
 }
 
 function readSound(): boolean {

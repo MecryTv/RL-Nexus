@@ -106,9 +106,10 @@ Bis zu 15 Formulare je Server.
 | **Rolle bei Annahme** | Bekommt der Bewerber automatisch, sobald ihr zusagt |
 | **Erwähnen** | Bis zu 5 Rollen, die bei einer neuen Bewerbung gepingt werden |
 | **Nachricht an den Bewerber** | Zu- und Absage kommen als DM von RL Nexus, mit eurer Notiz |
-| **Pause nach Absage** | Zum Beispiel 30 Tage, in denen es dasselbe Formular nicht nochmal annimmt |
+| **Pause nach Absage** | Zum Beispiel 30 Tage, in denen es dasselbe Formular nicht nochmal annimmt. Ausnahme: Developer und Dev Tester auf dem Test-Server, siehe „Live und Schreiben (J-0069)“ |
 | **Kontoalter** | Mindestalter des Discord-Kontos in Tagen — gegen frische Wegwerf-Konten |
 | **Voraussetzung** | Ohne diese Rolle nimmt das Formular nichts an |
+| **Entscheiden im Dashboard** | Schalter `decisions` (ab Werk an). Aus: das Formular ist nur zum Ansehen, Annehmen und Ablehnen gibt es weder im Dashboard noch per Knopf in Discord |
 
 ---
 
@@ -211,7 +212,7 @@ Der Vertrag mit allen Parametern und Antwortformen steht als Typen in `src/inter
 
 - `GET /dashboard/api/guild/:id/apply` — Liste mit Suche (`q`: Name, Discord-ID, U-Code, `#Nr`, Antworten, Epic-Name), `status` (auch `all`; `denied`/`pending` gelten als `declined`/`open`), `form`, `from`/`to`/`days`, `reviewer`, `hint`, `sort`. Je Zeile `info` (Rang, Teams, offene Mod-Fälle, frühere Ablehnungen) in einem gebündelten Abruf, dazu `counts` und `stats`.
 - `GET .../apply/:sub` — eine Bewerbung mit Antworten, Entscheidung, Verlauf, Nutzerprofil und Transcript-Angaben.
-- `GET .../apply/:sub/rank` — die Rang-Karte über Prime, getrennt geladen (Zustände `loading`, `ok`, `not_found`, `prime_down`, `denied`, `no_link`). Aus den Antworten wird nur der Epic-Name gelesen (Tracker-Link nur von `rocketleague.tracker.network` und `tracker.gg`); gefragt wird immer Prime unter seiner festen Adresse.
+- `GET .../apply/:sub/rank` — die Rang-Karte über Prime, getrennt geladen (Zustände `loading`, `ok`, `not_found`, `prime_down`, `denied`, `no_link`). Aus den Antworten wird nur der Epic-Name gelesen (Tracker-Link nur von `rocketleague.tracker.network` und `tracker.gg`); gefragt wird immer Prime unter seiner festen Adresse. Die Bewerbungsseite zeigt davon nur den Block „Rang“ mit den drei Rangkarten (Duel, Doubles, Standard) und nennt Prime nicht.
 - `GET .../apply/:sub/transcript[/<datei>]` — das gespeicherte Transcript als HTML (`?embed=1`, `?download=1`, `?format=json`) und seine gesicherten Anhänge.
 
 Das Transcript eines Bewerbungskanals landet beim Löschen in `apply_transcripts` (Migration `068`), die Anhänge unter `transcripts/<server>/apply-<nr>/`. Das Discord-Log bleibt wie bisher. Ist kein Transcript-Kanal eingestellt und das Speichern scheitert, bleibt der Kanal stehen.
@@ -227,3 +228,47 @@ Der Reiter „Bewerbungen“ (`pages/GuildApply.ts` → `GuildApplyInbox.ts`, `G
 - **Liste („Posteingang“):** Filterleiste links (Formular, Zeitraum, Prüfer, Hinweise, Sortierung), Textsuche (250 ms entprellt, veraltete Abfragen werden abgebrochen), Statusreiter mit Zählern (Standard „Offen“, bei nichts Offenem „Alle“), Gruppen Dringend / Wartet / Zuletzt entschieden, Seitenwechsel. Der Zustand steht in der Adresse: `?status=offen&q=…&formular=2&zeit=7&pruefer=<ID|none>&hinweis=open_case,new_account&sort=old&seite=2`.
 - **Bewerbungsseite:** `?bewerbung=<Nr>` (das ist auch das Ziel der globalen Suche). Die Filter der Liste bleiben in der Adresse, „Zurück“ führt in dieselbe Liste. Rang-Karte (`…/rank`) und Transcript (`…/transcript?format=json`, erst bei Sicht) laden getrennt und dürfen einzeln scheitern. Die Häkchen vor der Entscheidung gelten nur lokal (sessionStorage), der Vertrag speichert sie nicht. Entschieden wird mit der Aktion `decide` und einer Notiz (bei Ablehnung Pflicht), entfernt mit `remove`. Tasten: `J`/`K` nächste/vorherige, `A`/`R` öffnen nur den Bestätigungsdialog, `Esc` zurück.
 - Inhalte stehen nur über DOM und `textContent` da, nie als `innerHTML` (`check:dashboard` prüft das an den Quelltexten).
+
+## Live und Schreiben (J-0069)
+
+Teil A (Live-Posteingang, Entscheiden je Formular, Ausnahme bei der Wartezeit) und Teil B (Kanal-Verlauf mit Schreibfeld) auf einen Blick.
+
+### Entscheiden je Formular: Schalter `decisions`
+
+`settings.decisions` je Formular (`IFormSettings`, ab Werk an). Ist er aus, gibt es **keine** Knöpfe zum Annehmen und Ablehnen: Das Dashboard zeigt sie nicht, die Seite sagt „Für dieses Formular ist keine Entscheidung im Dashboard vorgesehen.“, und `ApplyService.Decide` lehnt mit `DECISIONS_OFF` (403) ab - dieselbe Sperre für den Knopf in Discord. Ein fehlender Knopf ist also keine Sperre, der Server prüft immer. Die Detailantwort trägt das Feld `decisions`.
+
+### Wartezeit-Ausnahme für Developer und Dev Tester
+
+Die Pause nach einer Absage (`cooldownDays`) gilt nicht für Developer (`DEV_USER_IDs`) und Dev Tester (Gruppe `devtester` in `dashboard_groups`) - **nur auf dem Server `DEV_GUILD_ID`**. Ohne `DEV_GUILD_ID` gibt es keine Ausnahme, auf allen anderen Servern auch nicht. Alle übrigen Prüfungen (Kontoalter, Voraussetzung, geschlossenes Formular, schon offene Bewerbung) bleiben (`ApplyService.IsDevTester`).
+
+### Live-Leitung: `GET /dashboard/api/guild/:id/apply/live`
+
+Server-Sent Events für Posteingang **und** Detailseite. Wer zuhören darf, entscheidet `ApplyGate` (Verwalter und Prüfer dieses Servers); die Leitung hängt am Server aus der Adresse. Eine Person darf vier Fenster offen haben (`PulseService`, Schlüssel `apply:<Server>`). Das Ereignis heißt `apply`, `data.event` sagt, was los ist, und trägt nur Nummern, nie Namen oder Antworten:
+
+| `event` | Bedeutung |
+|---|---|
+| `new`, `changed`, `decided`, `removed` | Bewerbung (Nummer `id`) ist neu, geändert, entschieden oder entfernt; `id` 0: ein Formular hat sich geändert |
+| `message`, `edit`, `delete` | Nachricht im Kanal der Bewerbung (`id` = Nummer, `messageId` = Nachricht) |
+
+Den Inhalt holt die Seite danach über ihre Route, hinter denselben Rechten. Der Browser meldet selbst, wenn die Leitung steht oder wegbricht (`up`/`down`, nur im Client), und liest nach einer Lücke nach (`resync`).
+
+### Kanal-Verlauf: `GET .../apply/:sub/channel`
+
+Der Block „Kanal“ ist der erste Block links auf der Bewerbungsseite (`pages/ApplyChannel.ts`). Der Server rendert jede Nachricht mit `RenderLive` (`builder/TranscriptHtml.ts`, wie Live Tickets): Bot-Karten mit Embeds und Components V2, Antworten, Erwähnungen, Anhänge. Buttons in Bot-Karten sind nur Anzeige (`aria-disabled`, `title` „Nur Anzeige“). Der Client bereinigt das HTML (`core/SafeHtml.ts`) und setzt es in ein Shadow DOM.
+
+- Ohne Angabe die letzten 50 Nachrichten (mit dem Aussehen `css` bei der ersten Abfrage), `?before=<id>` weiter zurück, `?only=<id>` genau eine Nachricht (neu oder bearbeitet, nach einer Meldung der Leitung).
+- **Offen mit eigenem Kanal:** live aus Discord (`ApplyChatService`). Neue, bearbeitete und gelöschte Nachrichten kommen über die Leitung oben. Das Bot-Ereignis wird nur ausgewertet, wenn jemand zuhört; die Bewerbung zum Kanal merkt sich der Dienst kurz (`ApplySubmissions.ByChannel`).
+- **Entschieden:** aus dem gespeicherten Transcript (`apply_transcripts`). Es enthält Embeds und Components; nur ein gekürztes Transcript (`PackTranscript`, zu groß für die Datenbank) hat sie nicht mehr, dann steht der Hinweis „Das Transcript ist gekürzt“ da. Gesicherte Anhänge laufen über `.../transcript/<datei>`.
+- **Sammelkanal:** kein Verlauf und kein Schreibfeld, nur ein Hinweis mit Knopf „Kanal in Discord“.
+- Die Detailantwort trägt `channel` (`kind`: `live`, `stored`, `shared`, `none`; `writable`, Kanalname, `maxLength`, `me`), damit die Seite nichts raten muss.
+- **Bedienleiste:** Suche, „Nur Anhänge“, „Nur Staff“, Vollbild, Herunterladen. „Nur Staff“ zählt Bot-Nachrichten **nicht** (Team ohne Bot). Ein Teammitglied, dessen Nachricht das Dashboard schrieb („Name · via Dashboard“), zählt als Team.
+
+### Schreiben: `POST .../apply/:sub/send`
+
+Body `{ "content": "…" }`, nur JSON. Nur bei **offener** Bewerbung mit **eigenem** Kanal, der noch besteht. Der Bot schreibt im Kanal unter dem Namen des Teammitglieds (`TicketService.PostAsStaff`, dieselbe Anzeige wie bei Tickets: Webhook „Name · via Dashboard“, ohne Webhook-Recht der Bot mit dem Namen davor). Nur Text, höchstens 2000 Zeichen (länger wird abgelehnt, nicht gekürzt), Erwähnungen bleiben stumm (`allowedMentions: { parse: [] }`).
+
+Rechte serverseitig: `ApplyGate` und `ApplyService.CanReview` (Verwalter oder Prüfer), die Bewerbung muss zu diesem Server gehören. Rate-Limit 30 pro Minute. Fehler: 403 ohne Recht, 404 für unbekannte oder fremde Bewerbungen, 409 bei entschieden, ohne eigenen Kanal oder Kanal weg. Die Nachricht erscheint im Verlauf über die Leitung, nie über die Antwort.
+
+Die Seite sperrt „Senden“ ohne Verbindung („Warte auf Verbindung …“) und lässt den Entwurf stehen. Wird entschieden, wird das Schreibfeld zum Nur-Lesen-Band, der Entwurf bleibt als Text sichtbar („Entwurf wird nicht gesendet“).
+
+Geprüft wird das in `npm run check:apply` (Abschnitt „J-0069 Teil B“).

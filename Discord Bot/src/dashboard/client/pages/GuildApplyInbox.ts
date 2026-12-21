@@ -38,7 +38,7 @@ import { numbers } from "../core/Format.js";
 import { button, el, select } from "../core/Ui.js";
 import type { ApplyHint, ApplySort, IApplyListResponse, IApplyListRow } from "../../../interfaces/services/apply/IApplyApi";
 import { mountDetail, IDetailHandle } from "./GuildApplyDetail.js";
-import { debounce, onApplyPulse } from "../core/Pulse.js";
+import { debounce, LINK_DOWN, LINK_UP, onApplyPulse } from "../core/Pulse.js";
 
 const DEBOUNCE_MS = 250;
 const STATUS_TABS: readonly [ViewStatus, string][] = [
@@ -177,7 +177,10 @@ export function mountApplications(guildId: string): void {
         if (detailOf === null && host.contains(root) && here()) void load(true);
     });
 
-    onApplyPulse(guildId, () => reload());
+    // Zustand der Leitung und Nachrichten in Bewerbungskanälen betreffen die Liste nicht (J-0069).
+    onApplyPulse(guildId, (_kind, event) => {
+        if (![LINK_UP, LINK_DOWN, "message", "edit", "delete"].includes(String(event.event))) reload();
+    });
 
     function writeUrl(replace: boolean): void {
         const target = addressOf(view, null);

@@ -24,6 +24,8 @@ interface IStream {
     /** Die Leitung war weg: beim nächsten "ready" wissen die Seiten, dass sie etwas verpasst haben könnten. */
     down: boolean;
     closed: boolean;
+    /** J-0069: Die Leitung steht gerade (seit "ready", bis zum nächsten Fehler). */
+    up: boolean;
 }
 
 /** Wartezeit, bevor eine aufgegebene Leitung neu aufgebaut wird. */
@@ -50,6 +52,10 @@ export function onPulse(guildId: string, kinds: readonly string[], handler: Hand
     return listen(guildId, `${BASE}/api/guild/${encodeURIComponent(guildId)}/pulse`, KINDS, kinds, handler);
 }
 
+/** J-0069: Das Stichwort, wenn die Leitung der Bewerbungen steht ("up") oder wegbricht ("down") - der Verlauf zeigt es als Chip. */
+export const LINK_UP = "up";
+export const LINK_DOWN = "down";
+
 /**
  * J-0069: Der Puls der Bewerbungen (Posteingang und Detailseite). Eigene Leitung, weil dort auch Prüfer zuhören dürfen,
  * die nicht zum Team gehören. Meldung: kind "apply" mit data.event "new" | "changed" | "decided" | "removed" und der
@@ -58,6 +64,11 @@ export function onPulse(guildId: string, kinds: readonly string[], handler: Hand
  */
 export function onApplyPulse(guildId: string, handler: Handler): () => void {
     return listen(`apply:${guildId}`, `${BASE}/api/guild/${encodeURIComponent(guildId)}/apply/live`, APPLY_KINDS, APPLY_KINDS, handler);
+}
+
+/** J-0069: Steht die Leitung der Bewerbungen gerade? Wer sich spät anmeldet, hat das "up" verpasst. */
+export function applyLinkUp(guildId: string): boolean {
+    return streams.get(`apply:${guildId}`)?.up ?? false;
 }
 
 /** Dasselbe für den persönlichen Puls: gilt auf jeder Seite, egal welcher Server. */
@@ -93,7 +104,7 @@ function open(key: string, address: string, known: readonly string[]): IStream {
 
     if (found) return found;
 
-    const stream: IStream = { source: connect(address), listeners: new Map(), retry: undefined, down: false, closed: false };
+    const stream: IStream = { source: connect(address), listeners: new Map(), retry: undefined, down: false, closed: false, up: false };
 
     bind(stream, address, known);
     streams.set(key, stream);
@@ -128,7 +139,15 @@ function bind(stream: IStream, address: string, known: readonly string[]): void 
     }
 
     // Der Server schickt nach jedem (Neu-)Aufbau "ready". War die Leitung vorher weg, kann etwas verpasst worden sein.
+    const say = (event: string): void => {
+        // Nur die Leitung der Bewerbungen meldet ihren Zustand - die anderen Seiten laden bei jeder Meldung neu.
+        if (known === APPLY_KINDS) for (const kind of known) for (const handler of stream.listeners.get(kind) ?? []) handler(kind, { event });
+    };
+
     source.addEventListener("ready", () => {
+        stream.up = true;
+        say(LINK_UP);
+
         if (!stream.down) return;
 
         stream.down = false;
@@ -138,6 +157,8 @@ function bind(stream: IStream, address: string, known: readonly string[]): void 
 
     source.addEventListener("error", () => {
         stream.down = true;
+        stream.up = false;
+        say(LINK_DOWN);
 
         // CONNECTING: der Browser versucht es selbst weiter. CLOSED: er hat aufgegeben (Fehlercode vom Server) - dann bauen wir neu auf.
         if (source.readyState !== EventSource.CLOSED || stream.closed || stream.retry !== undefined) return;

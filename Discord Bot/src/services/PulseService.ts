@@ -19,9 +19,9 @@ export type PulseKind = "moderation" | "voice" | "sixmans" | "roulette" | "match
 
 /**
  * J-0069: Was bei "apply" in data steht. Nur Nummern und Stichworte, nie Namen oder Antworten - die holt die Seite
- * über ihre Route, die Rechte prüft. "event" ist offen für Weiteres (der Live-Chat meldet später "message").
+ * über ihre Route, die Rechte prüft. "event" ist offen für Weiteres (der Live-Chat meldet "message", "edit" und "delete").
  */
-export type ApplyEvent = "new" | "changed" | "decided" | "removed";
+export type ApplyEvent = "new" | "changed" | "decided" | "removed" | "message" | "edit" | "delete";
 
 export interface IApplyPulse extends Record<string, unknown> {
     event: ApplyEvent;
@@ -29,6 +29,8 @@ export interface IApplyPulse extends Record<string, unknown> {
     id: number;
     formId?: number;
     status?: string;
+    /** J-0069: bei "message", "edit" und "delete" die Nachricht im Kanal der Bewerbung - ihren Inhalt holt die Seite über .../channel. */
+    messageId?: string;
 }
 
 /** Der persönliche Puls (W-0011) hängt unter diesem Schlüssel statt unter einer Server-ID. */
@@ -171,6 +173,11 @@ export default class PulseService {
 
     EmitApply(guildId: string, data: IApplyPulse): void {
         this.Emit(`${APPLY_KEY}${guildId}`, "apply", data);
+    }
+
+    /** J-0069: Hört gerade jemand auf die Bewerbungen dieses Servers? Spart die Suche nach der Bewerbung zu einem Kanal. */
+    WatchingApply(guildId: string): boolean {
+        return Boolean(this.subscribers.get(`${APPLY_KEY}${guildId}`)?.size);
     }
 
     /** Hat die Person gerade ein Dashboard-Fenster offen? */

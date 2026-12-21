@@ -351,6 +351,13 @@ export default class ApplySubmissions extends Model<IApplySubmissionRow> {
         await this.Update([id], { channel_id: channelId });
     }
 
+    /** J-0069: Die Bewerbung zu einem eigenen Kanal (für den Live-Verlauf); null, wenn der Kanal zu keiner gehört. */
+    async ByChannel(channelId: string): Promise<IApplySubmission | null> {
+        const row = await this.db.One<IApplySubmissionRow>(`SELECT * FROM \`${this.Table}\` WHERE channel_id = ? LIMIT 1`, [channelId]);
+
+        return row ? ToSubmission(row) : null;
+    }
+
     /** Die Kanäle einzelner Bewerbungen eines Servers - ein Server-Backup lässt sie aus (Plan 32). */
     async ChannelsOf(guildId: string): Promise<string[]> {
         const rows = await this.db.Query<{ channel_id: string }>(`SELECT channel_id FROM \`${this.Table}\` WHERE guild_id = ? AND channel_id IS NOT NULL`, [guildId]);

@@ -34,7 +34,7 @@ export default class DashboardApiApplyDetail extends Route {
         reply.header("Cache-Control", "no-store");
 
         try {
-            return reply.send(await this.client.applyDetailService.Detail(access.guild, access.manage, Number(sub), (request.query ?? {}) as Record<string, string>, access.view));
+            return reply.send(await this.client.applyDetailService.Detail(access.guild, access.manage, Number(sub), (request.query ?? {}) as Record<string, string>, access.view, Date.now(), access.actor.name));
         } catch (error) {
             if (error instanceof ApplyError) return reply.code(error.status).send({ error: error.message });
 

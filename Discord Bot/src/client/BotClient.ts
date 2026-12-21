@@ -18,6 +18,7 @@ import ActivityService from "../services/ActivityService";
 import TicketService from "../services/TicketService";
 import TranscriptService from "../services/TranscriptService";
 import LiveService from "../services/LiveService";
+import ApplyChatService from "../services/ApplyChatService";
 import ModerationService from "../services/ModerationService";
 import StreamService from "../services/StreamService";
 import PollService from "../services/PollService";
@@ -138,6 +139,7 @@ export default class BotClient extends Client implements IBotClient {
     ticketService: TicketService;
     transcriptService: TranscriptService;
     liveService: LiveService;
+    applyChatService: ApplyChatService;
     moderationService: ModerationService;
     streamService: StreamService;
     pollService: PollService;
@@ -314,6 +316,7 @@ export default class BotClient extends Client implements IBotClient {
         this.ticketService = new TicketService(this);
         this.transcriptService = new TranscriptService(this);
         this.liveService = new LiveService(this);
+        this.applyChatService = new ApplyChatService(this);
         this.moderationService = new ModerationService(this);
         this.streamService = new StreamService(this);
         this.pollService = new PollService(this);
@@ -453,6 +456,7 @@ export default class BotClient extends Client implements IBotClient {
 
         // Live Tickets: Nachrichten in Ticket-Kanälen gehen an offene Dashboards.
         this.liveService.Initialize();
+        this.applyChatService.Initialize();
 
         // Logging: gut zwanzig Zuhörer auf einmal, siehe services/LogService.ts.
         this.logService.Initialize();

@@ -1605,6 +1605,45 @@ export default class TicketService {
     }
 
     /**
+     * J-0069: Text als Teammitglied in einen Kanal - per Webhook mit "Name · via Dashboard" als Namen (so erkennt
+     * das Transcript das Team), ohne Webhook-Recht vom Bot selbst mit dem Namen davor. Erwähnungen bleiben stumm.
+     * Gemeinsam für Tickets (SendAsMember) und Bewerbungen.
+     */
+    async PostAsStaff(
+        channel: TicketChannel,
+        name: string,
+        avatarURL: string | undefined,
+        text: string,
+        files: { attachment: Buffer | string; name: string }[] = []
+    ): Promise<void> {
+        const scope = channel.isThread() ? channel.parent : channel;
+        const hook =
+            scope && (scope.type === ChannelType.GuildText || scope.type === ChannelType.GuildForum) ? await this.Webhook(scope) : null;
+
+        try {
+            if (hook) {
+                await hook.send({
+                    username: HookName(name),
+                    avatarURL,
+                    content: text || undefined,
+                    files,
+                    threadId: channel.isThread() ? channel.id : undefined,
+                    allowedMentions: { parse: [] },
+                });
+            } else {
+                await channel.send({
+                    content: `**${escapeMarkdown(name)}** · via Dashboard${text ? `
+${text}` : ""}`.slice(0, 2000),
+                    files,
+                    allowedMentions: { parse: [] },
+                });
+            }
+        } catch (error) {
+            throw this.Explain(error);
+        }
+    }
+
+    /**
      * Eine Nachricht aus dem Dashboard (Live Tickets). Im Ticket erscheint sie per
      * Webhook mit Namen und Bild des Teammitglieds - im anonymen Modus unter dem
      * Team-Alias. Bei ModMail geht sie wie jede Team-Antwort per DM an den User.
@@ -1628,34 +1667,13 @@ export default class TicketService {
 
         const anonymous = context.ticket.anonymous.includes(member.id);
         const name = anonymous ? AliasOf(context.guild) : (display?.name ?? member.displayName);
-        const scope = channel.isThread() ? channel.parent : channel;
-        const hook =
-            scope && (scope.type === ChannelType.GuildText || scope.type === ChannelType.GuildForum) ? await this.Webhook(scope) : null;
+        const avatar = anonymous
+            ? (context.guild.iconURL({ extension: "png", size: 256 }) ?? undefined)
+            : display
+              ? (display.avatar ?? undefined)
+              : member.displayAvatarURL({ extension: "png", size: 256 });
 
-        try {
-            if (hook) {
-                await hook.send({
-                    username: HookName(name),
-                    avatarURL: anonymous
-                        ? (context.guild.iconURL({ extension: "png", size: 256 }) ?? undefined)
-                        : display
-                          ? (display.avatar ?? undefined)
-                          : member.displayAvatarURL({ extension: "png", size: 256 }),
-                    content: text || undefined,
-                    files,
-                    threadId: channel.isThread() ? channel.id : undefined,
-                    allowedMentions: { parse: [] },
-                });
-            } else {
-                await channel.send({
-                    content: `**${escapeMarkdown(name)}** · via Dashboard${text ? `\n${text}` : ""}`.slice(0, 2000),
-                    files,
-                    allowedMentions: { parse: [] },
-                });
-            }
-        } catch (error) {
-            throw this.Explain(error);
-        }
+        await this.PostAsStaff(channel, name, avatar, text, files);
 
         void this.client.tickets.CountMessage(context.ticket.id).catch(() => undefined);
 
