@@ -55,6 +55,7 @@ import {
     IFormSettings,
     QuestionKind,
 } from "../interfaces/services/apply/IApply";
+import { ITranscript } from "../interfaces/services/tickets/ITranscript";
 import logger from "../utils/logger";
 import { IsLogTarget, SendLog, WarmLogTarget } from "../utils/logtarget";
 import { NewRoleProblem } from "../utils/rolegate";
@@ -387,8 +388,13 @@ export default class ApplyService {
     /** Das Formular und alles, was darauf eingegangen ist. */
     async RemoveForm(guild: Guild, id: number): Promise<void> {
         await this.Form(guild.id, id);
+
+        const gone = await this.client.applySubmissions.IdsOfForm(id).catch(() => [] as number[]);
+
         await this.client.applySubmissions.RemoveOfForm(id);
         await this.client.applyForms.Remove(id);
+        // Die Transcripts gehen per Fremdschlüssel mit, die gesicherten Anhänge liegen auf der Platte.
+        await Promise.all(gone.map((submission) => this.client.transcriptService.DeleteApply(guild.id, submission).catch(() => undefined)));
         await this.RefreshPanel(guild).catch(() => undefined);
     }
 
@@ -748,20 +754,19 @@ export default class ApplyService {
     }
 
     /**
-     * Den eigenen Kanal löschen (W-0047). Mit Transcript-Kanal geht er vorher als
-     * HTML-Datei dorthin. Klappt das nicht, bleibt er stehen und das Ergebnis ist
-     * false - sonst wäre das Gespräch weg.
+     * Den eigenen Kanal löschen (W-0047). Vorher wird das Gespräch gesichert: in
+     * der Datenbank (J-0067, apply_transcripts) und, wenn ein Transcript-Kanal
+     * eingestellt ist, als HTML-Datei dorthin. Klappt das nicht, bleibt der Kanal
+     * stehen und das Ergebnis ist false - sonst wäre das Gespräch weg.
      */
     private async DropRoom(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, settings: IApplySettings, reason: string): Promise<boolean> {
-        if (settings.transcriptChannelId) {
-            const sent = await this.Archive(guild, channel, submission, settings.transcriptChannelId).catch((error) => {
-                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: ${error instanceof Error ? error.message : String(error)}`);
+        const archived = await this.Archive(guild, channel, submission, settings.transcriptChannelId).catch((error) => {
+            logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: ${error instanceof Error ? error.message : String(error)}`);
 
-                return false;
-            });
+            return false;
+        });
 
-            if (!sent) return false;
-        }
+        if (!archived) return false;
 
         await channel.delete(reason);
         await this.client.applySubmissions.SetChannel(submission.id, null);
@@ -770,8 +775,36 @@ export default class ApplyService {
         return true;
     }
 
-    /** Das Transcript in den Transcript-Kanal. false: nicht angekommen. */
-    private async Archive(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, targetId: string): Promise<boolean> {
+    /** Wartezeiten vor dem 2. und 3. Versuch, das Transcript zu speichern (ms). Kurz genug, dass die Entscheidung im Dashboard nicht hängt. */
+    SaveRetryMs: number[] = [5_000, 30_000];
+
+    /** Das Transcript speichern, bei Fehlern mit Wiederholung. Das Ergebnis sagt, ob es in der Datenbank steht. */
+    private async SaveTranscript(guild: Guild, submission: IApplySubmission, transcript: ITranscript): Promise<boolean> {
+        const attempts = this.SaveRetryMs.length + 1;
+
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            try {
+                await this.client.applyTranscripts.Save(submission.id, transcript);
+
+                return true;
+            } catch (error) {
+                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id} nicht gespeichert (Versuch ${attempt}/${attempts}): ${error instanceof Error ? error.message : String(error)}`);
+
+                if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, this.SaveRetryMs[attempt - 1]));
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Das Transcript in die Datenbank (mit Wiederholung) und - mit targetId - in den Transcript-Kanal.
+     * Klappt die Datenbank auch beim letzten Versuch nicht, kommt das Not-Archiv: der Verlauf ohne Anhang-Angaben, noch
+     * einmal in die Datenbank und als Datei auf die Platte (TranscriptService.SaveEmergency), dazu logger.error.
+     * Das Ergebnis sagt, ob der Kanal gehen darf: mit Transcript-Kanal nur, wenn die Datei dort angekommen ist
+     * (wie bisher), sonst nur, wenn irgendeine Kopie steht (Datenbank, gekürzte Datenbank oder Not-Archiv).
+     */
+    private async Archive(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, targetId: string | null): Promise<boolean> {
         if (!channel.isTextBased()) return false;
 
         const form = await this.client.applyForms.Get(submission.formId).catch(() => null);
@@ -785,6 +818,26 @@ export default class ApplyService {
             openedAt: submission.createdAt,
             closedAt: submission.decidedAt ?? Date.now(),
         });
+
+        // Die Datenbank zuerst: auch wenn Discord die Datei nicht nimmt, soll das Gespräch im Dashboard lesbar bleiben.
+        let kept = await this.SaveTranscript(guild, submission, transcript);
+
+        if (!kept) {
+            logger.error(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: Datenbank nimmt es nicht, Not-Archiv wird geschrieben.`);
+
+            const lean: ITranscript = { ...transcript, messages: transcript.messages.map((message) => ({ ...message, embeds: [], components: [], files: [], stickers: [], reactions: [] })) };
+            const again = await this.client.applyTranscripts.Save(submission.id, lean).then(
+                () => true,
+                () => false
+            );
+            const onDisk = await this.client.transcriptService.SaveEmergency(guild.id, submission.id, lean);
+
+            kept = again || onDisk;
+
+            if (!kept) logger.error(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: auch das Not-Archiv ist gescheitert.`);
+        }
+
+        if (!targetId) return kept;
 
         // ponytail: über 10 MB nimmt Discord die Datei nicht - der Kanal bleibt dann, bis jemand ihn von Hand löscht.
         if (!file) return false;
@@ -927,6 +980,8 @@ export default class ApplyService {
         }
 
         await this.client.applySubmissions.Remove(id);
+        // Das Transcript geht per Fremdschlüssel mit, die gesicherten Anhänge liegen auf der Platte.
+        await this.client.transcriptService.DeleteApply(guild.id, id).catch(() => undefined);
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} entfernt (von ${actor.id})`);
 

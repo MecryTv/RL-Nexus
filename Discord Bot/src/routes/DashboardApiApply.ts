@@ -8,10 +8,10 @@ import {
     KIND_LABELS,
     MAX_CHOICES,
     MAX_NOTE,
-    PAGE_SIZE,
+    NEW_ACCOUNT_DAYS,
     STATUS_LABELS,
+    URGENT_DAYS,
 } from "../constants/Apply";
-import { ApplyStatus } from "../interfaces/services/apply/IApply";
 import { ApplyError, ApplyLimits } from "../services/ApplyService";
 import { DashboardLimit } from "../builder/LimitReply";
 import { WantsJSON } from "../utils/admin";
@@ -73,14 +73,25 @@ export default class DashboardApiApply extends Route {
         }
     }
 
+    /**
+     * Die Liste. J-0067: Suche (q), Status inkl. all, Formular, Zeitraum, Prüfer, Hinweise und
+     * Sortierung - die Parameter stehen in IApplyListQuery. Je Zeile kommen Kurzinfos
+     * (info), dazu Zähler und Kennzahlen; alles in einer festen Zahl Abfragen, nicht je Zeile.
+     */
     private async Read(access: IApplyAccess, query: Record<string, string>) {
         const { guild, manage } = access;
         const service = this.client.applyService;
-        const status = ["open", "accepted", "declined"].includes(query.status) ? (query.status as ApplyStatus) : undefined;
-        const formId = Number(query.form) || undefined;
-        const page = Math.max(1, Number(query.page) || 1);
+        const detail = this.client.applyDetailService;
+        const filter = detail.ParseFilter(query);
         // W-0141: Seite, Einstellungen und Formulare gleichzeitig statt nacheinander.
-        const [list, settings, forms] = await Promise.all([this.client.applySubmissions.Page(guild.id, { status, formId, page }), service.Settings(guild.id), service.Forms(guild.id)]);
+        const [list, settings, forms, counts, stats] = await Promise.all([
+            this.client.applySubmissions.Page(guild.id, filter),
+            service.Settings(guild.id),
+            service.Forms(guild.id),
+            this.client.applySubmissions.Counts(guild.id, filter),
+            this.client.applySubmissions.Stats(guild.id),
+        ]);
+        const infos = await detail.Infos(guild.id, list.rows);
 
         return {
             manage,
@@ -89,11 +100,16 @@ export default class DashboardApiApply extends Route {
             targets: await LogTargets(guild, [settings.transcriptChannelId]),
             forms,
             // W-0073: Behält die Person die Rolle über eine andere Annahme, sagt der Hinweis vor dem Entfernen das.
-            submissions: await Promise.all(list.rows.map(async (row) => ({ ...row, keepsRole: row.status === "accepted" && (await service.RoleKept(guild.id, row)) }))),
+            submissions: await Promise.all(list.rows.map(async (row) => ({ ...row, keepsRole: row.status === "accepted" && (await service.RoleKept(guild.id, row)), info: infos.get(row.id) }))),
             total: list.total,
-            page,
-            pageSize: PAGE_SIZE,
-            open: await this.client.applySubmissions.Open(guild.id),
+            page: filter.page,
+            pageSize: filter.limit,
+            open: stats.open,
+            counts,
+            stats,
+            filter: { q: filter.q, status: filter.status, form: filter.formId ?? null, from: filter.from ?? null, to: filter.to ?? null, reviewer: filter.reviewer ?? null, hints: filter.hints, sort: filter.sort },
+            urgentDays: URGENT_DAYS,
+            newAccountDays: NEW_ACCOUNT_DAYS,
             link: ApplyLink(this.client.server.BaseURL, guild.id),
             defaults: { form: DefaultForm() },
             kinds: KIND_LABELS,

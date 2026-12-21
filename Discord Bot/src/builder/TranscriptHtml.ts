@@ -25,6 +25,11 @@ export interface ITranscriptRenderOptions {
     live?: boolean;
     /** Eine Bewerbung statt eines Tickets (W-0047): eigener Kopf, die Entscheidung statt des Grunds. */
     apply?: { decision: string };
+    /**
+     * Für die Seite, die das Dashboard ausliefert (CSP img-src/media-src 'self' data:): kein Bild und kein Medium von
+     * außen. Externe Bilder, Avatare, Embed-Bilder und Sticker erscheinen als Link-Text oder Initialen, eigene Emojis als :name:.
+     */
+    localOnly?: boolean;
 }
 
 interface IContext {
@@ -102,7 +107,23 @@ function CssUrl(url: string): string {
     return Escape(url.replace(/['"()\\ ]/g, (character) => CSS_URL[character]));
 }
 
+/** Gilt nur während eines RenderTranscript-Laufs (er ist synchron) - sonst müsste jede Hilfsfunktion den Kontext durchreichen. */
+let LOCAL_ONLY = false;
+
+function Remote(url: string): boolean {
+    return LOCAL_ONLY && /^https?:/i.test(url);
+}
+
+/** Eine Bildadresse - nach außen nur, wenn die Seite von außen laden darf. */
+function ImageUrl(value: unknown): string | null {
+    const url = SafeUrl(value);
+
+    return url && !Remote(url) ? url : null;
+}
+
 function EmojiImage(id: string, name: string, animated: boolean): string {
+    if (LOCAL_ONLY) return `<span class="uemoji">:${Escape(name)}:</span>`;
+
     return `<img class="emoji" src="https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48" alt=":${Escape(name)}:" title=":${Escape(name)}:" loading="lazy">`;
 }
 
@@ -312,6 +333,8 @@ function KindOf(url: string, type?: string | null): "image" | "video" | "audio" 
 function Visual(url: string, kind: "image" | "video", alt: string, className = ""): string {
     const cls = className ? ` class="${className}"` : "";
 
+    if (Remote(url)) return `<a${cls} href="${Escape(url)}" ${LINK}>${kind === "video" ? "[Video]" : `[Bild${alt ? `: ${Escape(alt)}` : ""}]`}</a>`;
+
     if (kind === "video") return `<video${cls} src="${Escape(url)}" controls preload="metadata"></video>`;
 
     const image = `<img${cls} src="${Escape(url)}" alt="${Escape(alt)}" loading="lazy">`;
@@ -352,7 +375,7 @@ function Attachment(file: ITranscriptFile, context: IContext): string {
         return `<div class="attach__item${spoiler}">${Visual(url, kind, file.description ?? file.name)}</div>`;
     }
 
-    if (url && kind === "audio") {
+    if (url && kind === "audio" && !Remote(url)) {
         return `<div class="attach__item">${FileCard(file, url, file.name)}<audio src="${Escape(url)}" controls preload="none"></audio></div>`;
     }
 
@@ -367,7 +390,7 @@ function Embed(embed: APIEmbed, context: IContext): string {
     const parts: string[] = [];
 
     if (embed.author?.name) {
-        const icon = SafeUrl(embed.author.proxy_icon_url ?? embed.author.icon_url);
+        const icon = ImageUrl(embed.author.proxy_icon_url ?? embed.author.icon_url);
         const url = SafeUrl(embed.author.url);
         const name = Escape(embed.author.name);
 
@@ -401,7 +424,7 @@ function Embed(embed: APIEmbed, context: IContext): string {
     if (image) parts.push(Visual(image, "image", "", "embed__image"));
 
     if (embed.footer?.text || embed.timestamp) {
-        const icon = SafeUrl(embed.footer?.proxy_icon_url ?? embed.footer?.icon_url);
+        const icon = ImageUrl(embed.footer?.proxy_icon_url ?? embed.footer?.icon_url);
         const text = [embed.footer?.text ? Escape(embed.footer.text) : "", embed.timestamp ? Stamp(Date.parse(embed.timestamp)) : ""]
             .filter(Boolean)
             .join(" • ");
@@ -411,7 +434,9 @@ function Embed(embed: APIEmbed, context: IContext): string {
 
     const thumbnail = Media(embed.thumbnail?.proxy_url ?? embed.thumbnail?.url, context);
 
-    return `<div class="embed" style="--c:${color}"><div class="embed__body">${parts.join("")}</div>${thumbnail ? `<img class="embed__thumb" src="${Escape(thumbnail)}" alt="" loading="lazy">` : ""}</div>`;
+    if (thumbnail && Remote(thumbnail)) parts.push(Visual(thumbnail, "image", ""));
+
+    return `<div class="embed" style="--c:${color}"><div class="embed__body">${parts.join("")}</div>${thumbnail && !Remote(thumbnail) ? `<img class="embed__thumb" src="${Escape(thumbnail)}" alt="" loading="lazy">` : ""}</div>`;
 }
 
 /* ----------------------------------------------------------
@@ -549,7 +574,7 @@ function Initials(name: string): string {
 }
 
 function Avatar(user: ITranscriptUser, className = "av"): string {
-    const url = SafeUrl(user.avatar);
+    const url = ImageUrl(user.avatar);
 
     return `<span class="${className}"${url ? ` style="background-image:url('${CssUrl(url)}')"` : ""} aria-hidden="true">${url ? "" : Initials(user.name)}</span>`;
 }
@@ -650,6 +675,11 @@ function Message(message: ITranscriptMessage, previous: ITranscriptMessage | nul
     for (const sticker of message.stickers) {
         const url = SafeUrl(sticker.url);
 
+        if (url && Remote(url)) {
+            body.push(`<a href="${Escape(url)}" ${LINK}>[Sticker: ${Escape(sticker.name)}]</a>`);
+            continue;
+        }
+
         body.push(url ? `<img class="sticker" src="${Escape(url)}" alt="${Escape(sticker.name)}" title="${Escape(sticker.name)}" loading="lazy">` : "");
     }
 
@@ -729,10 +759,20 @@ function Answers(answers: ITicketAnswer[]): string {
 }
 
 export function RenderTranscript(transcript: ITranscript, options: ITranscriptRenderOptions): string {
+    LOCAL_ONLY = Boolean(options.localOnly);
+
+    try {
+        return RenderPage(transcript, options);
+    } finally {
+        LOCAL_ONLY = false;
+    }
+}
+
+function RenderPage(transcript: ITranscript, options: ITranscriptRenderOptions): string {
     const context: IContext = { transcript, options, message: null };
     const { meta, guild } = transcript;
     const number = TicketNumber(transcript.number, transcript.code);
-    const icon = SafeUrl(guild.icon);
+    const icon = ImageUrl(guild.icon);
     const apply = options.apply;
     const title = apply ? `Bewerbung #${transcript.number}` : `Ticket ${number}`;
     const facts = apply

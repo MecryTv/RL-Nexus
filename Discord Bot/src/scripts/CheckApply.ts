@@ -22,7 +22,27 @@ import { AfterRestore } from "../utils/guildpanels";
 import ModuleSettings from "../models/ModuleSettings";
 import { ApplyChannelOverwrites, ApplyError, ApplyLimits } from "../services/ApplyService";
 import DashboardApiApply from "../routes/DashboardApiApply";
+import AdminApplyFiles from "../routes/AdminApplyFiles";
 import { SetFlags } from "../utils/moduleFlags";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
+import { join } from "node:path";
+import { BerlinMidnight, OrderOf, SearchOf, WhereOf } from "../models/ApplySubmissions";
+import type ApplyInsights from "../models/ApplyInsights";
+import { RowRank } from "../models/ApplyInsights";
+import ApplyTranscripts, { PackTranscript } from "../models/ApplyTranscripts";
+import { ApplyViewOf, IApplyView, VIEW_NONE } from "../utils/applygate";
+import { RANK_NEW_PER_GUILD, RANK_NEW_PER_SESSION } from "../services/ApplyDetailService";
+import { APPLY_PAGE_POLICY, APPLY_TRANSCRIPT_MAX_BYTES } from "../constants/Transcripts";
+import { RenderTranscript } from "../builder/TranscriptHtml";
+import { randomBytes } from "node:crypto";
+import { EscapeLike, ParseStatus, ParseWhen, SnowflakeTime, STATUS_LABELS } from "../constants/Apply";
+import { TABLES } from "../constants/Database";
+import { CompareRank, DetectRankSource, FindRankClaim, IActualRank, ParseRankClaim, ReadManual, ValidEpicName } from "../utils/applyrank";
+import { IPrimeProfile } from "../interfaces/services/prime/IPrimeService";
+import { PrimeError } from "../services/PrimeService";
+import { ITranscript } from "../interfaces/services/tickets/ITranscript";
 
 const GUILD = "90071992547409941";
 const TEXT = "90071992547409942";
@@ -33,6 +53,9 @@ const USER = "123456789012345678";
 const DAY = 86_400_000;
 
 let failures = 0;
+
+/** J-0067: Was ApplyTranscripts.Save bekommen hat (die Datenbank ist in dieser Prüfung gestubbt). */
+const SAVED: { id: number; transcript: ITranscript }[] = [];
 
 function check(name: string, passed: boolean, detail = ""): void {
     if (!passed) failures++;
@@ -1171,6 +1194,7 @@ async function checkChannelFlow(form: IApplyForm): Promise<void> {
         reviewRoles: [ROLE, "999999999999999999"],
         reviewUsers: ["111111111111111111", "222222222222222222"],
     });
+    loose.applyTranscripts.Save = async (id: number, transcript: ITranscript) => void SAVED.push({ id, transcript });
     loose.applySubmissions.SetMessage = async (id: number, message: string) => void (stored[`message:${id}`] = message);
     loose.applySubmissions.SetChannel = async (id: number, channel: string | null) => void (stored[`channel:${id}`] = channel);
     Object.defineProperty(client, "user", { configurable: true, value: { id: "1" } });
@@ -1198,11 +1222,13 @@ async function checkChannelFlow(form: IApplyForm): Promise<void> {
     const calls: string[] = [];
     const room = {
         id: "555",
+        name: "bewerbung-kandidat",
         isTextBased: () => true,
+        messages: { fetch: async () => new Collection<string, unknown>() },
         delete: async () => void calls.push("delete"),
         permissionOverwrites: { delete: async (id: string) => void calls.push(`close:${id}`) },
     };
-    const withRoom = { ...guild, channels: { cache: new Map<string, unknown>([["555", room]]) } } as unknown as Guild;
+    const withRoom = { ...guild, iconURL: () => null, members: { cache: new Map(), fetch: async () => null }, channels: { cache: new Map<string, unknown>([["555", room]]) } } as unknown as Guild;
 
     await service.AfterDecision(withRoom, decided, { ...DefaultApplySettings(), target: "channel", afterDecision: "keep" });
     check("Offen lassen: nichts passiert", calls.length === 0);
@@ -1358,6 +1384,71 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
     check("Ohne Transcript-Kanal: nur gelöscht", calls.join(",") === "delete", calls.join(","));
 
+    // J-0067: Das Transcript steht auch in der Datenbank, mit der Bewerbung verknüpft, und die Anhänge auf der Platte.
+    const saved = SAVED.filter((entry) => entry.id === 42);
+
+    check("DB: beim Löschen gespeichert, je Lauf einmal (mit und ohne Transcript-Kanal)", saved.length === 2, String(saved.length));
+    check("DB: Verlauf, Zahlen und Server stimmen", saved[0].transcript.messages.length === 2 && saved[0].transcript.meta.messages === 2 && saved[0].transcript.meta.files === 1 && saved[0].transcript.guild.id === GUILD && saved[0].transcript.channel.name === "bewerbung-kandidat");
+    check("DB: Anhang gesichert, das Transcript zeigt auf die gespeicherte Datei", Object.values(saved[0].transcript.media).join() === "0.png" && existsSync(join(process.cwd(), "transcripts", GUILD, "apply-42", "0.png")), JSON.stringify(saved[0].transcript.media));
+    check("Anhänge: eigener Ordner apply-42, nicht der des Tickets 42", !existsSync(join(process.cwd(), "transcripts", GUILD, "42")));
+    check("Anhang-Pfad: nur eigene Namen, nie ein Name von außen", client.transcriptService.ApplyFilePath(GUILD, 42, "../x.png") === null && client.transcriptService.ApplyFilePath(GUILD, 42, "0.png")?.endsWith(join("apply-42", "0.png")) === true);
+
+    const page = client.transcriptService.ApplyPage(saved[0].transcript, { id: 42, guildId: GUILD, status: "accepted" });
+    const base = `${DASHBOARD_PATH}/api/guild/${GUILD}/apply/42/transcript`;
+
+    check("Ansicht: Anhänge über die Route der Bewerbung, Entscheidung im Kopf", page.includes(`${base}/0.png`) && page.includes("Angenommen") && page.includes("Hallo, hier mein Rank"), page.slice(0, 200));
+    check("Datei zum Mitnehmen: Bild eingebettet", (await client.transcriptService.ApplyFile(saved[0].transcript, { id: 42, guildId: GUILD, status: "accepted" })).toString("utf8").includes("data:image/png;base64,"));
+
+    // J-0067: Speichern scheitert - erst Wiederholung mit Frist, dann das Not-Archiv, dann darf der Kanal gehen.
+    const save = loose.applyTranscripts.Save;
+    const emergency = join(process.cwd(), "transcripts", GUILD, "apply-42", "notfall.json.zlib");
+    let saves = 0;
+
+    (service as unknown as { SaveRetryMs: number[] }).SaveRetryMs = [0, 0];
+    await rm(emergency, { force: true });
+    loose.applyTranscripts.Save = async () => {
+        saves++;
+        throw new Error("Keine Datenbankverbindung.");
+    };
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
+    check("DB scheitert: 3 Versuche, dann noch einmal gekürzt (Not-Archiv)", saves === 4, String(saves));
+    check("DB scheitert: Not-Archiv liegt auf der Platte, Kanal wird gelöscht", existsSync(emergency) && calls.join(",") === "delete", calls.join(","));
+    check("Not-Archiv: gepackter Verlauf ohne Anhang-Angaben, wird nie als Anhang ausgeliefert", (() => {
+        const lost = JSON.parse(inflateSync(readFileSync(emergency)).toString("utf8")) as ITranscript;
+
+        return lost.messages.length >= 2 && lost.messages.every((message) => message.files.length === 0) && client.transcriptService.ApplyFilePath(GUILD, 42, "notfall.json.zlib") === null;
+    })());
+
+    // Zwei Fehler, dann klappt es: kein Not-Archiv.
+    await rm(emergency, { force: true });
+    saves = 0;
+    loose.applyTranscripts.Save = async () => {
+        if (++saves < 3) throw new Error("Zeitüberschreitung");
+    };
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
+    check("Wiederholung: im dritten Versuch gespeichert, kein Not-Archiv, Kanal gelöscht", saves === 3 && !existsSync(emergency) && calls.join(",") === "delete", `${saves} ${calls.join(",")}`);
+
+    // Mit Transcript-Kanal: Datei dort angekommen, auch wenn die Datenbank nichts nimmt.
+    loose.applyTranscripts.Save = async () => {
+        throw new Error("Keine Datenbankverbindung.");
+    };
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, settings);
+    check("DB scheitert, Datei im Transcript-Kanal angekommen: Kanal darf gehen", calls.join(",") === "transcript,delete", calls.join(","));
+
+    // Auch das Not-Archiv scheitert: dann bleibt der Kanal, sonst wäre das Gespräch weg.
+    const realEmergency = loose.transcriptService.SaveEmergency;
+
+    loose.transcriptService.SaveEmergency = async () => false;
+    calls.length = 0;
+    await service.AfterDecision(guild, decided, { ...settings, transcriptChannelId: null });
+    check("Gar keine Kopie: Kanal bleibt, Bewerber ist raus", calls.join(",") === `close:${USER}`, calls.join(","));
+    loose.transcriptService.SaveEmergency = realEmergency;
+    loose.applyTranscripts.Save = save;
+    await rm(emergency, { force: true });
+
     // Review-Gedanke: Geht das Transcript schief, wäre das Gespräch mit dem Löschen weg.
     calls.length = 0;
     history = async () => {
@@ -1402,6 +1493,8 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     await drop(interaction, 42);
     check("Knopf: Transcript geht nicht, Kanal bleibt", !calls.includes("delete"), calls.join(","));
     check("Knopf: und sagt warum", replies.some((reply) => reply.includes("Transcript")), replies.join(" | "));
+
+    await rm(join(process.cwd(), "transcripts", GUILD, "apply-42"), { recursive: true, force: true });
 }
 
 /* ----------------------------------------------------------
@@ -1577,7 +1670,7 @@ async function checkW137(client: BotClient): Promise<void> {
     const many = { name: "Viele Fragen", questions: Array.from({ length: 40 }, (_, index) => ({ id: `f${index}`, label: `Frage ${index}`, kind: "short" })) };
     const reviewers = { reviewUsers: Array.from({ length: 30 }, (_, index) => (100000000000000000n + BigInt(index)).toString()) };
     const route = new DashboardApiApply(client) as unknown as { Read(access: unknown, query: unknown): Promise<Record<string, any>> };
-    const original = { forms: service.Forms, settings: service.Settings, page: client.applySubmissions.Page, open: client.applySubmissions.Open };
+    const original = { forms: service.Forms, settings: service.Settings, page: client.applySubmissions.Page, open: client.applySubmissions.Open, counts: client.applySubmissions.Counts, stats: client.applySubmissions.Stats };
 
     check("Standard: 15 Formulare, 20 Fragen, 15 Prüfer", JSON.stringify(ApplyLimits(GUILD)) === JSON.stringify({ forms: 15, questions: 20, reviewers: 15 }), JSON.stringify(ApplyLimits(GUILD)));
 
@@ -1585,6 +1678,8 @@ async function checkW137(client: BotClient): Promise<void> {
     service.Settings = async () => DefaultApplySettings();
     client.applySubmissions.Page = (async () => ({ rows: [], total: 0 })) as unknown as typeof client.applySubmissions.Page;
     client.applySubmissions.Open = (async () => 0) as unknown as typeof client.applySubmissions.Open;
+    client.applySubmissions.Counts = (async () => ({ status: { all: 0, open: 0, accepted: 0, declined: 0 } })) as unknown as typeof client.applySubmissions.Counts;
+    client.applySubmissions.Stats = (async () => ({ open: 3, oldestOpenAt: null, decidedToday: 0, acceptRate30d: null, activeReviewers7d: 0 })) as unknown as typeof client.applySubmissions.Stats;
 
     try {
         let hit: unknown = null;
@@ -1605,11 +1700,941 @@ async function checkW137(client: BotClient): Promise<void> {
 
         const read = await route.Read({ guild: { id: GUILD, name: "Dev Server", channels: { cache: new Map(), fetchActiveThreads: async () => null }, roles: { cache: new Map() }, emojis: { cache: new Map() }, members: { cache: new Map() } }, manage: true }, {});
 
+        check("Route liefert Zähler, Kennzahlen und den gelesenen Filter", read.open === 3 && read.counts?.status?.all === 0 && read.filter?.status === "all" && read.filter?.sort === "open" && read.urgentDays === 7, JSON.stringify(read.filter));
         check("Route gibt den Server-Wert an die Seite", read.limits?.forms === 20 && read.limits?.questions === 30 && read.limits?.reviewers === 20, JSON.stringify(read.limits));
         SetFlags([], [], []);
     } finally {
         Object.assign(service, { Forms: original.forms, Settings: original.settings });
-        Object.assign(client.applySubmissions, { Page: original.page, Open: original.open });
+        Object.assign(client.applySubmissions, { Page: original.page, Open: original.open, Counts: original.counts, Stats: original.stats });
+    }
+}
+
+/* ----------------------------------------------------------
+   J-0067: Liste, Suche, Detail, Rang-Karte
+   ---------------------------------------------------------- */
+const marks = (sql: string): number => (sql.match(/\?/g) ?? []).length;
+
+interface ICall {
+    sql: string;
+    params: unknown[];
+}
+
+/** Ersetzt Query und One der Datenbank, schreibt jede Abfrage mit und antwortet über answer. */
+function CaptureDb(client: BotClient, answer: (sql: string) => unknown): { calls: ICall[]; restore: () => void } {
+    const db = client.databaseService as unknown as Record<string, unknown>;
+    const keep = { Query: db.Query, One: db.One };
+    const calls: ICall[] = [];
+
+    db.Query = async (sql: string, params: unknown[] = []) => (calls.push({ sql, params }), (answer(sql) as unknown[]) ?? []);
+    db.One = async (sql: string, params: unknown[] = []) => (calls.push({ sql, params }), answer(sql) ?? null);
+
+    return { calls, restore: () => Object.assign(db, keep) };
+}
+
+function checkSearch(client: BotClient): void {
+    console.log("\n  — J-0067: Suche, Filter, Status —");
+
+    const number = SearchOf("#14");
+
+    check("#14 sucht genau die Nummer", number?.clause === "s.id = ?" && number.values.length === 1 && number.values[0] === 14, JSON.stringify(number));
+    check("Leere Suche: keine Klausel", SearchOf("   ") === null);
+
+    const wild = SearchOf("50%_off\\");
+
+    check("LIKE-Zeichen (% _ Backslash) werden escaped", wild?.values.includes("%50\\%\\_off\\\\%") === true, JSON.stringify(wild?.values));
+    check("Der Suchtext steht nie im SQL", !wild?.clause.includes("50") && !wild?.clause.includes("off"));
+    check("Jedes LIKE hat sein ESCAPE", (wild!.clause.match(/LIKE \?/g) ?? []).length === 3 && (wild!.clause.match(/ESCAPE '\\\\'/g) ?? []).length === 3, wild?.clause);
+    check("Platzhalter und Werte gleich viele", marks(wild!.clause) === wild!.values.length);
+
+    const evil = SearchOf("x'; DROP TABLE apply_submissions; --");
+
+    check("Anführungszeichen und SQL landen nur in den Werten", !evil!.clause.includes("DROP") && !evil!.clause.includes("'; ") && evil!.values.some((value) => String(value).includes("DROP TABLE")));
+
+    const name = SearchOf("Nordlicht");
+
+    check("Name: durchsucht Name, Antwort-Werte und Epic-Konto", !!name && name.clause.includes("s.user_name LIKE") && name.clause.includes("JSON_TABLE(s.answers, '$[*]'") && name.clause.includes("PATH '$.value'") && name.clause.includes("display_name LIKE"), name?.clause);
+    check("Antworten: nur die Werte, nicht die Schlüssel", !name!.clause.includes("s.answers LIKE"));
+    check("Name: keine ID- und U-Code-Zweige", !name!.clause.includes("s.user_id = ?") && !name!.clause.includes("user_codes"));
+
+    const id = SearchOf(USER);
+
+    check("Discord-ID: Zweig auf user_id", id?.clause.includes("s.user_id = ?") === true && id.values[0] === USER);
+
+    const code = SearchOf("u-7qk2");
+
+    check("U-Code (U-7QK2, klein geschrieben): Zweig auf user_codes mit Großbuchstaben", code?.clause.includes("user_codes") === true && code.values.includes("7QK2"), JSON.stringify(code?.values));
+    check("U-Code mit fünf Zeichen geht", SearchOf("U-7QK2M")?.values.includes("7QK2M") === true);
+    check("Kein U-Code: I, L, O, U gibt es nicht im Alphabet", !SearchOf("U-7QKI")!.clause.includes("user_codes") && !SearchOf("U-7QKU")!.clause.includes("user_codes"));
+    check("Kein U-Code: zu kurz oder zu lang", !SearchOf("U-7Q")!.clause.includes("user_codes") && !SearchOf("U-7QK2M9")!.clause.includes("user_codes"));
+    check("Die Suche wird auf 100 Zeichen gekürzt", String(SearchOf("a".repeat(500))!.values[0]).length === 102);
+
+    const all = WhereOf(GUILD, { status: "declined", formId: 3, from: 1000, to: 2000, reviewer: "none", hints: ["open_case", "new_account", "declined_before", "team_member"], q: "abc" }, 5_000_000_000_000);
+
+    check("Alles zusammen: Platzhalter = Werte", marks(all.clause) === all.values.length, `${marks(all.clause)} / ${all.values.length}`);
+    check("Alles zusammen: Server steht vorn", all.values[0] === GUILD && all.clause.startsWith("s.guild_id = ?"));
+    check("Status, Formular, Zeitraum, Prüfer als Platzhalter", ["s.status = ?", "s.form_id = ?", "s.created_at >= ?", "s.created_at <= ?", "s.decided_by IS NULL"].every((part) => all.clause.includes(part)), all.clause);
+    check("Hinweise: Mod-Fälle, frühere Ablehnung, Team, neues Konto", ["mod_cases", "p.status = 'declined'", "team_members", "CAST(s.user_id AS UNSIGNED)"].every((part) => all.clause.includes(part)));
+
+    const plain = WhereOf(GUILD, { status: "all" });
+
+    check("Status all: kein Status-Filter", plain.clause === "s.guild_id = ?" && plain.values.length === 1, plain.clause);
+    check("Prüfer per ID", WhereOf(GUILD, { reviewer: "234567890123456789" }).clause.includes("s.decided_by = ?"));
+    check("Für die Zähler lassen sich Teile weglassen", !WhereOf(GUILD, { status: "open", formId: 3 }, Date.now(), { status: true, form: true }).clause.includes("s.status"));
+    check("Doppelte Hinweise zählen einmal", WhereOf(GUILD, { hints: ["open_case", "open_case"] }).clause.split("EXISTS").length === 2);
+
+    const urgent = OrderOf("urgency", 10_000_000_000);
+
+    check("Sortierung urgency: ein Wert, ein Platzhalter", marks(urgent.sql) === urgent.values.length && urgent.values.length === 1);
+    check("Sortierung ohne Angabe: offene zuerst wie bisher", OrderOf(undefined).sql === "(s.status = 'open') DESC, s.id DESC");
+    check("Unbekannte Sortierung fällt auf die alte zurück", OrderOf("; DROP" as never).sql === OrderOf(undefined).sql);
+
+    // Statusnamen: im Schema und Code gibt es open, accepted, declined; denied und pending sind nur Namen von außen.
+    check("pending → open, denied → declined", ParseStatus("pending") === "open" && ParseStatus("denied") === "declined" && ParseStatus("DECLINED") === "declined");
+    check("all bleibt all, Unsinn ist kein Filter", ParseStatus("all") === "all" && ParseStatus("x") === undefined && ParseStatus(5) === undefined && ParseStatus("") === undefined);
+
+    const migration021 = readFileSync(join(process.cwd(), "src", "database", "migrations", "021_apply.sql"), "utf8");
+
+    check("Schema und Code kennen dieselben drei Status", migration021.includes("ENUM('open', 'accepted', 'declined')") && JSON.stringify(Object.keys(STATUS_LABELS)) === JSON.stringify(["open", "accepted", "declined"]));
+
+    const now = Date.UTC(2026, 11, 21, 12);
+    const parsed = client.applyDetailService.ParseFilter({ q: "x".repeat(300), status: "denied", sort: "zzz", hint: "open_case,evil,team_member", reviewer: "abc", form: "-4", days: "7", limit: "9999", page: "0" }, now);
+
+    check("Adresse → Filter: Suche gekürzt, Status geglättet", parsed.q.length === 100 && parsed.status === "declined");
+    check("Adresse → Filter: Unsinn fällt weg", parsed.sort === "open" && parsed.reviewer === null && parsed.formId === null && parsed.page === 1);
+    check("Adresse → Filter: nur bekannte Hinweise, Grenze der Seite", JSON.stringify(parsed.hints) === JSON.stringify(["open_case", "team_member"]) && parsed.limit === 100);
+    check("Adresse → Filter: days wird zu from", parsed.from === now - 7 * DAY, String(parsed.from));
+
+    const dated = client.applyDetailService.ParseFilter({ from: "2026-12-01", to: "2026-12-02", reviewer: "none", status: "pending" }, now);
+
+    check("Datum YYYY-MM-DD: from Tagesanfang, to Tagesende (UTC)", dated.from === Date.UTC(2026, 11, 1) && dated.to === Date.UTC(2026, 11, 2) + DAY - 1);
+    check("Prüfer none und Status pending", dated.reviewer === "none" && dated.status === "open");
+    check("Ungültiges Datum: kein Filter", ParseWhen("2026-13-45") === null && ParseWhen("gestern") === null);
+    check("EscapeLike", EscapeLike("a%b_c\\d") === "a\\%b\\_c\\\\d");
+    check("Alter des Kontos aus der ID", SnowflakeTime(USER) === Number((123456789012345678n >> 22n) + 1420070400000n) && SnowflakeTime("abc") === 0);
+}
+
+async function checkListQueries(client: BotClient): Promise<void> {
+    console.log("\n  — J-0067: Liste, Zähler, Kurzinfos —");
+
+    // Page: parametrisiert, Seite und Grenze
+    let capture = CaptureDb(client, (sql) => (sql.includes("COUNT(*) AS total") ? { total: "7" } : []));
+
+    try {
+        const page = await client.applySubmissions.Page(GUILD, { status: "accepted", q: "x%", page: 3, limit: 10, sort: "new" });
+
+        check("Page: zwei Abfragen (Zeilen, Summe)", capture.calls.length === 2 && page.total === 7, String(capture.calls.length));
+        check("Page: Seite 3 à 10 → OFFSET 20", capture.calls[0].sql.includes("LIMIT ? OFFSET ?") && capture.calls[0].params.slice(-2).join() === "10,20", capture.calls[0].params.join());
+        check("Page: Platzhalter = Werte", marks(capture.calls[0].sql) === capture.calls[0].params.length && marks(capture.calls[1].sql) === capture.calls[1].params.length);
+        check("Page: der Suchtext ist nur ein Wert", !capture.calls[0].sql.includes("x%") && capture.calls[0].params.includes("%x\\%%"));
+        capture.calls.length = 0;
+        await client.applySubmissions.Page(GUILD, { limit: 9999 });
+        check("Page: höchstens 100 je Seite", capture.calls[0].params.slice(-2).join() === "100,0", capture.calls[0].params.join());
+        capture.calls.length = 0;
+        await client.applySubmissions.Page(GUILD, {});
+        check("Page ohne Filter: 25 je Seite, wie bisher", capture.calls[0].params.slice(-2).join() === "25,0");
+    } finally {
+        capture.restore();
+    }
+
+    // Zähler
+    capture = CaptureDb(client, (sql) => {
+        if (sql.includes("GROUP BY s.status")) return [{ status: "open", total: "6" }, { status: "accepted", total: 31 }, { status: "declined", total: 11 }];
+        if (sql.includes("GROUP BY s.form_id")) return [{ form_id: 1, total: 34 }, { form_id: 2, total: 8 }];
+        if (sql.includes("GROUP BY s.decided_by")) return [{ decided_by: "234567890123456789", total: 21, name: "Mod_Rhea" }, { decided_by: null, total: 6, name: null }];
+
+        return { everything: "48", days30: "19", days7: "9", today: "2", open_case: "1", new_account: "2", declined_before: "9", team_member: null };
+    });
+
+    try {
+        const counts = await client.applySubmissions.Counts(GUILD, { status: "open", formId: 1, q: "abc", hints: ["open_case"] });
+        const [byStatus, byForm, byReviewer] = capture.calls;
+
+        check("Zähler: Status inkl. all", counts.status.all === 48 && counts.status.open === 6 && counts.status.accepted === 31 && counts.status.declined === 11, JSON.stringify(counts.status));
+        check("Zähler: Formulare, Prüfer, ohne Prüfer", counts.forms["1"] === 34 && counts.forms["2"] === 8 && counts.reviewers["234567890123456789"] === 21 && counts.noReviewer === 6);
+        check("Zähler: Prüfer-Namen für die Filterleiste (ohne Prüfer und ohne Namen kein Eintrag)", JSON.stringify(counts.reviewerNames) === JSON.stringify({ "234567890123456789": "Mod_Rhea" }), JSON.stringify(counts.reviewerNames));
+        check("Zähler: Zeiträume und Hinweise (fehlend = 0)", counts.ranges.days7 === 9 && counts.ranges.today === 2 && counts.hints.new_account === 2 && counts.hints.team_member === 0, JSON.stringify(counts.hints));
+        check("Zähler: vier Abfragen, alle mit passenden Platzhaltern", capture.calls.length === 4 && capture.calls.every((call) => marks(call.sql) === call.params.length), capture.calls.map((call) => `${marks(call.sql)}/${call.params.length}`).join(" "));
+        check("Zähler: der Status-Zähler ignoriert den Status-Filter", !byStatus.sql.includes("s.status = ?") && byStatus.sql.includes("s.form_id = ?") && byStatus.sql.includes("mod_cases"));
+        check("Zähler: die Facetten ignorieren Formular und Hinweise, behalten Status und Suche", !byForm.sql.includes("s.form_id = ?") && !byForm.sql.includes("mod_cases") && byForm.sql.includes("s.status = ?") && byForm.sql.includes("LIKE ?") && byReviewer.sql.includes("s.status = ?"));
+    } finally {
+        capture.restore();
+    }
+
+    // Kennzahlen
+    capture = CaptureDb(client, () => ({ open: "6", oldest: 1000, today: "2", accepted30: "20", decided30: "27", reviewers7: "4" }));
+
+    try {
+        const stats = await client.applySubmissions.Stats(GUILD, Date.now());
+
+        check("Kennzahlen: offen, älteste, heute, Quote 74 %, Prüfer", stats.open === 6 && stats.oldestOpenAt === 1000 && stats.decidedToday === 2 && stats.acceptRate30d === 74 && stats.activeReviewers7d === 4, JSON.stringify(stats));
+    } finally {
+        capture.restore();
+    }
+
+    capture = CaptureDb(client, () => ({ open: null, oldest: null, today: null, accepted30: null, decided30: 0, reviewers7: null }));
+
+    try {
+        const stats = await client.applySubmissions.Stats(GUILD);
+
+        check("Kennzahlen ohne Entscheidungen: keine Quote, keine älteste", stats.acceptRate30d === null && stats.oldestOpenAt === null && stats.open === 0);
+    } finally {
+        capture.restore();
+    }
+
+    const midnight = BerlinMidnight(Date.UTC(2026, 11, 21, 12, 30, 15, 500));
+
+    check("„Heute“ beginnt um Mitternacht in Berlin", midnight === Date.UTC(2026, 11, 20, 23), new Date(midnight).toISOString());
+
+    // Kurzinfos ohne N+1
+    const fresh = ((BigInt(Date.now() - 1_420_070_400_000) << 22n) + 5n).toString();
+    const OLD = "123456789012345678";
+    const row = (id: number, userId: string, status: IApplySubmission["status"], ageDays: number) => ({ id, userId, status, createdAt: Date.now() - ageDays * DAY }) as IApplySubmission;
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const ranksKeep = loose.ranks.OfMany;
+    const asked: string[][] = [];
+
+    loose.ranks.OfMany = async (ids: string[]) => (asked.push(ids), new Map([[OLD, [{ playlist: 10, tier: 12, division: 1, mmr: 900 }, { playlist: 13, tier: 14, division: 0, mmr: 1187 }]]]));
+    capture = CaptureDb(client, (sql) => {
+        if (sql.includes("team_members")) return [{ user_id: OLD, id: 5, name: "Alpha", tag: "ALP" }];
+        if (sql.includes("mod_cases")) return [{ target_id: OLD, total: "2" }];
+
+        return [{ id: 6, user_id: OLD }, { id: 14, user_id: OLD }];
+    });
+
+    try {
+        const rows = [row(14, OLD, "open", 9), row(15, fresh, "open", 0), row(9, OLD, "declined", 40)];
+        const info = await client.applyInsights.Rows(GUILD, rows);
+
+        check("Kurzinfos: drei Abfragen plus eine für die Ränge, für drei Zeilen", capture.calls.length === 3 && asked.length === 1, String(capture.calls.length));
+        check("Kurzinfos: dieselbe Person nur einmal gefragt", asked[0].length === 2 && new Set(asked[0]).size === 2);
+        check("Kurzinfos: Platzhalter = Werte", capture.calls.every((call) => marks(call.sql) === call.params.length));
+        check("Rang: 3v3 vor den anderen", info.get(14)?.rank?.playlist === "3v3" && info.get(14)?.rank?.tierName === "Diamant II" && info.get(14)?.rank?.mmr === 1187, JSON.stringify(info.get(14)?.rank));
+        check("Team, offene Mod-Fälle", info.get(14)?.teams[0]?.name === "Alpha" && info.get(14)?.openCases === 2);
+        check("Frühere Ablehnungen: nur ältere (ID 6 vor 14, nicht 14 selbst)", info.get(14)?.declinedBefore === 1 && info.get(9)?.declinedBefore === 1 && info.get(15)?.declinedBefore === 0, JSON.stringify([...info.values()].map((entry) => entry.declinedBefore)));
+        check("Dringend: Mod-Fall oder über 7 Tage, nur offene", info.get(14)?.urgent === true && info.get(15)?.urgent === false && info.get(9)?.urgent === false);
+        check("Neues Konto aus der ID, altes nicht", info.get(15)?.newAccount === true && info.get(14)?.newAccount === false);
+        check("Ohne Rang, Team oder Fälle: leer, nicht kaputt", info.get(15)?.rank === null && info.get(15)?.teams.length === 0 && info.get(15)?.openCases === 0);
+
+        capture.calls.length = 0;
+        await client.applyInsights.Rows(GUILD, [...rows, row(16, "345678901234567890", "open", 1), row(17, "456789012345678901", "open", 1)]);
+        check("Mehr Zeilen: weiter drei Abfragen (kein N+1)", capture.calls.length === 3);
+        capture.calls.length = 0;
+        check("Keine Zeilen: keine Abfrage", (await client.applyInsights.Rows(GUILD, [])).size === 0 && capture.calls.length === 0);
+    } finally {
+        capture.restore();
+        loose.ranks.OfMany = ranksKeep;
+    }
+
+    check("RowRank ohne 3v3: der höchste", RowRank([{ playlist: 10, tier: 5, division: 0, mmr: 400 }, { playlist: 11, tier: 9, division: 0, mmr: 700 }] as never)?.playlist === "2v2");
+    check("RowRank: Unranked und fremde Playlists zählen nicht", RowRank([{ playlist: 13, tier: 0, division: 0, mmr: 0 }, { playlist: 61, tier: 9, division: 0, mmr: 700 }] as never) === null);
+}
+
+function guildWith(members: Map<string, unknown>): Guild {
+    return { id: GUILD, name: "Dev Server", channels: { cache: new Map() }, roles: { cache: new Map() }, members: { cache: members, fetch: async (id: string) => members.get(id) ?? Promise.reject(new Error("Unknown Member")) } } as unknown as Guild;
+}
+
+async function checkProfile(client: BotClient, form: IApplyForm): Promise<void> {
+    console.log("\n  — J-0067: Detail und Nutzerprofil —");
+
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const names = ["levels", "accounts", "ranks", "applyInsights", "applySubmissions", "applyForms", "applyTranscripts"] as const;
+    const keep = Object.fromEntries(names.map((name) => [name, { ...loose[name] }]));
+    const usersKeep = (client.users as unknown as Record<string, unknown>).fetch;
+    const created = Date.UTC(2026, 11, 9);
+    const role = (id: string, name: string, position: number) => ({ id, name, position, hexColor: position === 1 ? "#000000" : "#ff0000" });
+    const member = {
+        id: USER,
+        displayName: "Nordlicht",
+        joinedTimestamp: created + DAY,
+        displayAvatarURL: () => "https://cdn.discordapp.com/avatars/x.webp",
+        user: { username: "nordlicht_rl", globalName: "Nordlicht", bot: false, createdTimestamp: created },
+        roles: { cache: new Map([[GUILD, role(GUILD, "@everyone", 0)], ["1", role("1", "Mitglied", 1)], ["2", role("2", "Verifiziert", 5)]]) },
+    };
+    const submission = {
+        id: 14,
+        formId: form.id,
+        guildId: GUILD,
+        userId: USER,
+        userName: "Nordlicht",
+        answers: [{ id: form.questions[0].id, value: "Seit 2019" }, { id: "gone", value: "alte Frage" }],
+        status: "accepted",
+        note: "Mod-Fälle erst prüfen",
+        decidedBy: "234567890123456789",
+        decidedName: "Mod_Rhea",
+        decidedAt: created + 5 * DAY,
+        messageId: null,
+        channelId: null,
+        createdAt: created + 3 * DAY,
+    } as IApplySubmission;
+
+    loose.levels.Of = async () => ({ level: 7, xp: 1240, messages: 212, voiceMinutes: 30 });
+    loose.levels.Rank = async () => 4;
+    loose.accounts.Of = async () => [{ platform: "epic", display_name: "Nordlicht_RL", verified: 1 }, { platform: "steam", display_name: null, verified: 0 }];
+    loose.ranks.Of = async () => [{ playlist: 13, tier: 14, division: 0, mmr: 1187, matches: 902 }, { playlist: 10, tier: 0, division: 0, mmr: 0, matches: 0 }, { playlist: 61, tier: 9, division: 0, mmr: 700, matches: 3 }];
+    loose.applyInsights.TeamsOf = async () => [{ id: 5, name: "Alpha", tag: "ALP", role: "player" }];
+    loose.applyInsights.TryoutsOf = async () => [{ id: 1, teamId: 5, teamName: "Bravo", createdAt: 1, endedAt: 2, result: "rejected" }];
+    const seen: { details: boolean; tickets: unknown }[] = [];
+    let ticketsSeen: unknown = undefined;
+
+    loose.applyInsights.CasesOf = async (_guild: string, _user: string, _limit: number, details: boolean) => (
+        seen.push({ details, tickets: undefined }),
+        { open: 2, total: 4, restricted: !details, latest: details ? [{ number: 7, action: "warn", reason: "Spam", active: true, moderatorName: "Mod", createdAt: 3 }] : [] }
+    );
+    loose.applyInsights.EarlierOf = async () => ({ total: 1, accepted: 0, declined: 1, open: 0, list: [{ id: 6, formName: "Spieler", status: "declined", createdAt: 1, decidedAt: 2, decidedName: "Mod" }] });
+    loose.applyInsights.TicketsOf = async (_guild: string, _user: string, visible: unknown) => (
+        (ticketsSeen = visible),
+        { total: 1, restricted: visible === null, list: visible === null ? [] : [{ id: 2210, label: "#12", status: "closed", createdAt: 1, closedAt: 2, transcriptUrl: "/dashboard/transcript/2210" }] }
+    );
+    loose.applyInsights.CodeOf = async () => "U-7QK2";
+    loose.applyInsights.Messages30d = async () => 212;
+
+    try {
+        const FULL: IApplyView = { cases: true, tickets: { all: true } };
+        const profile = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, FULL);
+
+        check("Profil: Discord live (Name, Bild, Konto, Beitritt, U-Code)", profile.discord.inGuild && profile.discord.displayName === "Nordlicht" && profile.discord.username === "nordlicht_rl" && profile.discord.accountCreatedAt === created && profile.discord.joinedAt === created + DAY && profile.discord.userCode === "U-7QK2" && !!profile.discord.avatarUrl);
+        check("Profil: Rollen ohne @everyone, höchste zuerst, Farbe 0 → null", profile.discord.roles.map((entry) => entry.name).join() === "Verifiziert,Mitglied" && profile.discord.roles[1].color === null, JSON.stringify(profile.discord.roles));
+        check("Profil: Level, Platz, Nachrichten", profile.level?.level === 7 && profile.level.rank === 4 && profile.activity.messages30d === 212);
+        check("Profil: Konten (Epic verifiziert)", profile.accounts.length === 2 && profile.accounts[0].verified && profile.accounts[1].name === null);
+        check("Profil: gespeicherte Ränge nur der drei Ranked-Playlists, ohne Unranked", profile.ranks.length === 1 && profile.ranks[0].playlist === "3v3" && profile.ranks[0].tierName === "Diamant II", JSON.stringify(profile.ranks));
+        check("Profil: Teams, Tryouts, Mod-Fälle, frühere Bewerbungen, Tickets", profile.teams[0].name === "Alpha" && profile.tryouts[0].result === "rejected" && profile.modCases.open === 2 && profile.earlier.declined === 1 && profile.tickets.list[0].transcriptUrl === "/dashboard/transcript/2210");
+
+        // J-0067: Ohne Rechte nur die Zahlen - Grund, Moderator und Transcript-Links kommen gar nicht erst aus der Abfrage.
+        const reduced = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission);
+
+        check("Profil ohne Rechte (Standard): Fälle nur als Zahl, kein Grund, kein Moderator", reduced.modCases.restricted && reduced.modCases.total === 4 && reduced.modCases.open === 2 && reduced.modCases.latest.length === 0 && !JSON.stringify(reduced).includes("Spam") && !JSON.stringify(reduced).includes("moderatorName"), JSON.stringify(reduced.modCases));
+        check("Profil ohne Rechte: Tickets nur als Anzahl, keine Links", reduced.tickets.restricted && reduced.tickets.total === 1 && reduced.tickets.list.length === 0 && !JSON.stringify(reduced.tickets).includes("transcript"), JSON.stringify(reduced.tickets));
+        check("Profil ohne Rechte: die Abfragen bekamen details = false und kein Ticket-Recht", seen[seen.length - 1].details === false && ticketsSeen === null);
+        check("Profil mit Rechten: Fälle mit Grund, Tickets mit Link", !profile.modCases.restricted && profile.modCases.latest[0].reason === "Spam" && !profile.tickets.restricted);
+        await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, { cases: false, tickets: { all: false, systems: [{ systemId: 3 }] } });
+        check("Nur Tickets erlaubt: Fälle bleiben zu, die Themen-Auswahl kommt bei der Abfrage an", seen[seen.length - 1].details === false && JSON.stringify(ticketsSeen) === JSON.stringify({ all: false, systems: [{ systemId: 3 }] }));
+
+        loose.applyInsights.TicketsOf = async () => {
+            throw new Error("Tabelle fehlt");
+        };
+
+        const broken = await client.applyDetailService.Profile(guildWith(new Map([[USER, member]])), submission, FULL);
+
+        check("Eine Quelle fällt aus: nur ihr Teil ist leer", broken.tickets.total === 0 && broken.tickets.list.length === 0 && broken.level?.level === 7 && broken.modCases.open === 2);
+
+        // Nicht (mehr) auf dem Server
+        (client.users as unknown as Record<string, unknown>).fetch = async () => ({ username: "weg", globalName: null, bot: false, createdTimestamp: created, displayAvatarURL: () => "https://cdn.discordapp.com/avatars/weg.webp" });
+
+        const gone = await client.applyDetailService.Profile(guildWith(new Map()), submission);
+
+        check("Nicht mehr auf dem Server: Name vom Konto, keine Rollen, kein Beitritt", !gone.discord.inGuild && gone.discord.displayName === "weg" && gone.discord.roles.length === 0 && gone.discord.joinedAt === null);
+
+        (client.users as unknown as Record<string, unknown>).fetch = async () => {
+            throw new Error("Unknown User");
+        };
+
+        const unknown = await client.applyDetailService.Profile(guildWith(new Map()), submission);
+
+        check("Discord kennt das Konto nicht: Alter bleibt aus der ID", !unknown.discord.inGuild && unknown.discord.username === null && unknown.discord.accountCreatedAt === SnowflakeTime(USER));
+
+        // Detail
+        loose.applyInsights.TicketsOf = async () => ({ total: 0, list: [], restricted: false });
+        loose.applySubmissions.Get = async (id: number) => (id === 14 ? submission : id === 99 ? { ...submission, id: 99, guildId: "999999999999999999" } : null);
+        loose.applySubmissions.Ids = async () => [20, 14, 9];
+        loose.applyForms.Get = async () => ({
+            ...form,
+            questions: [
+                { id: form.questions[0].id, label: "Wie lange spielst du?", hint: "", kind: "short", choices: [], required: true, max: 100 },
+                { id: "epic", label: "Epic-Name oder Tracker-Link", hint: "", kind: "short", choices: [], required: false, max: 200 },
+            ],
+        });
+        loose.applyTranscripts.Head = async () => ({ submissionId: 14, guildId: GUILD, channelName: "bewerbung-nordlicht", meta: { messages: 12, files: 2 }, closedAt: created + 5 * DAY });
+
+        const guild = guildWith(new Map([[USER, member]]));
+        const detail = await client.applyDetailService.Detail(guild, true, 14, { status: "open" }, FULL);
+        const plain = await client.applyDetailService.Detail(guild, true, 14, { status: "open" });
+
+        check("Detail ohne Rechte: Hinweis-Zähler bleibt, Profil ist reduziert", plain.warnings.some((entry) => entry.kind === "open_cases" && entry.value === 2) && plain.profile.modCases.restricted && plain.profile.modCases.latest.length === 0, JSON.stringify(plain.profile.modCases));
+        const failure = (id: number) => client.applyDetailService.Detail(guild, false, id, {}).then(() => null, (error: ApplyError) => error);
+
+        check("Detail: Antworten in der Reihenfolge der Fragen, unbeantwortet leer, gelöschte Frage am Ende", detail.answers.map((entry) => `${entry.id}:${entry.value === "" ? "-" : "x"}`).join() === `${form.questions[0].id}:x,epic:-,gone:x` && detail.answers[2].kind === "unknown" && detail.answers[0].label === "Wie lange spielst du?", JSON.stringify(detail.answers.map((entry) => entry.id)));
+        check("Detail: Entscheidung samt Notiz", detail.decision.status === "accepted" && detail.decision.byName === "Mod_Rhea" && detail.decision.note === "Mod-Fälle erst prüfen" && detail.waitingMs === null);
+        check("Detail: Verlauf nach Zeit (eingegangen, Kanal, entschieden, Notiz, Transcript)", detail.history.map((entry) => entry.kind).join() === "submitted,channel,decided,note,transcript" && detail.history.every((entry, index, list) => index === 0 || list[index - 1].at <= entry.at), detail.history.map((entry) => entry.kind).join());
+        check("Detail: Vorherige/Nächste aus der Liste", detail.neighbors.prev === 20 && detail.neighbors.next === 9 && detail.neighbors.index === 2 && detail.neighbors.total === 3, JSON.stringify(detail.neighbors));
+        check("Detail: Hinweise (2 offene Fälle, 1 frühere Ablehnung)", detail.warnings.some((entry) => entry.kind === "open_cases" && entry.value === 2) && detail.warnings.some((entry) => entry.kind === "declined_before" && entry.value === 1) && !detail.warnings.some((entry) => entry.kind === "not_in_guild"), JSON.stringify(detail.warnings));
+        check("Detail: Transcript gespeichert, Adressen unter derselben Bewerbung", detail.transcript.state === "stored" && detail.transcript.messages === 12 && detail.transcript.files === 2 && detail.transcript.pageUrl === `${DASHBOARD_PATH}/api/guild/${GUILD}/apply/14/transcript` && detail.transcript.downloadUrl?.endsWith("?download=1") === true, JSON.stringify(detail.transcript));
+        check("Detail: ohne Link in den Antworten keine Rang-Quelle", detail.rankSource === null && detail.ignoredHosts.length === 0);
+        check("Unbekannte Bewerbung: 404", (await failure(5))?.status === 404);
+        check("Bewerbung eines anderen Servers: 404, gleich wie unbekannt", (await failure(99))?.status === 404 && (await failure(99))?.message === (await failure(5))?.message);
+
+        loose.applyTranscripts.Head = async () => null;
+        check("Ohne Transcript und ohne Kanal: none", (await client.applyDetailService.Detail(guild, false, 14, {})).transcript.state === "none");
+
+        const open = { ...submission, status: "open", decidedAt: null, decidedBy: null, decidedName: null, note: null, createdAt: Date.now() - 9 * DAY, channelId: "555", answers: [{ id: "epic", value: "https://rocketleague.tracker.network/rocket-league/profile/epic/Nordlicht_RL/overview" }] } as IApplySubmission;
+
+        loose.applySubmissions.Get = async () => open;
+        guild.channels.cache.set("555", { id: "555", name: "bewerbung-nordlicht" } as never);
+
+        const live = await client.applyDetailService.Detail(guild, false, 14, {});
+
+        check("Offene Bewerbung: Wartezeit, Kanal läuft noch", live.waitingMs !== null && live.waitingMs >= 9 * DAY - 1000 && live.transcript.state === "live" && live.transcript.channelName === "bewerbung-nordlicht" && live.transcript.pageUrl === null);
+        check("Offene Bewerbung: Tracker-Link erkannt (Daten kommen getrennt)", live.rankSource?.kind === "tracker" && live.rankSource.name === "Nordlicht_RL" && live.rankSource.answerId === "epic");
+    } finally {
+        for (const name of names) Object.assign(loose[name], keep[name]);
+
+        (client.users as unknown as Record<string, unknown>).fetch = usersKeep;
+    }
+}
+
+function checkRankDetect(): void {
+    console.log("\n  — J-0067: Tracker-Link und Epic-Name erkennen —");
+
+    const questions = [{ id: "q1", label: "Wie alt bist du?" }, { id: "q2", label: "Epic-Name" }, { id: "q3", label: "Noch etwas?" }, { id: "q4", label: "Welchen Rang hast du?" }];
+    const detect = (...values: string[]) => DetectRankSource(values.map((value, index) => ({ id: `q${index + 1}`, value })), questions);
+    const link = (path: string, host = "rocketleague.tracker.network") => `https://${host}/rocket-league/profile/${path}`;
+
+    const epic = detect("20", "", link("epic/Nordlicht_RL/overview"));
+
+    check("Tracker-Link (Epic): Name gelesen, auch in einer anderen Antwort", epic.source?.kind === "tracker" && epic.source.platform === "epic" && epic.source.name === "Nordlicht_RL" && epic.source.answerId === "q3", JSON.stringify(epic.source));
+    check("Die Adresse wird neu gebaut, nie die Eingabe durchgereicht", epic.source?.url === "https://rocketleague.tracker.network/rocket-league/profile/epic/Nordlicht_RL/overview");
+    check("Namen mit Leerzeichen (%20)", detect(link("epic/Nord%20licht/overview")).source?.name === "Nord licht");
+    check("Satzzeichen hinter dem Link, www., tracker.gg", detect(`Mein Profil: (${link("epic/Fynn_B/overview", "www.rocketleague.tracker.network")}).`).source?.name === "Fynn_B" && detect(link("epic/Kaiju/overview", "tracker.gg")).source?.name === "Kaiju");
+    check("Ohne https:// geht auch (nur erlaubter Host)", detect("rocketleague.tracker.network/rocket-league/profile/epic/Zephyr/overview").source?.name === "Zephyr");
+    check("Konto-ID statt Name", detect(link("epic/0123456789abcdef0123456789ABCDEF/overview")).source?.name === "0123456789abcdef0123456789abcdef");
+
+    const steam = detect(link("steam/76561198000000000/overview"));
+
+    check("Steam-Link: erkannt, aber als Steam (Prime fragt nur Epic)", steam.source?.platform === "steam" && steam.source.name === "76561198000000000");
+
+    // Fremde Hosts: nie benutzt, nie aufgerufen, nur der Host wird gemeldet
+    const fetched: string[] = [];
+    const realFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (url: string) => (fetched.push(String(url)), new Response("{}"))) as typeof fetch;
+
+    try {
+        const foreign = [
+            link("epic/Hacker/overview", "rocketleague.tracker.network.evil.example"),
+            link("epic/Hacker/overview", "evil-rocketleague.tracker.network"),
+            "https://evil.example/?u=rocketleague.tracker.network/rocket-league/profile/epic/Hacker",
+            "https://evil.example/rocketleague.tracker.network/rocket-league/profile/epic/Hacker",
+            "http://127.0.0.1/rocket-league/profile/epic/Hacker",
+            "http://169.254.169.254/latest/meta-data",
+            "https://user:pass@rocketleague.tracker.network/rocket-league/profile/epic/Hacker",
+            "https://rocketleague.tracker.network:8443/rocket-league/profile/epic/Hacker",
+            "ftp://rocketleague.tracker.network/rocket-league/profile/epic/Hacker",
+            "javascript:alert(1)//rocketleague.tracker.network/rocket-league/profile/epic/Hacker",
+            "file:///etc/passwd",
+        ];
+
+        for (const text of foreign) check(`Fremd/ungültig: ${text.slice(0, 60)}`, detect(text).source === null, JSON.stringify(detect(text)));
+
+        const mixed = detect("Replay: example.org/replay/8f3a", `${link("epic/Hacker/overview", "evil.example")} und http://127.0.0.1/x`);
+
+        check("Fremde Hosts: nur der Host wird gemeldet, nie die Adresse", mixed.source === null && JSON.stringify(mixed.ignoredHosts) === JSON.stringify(["example.org", "evil.example", "127.0.0.1"]) && !JSON.stringify(mixed).includes("Hacker") && !JSON.stringify(mixed).includes("8f3a"), JSON.stringify(mixed));
+        check("Ein fremder Link neben einem echten ändert nichts", detect(link("epic/Hacker/overview", "evil.example"), link("epic/Nordlicht_RL/overview")).source?.name === "Nordlicht_RL");
+        check("Kein falscher Host aus „Diamond.II“ oder „2.5“", detect("Diamond.II", "bin 2.5 Jahre dabei").ignoredHosts.length === 0);
+        check("Erkennen ruft nichts auf", fetched.length === 0, fetched.join());
+    } finally {
+        globalThis.fetch = realFetch;
+    }
+
+    check("Falscher Pfad: kein Profil", detect("https://rocketleague.tracker.network/rocket-league/leaderboards/epic/x").source === null && detect("https://rocketleague.tracker.network/").source === null);
+    check("Unbekannte Plattform im Pfad", detect(link("quake/Name/overview")).source === null);
+
+    const byLabel = detect("20", "Nordlicht_RL");
+
+    check("Antwort auf „Epic-Name“ ohne Link", byLabel.source?.kind === "label" && byLabel.source.name === "Nordlicht_RL" && byLabel.source.answerId === "q2");
+    check("Antwort auf „Epic-Name“: Sätze und Adressen sind kein Name", detect("20", "ich weiß nicht, frag mich später").source === null && detect("20", "evil.example/x").source === null && detect("20", "a").source === null);
+    check("Im Text: „Epic: Name“", detect("20", "", "Ich spiele auf Epic: Nordlicht_RL, Rang folgt").source?.kind === "inline" && detect("20", "", "Epic-Name = Kaiju_RL").source?.name === "Kaiju_RL");
+    check("Ein Link gewinnt vor dem Namen", detect("20", "Anderer", link("epic/Nordlicht_RL/overview")).source?.kind === "tracker");
+    check("Nichts erkannt: null", detect("20", "", "Hallo").source === null);
+
+    check("ValidEpicName: Grenzen", ValidEpicName("Ab") === null && ValidEpicName("Abc") === "Abc" && ValidEpicName("A".repeat(33)) === null && ValidEpicName(" Nord licht ") === "Nord licht" && ValidEpicName("a/b") === null && ValidEpicName("http://x") === null && ValidEpicName("x@y.de") === null);
+
+    const manual = ReadManual(link("epic/Nordlicht_RL/overview"));
+
+    check("Von Hand: Link, Name und ID", manual?.kind === "manual" && manual.name === "Nordlicht_RL" && ReadManual("Kaiju_RL")?.platform === "epic" && ReadManual("0123456789abcdef0123456789abcdef")?.name.length === 32);
+    check("Von Hand: fremder Host, Müll und leer gehen nicht", ReadManual("https://evil.example/rocket-league/profile/epic/X") === null && ReadManual("   ") === null && ReadManual("a\nb") === null && ReadManual("x".repeat(400)) === null);
+}
+
+function checkRankClaim(): void {
+    console.log("\n  — J-0067: Rangangabe und Vergleich —");
+
+    const claim = (text: string) => ParseRankClaim(text, "q4");
+    const d2 = claim("Diamond 2 in 3v3");
+
+    check("„Diamond 2 in 3v3“ → Diamant II, 3v3", d2?.tier === 14 && d2.level === 2 && d2.playlist === "3v3" && d2.tierName === "Diamant II", JSON.stringify(d2));
+    check("Grand Champion 1 / GC1 / grand champion I", claim("Grand Champion 1 in 3v3")?.tier === 19 && claim("GC1")?.tier === 19 && claim("grand champion I")?.tier === 19 && claim("gc 3")?.tier === 21);
+    check("Champion III, C2, Platin 1, Gold II, Silber 3, Bronze 2", claim("Champion III")?.tier === 18 && claim("C2")?.tier === 17 && claim("Platin 1")?.tier === 10 && claim("Gold II")?.tier === 8 && claim("Silber 3")?.tier === 6 && claim("bronze 2")?.tier === 2);
+    check("SSL / Supersonic Legend", claim("SSL")?.tier === 22 && claim("Supersonic Legend 2v2")?.playlist === "2v2");
+    check("Division und Playlist: „Champion III Div 2, 2s“", claim("Champion III Div 2, 2s")?.division === 1 && claim("Champion III Div 2, 2s")?.playlist === "2v2");
+    check("Ohne Ziffer: Gruppe, Level unbekannt", claim("Champion")?.level === null && claim("Champion")?.tier === 16);
+    check("Kein Rang im Text: null", claim("Das weiß ich nicht") === null && claim("Ich bin 20 Jahre alt") === null && claim("") === null);
+    check("Die Angabe wird gekürzt", claim("Diamond 2 " + "x".repeat(500))!.text.length === 200);
+
+    const actual: IActualRank[] = [{ key: "1v1", tier: 11, division: 2 }, { key: "2v2", tier: 13, division: 1 }, { key: "3v3", tier: 14, division: 0 }];
+
+    check("Passt zu Prime (3v3 Diamond II)", CompareRank(d2, actual).result === "match" && CompareRank(d2, actual).tierDiff === 0);
+    check("Ohne Playlist passt jede der drei", CompareRank(claim("Diamant 1"), actual).result === "match");
+
+    const higher = CompareRank(claim("Grand Champion 1 in 3v3"), actual);
+
+    check("Höher als bei Prime: Warnung mit Differenz", higher.result === "higher" && higher.tierDiff === 5 && higher.actual?.playlist === "3v3" && higher.actual.tierName === "Diamant II", JSON.stringify(higher));
+    check("Niedriger als bei Prime", CompareRank(claim("Gold 1 in 3v3"), actual).result === "lower" && CompareRank(claim("Gold 1 in 3v3"), actual).tierDiff! < 0);
+    check("Nur eine Gruppe genannt: „Diamond“ passt zu Diamant II", CompareRank(claim("Diamond"), actual).result === "match");
+    check("Genannte Playlist gilt: Diamond 2 in 2v2 ist mehr als Diamant I", CompareRank(claim("Diamond 2 in 2v2"), actual).result === "higher");
+    check("Ohne Angabe oder ohne Prime-Rang: unknown", CompareRank(null, actual).result === "unknown" && CompareRank(d2, []).result === "unknown" && CompareRank(d2, [{ key: "3v3", tier: 0, division: 0 }]).result === "unknown");
+    check("Playlist ohne Rang bei Prime: unknown", CompareRank(claim("Diamond 2 in 1v1"), [{ key: "3v3", tier: 14, division: 0 }]).result === "unknown");
+
+    const found = FindRankClaim([{ id: "q1", value: "Gold 1" }, { id: "q4", value: "GC1" }], [{ id: "q1", label: "Wie lange spielst du?" }, { id: "q4", label: "Welchen Rang hast du?" }]);
+
+    check("Die Angabe stammt nur aus der Frage nach dem Rang", found?.tier === 19 && found.answerId === "q4");
+    check("Ohne Rang-Frage: keine Angabe", FindRankClaim([{ id: "q1", value: "GC1" }], [{ id: "q1", label: "Noch etwas?" }]) === null);
+}
+
+function PrimeProfile(overrides: Partial<IPrimeProfile> = {}): IPrimeProfile {
+    const rank = (key: string, tier: number, mmr: number) => ({ key, label: key, mmr, tier, tierName: `Stufe ${tier}`, division: 0, divisionName: "I", matches: 10, streak: 2, placement: false, placementMatches: 10 });
+
+    return {
+        name: "Nordlicht_RL",
+        platform: "epic",
+        accountId: "0123456789abcdef0123456789abcdef",
+        playerId: "Epic|0123456789abcdef0123456789abcdef|0",
+        linked: [{ platform: "steam", name: "nordlicht_steam", accountId: "76561198000000000" }],
+        seasonLevel: 142,
+        seasonWins: 3,
+        ranks: [rank("1v1", 11, 782), rank("2v2", 13, 1015), rank("3v3", 14, 1187)] as never,
+        extras: [rank("rumble", 9, 600)] as never,
+        tournament: rank("tournament", 13, 1000) as never,
+        stats: [{ key: "wins", label: "Siege", value: 1842 }],
+        club: { id: 1, name: "NORDWIND", tag: "NWD", ownerPlayerId: "x", members: [{ playerId: "Epic|0123456789abcdef0123456789abcdef|0", name: "n", epicName: null, owner: false, mmr: null }, { playerId: "y", name: "y", epicName: null, owner: true, mmr: 1000 }], verified: false, createdAt: null, averageMMR: 1090 },
+        fetchedAt: new Date(Date.UTC(2026, 11, 21, 7, 52)).toISOString(),
+        ...overrides,
+    };
+}
+
+async function checkRankFlow(client: BotClient, form: IApplyForm): Promise<void> {
+    console.log("\n  — J-0067: Rang-Karte über Prime —");
+
+    const TOKEN = "SECRET-PRIME-TOKEN-123";
+    const LIMIT_GUILD = "90071992547409950";
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const config = client.config as unknown as Record<string, string>;
+    const keep = { profile: loose.primeService.Profile, forget: loose.primeService.Forget, lookup: loose.primeSnapshots.Lookup, get: loose.applySubmissions.Get, forms: loose.applyForms.Get, token: config.PRIME_API_TOKEN, fetch: globalThis.fetch };
+    const asked: string[] = [];
+    const forgotten: string[] = [];
+    const fetched: string[] = [];
+    let answer: (name: string) => Promise<IPrimeProfile | null> = async () => PrimeProfile();
+    let answers: { id: string; value: string }[] = [];
+    const guild = guildWith(new Map());
+    let sessions = 0;
+    // Jeder Aufruf aus einer anderen Sitzung: das Kontingent je Sitzung prüft weiter unten ein eigener Block.
+    const rank = (query: Record<string, unknown>, developer = false) => client.applyDetailService.Rank(guild, 14, query, developer, `t${++sessions}`);
+
+    config.PRIME_API_TOKEN = TOKEN;
+    globalThis.fetch = (async (url: string) => (fetched.push(String(url)), new Response("{}"))) as typeof fetch;
+    loose.primeService.Profile = async (name: string) => (asked.push(name), answer(name));
+    loose.primeService.Forget = (name: string) => void forgotten.push(name);
+    loose.primeSnapshots.Lookup = async () => null;
+    loose.applyForms.Get = async () => ({
+        ...form,
+        questions: [{ id: "epic", label: "Epic-Name oder Tracker-Link", hint: "", kind: "short", choices: [], required: false, max: 200 }, { id: "rank", label: "Welchen Rang hast du?", hint: "", kind: "short", choices: [], required: false, max: 200 }],
+    });
+    loose.applySubmissions.Get = async (id: number) => (id === 14 ? ({ id: 14, formId: form.id, guildId: GUILD, userId: USER, userName: "x", answers, status: "open", createdAt: Date.now() } as unknown as IApplySubmission) : null);
+
+    const link = (name: string) => `https://rocketleague.tracker.network/rocket-league/profile/epic/${name}/overview`;
+    const secretFree = (value: unknown) => !JSON.stringify(value).includes(TOKEN);
+
+    try {
+        answers = [{ id: "epic", value: link("Nordlicht_RL") }, { id: "rank", value: "Grand Champion 1 in 3v3" }];
+
+        const ok = await rank({});
+
+        check("ok: Karte mit Rängen je Playlist, weiteren Modi, Turnier, Karriere, Club", ok.state === "ok" && ok.card?.ranks.length === 3 && ok.card.extras.length === 1 && ok.card.tournament !== null && ok.card.stats[0].value === 1842 && ok.card.club?.name === "NORDWIND" && ok.card.club.members === 2 && ok.card.club.playerIsMember === true, JSON.stringify(ok).slice(0, 200));
+        check("ok: gefragt wurde der Epic-Name aus dem Link", asked.join() === "Nordlicht_RL");
+        check("ok: Rangabgleich mit der Angabe → höher als bei Prime", ok.comparison?.result === "higher" && ok.comparison.claim?.tier === 19, JSON.stringify(ok.comparison));
+        check("ok: Karte ohne Konto-IDs fremder Plattformen", !JSON.stringify(ok.card).includes("76561198000000000") && ok.card?.linked[0].name === "nordlicht_steam");
+        check("ok: Tracker-Adresse und Quelle", ok.trackerUrl === link("Nordlicht_RL") && ok.source?.kind === "tracker" && ok.stale === false);
+
+        answers = [{ id: "epic", value: "Nordlicht_RL" }, { id: "rank", value: "Diamond 2 in 3v3" }];
+        check("Epic-Name aus der Antwort: Abgleich passt", (await rank({})).comparison?.result === "match");
+
+        // nicht gefunden - und das Ergebnis wird kurz gemerkt
+        answer = async () => null;
+        asked.length = 0;
+        answers = [{ id: "epic", value: "NoSuchPlayer" }];
+
+        const missing = await rank({});
+
+        check("not_found: Text nennt den Namen, keine Karte", missing.state === "not_found" && missing.card === null && missing.message?.includes("NoSuchPlayer") === true && missing.comparison === null);
+        await rank({});
+        check("not_found wird kurz gemerkt: kein zweiter Abruf bei Prime", asked.length === 1, String(asked.length));
+
+        // Prime down
+        answer = async () => {
+            throw new PrimeError(`Prime kaputt ${TOKEN}`, "Transport");
+        };
+        answers = [{ id: "epic", value: "DownPlayer" }];
+
+        const down = await rank({});
+
+        check("prime_down: ohne gespeicherten Stand keine Karte", down.state === "prime_down" && down.card === null && down.stale === false);
+        check("prime_down: kein Schlüssel in der Antwort", secretFree(down));
+
+        loose.primeSnapshots.Lookup = async () => PrimeProfile({ name: "DownPlayer2" });
+        answers = [{ id: "epic", value: "DownPlayer2" }];
+
+        const stored = await rank({});
+
+        check("prime_down: mit gespeichertem Stand samt Datum", stored.state === "prime_down" && stored.stale === true && stored.card?.name === "DownPlayer2" && typeof stored.storedAt === "number" && stored.comparison !== null);
+        loose.primeSnapshots.Lookup = async () => null;
+
+        // PrimeService selbst liefert den alten Stand
+        answer = async () => PrimeProfile({ stale: "down" });
+        answers = [{ id: "epic", value: "StaleDown" }];
+        check("Alter Stand von PrimeService (down) → prime_down mit Karte", (await rank({})).state === "prime_down");
+
+        // Zugang abgelehnt
+        answer = async () => {
+            throw new PrimeError(`Zugang ${TOKEN}`, "Access", 403);
+        };
+        answers = [{ id: "epic", value: "DeniedPlayer" }];
+
+        const denied = await rank({}, false);
+        const deniedDev = await rank({}, true);
+
+        check("denied: ohne Karte, für alle gleich", denied.state === "denied" && denied.card === null);
+        check("denied: Details nur für Developer", denied.message?.includes("403") === false && deniedDev.message?.includes("Access 403") === true && deniedDev.message.includes("PRIME_API_TOKEN"), `${denied.message} | ${deniedDev.message}`);
+        check("denied: nie der Schlüssel", secretFree(denied) && secretFree(deniedDev));
+
+        answer = async () => PrimeProfile({ stale: "access" });
+        answers = [{ id: "epic", value: "DeniedStale" }];
+        check("Alter Stand bei abgelehntem Zugang → denied mit Karte", (await rank({})).state === "denied");
+
+        answer = async () => {
+            throw new PrimeError("PRIME_API_TOKEN fehlt in der .env", "Unconfigured");
+        };
+        answers = [{ id: "epic", value: "NoToken" }];
+        check("Nicht eingerichtet → prime_down", (await rank({})).state === "prime_down");
+
+        // kein Link
+        asked.length = 0;
+        answers = [{ id: "rank", value: "GC1" }];
+
+        const none = await rank({});
+
+        check("no_link: nichts erkannt", none.state === "no_link" && none.source === null && none.card === null && asked.length === 0);
+
+        answer = async () => PrimeProfile({ name: "ManualPlayer" });
+
+        const manualOk = await rank({ name: link("ManualPlayer") });
+
+        check("Von Hand eingetragen: der Name wird abgefragt (kind manual)", manualOk.state === "ok" && asked.includes("ManualPlayer") && manualOk.source?.kind === "manual", JSON.stringify(manualOk.source));
+
+        asked.length = 0;
+
+        const foreign = await rank({ name: "https://evil.example/rocket-league/profile/epic/Hacker" });
+
+        check("Von Hand: fremder Host → no_link, Prime nicht gefragt", foreign.state === "no_link" && asked.length === 0 && foreign.message !== null);
+
+        const steam = await rank({ name: "https://rocketleague.tracker.network/rocket-league/profile/steam/76561198000000000/overview" });
+
+        check("Steam-Link: no_link mit Quelle (Prime fragt nur Epic)", steam.state === "no_link" && steam.source?.platform === "steam" && asked.length === 0);
+
+        // Laden: Tor statt Wartezeit
+        let release: (profile: IPrimeProfile) => void = () => undefined;
+
+        asked.length = 0;
+        answer = () => new Promise<IPrimeProfile | null>((resolve) => (release = resolve));
+        answers = [{ id: "epic", value: "SlowPlayer" }];
+
+        const first = await rank({ wait: "0" });
+        const second = await rank({ wait: "0" });
+
+        check("loading: sofort, mit Wartehinweis", first.state === "loading" && first.card === null && first.retryAfterMs === 1500 && second.state === "loading");
+        check("loading: ein Abruf bei Prime für beide Anfragen", asked.length === 1, String(asked.length));
+
+        release(PrimeProfile({ name: "SlowPlayer" }));
+        await new Promise((resolve) => setImmediate(resolve));
+
+        const done = await rank({ wait: "0" });
+
+        check("Danach: das Ergebnis liegt bereit", done.state === "ok" && done.card?.name === "SlowPlayer");
+
+        // Neu holen: höchstens einmal je Minute
+        answer = async () => PrimeProfile();
+        answers = [{ id: "epic", value: "RefreshMe" }];
+        await rank({ refresh: "1" });
+        await rank({ refresh: "1" });
+        check("refresh=1 verwirft den Stand, aber nur einmal je Minute", forgotten.filter((name) => name === "refreshme").length === 1, forgotten.join());
+
+        check("Nie ein Aufruf einer Adresse aus den Antworten", fetched.length === 0, fetched.join());
+        check("Unbekannte Bewerbung: 404", (await client.applyDetailService.Rank(guild, 5, {}, false).then(() => null, (error: ApplyError) => error))?.status === 404);
+
+        // J-0067: Kontingent für neue Namen - je Sitzung und je Server, nur echte Fragen an Prime zählen.
+        loose.applySubmissions.Get = async (id: number) => (id === 15 ? ({ id: 15, formId: form.id, guildId: LIMIT_GUILD, userId: USER, userName: "x", answers: [], status: "open", createdAt: Date.now() } as unknown as IApplySubmission) : null);
+
+        const other = { id: LIMIT_GUILD } as unknown as Guild;
+        const name = (nth: number) => `Spieler${String(nth).padStart(2, "0")}`;
+        const ask = (nth: number, by: string) => client.applyDetailService.Rank(other, 15, { name: name(nth) }, false, by).then(() => null, (error: ApplyError) => error);
+        let blocked: ApplyError | null = null;
+
+        asked.length = 0;
+
+        for (let nth = 1; nth <= RANK_NEW_PER_SESSION; nth++) blocked = (await ask(nth, "s1")) ?? blocked;
+
+        check(`Rang-Limit: ${RANK_NEW_PER_SESSION} neue Namen je Sitzung gehen durch`, blocked === null && asked.length === RANK_NEW_PER_SESSION, String(asked.length));
+
+        const over = await ask(RANK_NEW_PER_SESSION + 1, "s1");
+
+        check("Rang-Limit: der nächste neue Name der Sitzung wird mit 429 abgewiesen, Prime nicht gefragt", over?.status === 429 && asked.length === RANK_NEW_PER_SESSION, String(over?.status));
+        asked.length = 0;
+        await ask(1, "s1");
+        check("Rang-Limit: ein schon bekannter Name kostet nichts (kommt aus dem Gedächtnis)", asked.length === 0 && (await ask(1, "s1")) === null);
+
+        let spent = RANK_NEW_PER_SESSION;
+        let session = 1;
+
+        while (spent + RANK_NEW_PER_SESSION <= RANK_NEW_PER_GUILD) {
+            session++;
+            for (let nth = 1; nth <= RANK_NEW_PER_SESSION; nth++) await ask(session * 100 + nth, `s${session}`);
+            spent += RANK_NEW_PER_SESSION;
+        }
+
+        for (let nth = 1; spent < RANK_NEW_PER_GUILD; nth++, spent++) await ask(900 + nth, "sx");
+
+        const guildOver = await ask(999, "frische-sitzung");
+
+        check(`Rang-Limit: ${RANK_NEW_PER_GUILD} neue Namen je Server und Minute, danach auch eine frische Sitzung 429`, guildOver?.status === 429, String(guildOver?.status));
+    } finally {
+        globalThis.fetch = keep.fetch;
+        config.PRIME_API_TOKEN = keep.token;
+        Object.assign(loose.primeService, { Profile: keep.profile, Forget: keep.forget });
+        Object.assign(loose.primeSnapshots, { Lookup: keep.lookup });
+        Object.assign(loose.applySubmissions, { Get: keep.get });
+        Object.assign(loose.applyForms, { Get: keep.forms });
+    }
+}
+
+/** J-0067 (Nacharbeit): Rechte im Profil, Kürzung großer Transcripts, Seite ohne externe Bilder. */
+async function checkHardening(client: BotClient): Promise<void> {
+    console.log("\n  — J-0067: Nacharbeit (Rechte, Größe, CSP) —");
+
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    // Die echten Methoden: checkProfile hat sie am Objekt durch Stubs ersetzt.
+    const real = Object.getPrototypeOf(client.applyInsights) as ApplyInsights;
+    const insights = {
+        CasesOf: (...args: Parameters<ApplyInsights["CasesOf"]>) => real.CasesOf.apply(client.applyInsights, args),
+        TicketsOf: (...args: Parameters<ApplyInsights["TicketsOf"]>) => real.TicketsOf.apply(client.applyInsights, args),
+    };
+
+    // Die Abfragen selbst: ohne Recht verlassen Grund, Moderator und Links die Datenbank gar nicht erst.
+    let capture = CaptureDb(client, (sql) => (sql.includes("COUNT(*)") ? { total: 4, open: "1" } : sql.includes("reason") ? [{ number: 7, action: "warn", reason: "Spam", active: 1, moderator_name: "Mod", created_at: 5 }] : []));
+
+    try {
+        const bare = await insights.CasesOf(GUILD, USER);
+
+        check("CasesOf ohne details: eine Abfrage, nur Zahlen", capture.calls.length === 1 && bare.restricted && bare.total === 4 && bare.open === 1 && bare.latest.length === 0, String(capture.calls.length));
+        check("CasesOf ohne details: weder Grund noch Moderator im SQL", !capture.calls.some((call) => /reason|moderator_name/.test(call.sql)));
+        capture.calls.length = 0;
+
+        const full = await insights.CasesOf(GUILD, USER, 10, true);
+
+        check("CasesOf mit details: Grund und Moderator", capture.calls.length === 2 && !full.restricted && full.latest[0].reason === "Spam" && full.latest[0].moderatorName === "Mod");
+    } finally {
+        capture.restore();
+    }
+
+    capture = CaptureDb(client, (sql) => (sql.includes("COUNT(*)") ? { total: 3 } : [{ id: 2210, number: 12, code: null, status: "closed", created_at: new Date(1), closed_at: null, has_transcript: 1 }]));
+
+    try {
+        const none = await insights.TicketsOf(GUILD, USER, null);
+
+        check("TicketsOf ohne Recht: eine Abfrage, nur die Anzahl, keine Transcript-Tabelle", capture.calls.length === 1 && none.restricted && none.total === 3 && none.list.length === 0 && !capture.calls[0].sql.includes(TABLES.ticketTranscripts), capture.calls[0]?.sql);
+        capture.calls.length = 0;
+
+        const all = await insights.TicketsOf(GUILD, USER, { all: true });
+
+        check("TicketsOf mit allem: Liste mit Transcript-Link", !all.restricted && all.list[0].transcriptUrl === `${DASHBOARD_PATH}/transcript/2210` && capture.calls.every((call) => marks(call.sql) === call.params.length));
+        capture.calls.length = 0;
+
+        const some = await insights.TicketsOf(GUILD, USER, { all: false, systems: [{ systemId: 3, include: ["a", "b"] }, { systemId: 4, exclude: ["x"] }] });
+
+        check("TicketsOf mit Themen: nur Tickets mit Transcript in diesen Systemen und Themen", capture.calls.length === 2 && capture.calls.every((call) => call.sql.includes("tt.ticket_id IS NOT NULL") && call.sql.includes("$.systemId") && marks(call.sql) === call.params.length && call.params.includes("3") && call.params.includes("a") && call.params.includes("x")) && !some.restricted, capture.calls[0]?.sql);
+        capture.calls.length = 0;
+
+        const nothing = await insights.TicketsOf(GUILD, USER, { all: false, systems: [] });
+
+        check("TicketsOf ohne sichtbare Themen: nichts, keine Abfrage", capture.calls.length === 0 && nothing.total === 0 && nothing.list.length === 0);
+    } finally {
+        capture.restore();
+    }
+
+    // Das Gate: dieselben Regeln wie die Suche (AllowedKinds).
+    const keep = { settings: loose.settings.Of, access: loose.liveService.Access, visible: loose.transcriptService.Visible };
+    let modules = ["apply", "moderation"];
+    const supporter = { member: { id: USER }, systems: [] };
+
+    loose.settings.Of = async () => ({ modules });
+    loose.liveService.Access = async () => supporter;
+    loose.transcriptService.Visible = () => ({ all: false, systems: [{ systemId: 3 }] });
+
+    const card = (over: object) => ({ role: "Moderator", canManage: false, canSupport: false, canModerate: false, canReview: true, ...over }) as never;
+    const view = (over: object, id = GUILD) => ApplyViewOf(client, USER, card(over), id);
+
+    try {
+        check("Gate: Prüfer ohne Moderation und Support sieht nur Zahlen", JSON.stringify(await view({})) === JSON.stringify(VIEW_NONE));
+        check("Gate: ohne Karte nichts", JSON.stringify(await ApplyViewOf(client, USER, null, GUILD)) === JSON.stringify(VIEW_NONE));
+        check("Gate: Moderator sieht die Fälle, aber keine Tickets", JSON.stringify(await view({ canModerate: true })) === JSON.stringify({ cases: true, tickets: null }));
+        check("Gate: Moderation-Modul aus → keine Fälle", (await view({ canModerate: true }, "1")).cases === true && ((modules = ["apply"]), (await view({ canModerate: true })).cases === false));
+        modules = ["apply", "moderation"];
+        check("Gate: Support sieht nur die Themen seiner Rollen", JSON.stringify((await view({ canSupport: true })).tickets) === JSON.stringify({ all: false, systems: [{ systemId: 3 }] }));
+        check("Gate: Verwalter sieht alles", JSON.stringify(await view({ canManage: true, canSupport: true, canModerate: true })) === JSON.stringify({ cases: true, tickets: { all: true } }));
+        check("Gate: Staff ohne das extra Ja sieht nichts Privates", JSON.stringify(await view({ canManage: true, canSupport: true, canModerate: true, staff: { private: false } })) === JSON.stringify(VIEW_NONE));
+        check("Gate: Staff ohne Freigabe nichts", JSON.stringify(await view({ role: "Staff", canSupport: true, canModerate: true })) === JSON.stringify(VIEW_NONE));
+    } finally {
+        loose.settings.Of = keep.settings;
+        loose.liveService.Access = keep.access;
+        loose.transcriptService.Visible = keep.visible;
+    }
+
+    // Größe: unter MEDIUMBLOB / max_allowed_packet bleiben, gekürzt mit Vermerk.
+    const person = { id: USER, name: "Kandidat", avatar: null, bot: false, color: null };
+    const message = (id: number, content: string) => ({ id: String(id), type: 0, author: person, at: 1_000_000 + id, edited: null, content, reply: null, embeds: [{ title: "x".repeat(50) }], components: [], files: [{ name: "a.png", size: 1, type: "image/png", url: "https://cdn.discordapp.com/attachments/1/2/a.png", width: null, height: null, spoiler: false, description: null }], stickers: [], reactions: [] });
+    const noise = () => randomBytes(1500).toString("base64");
+    const big = {
+        version: 1,
+        ticketId: 42,
+        number: 42,
+        code: null,
+        guild: { id: GUILD, name: "Dev", icon: null },
+        channel: { id: "1", name: "bewerbung" },
+        meta: { optionId: "apply", option: "Coach", contact: "direct", opener: person, claimer: null, closer: null, reason: null, members: [], openedAt: 1, closedAt: 2, messages: 400, files: 400, participants: [] },
+        messages: Array.from({ length: 400 }, (_, index) => message(index + 1, noise())),
+        mentions: { users: {}, roles: {}, channels: {} },
+        media: {},
+        truncated: false,
+    } as unknown as ITranscript;
+    const small = PackTranscript(big);
+
+    check("Grenze: 8 MiB, unter MEDIUMBLOB (16 MiB) und dem Standard von max_allowed_packet", APPLY_TRANSCRIPT_MAX_BYTES === 8 * 1024 * 1024);
+    check("Kürzung: was passt, bleibt unberührt", !small.shrunk && small.transcript === big && small.data.length < APPLY_TRANSCRIPT_MAX_BYTES);
+
+    const limit = Math.floor(small.data.length / 3);
+    const cut = PackTranscript(big, limit);
+
+    check("Kürzung: unter dem Limit, mit Vermerk, truncated gesetzt", cut.shrunk && cut.data.length <= limit && cut.transcript.truncated && cut.transcript.messages[0].author.name === "Hinweis" && cut.transcript.messages[0].content.startsWith("Gekürzt"), `${cut.data.length} / ${limit}`);
+    check("Kürzung: die neuesten Nachrichten bleiben, die ältesten gehen, Anhang-Angaben und Embeds weg", cut.transcript.messages[cut.transcript.messages.length - 1].id === "400" && cut.transcript.messages.length < 401 && cut.transcript.messages.every((entry) => entry.embeds.length === 0 && entry.files.length === 0), String(cut.transcript.messages.length));
+    check("Kürzung: der Vermerk nennt, wie viele Nachrichten fehlen", /ältesten \d+ Nachrichten fehlen/.test(cut.transcript.messages[0].content), cut.transcript.messages[0].content);
+
+    const pieces: Record<string, unknown>[] = [];
+    const model = Object.create(ApplyTranscripts.prototype) as { Upsert: (row: Record<string, unknown>) => Promise<void>; Save: (id: number, transcript: ITranscript) => Promise<void> };
+
+    model.Upsert = async (row) => void pieces.push(row);
+    await model.Save(42, big);
+    check("Save: ein Verlauf über dem Limit wird gekürzt gespeichert, nie größer als erlaubt", (pieces[0].data as Buffer).length <= APPLY_TRANSCRIPT_MAX_BYTES);
+
+    // Die Seite: nichts von außen laden.
+    const withOutside = {
+        ...big,
+        guild: { ...big.guild, icon: "https://cdn.discordapp.com/icons/1/i.png" },
+        messages: [
+            {
+                ...message(1, "Moin <:blob:123456789012345678>"),
+                author: { ...person, avatar: "https://cdn.discordapp.com/avatars/1/a.png" },
+                embeds: [{ title: "T", author: { name: "A", icon_url: "https://cdn.discordapp.com/embed/a.png" }, image: { url: "https://example.com/pic.png" }, thumbnail: { url: "https://example.com/t.png" }, footer: { text: "F", icon_url: "https://example.com/f.png" } }],
+                stickers: [{ name: "Winken", url: "https://media.discordapp.net/stickers/1.png" }],
+            },
+        ],
+        media: {},
+    } as unknown as ITranscript;
+    const base = { file: () => null, apply: { decision: "Angenommen" } };
+    const page = RenderTranscript(withOutside, { ...base, localOnly: true });
+    const open = RenderTranscript(withOutside, base);
+
+    check("Seite: kein Bild, kein Medium und kein Hintergrundbild von außen", !/(src|url\()=?["']?\(?['"]?https?:/i.test(page.replace(/<a [^>]*href=[^>]*>/g, "")) && !/src="https?:/i.test(page) && !/url\('https?:/i.test(page), page.match(/(src="https?:[^"]*|url\('https?:[^)]*)/g)?.join(" "));
+    check("Seite: externe Bilder als Link-Text, eigene Emojis als :name:, Sticker als Link", page.includes("[Bild]") && page.includes(":blob:") && page.includes("[Sticker: Winken]") && page.includes('href="https://example.com/pic.png"'), page.slice(0, 200));
+    check("Seite: Avatare werden zu Initialen", page.includes("K</span>") || page.includes(">KA<") || !page.includes("avatars/1/a.png"));
+    check("Download-Datei (ohne localOnly) bleibt wie bisher", open.includes('src="https://cdn.discordapp.com/emojis/') && open.includes("avatars/1/a.png"));
+    check("Tickets/Live nicht betroffen: Option ist aus, solange sie nicht gesetzt ist", RenderTranscript(withOutside, { file: () => null }).includes("https://example.com/pic.png"));
+    check("CSP: img-src und media-src nur 'self' und data:, nichts mit https:", /img-src 'self' data:;/.test(APPLY_PAGE_POLICY) && /media-src 'self' data:;/.test(APPLY_PAGE_POLICY) && !APPLY_PAGE_POLICY.includes("https:") && APPLY_PAGE_POLICY.includes("default-src 'none'"), APPLY_PAGE_POLICY);
+    check("CSP: die Route sendet diese Richtlinie", readFileSync(join(process.cwd(), "src", "routes", "DashboardApplyTranscript.ts"), "utf8").includes('.header("Content-Security-Policy", APPLY_PAGE_POLICY)'));
+    check("Seite der Bewerbung (ApplyPage) lädt nichts von außen", !/src="https?:/i.test(client.transcriptService.ApplyPage(withOutside, { id: 42, guildId: GUILD, status: "accepted" })));
+}
+
+function checkMigration(): void {
+    console.log("\n  — J-0067: Migration und Tabelle —");
+
+    const dir = join(process.cwd(), "src", "database", "migrations");
+    const files = readdirSync(dir).filter((name) => name.includes("apply_transcripts"));
+    const sql = readFileSync(join(dir, files[0] ?? "missing.sql"), "utf8");
+    const code = sql.replace(/--.*$/gm, "");
+
+    check("Genau eine Migration für apply_transcripts", files.length === 1 && /^\d{3}_apply_transcripts\.sql$/.test(files[0]), files.join());
+    check("Ihre Nummer ist einmalig", readdirSync(dir).filter((name) => name.slice(0, 3) === files[0].slice(0, 3)).length === 1);
+    check("Idempotent: jede Tabelle IF NOT EXISTS, jeder Index IF NOT EXISTS", (code.match(/CREATE TABLE/g) ?? []).length === (code.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length && (code.match(/ADD (?:INDEX|KEY|COLUMN)/g) ?? []).length === (code.match(/ADD (?:INDEX|KEY|COLUMN) IF NOT EXISTS/g) ?? []).length);
+    check("Nichts wird gelöscht oder umgebaut", !/\b(?:DROP|TRUNCATE|MODIFY|CHANGE|RENAME)\b|DELETE FROM/i.test(code));
+    check("Verknüpft über submission_id, Transcript geht mit der Bewerbung", /FOREIGN KEY \(submission_id\) REFERENCES apply_submissions \(id\) ON DELETE CASCADE/.test(code));
+    check("Die Tabelle steht in constants/Database.ts", TABLES.applyTranscripts === "apply_transcripts" && code.includes(`CREATE TABLE IF NOT EXISTS ${TABLES.applyTranscripts}`));
+    check("Die Tabellen der Bewerbung bleiben, wie sie waren", TABLES.applySubmissions === "apply_submissions" && TABLES.ticketTranscripts === "ticket_transcripts");
+}
+
+/** J-0067 zweite Nacharbeit (N1): Anhänge werden nie auf Zuruf des Caches gelöscht, übersprungene Ordner meldet die Antwort. */
+async function checkApplyFiles(client: BotClient): Promise<void> {
+    console.log("\n  — J-0067: Anhang-Löschung ohne Cache —");
+
+    const db = client.databaseService as unknown as Record<string, unknown>;
+    const service = client.transcriptService as unknown as Record<string, unknown>;
+    const keep = { Cached: db.Cached, Bump: db.Bump, DeleteApply: service.DeleteApply };
+    const deleted: string[] = [];
+    let bumps = 0;
+    // Wer noch in der Datenbank steht: Gilde:Nummer. Der Cache dagegen hält Nr. 5 und 7 noch für lebendig (60 s alt).
+    const alive = new Set(["9:7"]);
+    let broken = false;
+
+    db.Cached = async () => ({ id: 5, guild_id: "9" });
+    db.Bump = () => void bumps++;
+    service.DeleteApply = async (guildId: string, id: number) => void deleted.push(`${guildId}:${id}`);
+
+    const capture = CaptureDb(client, () => null);
+    const direct = db.One;
+
+    db.One = async (sql: string, params: unknown[] = []) => {
+        capture.calls.push({ sql, params });
+
+        if (broken) throw new Error("Keine Datenbankverbindung.");
+
+        return alive.has(`${params[1]}:${params[0]}`) ? { present: 1 } : null;
+    };
+
+    try {
+        const route = new AdminApplyFiles(client);
+        const answer = await route.Remove([
+            { guildId: "9", submissionId: 5 },
+            { guildId: "9", submissionId: 7 },
+        ]);
+
+        check("Cache sagt „lebt“, Datenbank „weg“: Ordner wird trotzdem gelöscht", deleted.join(",") === "9:5" && answer.removed === 1, deleted.join(","));
+        check("Die Abfrage geht direkt an die Datenbank und fragt Nummer und Server", capture.calls.length === 2 && /WHERE id = \? AND guild_id = \?/.test(capture.calls[0].sql) && capture.calls[0].params.join(",") === "5,9", capture.calls[0]?.sql);
+        check("Bewerbung lebt noch: Ordner bleibt und steht in skipped", answer.skipped.length === 1 && answer.skipped[0].submissionId === 7 && answer.skipped[0].guildId === "9" && !deleted.includes("9:7"), JSON.stringify(answer.skipped));
+        check("Fehlt die Zeile, wird der Cache der Tabelle verworfen", bumps === 1, String(bumps));
+
+        broken = true;
+        deleted.length = 0;
+
+        const down = await route.Remove([{ guildId: "9", submissionId: 5 }]);
+
+        check("Datenbank gestört: nichts gelöscht, alles in skipped", down.removed === 0 && deleted.length === 0 && down.skipped.length === 1);
+        broken = false;
+
+        service.DeleteApply = async () => {
+            throw new Error("EBUSY");
+        };
+
+        const stuck = await route.Remove([{ guildId: "9", submissionId: 5 }]);
+
+        check("Löschen scheitert auf der Platte: Ordner in skipped, nicht gezählt", stuck.removed === 0 && stuck.skipped.length === 1);
+    } finally {
+        db.One = direct;
+        capture.restore();
+        Object.assign(db, { Cached: keep.Cached, Bump: keep.Bump });
+        service.DeleteApply = keep.DeleteApply;
     }
 }
 
@@ -1639,6 +2664,7 @@ async function main(): Promise<void> {
     await checkOldRow();
 
     // Ab hier ist der Client gestubbt.
+    (client.applyTranscripts as unknown as Record<string, unknown>).Save = async (id: number, transcript: ITranscript) => void SAVED.push({ id, transcript });
     await checkEligible(client, form);
     await checkVia(client, form);
     await checkDecisionIds(client);
@@ -1653,6 +2679,15 @@ async function main(): Promise<void> {
     await checkRestorePanel(client);
     await checkActor();
     await checkW137(client);
+    checkSearch(client);
+    await checkListQueries(client);
+    await checkProfile(client, form);
+    checkRankDetect();
+    checkRankClaim();
+    await checkRankFlow(client, form);
+    await checkHardening(client);
+    await checkApplyFiles(client);
+    checkMigration();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

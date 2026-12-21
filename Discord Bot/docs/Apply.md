@@ -204,3 +204,26 @@ npm run check:apply   # Formular saeubern, Antworten pruefen, Karte, Panel, Fens
 ```
 
 Ob die DM wirklich ankommt, ob Fenster und Knöpfe in Discord so aussehen wie gedacht, sieht nur ein echter Server — wer dem Bot das Schreiben verbietet, bekommt keine.
+
+## Liste, Detail und Rang-Karte (J-0067)
+
+Der Vertrag mit allen Parametern und Antwortformen steht als Typen in `src/interfaces/services/apply/IApplyApi.ts`.
+
+- `GET /dashboard/api/guild/:id/apply` — Liste mit Suche (`q`: Name, Discord-ID, U-Code, `#Nr`, Antworten, Epic-Name), `status` (auch `all`; `denied`/`pending` gelten als `declined`/`open`), `form`, `from`/`to`/`days`, `reviewer`, `hint`, `sort`. Je Zeile `info` (Rang, Teams, offene Mod-Fälle, frühere Ablehnungen) in einem gebündelten Abruf, dazu `counts` und `stats`.
+- `GET .../apply/:sub` — eine Bewerbung mit Antworten, Entscheidung, Verlauf, Nutzerprofil und Transcript-Angaben.
+- `GET .../apply/:sub/rank` — die Rang-Karte über Prime, getrennt geladen (Zustände `loading`, `ok`, `not_found`, `prime_down`, `denied`, `no_link`). Aus den Antworten wird nur der Epic-Name gelesen (Tracker-Link nur von `rocketleague.tracker.network` und `tracker.gg`); gefragt wird immer Prime unter seiner festen Adresse.
+- `GET .../apply/:sub/transcript[/<datei>]` — das gespeicherte Transcript als HTML (`?embed=1`, `?download=1`, `?format=json`) und seine gesicherten Anhänge.
+
+Das Transcript eines Bewerbungskanals landet beim Löschen in `apply_transcripts` (Migration `068`), die Anhänge unter `transcripts/<server>/apply-<nr>/`. Das Discord-Log bleibt wie bisher. Ist kein Transcript-Kanal eingestellt und das Speichern scheitert, bleibt der Kanal stehen.
+
+**Anhänge nach einer Datenschutz-Löschung:** Das Admin Dashboard ruft `POST /dcapi/admin/apply-files/delete` (Admin-Token) mit höchstens 200 Ordnern je Aufruf. Der Bot fragt für jeden Ordner **direkt die Datenbank** (kein Cache, `ApplySubmissions.Exists`) und löscht nur, wenn die Bewerbung nicht mehr in `apply_submissions` steht. Die Antwort lautet `{ removed, skipped }`; `skipped` sind Ordner, deren Bewerbung noch lebt, deren Zustand die Datenbank nicht verriet oder die sich nicht löschen ließen. Das Admin Dashboard behält genau diese Einträge in `userdata_deletions.apply_files` und versucht es in der nächsten Runde der Uhr wieder; die Spalte wird nur bei vollständigem Erfolg geleert.
+
+**Bekannte Lücke (Not-Archiv):** Hat das Speichern in die Datenbank nicht geklappt, liegt der Verlauf nur als `transcripts/<server>/apply-<nr>/notfall.json.zlib` auf der Platte. Der Bot spielt ihn **nicht** selbst in `apply_transcripts` nach, und die Auskunft (Datenschutz-Kopie) liest nur die Datenbank, enthält ihn also nicht. Ein Admin kann die Datei von Hand einspielen. Ein Nachholen beim Start wäre möglich (Ordner durchsuchen, Bewerbung und Server prüfen, speichern, Datei löschen), braucht aber einen eigenen Ablauf gegen Wettläufe mit einem laufenden Speichern und eigene Prüfungen - dafür steht hier kein sauberer Rahmen. Wer das Not-Archiv in der Praxis sieht (`logger.error` „Not-Archiv wird geschrieben“), sollte es einspielen, bevor eine Auskunft erstellt wird.
+
+### Oberfläche im Dashboard (J-0067 Teil C)
+
+Der Reiter „Bewerbungen“ (`pages/GuildApply.ts` → `GuildApplyInbox.ts`, `GuildApplyDetail.ts`, dazu `core/ApplyView.ts`) hat zwei Ansichten unter `/guild/<id>/applications`:
+
+- **Liste („Posteingang“):** Filterleiste links (Formular, Zeitraum, Prüfer, Hinweise, Sortierung), Textsuche (250 ms entprellt, veraltete Abfragen werden abgebrochen), Statusreiter mit Zählern (Standard „Offen“, bei nichts Offenem „Alle“), Gruppen Dringend / Wartet / Zuletzt entschieden, Seitenwechsel. Der Zustand steht in der Adresse: `?status=offen&q=…&formular=2&zeit=7&pruefer=<ID|none>&hinweis=open_case,new_account&sort=old&seite=2`.
+- **Bewerbungsseite:** `?bewerbung=<Nr>` (das ist auch das Ziel der globalen Suche). Die Filter der Liste bleiben in der Adresse, „Zurück“ führt in dieselbe Liste. Rang-Karte (`…/rank`) und Transcript (`…/transcript?format=json`, erst bei Sicht) laden getrennt und dürfen einzeln scheitern. Die Häkchen vor der Entscheidung gelten nur lokal (sessionStorage), der Vertrag speichert sie nicht. Entschieden wird mit der Aktion `decide` und einer Notiz (bei Ablehnung Pflicht), entfernt mit `remove`. Tasten: `J`/`K` nächste/vorherige, `A`/`R` öffnen nur den Bestätigungsdialog, `Esc` zurück.
+- Inhalte stehen nur über DOM und `textContent` da, nie als `innerHTML` (`check:dashboard` prüft das an den Quelltexten).

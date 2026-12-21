@@ -6,7 +6,21 @@ import { APPLY_MODULE, STAFF_ONLY } from "../constants/Apply";
 import { ClearCookie, SESSION_COOKIE } from "../constants/Dashboard";
 import { SNOWFLAKE } from "../constants/Discord";
 import { SessionOf } from "./dashboard";
+import IDashboardGuild from "../interfaces/services/dashboard/IDashboardGuild";
+import { ITranscriptFilter } from "../models/TicketTranscripts";
+import { AllowedKinds } from "./guildsearch";
 import { IActor, MemberOrStandIn, PrivateGate, PrivateItem } from "./managegate";
+
+/** J-0067: Was das Bewerbungsprofil über Moderation und Tickets zeigen darf - dieselben Regeln wie die Suche (AllowedKinds). */
+export interface IApplyView {
+    /** Mod-Fälle mit Grund und Moderator (sonst nur die Zahlen). */
+    cases: boolean;
+    /** Ticket-Liste mit Transcript-Links, eingeschränkt auf diese Themen; null: nur die Anzahl. */
+    tickets: ITranscriptFilter | null;
+}
+
+/** Ohne Rechte: nur Zahlen. */
+export const VIEW_NONE: IApplyView = { cases: false, tickets: null };
 
 export interface IApplyAccess {
     guild: Guild;
@@ -15,6 +29,28 @@ export interface IApplyAccess {
     manage: boolean;
     /** Mit Staff-Freigabe Staff, das Mitglied ist dann der Bot (W-0011). */
     actor: IActor;
+    view: IApplyView;
+}
+
+/**
+ * J-0067: Was das Profil über Moderation und Tickets zeigen darf - aus der Karte der Sitzung, mit denselben Regeln wie die
+ * Suche (AllowedKinds): Fälle nur mit Moderation (Modul an), Tickets nur für Verwalter und Support, Supporter nur ihre
+ * Themen (Visible); Staff ohne das extra Ja nichts. Ohne Karte gar nichts.
+ */
+export async function ApplyViewOf(client: BotClient, userId: string, card: IDashboardGuild | null, guildId: string): Promise<IApplyView> {
+    if (!card) return VIEW_NONE;
+
+    const allowed = AllowedKinds(card, (await client.settings.Of(guildId)).modules);
+    let tickets: ITranscriptFilter | null = null;
+
+    if (allowed.ticket && card.canManage) tickets = { all: true };
+    else if (allowed.ticket) {
+        const live = await client.liveService.Access(userId, guildId);
+
+        tickets = live ? client.transcriptService.Visible(live.member, live.systems) : { all: false, systems: [] };
+    }
+
+    return { cases: allowed.case, tickets };
 }
 
 /**
@@ -72,9 +108,12 @@ export async function ApplyGate(client: BotClient, request: FastifyRequest, repl
     }
 
     let manage = false;
+    let view: IApplyView = VIEW_NONE;
 
     try {
         manage = await service.CanManage(session, id);
+
+        view = await ApplyViewOf(client, session.userId, await service.CardFor(session, id), id);
     } catch (error) {
         if (!(error instanceof SessionExpired)) throw error;
 
@@ -93,5 +132,5 @@ export async function ApplyGate(client: BotClient, request: FastifyRequest, repl
         return null;
     }
 
-    return { guild, member: stand.member, manage, actor: stand.actor };
+    return { guild, member: stand.member, manage, actor: stand.actor, view };
 }

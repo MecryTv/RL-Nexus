@@ -1,7 +1,7 @@
 import { USERDATA_ALWAYS_KEPT, USERDATA_AREAS, USERDATA_DEFAULTS, type IDeletionResult, type IUserdataRule, type IUserdataSource, type UserdataArea } from "../../shared/userdata.ts";
 import { audit } from "../audit.ts";
 import { syncBetaRole } from "../beta/role.ts";
-import { botForgetUser } from "../bot.ts";
+import { botDeleteApplyFiles, botForgetUser, type IApplyFolder } from "../bot.ts";
 import type { IConfig } from "../config.ts";
 import { query, withTransaction, type TransactionQuery } from "../db.ts";
 import { forgetUser } from "../users.ts";
@@ -119,6 +119,33 @@ export async function erasePerson(id: string, run: TransactionQuery, rules: read
     return { deleted, anonymized, kept, servers: guilds.size };
 }
 
+/**
+ * J-0067: Die Anhang-Ordner der Bewerbungen einer Person (Server und Nummer), vor dem Löschen der Zeilen gelesen -
+ * danach wüsste niemand mehr, welche Ordner ihr gehören. Auch Bewerbungen ohne gespeichertes Transcript zählen
+ * (die Anhänge liegen schon, wenn nur das Speichern scheiterte). Fehlt eine Tabelle, ist die Liste leer.
+ */
+export async function applyFolders(id: string, run: TransactionQuery): Promise<IApplyFolder[]> {
+    const rows = [
+        ...(await tolerant<{ g: string; s: number | string }[]>(run, "SELECT guild_id AS g, id AS s FROM apply_submissions WHERE user_id = ?", [id], [])),
+        ...(await tolerant<{ g: string; s: number | string }[]>(run, "SELECT guild_id AS g, submission_id AS s FROM apply_transcripts WHERE opener_id = ?", [id], [])),
+    ];
+    const seen = new Set<string>();
+
+    return rows.flatMap((row) => {
+        const key = `${row.g}/${row.s}`;
+        if (seen.has(key)) return [];
+
+        seen.add(key);
+
+        return [{ guildId: String(row.g), submissionId: Number(row.s) }];
+    });
+}
+
+/** Der Bereich Bewerbungen wird gelöscht, nicht behalten - nur dann gehen auch die Anhänge. */
+export function dropsApplyFiles(rules: readonly IUserdataRule[]): boolean {
+    return !rules.find((entry) => entry.area === "bewerbungen")?.keep;
+}
+
 const total = (counts: Partial<Record<UserdataArea, number>>): number => Object.values(counts).reduce((sum, value) => sum + (value ?? 0), 0);
 
 /** Der Satz fürs Protokoll. */
@@ -144,7 +171,11 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     const result = await withTransaction(async (run) => {
         if (!(await claimDeletion(id, run))) return null;
 
+        // J-0067: Die Liste der Anhang-Ordner steht vor dem Löschen der Zeilen fest und bleibt im Datensatz, bis der Bot sie gelöscht hat.
+        const folders = dropsApplyFiles(rules) ? await applyFolders(record.userId, run) : [];
         const done = await erasePerson(record.userId, run, rules, columns);
+
+        if (folders.length > 0) await tolerant(run, "UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [JSON.stringify(folders), id], null);
         // Der Name geht mit; die ID bleibt als Nachweis für den Beleg.
         await run("UPDATE userdata_deletions SET result = ? WHERE id = ?", [JSON.stringify(done), id]);
         // Auch frühere, abgebrochene Löschungen und ersetzte („Neu planen“) behalten sonst den Namen.
@@ -161,6 +192,9 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     const forgot = await botForgetUser(config, record.userId, record.plannedBy);
     if (!forgot) await query("UPDATE userdata_deletions SET forget_pending = 1 WHERE id = ?", [id]);
 
+    // J-0067: Die Anhänge der Bewerbungen beim Bot; ist er nicht erreichbar, bleibt die Liste im Datensatz und die Uhr holt es nach.
+    const filesGone = await dropApplyFiles(config, id, record.plannedBy);
+
     // Auch aus den Backups einzelner Server; ist die Backup-Datenbank nicht bereit, holt die Uhr das nach.
     const scrubbed = await scrubBackups(config, id, record.userId).catch((error: unknown) => {
         console.error(`🗑️  Backups für Löschung ${id} nicht bereinigt: ${error instanceof Error ? error.message : String(error)}`);
@@ -172,10 +206,78 @@ export async function executeDeletion(config: IConfig, id: number): Promise<IDel
     // W-0161: Mit dem Beta-Zugang geht die Rolle @Beta Tester. Nach allem anderen: Discord darf das Vergessen nicht aufhalten.
     const betaRole = result.deleted.beta ? await syncBetaRole(config, record.userId, { mayRemove: true, actor: CLOCK }) : null;
 
-    const notes = [betaRole?.state === "removing" ? "Rolle @Beta Tester noch dran, wird weiter versucht" : null, forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
+    const notes = [filesGone ? null : "Anhänge der Bewerbungen folgen", betaRole?.state === "removing" ? "Rolle @Beta Tester noch dran, wird weiter versucht" : null, forgot ? null : "Bot nicht erreichbar, vergisst später", scrubbed === null ? "Backups folgen" : scrubbed > 0 ? `${scrubbed} Zeilen aus Backups genommen` : null].filter(Boolean);
     await audit(CLOCK, "userdata.delete", record.userId, `${summary(result)}${notes.map((note) => ` · ${note}`).join("")}`);
 
     return result;
+}
+
+/**
+ * Die gemerkte Liste aus der Spalte apply_files. broken: Der Text ist kein JSON oder keine Liste, dann ist nichts zu retten.
+ * Einzelne Einträge, die der Bot mit 400 ablehnen würde (und mit ihnen das ganze Stück), werden fallengelassen.
+ */
+export function readApplyFolders(raw: string): { folders: IApplyFolder[]; broken: boolean; dropped: number } {
+    let parsed: unknown;
+
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        return { folders: [], broken: true, dropped: 0 };
+    }
+
+    if (!Array.isArray(parsed)) return { folders: [], broken: true, dropped: 0 };
+
+    const folders = (parsed as Partial<IApplyFolder>[]).filter((entry): entry is IApplyFolder => typeof entry?.guildId === "string" && /^\d{17,20}$/.test(entry.guildId) && Number.isSafeInteger(entry.submissionId) && (entry.submissionId as number) >= 1);
+
+    return { folders, broken: false, dropped: parsed.length - folders.length };
+}
+
+/**
+ * Die gemerkte Liste der Anhang-Ordner einer Löschung beim Bot abarbeiten. true: nichts offen (mehr).
+ * Die Spalte wird nur bei vollständigem Erfolg geleert; was der Bot übersprungen oder nicht geschafft hat, bleibt für die nächste Runde stehen.
+ * Unlesbares JSON leert die Spalte (es hinge sonst für immer) und kommt ins Protokoll.
+ */
+export async function dropApplyFiles(config: IConfig, id: number, byId: string): Promise<boolean> {
+    const [row] = await query<{ apply_files: string | null }[]>("SELECT apply_files FROM userdata_deletions WHERE id = ?", [id]).catch(() => [] as { apply_files: string | null }[]);
+    if (!row?.apply_files) return true;
+
+    const { folders, broken, dropped } = readApplyFolders(row.apply_files);
+
+    if (broken) {
+        console.warn(`🗑️  Löschung ${id}: Liste der Anhang-Ordner unlesbar, Spalte geleert.`);
+        await query("UPDATE userdata_deletions SET apply_files = NULL WHERE id = ?", [id]);
+
+        return true;
+    }
+
+    if (dropped > 0) console.warn(`🗑️  Löschung ${id}: ${dropped} ungültige Einträge in der Liste der Anhang-Ordner verworfen.`);
+
+    const left = await botDeleteApplyFiles(config, byId, folders);
+
+    if (left.length === 0) {
+        await query("UPDATE userdata_deletions SET apply_files = NULL WHERE id = ?", [id]);
+
+        return true;
+    }
+
+    // Nur den Rest behalten, damit die nächste Runde nicht alles noch einmal schickt.
+    if (left.length < folders.length || dropped > 0) await query("UPDATE userdata_deletions SET apply_files = ? WHERE id = ?", [JSON.stringify(left), id]);
+
+    return false;
+}
+
+/** Was der Bot an Anhängen beim Löschen nicht mitbekam, noch einmal schicken. */
+export async function retryApplyFiles(config: IConfig): Promise<void> {
+    const open = await query<{ id: number; planned_by: string }[]>("SELECT id, planned_by FROM userdata_deletions WHERE apply_files IS NOT NULL LIMIT 20").catch(() => [] as { id: number; planned_by: string }[]);
+
+    for (const row of open) {
+        // Eine fehlerhafte Zeile hält die anderen nicht auf (J-0067): weiter mit der nächsten, sie kommt in der nächsten Runde wieder dran.
+        try {
+            await dropApplyFiles(config, row.id, row.planned_by);
+        } catch (error) {
+            console.warn(`🗑️  Löschung ${row.id}: Anhang-Ordner nicht abgearbeitet: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
 }
 
 /** Was beim Löschen nicht aus den Server-Backups kam, noch einmal versuchen. */

@@ -28,6 +28,8 @@ import { ForwardVitals } from "../routes/DashboardVitals";
 import { DASHBOARD_HOME, DASHBOARD_PATH, DEVELOPER_MODE, DISCORD_EPOCH, OAUTH_SCOPES, SESSION_COOKIE } from "../constants/Dashboard";
 import { FastifyRequest } from "fastify";
 import { WantsJSON } from "../utils/admin";
+import { SearchUrl } from "../utils/guildsearch";
+import { ATTACHMENT_HOSTS, AttachmentKey } from "../constants/Transcripts";
 import { ChannelType, Guild, GuildMember } from "discord.js";
 import { Lists } from "../routes/DashboardApiResources";
 import { DefaultInfoStyles, DefaultTeamInfo, INFO_TEMPLATES, InfoTemplateApply, InfoTemplateOf, TeamInfoOf } from "../constants/TeamInfo";
@@ -820,6 +822,173 @@ async function checkNavSearch(): Promise<void> {
     check("Ohne Drücken nur Loslassen: öffnet nicht", !tap((t) => t.up("ShiftRight", 100)));
     check("Mit Strg, Alt oder Meta (blocked): öffnet nicht", !tap((t) => (t.down("ShiftRight", 0, true), t.up("ShiftRight", 100))));
     check("Umschalt-Klick (cancel): öffnet nicht", !tap((t) => (t.down("ShiftRight", 0, false), t.cancel(), t.up("ShiftRight", 100))));
+}
+
+/**
+ * J-0067: Die Bewerbungsseiten im Dashboard - ohne DOM prüfbar ist, was in core/ApplyView.ts und
+ * core/SearchQuery.ts steht: Adresse und Filterzustand, ?bewerbung= (Ziel der globalen Suche),
+ * Abfrage an den Server, Gruppen und Hinweise der Liste, Links in Antworten, Alt+1 bis 6 der Suche.
+ * Dazu Prüfungen am Quelltext: kein innerHTML, keine rohen Farben, nur die Haltepunkte der Vorgaben.
+ */
+async function checkApplyPages(): Promise<void> {
+    console.log("\n  — Bewerbungen im Dashboard: Liste, Seite, Alt-Kürzel —");
+
+    const { pathToFileURL } = await import("node:url");
+    const client = path.join(process.cwd(), "src", "dashboard", "client");
+    const load = async (...parts: string[]): Promise<any> => import(pathToFileURL(path.join(client, ...parts)).href); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const View = await load("core", "ApplyView.ts");
+    const Search = await load("core", "SearchQuery.ts");
+    const defaults = View.defaultView();
+
+    // Lesen der Adresse
+    check("Adresse leer: Voreinstellung (offen, Dringlichkeit, Seite 1)", JSON.stringify(View.parseView("")) === JSON.stringify(defaults) && defaults.status === "open" && defaults.sort === "urgency" && defaults.page === 1);
+
+    const full = View.parseView("?status=alle&q=%20nord%20&formular=2&zeit=7&pruefer=none&hinweis=open_case,new_account&sort=old&seite=3");
+
+    check(
+        "Adresse: alle Felder werden gelesen",
+        full.status === "all" && full.q === "nord" && full.form === 2 && full.range === "7" && full.reviewer === "none" && full.hints.join() === "open_case,new_account" && full.sort === "old" && full.page === 3,
+        JSON.stringify(full)
+    );
+    check(
+        "Adresse: Unsinn fällt auf die Voreinstellung zurück",
+        JSON.stringify(View.parseView("?status=x&formular=-1&zeit=99&pruefer=abc&hinweis=foo,open_case,open_case&seite=0&sort=zzz")) === JSON.stringify({ ...defaults, hints: ["open_case"] }),
+        JSON.stringify(View.parseView("?status=x&formular=-1&zeit=99&pruefer=abc&hinweis=foo,open_case,open_case&seite=0&sort=zzz"))
+    );
+    check("Adresse: Prüfer als Discord-ID", View.parseView("?pruefer=234567890123456789").reviewer === "234567890123456789");
+    check("Adresse: Suche höchstens 100 Zeichen", View.parseView(`?q=${"a".repeat(150)}`).q.length === 100);
+    check("Adresse: englische Status gehen auch (open, declined)", View.parseView("?status=declined").status === "declined" && View.parseView("?status=OFFEN").status === "open");
+    check("Status in der Adresse gesetzt? (sonst darf die Seite auf Alle ausweichen)", View.hasStatus("?status=offen") && !View.hasStatus("?q=x") && !View.hasStatus(""));
+
+    // ?bewerbung= - die Ziel-Adresse der globalen Suche
+    const target = SearchUrl("apply", "123456789012345678", 14) as string;
+
+    check("Globale Suche zeigt auf /applications?bewerbung=<Nr>", target.endsWith("/applications?bewerbung=14"), target);
+    check("?bewerbung= wird gelesen: Ziel der Suche öffnet die Seite", View.detailId(target.slice(target.indexOf("?"))) === 14);
+    check(
+        "?bewerbung=: nur positive Zahlen bis 10 Stellen",
+        View.detailId("?bewerbung=0") === null && View.detailId("?bewerbung=-3") === null && View.detailId("?bewerbung=abc") === null && View.detailId("?bewerbung=12345678901") === null && View.detailId("?bewerbung=1.5") === null && View.detailId("") === null && View.detailId("?bewerbung=9999999999") === 9999999999
+    );
+
+    // Filterzustand in der Adresse
+    check("Adresse schreiben: Voreinstellung ist leer", View.viewSearch(defaults) === "");
+    check("Adresse schreiben: nur Abweichungen, auf Deutsch", View.viewSearch({ ...defaults, status: "all", q: "nord", hints: ["open_case"] }) === "status=alle&q=nord&hinweis=open_case", View.viewSearch({ ...defaults, status: "all", q: "nord", hints: ["open_case"] }));
+
+    const mixed = { ...defaults, status: "declined", q: "ä &=?", form: 2, range: "today", reviewer: "234567890123456789", hints: ["team_member", "new_account"], sort: "decided", page: 4 };
+    const written = View.viewSearch(mixed, 14);
+
+    check("Filterzustand: schreiben und lesen ergibt dasselbe (auch mit Sonderzeichen)", JSON.stringify(View.parseView(`?${written}`)) === JSON.stringify(mixed), written);
+    check("Filter bleiben in der Bewerbungsseite stehen (Zurück zur Liste ohne Verlust)", View.detailId(`?${written}`) === 14 && JSON.stringify(View.parseView(`?${written}`)) === JSON.stringify(mixed));
+    check("Zurück zur Liste: dieselbe Adresse ohne bewerbung", View.viewSearch(mixed, null) === written.replace(/^bewerbung=14&/, ""), View.viewSearch(mixed, null));
+    check("isFiltered: Seite zählt nicht, Status schon", !View.isFiltered({ ...defaults, page: 5 }) && View.isFiltered({ ...defaults, status: "all" }) && View.isFiltered({ ...defaults, q: "x" }));
+    check("filterCount: Status nicht, Hinweise einzeln", View.filterCount({ ...defaults, status: "all" }) === 0 && View.filterCount({ ...defaults, form: 1, hints: ["open_case", "new_account"] }) === 3);
+
+    // Abfrage an den Server
+    const now = Date.UTC(2026, 11, 21, 15, 33, 0);
+    const query = new URLSearchParams(View.apiQuery({ ...mixed, status: "open", range: "30", page: 2 }, now));
+
+    check(
+        "Abfrage: Status englisch, Formular, Zeitraum als days, Prüfer, Hinweise, Sortierung, Seite",
+        query.get("status") === "open" && query.get("q") === "ä &=?" && query.get("form") === "2" && query.get("days") === "30" && !query.has("from") && query.get("reviewer") === "234567890123456789" && query.get("hint") === "team_member,new_account" && query.get("sort") === "decided" && query.get("page") === "2",
+        query.toString()
+    );
+    check("Abfrage: Heute = Beginn des Tages in Berlin als from", new URLSearchParams(View.apiQuery({ ...defaults, range: "today" }, now)).get("from") === String(Date.UTC(2026, 11, 20, 23, 0, 0)));
+    check("Abfrage ohne Seite (für die Nachbarn der Bewerbungsseite)", !new URLSearchParams(View.apiQuery({ ...defaults, page: 3 }, now, false)).has("page"));
+    check("Berlin: Winter, Sommer, kurz nach Mitternacht, Tag der Zeitumstellung", View.berlinMidnight(Date.UTC(2026, 11, 20, 23, 30)) === Date.UTC(2026, 11, 20, 23, 0) && View.berlinMidnight(Date.UTC(2026, 6, 1, 10, 0)) === Date.UTC(2026, 5, 30, 22, 0) && View.berlinMidnight(Date.UTC(2026, 2, 29, 12, 0)) === Date.UTC(2026, 2, 28, 23, 0), [View.berlinMidnight(Date.UTC(2026, 11, 20, 23, 30)), View.berlinMidnight(Date.UTC(2026, 6, 1, 10, 0)), View.berlinMidnight(Date.UTC(2026, 2, 29, 12, 0))].join(" "));
+
+    // Gruppen, Hinweise, Zeit
+    const info = (extra: object = {}): object => ({ rank: null, teams: [], openCases: 0, declinedBefore: 0, accountCreatedAt: 0, newAccount: false, urgent: false, ...extra });
+    const rows = [
+        { id: 1, status: "open", info: info({ urgent: true }) },
+        { id: 2, status: "open", info: info() },
+        { id: 3, status: "accepted", info: info() },
+        { id: 4, status: "declined", info: info() },
+    ];
+    const groups = View.groupRows(rows, "urgency", 7);
+
+    check("Gruppen: Dringend, Wartet, Zuletzt entschieden", groups.map((group: { key: string; rows: unknown[] }) => `${group.key}:${group.rows.length}`).join() === "urgent:1,waiting:1,decided:2", groups.map((group: { key: string }) => group.key).join());
+    check("Gruppen: leere fallen weg, ohne Zeilen gar keine", View.groupRows(rows.slice(2), "open", 7).length === 1 && View.groupRows([], "urgency", 7).length === 0);
+    check("Gruppen: nach Datum sortiert eine einzige Liste (die Reihenfolge des Servers bleibt)", View.groupRows(rows, "new", 7).length === 1 && View.groupRows(rows, "decided", 7)[0].key === "flat");
+
+    const chips = View.hintChips(info({ openCases: 2, newAccount: true, accountCreatedAt: now - 12 * 86_400_000, declinedBefore: 1, teams: [{ id: 1, name: "Alpha", tag: "ALP" }] }), now);
+
+    check(
+        "Hinweise: offene Fälle (rot), neues Konto, früher abgelehnt, Team - mit Text",
+        chips.map((chip: { text: string; tone: string }) => `${chip.tone}:${chip.text}`).join("|") === "bad:2 offene Fälle|warn:Konto 12 Tage|mute:1× abgelehnt|staff:Team: Alpha",
+        chips.map((chip: { text: string; tone: string }) => `${chip.tone}:${chip.text}`).join("|")
+    );
+
+    const limited = View.limitChips(chips);
+
+    check("Hinweise: mehr als drei - zwei und „+2“, alle im title", limited.shown.length === 2 && limited.more === 2 && limited.title.includes("Team: Alpha") && View.limitChips(chips.slice(0, 3)).more === 0);
+    check("Rang der Zeile: Stufe, Liste, ohne Rang null", View.rowRank({ playlist: "3v3", tier: 14, tierName: "Diamond II", division: "I", mmr: 1187 })?.text === "Diamond II" && View.rowRank(null) === null);
+    check("Balken: Offenes mit Mod-Fall oder Dringendem rot, sonst gelb; Angenommen grün, Abgelehnt rot", View.barOf(rows[0]) === "loss" && View.barOf(rows[1]) === "warn" && View.barOf(rows[2]) === "live" && View.barOf(rows[3]) === "loss" && View.barOf({ id: 9, status: "open", info: info({ openCases: 1 }) }) === "loss");
+    check("Wartezeit: 3 Tage warm, 9 Tage heiß (ab 7), 5 Std., Minuten", View.waiting(3 * 86_400_000, 7).hot === false && View.waiting(9 * 86_400_000, 7).hot === true && View.waiting(9 * 86_400_000, 7).text === "wartet 9 Tage" && View.waiting(5 * 3_600_000, 7).text === "wartet 5 Std." && View.waiting(30_000, 7).text === "wartet 1 Min." && View.waiting(86_400_000, 7).text === "wartet 1 Tag");
+    check("Konto-Alter: Tage, Monate, Jahre", View.ageText(now - 12 * 86_400_000, now) === "12 Tage" && View.ageText(now - 150 * 86_400_000, now) === "4 M" && View.ageText(now - 800 * 86_400_000, now) === "2 J 2 M" && View.ageText(0, now) === "unbekannt", [View.ageText(now - 150 * 86_400_000, now), View.ageText(now - 800 * 86_400_000, now)].join(" "));
+    check("Zeitstempel: 11.11.2026, 19:40 in Berlin", View.stamp(Date.UTC(2026, 10, 11, 18, 40)) === "11.11.2026, 19:40", View.stamp(Date.UTC(2026, 10, 11, 18, 40)));
+
+    // Texte: Links, Treffer, Erwähnungen
+    const parts = View.linkParts("Replay: https://example.org/a?b=1, danke (http://x.de/y) javascript:alert(1) <script>");
+
+    check("Links in Antworten: nur http(s), Satzzeichen am Ende gehört nicht dazu", parts.filter((part: { url?: string }) => part.url).map((part: { url: string }) => part.url).join(" ") === "https://example.org/a?b=1 http://x.de/y", JSON.stringify(parts));
+    check("Links: javascript: und Tags bleiben bloßer Text", parts.map((part: { text: string }) => part.text).join("") === "Replay: https://example.org/a?b=1, danke (http://x.de/y) javascript:alert(1) <script>");
+    check("Treffer markieren: Groß und klein egal, mehrere, leer = ein Stück", View.markParts("Nord nordlicht", "NORD").filter((part: { mark?: boolean }) => part.mark).length === 2 && View.markParts("abc", "").length === 1 && View.countMarks("a a a", "a") === 3 && View.countMarks("abc", "zz") === 0);
+    check("Erwähnungen: Nutzer, Rolle, Kanal mit Namen, sonst Platzhalter", View.mentionText("<@5> <@&6> <#7> <@8>", { users: { 5: "Nordlicht" }, roles: { 6: { name: "Staff", color: null } }, channels: { 7: "regeln" } }) === "@Nordlicht @Staff #regeln @unbekannt");
+    check("Dateigröße: B, KB, MB", View.bytes(5) === "5 B" && View.bytes(2048) === "2 KB" && View.bytes(2_400_000) === "2,3 MB", [View.bytes(2048), View.bytes(2_400_000)].join(" "));
+
+    // Anhänge: dieselben Hosts wie der Server
+    check("Anhänge: Hosts wie im Server", JSON.stringify(View.ATTACHMENT_HOSTS) === JSON.stringify(ATTACHMENT_HOSTS));
+
+    for (const sample of ["https://cdn.discordapp.com/attachments/1/2/a.png?ex=1", "https://media.discordapp.net/ephemeral-attachments/1/2/b.png", "http://cdn.discordapp.com/attachments/1/2/c.png", "https://evil.example/attachments/1/2/d.png", "https://cdn.discordapp.com/avatars/1/x.png", "kein link"]) {
+        check(`Anhang-Schlüssel wie im Server: ${sample}`, View.attachmentKey(sample) === AttachmentKey(sample), `${View.attachmentKey(sample)} / ${AttachmentKey(sample)}`);
+    }
+
+    // Alt+1 bis 6 statt Strg+1 bis 6
+    const key = (code: string, extra: object = {}): object => ({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, code, ...extra });
+
+    check("Alt+1 bis Alt+6 wählen den Reiter (Alt+0: Alles)", [1, 2, 3, 4, 5, 6, 0].every((digit) => Search.TabDigit(key(`Digit${digit}`)) === digit));
+    check("Alt+Ziffernblock gilt auch", Search.TabDigit(key("Numpad2")) === 2);
+    check("Strg+1 bis 6 belegt der Browser: kein Kürzel mehr", [1, 2, 3, 4, 5, 6, 0].every((digit) => Search.TabDigit(key(`Digit${digit}`, { altKey: false, ctrlKey: true })) === null && Search.TabDigit(key(`Digit${digit}`, { altKey: false, metaKey: true })) === null));
+    check("Alt+Strg, Alt+Umschalt, Alt+7 und Ziffer ohne Alt: nichts", Search.TabDigit(key("Digit1", { ctrlKey: true })) === null && Search.TabDigit(key("Digit1", { shiftKey: true })) === null && Search.TabDigit(key("Digit7")) === null && Search.TabDigit(key("Digit1", { altKey: false })) === null && Search.TabDigit(key("KeyA")) === null);
+
+    const find = await readFile(path.join(client, "pages", "GuildSearch.ts"), "utf8");
+
+    check("Suche: Hinweis in der Fußzeile sagt Alt, nicht Strg", find.includes("<kbd>Alt</kbd> <kbd>1</kbd>–<kbd>6</kbd> Reiter") && !find.includes("<kbd>Strg</kbd> <kbd>1</kbd>"));
+    check("Suche: die Reiter tragen „Alt n“", find.includes("`Alt ${index}`") && !find.includes("`Strg ${index}`"));
+    check("Suche: der Handler nimmt TabDigit (event.code), nicht Strg+Ziffer", find.includes("TabDigit(event)") && !/ctrlKey \|\| event\.metaKey\) && !event\.altKey && digit/.test(find));
+
+    // Quelltext der neuen Seiten
+    const files = ["pages/GuildApplyInbox.ts", "pages/GuildApplyDetail.ts", "core/ApplyUi.ts", "core/ApplyView.ts", "core/ApplyApi.ts"];
+
+    for (const file of files) {
+        // Ohne Kommentare: dort darf das Wort stehen.
+        const source = (await readFile(path.join(client, file), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+        check(`${file}: kein innerHTML, outerHTML, insertAdjacentHTML, document.write`, !/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(source));
+    }
+
+    const apply = await readFile(path.join(client, "pages", "GuildApply.ts"), "utf8");
+    const inbox = await readFile(path.join(client, "pages", "GuildApplyInbox.ts"), "utf8");
+    const detailSource = await readFile(path.join(client, "pages", "GuildApplyDetail.ts"), "utf8");
+
+    check("Reiter „Bewerbungen“ ruft die neue Liste auf", /export function renderApplications[\s\S]*?mountApplications\(guildId\)/.test(apply) && apply.includes('from "./GuildApplyInbox.js"'));
+    check("Entscheiden läuft über die bestehende Aktion decide (mit Notiz), Entfernen über remove", /action: "decide", id, status: next, note: text/.test(detailSource) && /action: "remove", id/.test(detailSource));
+    check("Liste: Abfragen werden abgebrochen und veraltete Antworten verworfen, Suche entprellt", inbox.includes("controller?.abort()") && inbox.includes("mine !== sequence") && /DEBOUNCE_MS = 250/.test(inbox));
+    check("Rang-Karte lädt getrennt (…/rank), Transcript erst bei Sicht (IntersectionObserver)", detailSource.includes("/${id}/rank") && detailSource.includes("IntersectionObserver"));
+
+    // CSS: nur Tokens, Radius 0, Haltepunkte der Vorgaben
+    const css = await readFile(path.join(client, "style.css"), "utf8");
+    const block = css.slice(css.indexOf("J-0067: Bewerbungen - Liste"));
+
+    check("CSS der Bewerbungsseiten gefunden", block.length > 1000);
+    check("CSS: keine rohen Farbwerte (nur var(--…) und #fff im color-mix)", !/#(?!fff\b)[0-9a-fA-F]{3,8}\b/.test(block.replace(/#applications/g, "").replace(/#i-[a-z-]+/g, "")), (block.match(/#(?!fff\b)[0-9a-fA-F]{3,8}\b/g) ?? []).slice(0, 5).join(" "));
+    check("CSS: Radius nur bei runden Avataren und Punkten (50%)", (block.match(/border-radius:[^;}]+/g) ?? []).every((rule) => rule === "border-radius:50%"), (block.match(/border-radius:[^;}]+/g) ?? []).join(" "));
+
+    const widths = [...block.matchAll(/\((?:max|min)-width:(\d+)px\)/g)].map((match) => Number(match[1]));
+    const allowed = new Set([1199, 899, 699, 619, 430, 1200, 900, 700, 620]);
+
+    check("CSS: nur die Haltepunkte aus den Vorgaben (1200, 900, 700, 620, 430)", widths.length > 0 && widths.every((width) => allowed.has(width)), [...new Set(widths)].join(" "));
+    check("CSS: Touch-Ziele 44 px und Reduced Motion", block.includes("(pointer:coarse)") && block.includes("prefers-reduced-motion:reduce"));
 }
 
 /**
@@ -2904,6 +3073,7 @@ async function main(): Promise<void> {
     await checkModuleState();
     await checkModuleSettingsSame();
     await checkNavSearch();
+    await checkApplyPages();
     await checkBerlinAt();
     await checkHubTemplates();
     await checkRankRolesStyles();

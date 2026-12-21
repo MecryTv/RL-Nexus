@@ -10,6 +10,9 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { GuildMember } from "discord.js";
 import BotClient from "../client/BotClient";
 import { DAY_MS, FLUSH_MS, FORGET_MS } from "../constants/Activity";
@@ -179,6 +182,40 @@ async function main(): Promise<void> {
     check("Token ohne Admin-Scope 403", (await forget(GONE, plugin)).status === 403);
     check("falsche ID 400", (await forget("abc", admin)).status === 400);
     check("mit Admin-Token 204", (await forget(GONE, admin)).status === 204);
+
+    // J-0067: Die Anhang-Ordner gelöschter Bewerbungen. Nur der Bot kommt an die Platte.
+    console.log("\n  — /dcapi/admin/apply-files/delete (J-0067) —");
+
+    const APPLY_GUILD = "90071992547409960";
+    const folder = (id: number) => join(process.cwd(), "transcripts", APPLY_GUILD, `apply-${id}`);
+    const loose = client as unknown as Record<string, Record<string, unknown>>;
+    const keepExists = loose.applySubmissions.Exists;
+    const files = (list: unknown, token?: string) =>
+        fetch(`${BASE}/dcapi/admin/apply-files/delete`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ folders: list }) });
+
+    for (const id of [9001, 9002]) {
+        await mkdir(folder(id), { recursive: true });
+        await writeFile(join(folder(id), "0.png"), "x");
+    }
+
+    // 9002 gibt es noch in der Datenbank: ihre Anhänge bleiben, auch bei einem falschen Aufruf.
+    loose.applySubmissions.Exists = async (id: number) => id === 9002;
+
+    try {
+        check("Anhänge: ohne Token 401, ohne Admin-Scope 403", (await files([], undefined)).status === 401 && (await files([], plugin)).status === 403);
+        check("Anhänge: Pfade und fremde Werte werden abgelehnt (400)", (await files([{ guildId: "../..", submissionId: 1 }], admin)).status === 400 && (await files([{ guildId: APPLY_GUILD, submissionId: "../x" }], admin)).status === 400 && (await files("alle", admin)).status === 400);
+        check("Anhänge: Ordner wurden nicht angefasst", existsSync(folder(9001)) && existsSync(folder(9002)));
+
+        const response = await files([{ guildId: APPLY_GUILD, submissionId: 9001 }, { guildId: APPLY_GUILD, submissionId: 9002 }], admin);
+        const body = (await response.json()) as { removed?: number; skipped?: { submissionId: number }[] };
+
+        check("Anhänge: mit Admin-Token 200, ein Ordner entfernt", response.status === 200 && body.removed === 1 && body.skipped?.length === 1 && body.skipped[0].submissionId === 9002, JSON.stringify(body));
+        check("Anhänge: der Ordner der gelöschten Bewerbung ist weg, der einer lebenden bleibt", !existsSync(folder(9001)) && existsSync(folder(9002)));
+        check("Anhänge: ein zweiter Aufruf schadet nicht (Wiederholung der Uhr)", (await files([{ guildId: APPLY_GUILD, submissionId: 9001 }], admin)).status === 200);
+    } finally {
+        loose.applySubmissions.Exists = keepExists;
+        await rm(join(process.cwd(), "transcripts", APPLY_GUILD), { recursive: true, force: true });
+    }
 
     await client.server.Stop();
     // Unter Windows stürzt Node sonst beim Beenden ab, solange fetch seine Verbindungen noch schließt.

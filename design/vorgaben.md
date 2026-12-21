@@ -1,0 +1,353 @@
+# Design-Vorgaben J-0067: Bewerbungen und globale Suche (Bot-Dashboard)
+
+Gegenstand: `Discord Bot/src/dashboard/client/` (Vanilla TS, esbuild, `style.css`).
+Grundlage: Bild `bild-1.png` (Apply System → Bewerbungen) sowie `style.css`, `core/NavSearch.ts`, `pages/GuildSearch.ts`, `pages/GuildApply.ts`, `pages/GuildTranscripts.ts`.
+Dieses Dokument ändert keinen Code. Es beschreibt, wie die neuen Teile aussehen sollen. **Der bestehende Look bleibt**: dunkel, Rot als Hausfarbe, Blau für Fokus, abgeschnittene statt gerundete Ecken, gesperrte Großbuchstaben bei Labels.
+
+Hinweis zur Herkunft: Die Vorgaben stützen sich auf die gelesenen Dateien und die UI/UX-Regeln des Skills (Kontrast, Fokus, Touch-Ziele ≥ 44 px, Reduced Motion, Zustände). Es wurde kein neues Farbsystem aus der Skill-Datenbank übernommen, weil der Chef ausdrücklich den bestehenden Look verlangt.
+
+---
+
+## 1. Grundsätze
+
+1. Bestehende Tokens und Bausteine wiederverwenden (`.tabs`, `.tab`, `.pill`, `.stat`/`.statgrid`, `.btn`, `.empty`, `.skel`, `.navfind`). Neue Klassen nur, wenn nichts passt, mit Präfix `ap` (Bewerbung) bzw. `navfind` (Suche).
+2. **Keine rohen Hex-Werte** in neuen Regeln. Farben nur über `var(--…)` und `color-mix(in srgb, var(--x) NN%, transparent)`.
+3. **Radien bleiben 0.** Ecken werden nicht gerundet. Ausnahme wie heute: Statuspunkte (`border-radius:50%`) und Avatare (rund, siehe Bild).
+4. Zustand wird nie nur durch Farbe gezeigt: immer Text oder Symbol dazu.
+5. Dicht, aber lesbar: Dashboard-Dichte (Zeilen 56–72 px), nicht Marketing-Luft.
+6. Keine Emojis als Symbole. Symbole kommen aus dem vorhandenen Sprite (`icon("#i-…")`).
+7. Alle Texte deutsch, Anrede neutral, Datum `TT.MM.JJJJ, HH:MM` wie im Bild.
+
+## 2. Tokens
+
+Nur bestehende Variablen aus `:root` verwenden.
+
+| Zweck | Token |
+|---|---|
+| Seitenhintergrund / Panel | `--bg`, `--bg-panel`, `--panel-fill` |
+| Linien | `--line` (Standard), `--line-strong` (Rahmen von Feldern, Hover) |
+| Flächen leicht abgesetzt | `--glass`, `--glass-2` |
+| Text | `--text` (Haupt), `--text-2` (Zweit), `--text-3` (Meta, Labels) |
+| Marke / Auswahl / aktive Reiter | `--brand`, `--brand-bright`, `--brand-deep` |
+| Fokus, Hinweise, Links | `--blue`, `--blue-soft` |
+| Erfolg / angenommen | `--live` (= `--win`) |
+| Fehler / abgelehnt | `--loss` |
+| Warnung / offen | `--warn` |
+| Staff / Sonderrollen | `--purple`, `--purple-soft` |
+| Schrift | `--f-display` (Text), `--f-label` (Labels), `--f-accent` (große Zahlen), `--f-mono` (IDs, Codes) |
+| Bewegung | `--t-fast` 140 ms, `--t-mid` 260 ms, `--ease` |
+| Schnittmaße | `--cut` 14 px (Panels), `--cut-sm` 7 px (Chips, Knöpfe) |
+
+Kontrast: `--text-3` (#8a95a3) auf `--bg` erreicht rund 6:1 und darf für Meta-Text ab 12 px genutzt werden. Kleiner als 11 px und `--text-3` auf `--glass-2` oder auf Statusflächen ist zu vermeiden. Auf Statusflächen (Chip mit 7–12 % Tönung) den Text mit `color-mix(in srgb, var(--live) 35%, #fff)` aufhellen, wie bei `.card[data-state="active"] .status`.
+
+## 3. Typografie
+
+| Rolle | Schrift | Größe / Gewicht |
+|---|---|---|
+| Seitentitel | Oxanium | wie `.aphead` heute |
+| Panelüberschrift („BEWERBUNGEN“) | Rajdhani, Großbuchstaben, `letter-spacing:.12em` | 12 px / 700, `--text-2` |
+| Zeilentitel (Name · Formular) | Oxanium | 14–15 px / 600, `--text` |
+| Zeilen-Meta (`#10 · 11.11.2026, 19:40 · …`) | Oxanium | 12.5 px / 400, `--text-3` |
+| Kennzahlen | Orbitron (`--f-accent`) | 17–20 px / 700, `font-variant-numeric:tabular-nums` |
+| Kennzahl-Label | Rajdhani, Großbuchstaben | 11 px / 600, `.14em` |
+| Chips, Status | Rajdhani, Großbuchstaben | 11 px / 600, `.1em` (wie `.pill`) |
+| IDs, U-Codes, Kanal-IDs | `--f-mono` | 12–13 px |
+| Fließtext Antworten | Oxanium | 14 px / Zeilenhöhe 1.55, max. Breite 72ch |
+
+Zahlen immer tabellarisch. Lange Namen mit `text-overflow:ellipsis` kürzen, den vollen Namen im `title` und im Detail zeigen.
+
+## 4. Abstände
+
+Raster 4 px. Vorgabe für neue Teile:
+
+- Abstand zwischen Zeilen: 6 px (`.aplist` heute), Zeileninnenabstand 12 px × 14 px.
+- Abstand zwischen Kennzahlen: 8 px (`.statgrid`).
+- Abstand Filterleiste ↔ Liste: 12 px. Panelinnenabstand: 16–20 px.
+- Abschnitte der Detailansicht: 16 px Lücke, Karten mit 16–20 px Innenabstand.
+- Touch-Ziele mindestens 44 × 44 px (`pointer:coarse`, wie bei `.navfind__hit`). Zwischen anklickbaren Zielen mindestens 8 px.
+
+---
+
+## 5. Status-Farben
+
+Eine Tabelle für alle drei Bereiche. Chip-Aufbau wie `.pill`: Rahmen 28–42 %, Fläche 7–12 %, Text aufgehellt, **Text immer dabei**.
+
+| Status | Text im Chip | Farbe | Symbol |
+|---|---|---|---|
+| Offen | „Offen“ | `--warn` | Umschlag |
+| In Prüfung (falls vorhanden) | „In Prüfung“ | `--blue-soft` | Auge |
+| Angenommen | „Angenommen“ | `--live` | Haken |
+| Abgelehnt | „Abgelehnt“ | `--loss` | Kreuz |
+| Zurückgezogen / Abgelaufen | „Zurückgezogen“ | `--text-3` (neutral, `--line-strong`) | Strich |
+
+Warnhinweise an Nutzern (nicht Status der Bewerbung):
+
+| Hinweis | Farbe | Beispieltext |
+|---|---|---|
+| Offener Mod-Fall | `--loss` | „2 offene Fälle“ |
+| Frühere Fälle, erledigt | `--warn` | „3 Fälle“ |
+| Neues Konto (< 30 Tage) | `--warn` | „Konto 12 Tage“ |
+| Frühere abgelehnte Bewerbung | `--text-3` | „1× abgelehnt“ |
+| Staff / Team-Mitglied | `--purple` | „Team: Alpha“ |
+
+Offene Mod-Fälle sind der einzige Hinweis in `--loss`, damit er auffällt. Mehr als drei Hinweise pro Zeile: die ersten zwei zeigen, dazu „+N“ mit allen im `title` und in der Detailansicht.
+
+---
+
+## 6. Bereich 1: Bewerbungsliste
+
+### Aufbau (von oben nach unten)
+
+1. **Kennzahlen** (`.statgrid`, 4 Kacheln wie im Bild): Offen, Heute entschieden, Annahmequote (30 Tage), Prüfer aktiv. Jede Kachel ist ein Knopf, der den passenden Filter setzt (`aria-pressed`). „Offen“ trägt `--warn` als Randfarbe, wie im Bild.
+2. **Werkzeugleiste** (eine Zeile, umbrechend):
+   - Textsuche (Feld mit Lupe, Platzhalter „Name, ID, #Nummer, Antwort …“), Breite flexibel, mindestens 240 px.
+   - Status als Reiter-Gruppe (`.tab`, `aria-pressed`) mit Zähler (`.tab__count`): **Alle · Offen · Angenommen · Abgelehnt**. „Alle“ steht zuerst. Standard beim Öffnen: Offen, wenn welche da sind, sonst Alle.
+   - Auswahlfelder: Formular („Alle Formulare“), Zeitraum („Alle Zeit“, Heute, 7 Tage, 30 Tage, Eigener Zeitraum), Prüfer („Alle Prüfer“, „Ohne Prüfer“, dann Namen).
+   - Sortierung: „Neueste zuerst“ (Standard), „Älteste zuerst“, „Offene zuerst, dann neueste“, „Name A–Z“, „Wartet am längsten“.
+   - „Zurücksetzen“ als Textknopf, nur sichtbar, wenn ein Filter von der Voreinstellung abweicht.
+3. **Ergebniszeile** (`.resultline`): „12 von 48 Bewerbungen“ plus aktive Filter als entfernbare Chips (× mit `aria-label="Filter Status entfernen"`).
+4. **Liste.** Auf breiten Schirmen eine Tabelle mit Zeilenkarten (Raster), auf schmalen gestapelte Karten.
+
+### Zeile (Desktop ≥ 900 px)
+
+Raster: `Avatar | Name + Meta | Rang | Team | Hinweise | Status | Aktion`
+
+- Avatar 36–40 px rund, bisher Lila mit Symbol im Bild; mit Discord-Avatar ersetzen, Symbol nur als Rückfall.
+- Zeile 1: **Name · Formular** (wie heute), Zeile 2: `#Nr · Datum · Prüfer-Info` in `--text-3`. Offene zeigen „wartet seit 3 Tagen“ in `--warn`, ab 7 Tagen in `--loss`.
+- Rang: kleiner Chip mit Rang-Kürzel und Division (z. B. „Diamond II“), Farbe neutral. Ohne Rang: „Rang ?“ in `--text-3`.
+- Team: Teamname als Chip, leer = Strich „–“.
+- Hinweise: Chips aus Abschnitt 5.
+- Status: Chip. Aktion: Knopf „Ansehen“ (`.btn--ghost`, Auge), öffnet die Detailansicht. Die ganze Zeile ist ebenfalls klickbar; der Knopf bleibt für Tastatur und Screenreader das primäre Ziel.
+- Hover: `border-color: var(--line-strong)`, Hintergrund `--glass-2`. Offene Zeilen haben links einen 3-px-Balken (`inset 3px 0 0`) in `--warn`, entschiedene in `--live`/`--loss`.
+- Zeilen mit offenem Mod-Fall: zusätzlich Balken in `--loss` (hat Vorrang vor `--warn`).
+
+### Zeile (< 900 px)
+
+Zweispaltig: oben Avatar, Name, Status; darunter Meta, dann Chips (umbrechend), unten „Ansehen“ über volle Breite (44 px hoch). Rang und Team wandern in die Chipzeile. Kein horizontales Scrollen.
+
+### Zustände
+
+| Zustand | Darstellung |
+|---|---|
+| Laden (erstes Mal) | 6 Skelettzeilen (`.skel`) in Zeilenhöhe, Kennzahlen als Skelett. `aria-busy="true"` am Panel. Keine Sprünge: Höhe vorhalten (kein Layoutwechsel). |
+| Neu laden (Filter ändert sich) | Liste bleibt stehen und wird auf 60 % Deckkraft gesetzt, kleine Anzeige „Aktualisiere …“ in der Ergebniszeile. Kein Leeren. |
+| Leer, nichts eingegangen | `.empty` mit Symbol: „Noch keine Bewerbungen.“ Zweitzeile: „Sobald jemand über das Formular bewirbt, erscheint es hier.“ Knopf „Zu den Einstellungen“. |
+| Leer, nichts im Filter | „Keine Treffer.“ Zweitzeile nennt die aktiven Filter. Knopf „Filter zurücksetzen“. Bei Textsuche: „Nichts zu ‚xyz‘ gefunden. Suche nach Name, ID oder #Nummer.“ |
+| Leer, Status „Offen“ | Positiv: „Alles bearbeitet. Keine offenen Bewerbungen.“ (`--live`-Symbol), Link „Alle anzeigen“. |
+| Fehler | `.empty--error` (Rand `--warn`): „Bewerbungen konnten nicht geladen werden.“ plus Knopf „Erneut versuchen“. Die Fehlermeldung als `role="alert"`. |
+| Teilfehler | Zeile bleibt, fehlende Nutzerinfo als „Info nicht verfügbar“ in `--text-3`, nie die ganze Liste kippen. |
+| Keine Berechtigung | Reiter bleibt sichtbar, Inhalt: „Dafür fehlt dir die Berechtigung.“ |
+
+### Regeln
+
+- Suche entprellt (250 ms), ab 1 Zeichen, Filter und Suche werden in der URL gehalten (`?status=offen&q=…`), damit Zurück und Teilen funktionieren.
+- Seitenlänge 25 Zeilen, „Mehr laden“ am Ende mit Zähler („25 von 48“). Bei > 200 Zeilen virtualisieren oder paginieren.
+- Auswahl, Sortierung und Filter bleiben beim Zurückkehren aus der Detailansicht erhalten, samt Scrollposition.
+- Prüferfilter „Ich“ als Schnellwahl ganz oben in der Liste.
+- Entscheiden aus der Liste ist **nicht** vorgesehen. Entscheidung nur in der Detailansicht, damit Antworten und Nutzerprofil vor der Entscheidung sichtbar sind. (Ausnahme nach Absprache: Schnell-Ablehnen mit Pflichtnotiz.)
+
+---
+
+## 7. Bereich 2: Große Bewerbungsansicht
+
+**Eigene Detailseite**, kein Aufklappen. Adresse: `…/apply/bewerbungen/<id>`, deep-linkbar, Zurück führt in die Liste mit erhaltenem Filter. Gründe: viel Inhalt, Transcript, lange Antworten, Link teilbar im Team.
+
+### Kopf (sticky, 56 px)
+
+`← Bewerbungen` | Avatar, **Name**, `#10 · Spieler` | Status-Chip | „Vorherige / Nächste“ (Pfeile, auch `J` / `K`, nur innerhalb der aktuellen Liste) | Knopf „In Discord öffnen“. Der Kopf bleibt beim Scrollen sichtbar und enthält auf schmalen Schirmen nur Zurück, Name, Status.
+
+### Layout
+
+- Breit (≥ 1100 px): zwei Spalten, links Inhalt (minmax 0, 1fr), rechts Nutzerprofil (360 px, sticky unter dem Kopf, eigener Scroll).
+- Mittel (700–1099 px): eine Spalte, Profil als Karte oben unter dem Kopf, eingeklappt auf eine Zusammenfassungszeile („Rang · Team · Konto 2 J · 1 offener Fall“) mit Knopf „Profil“.
+- Schmal (< 700 px): eine Spalte, Reiter unter dem Kopf: **Antworten · Profil · Verlauf · Transcript**. Entscheidung als untere feste Leiste.
+
+### Reihenfolge in der linken Spalte
+
+1. **Warnband**, nur wenn nötig: offener Mod-Fall, neues Konto, mehrfach abgelehnt. Rahmen `--loss` bzw. `--warn` (Muster `.modbanner`), Text zuerst, Link „Zum Fall“.
+2. **Antworten.** Frage als Label (Rajdhani, `--text-3`), Antwort darunter (`--text`, 14 px). Jede Frage in einer Karte, Rahmen `--line`. Lange Antworten ab 8 Zeilen einklappen mit „Mehr anzeigen“ (`aria-expanded`). Leere Antwort: „Nicht beantwortet“ in `--text-3` kursiv. Link in Antworten werden klickbar (`rel="noopener noreferrer"`, `target=_blank`, Symbol „extern“). Keine HTML-Ausgabe: Text immer per `textContent`.
+3. **Entscheidung.** Karte mit `--panel-fill`, oberer Rand 3 px: `--warn` solange offen, nach Entscheid in der Statusfarbe.
+   - Zwei Knöpfe: **Annehmen** (`.btn--primary` in `--live`-Ton) und **Ablehnen** (`.btn--ghost` mit `--loss`-Rand). Nie nebeneinander mit identischem Aussehen.
+   - Notizfeld (`textarea`, Label sichtbar „Notiz für das Team“, optional) und, falls Nutzer informiert wird, „Nachricht an die Person“ als getrenntes Feld. Ablehnen verlangt eine Begründung (Pflichtfeld, Fehlertext direkt am Feld).
+   - Vor dem Absenden Bestätigung in einem `dialog` mit Zusammenfassung („Lanix als Spieler annehmen? Rolle X wird vergeben.“). Nach dem Entscheid: Toast, Status aktualisiert, Entscheidung zeigt „Angenommen von … am …“ mit Notiz, Knopf „Entscheidung ändern“ (nur mit Recht).
+   - Während des Sendens: Knöpfe gesperrt (`aria-busy`), Text „Sende …“. Fehler: bleibt auf der Seite, Notiz bleibt erhalten, `role="alert"`.
+   - Ungespeicherte Notiz: beim Verlassen Hinweis (wie `SaveBar`).
+4. **Verlauf.** Senkrechte Zeitleiste: Punkt in Statusfarbe, Ereignis, Person, Datum. Ereignisse: eingegangen, Kanal erstellt, Notiz, angenommen/abgelehnt, Rolle vergeben, Nachricht gesendet. Neueste oben. Zeiten absolut, relativ („vor 3 Std.“) im `title`.
+5. **Transcript** (siehe unten).
+
+### Nutzerprofil (rechte Spalte)
+
+Abschnitte als einklappbare Karten (`<details>`, Überschrift als `summary`, 44 px hoch). Die ersten drei sind offen:
+
+1. **Discord**: Avatar 56 px, Anzeigename, `@name`, ID (Mono, Kopierknopf `.copy`), Konto erstellt am + Alter („2 J 4 M“, unter 30 Tagen `--warn`), Beitritt zum Server, Rollen als Chips (max. 6, Rest „+N“).
+2. **Rang**: Epic-Name, RL-Rang je Playlist (Chip mit Rang und Division), letzter Abruf-Zeitpunkt, Hinweis „Nicht verknüpft“ bei fehlendem Epic-Konto, `--text-3`.
+3. **Moderation**: Zähler offene/alle Fälle. Offene in `--loss`. Liste der letzten 3 mit Typ, Datum, Link. Leer: „Keine Fälle.“ in `--live`-Ton.
+4. **Level**: Level, XP, Aktivität (Nachrichten 30 Tage). Eine Zeile reicht.
+5. **Teams und Tryouts**: aktuelle Teams (Chip mit Rolle), vergangene Tryouts mit Ergebnis.
+6. **Frühere Bewerbungen**: Liste (Nr, Formular, Status-Chip, Datum), Zeile verlinkt zur Detailseite.
+7. **Tickets**: Anzahl, die letzten 3 mit Thema und Status, Link zum Transcript.
+
+Jeder Abschnitt lädt einzeln (eigenes Skelett, eigener Fehler „Nicht verfügbar. Erneut versuchen“), damit ein langsamer Dienst nichts blockiert. Der Abschnitt „Rang“ (externe API) darf scheitern, ohne die Seite zu stören.
+
+### Transcript des Bewerbungskanals
+
+- Als Karte „Kanal-Transcript“ am Ende der linken Spalte, **eingebettet** mit festem Höhenmaximum (480 px, eigener Scroll) und Knopf „Vollbild öffnen“ (verlinkt auf die vorhandene Transcript-Seite aus `GuildTranscripts.ts`, öffnet im selben Tab, Zurück kommt wieder hierher).
+- Nachrichten im Stil der bestehenden Transcript-Ansicht: Avatar, Name, Zeit, Text. Wer Staff ist, bekommt `.pill--staff`.
+- **Anhänge**: Bilder als Vorschau (max. 240 px Höhe, `loading="lazy"`, Breite/Höhe reserviert, `alt` = Dateiname), Klick öffnet Großansicht im `dialog` mit Esc zum Schließen. Andere Dateien als Zeile mit Symbol, Name, Größe, Link „Herunterladen“. Fehlt ein Anhang: „Anhang nicht mehr verfügbar“ in `--text-3`.
+- Suchfeld im Transcript („Im Verlauf suchen“) mit `<mark>` für Treffer und Zähler „3 von 7“.
+- Leer: „Noch kein Transcript. Der Kanal ist noch offen.“ Mit Link zum Kanal in Discord, falls offen. Laden: 4 Skelettnachrichten.
+- Das Transcript wird beim Aufklappen oder Sichtbarwerden geladen (IntersectionObserver), nicht schon beim Öffnen der Seite.
+
+### Regeln
+
+- Reihenfolge Lesen → Prüfen → Entscheiden: die Entscheidung steht unter den Antworten, aber ein Knopf „Zur Entscheidung“ im Kopf springt dorthin.
+- Konflikte: Hat jemand anders inzwischen entschieden, zeigt ein Band „Bereits von X entschieden“ und sperrt die Knöpfe.
+- Tastatur in der Detailseite: `J`/`K` nächste/vorherige, `A` Annehmen, `R` Ablehnen (öffnet nur den Bestätigungsdialog, entscheidet nie direkt), `Esc` zurück zur Liste. Nicht aktiv, solange der Fokus in einem Feld liegt (wie `busy()` in `GuildSearch.ts`).
+
+---
+
+## 8. Bereich 3: Globale Suche
+
+Bestehendes `.navfind`-Fenster erweitern, nicht neu bauen. Öffnen weiterhin über Strg+K, `/`, rechte Umschalttaste und die Leiste „Suchen …“ (Hinweis dort „⇧ rechts“ um „Strg K“ ergänzen).
+
+### Aufbau
+
+- Eingabe oben (Lupe, Platzhalter „Seiten, Bewerbungen, Nutzer, Tickets … suchen“). Rechts im Feld ein Lade-Kreis, wenn Inhalte geholt werden.
+- Darunter bei leerer Eingabe: Abschnitt **Zuletzt** (max. 5 zuletzt geöffnete Treffer) und **Tipps** (Präfixe, siehe unten).
+- Treffer, gruppiert, jede Gruppe mit Kopf (`.navfind__group`) und Zähler:
+
+| Reihenfolge | Gruppe | Zeile zeigt | `small` rechts |
+|---|---|---|---|
+| 1 | Seiten und Module (heute: Seiten, Unterseiten, Module, Rollen-Listen) | Name | Bereich |
+| 2 | Bewerbungen | `#10 Lanix · Spieler` + Status-Chip | Datum |
+| 3 | Nutzer | Avatar, Name, `@name` | U-Code oder ID |
+| 4 | Tickets und Transcripts | `#1234 Thema` | Status, Datum |
+| 5 | Teams | Teamname | Mitgliederzahl |
+| 6 | Mod-Fälle | `Fall 57 · Verwarnung` + Nutzer | Datum |
+| 7 | Aus (ausgeschaltete Module) | wie heute | |
+
+  Die Reihenfolge der Gruppen richtet sich nach der Eingabe: Passt ein Präfix, steht diese Gruppe allein. Ohne Präfix gilt die Tabelle, **aber** hat die Eingabe die Form `#123` oder `U-…`, rückt die passende Gruppe an die erste Stelle.
+- Je Gruppe höchstens **5** Zeilen, darunter „Alle N Bewerbungen anzeigen →“ (öffnet die Liste mit gesetztem Suchbegriff). Insgesamt höchstens 25 Zeilen. Seiten und Module werden sofort lokal gefunden (wie heute), Inhalte kommen nach 200 ms Entprellung vom Server. Ergebnisse der Seiten stehen sofort, Inhaltsgruppen füllen sich nach, jede mit eigenem Skelett (2 Zeilen), damit nichts springt.
+
+### Zeilen
+
+Höhe 44 px (Touch: min. 44), Aufbau wie `.navfind__hit`: Symbol (15 px) | Titel | Chip (optional) | `small`. Das Symbol zeigt die Art (Bewerbung, Nutzer, Ticket, Team, Fall), Art und Status stehen zusätzlich als Text (`aria-label` der Zeile: „Bewerbung, Lanix, offen“).
+
+### Hervorhebung
+
+- Treffer in Titel und Zweitzeile mit `<mark>` (Marke ist im Dashboard schon `--brand`, fett, ohne Hintergrund; so beibehalten). Nicht nur Farbe: Fett dazu, so bleibt es ohne Farbsehen erkennbar.
+- Mehrere Wörter: jedes Wort einzeln markieren. Vergleich über `fold()` aus `NavSearch.ts` (Umlaute, Akzente, Groß/Klein egal). Markiert wird im Originaltext, also Positionen aus dem gefalteten Text zurückrechnen.
+- Trifft nur ein nicht angezeigtes Feld (z. B. Antwort der Bewerbung), erscheint darunter ein Textauszug (1 Zeile, 80 Zeichen, `--text-3`) mit dem markierten Treffer: „… Antwort: **Diamond** seit 2023 …“.
+- Nutzereingaben nie als HTML einfügen: `<mark>` per DOM-Knoten bauen, wie `label()` heute.
+
+### Filter-Präfixe
+
+Eingabe `präfix:begriff`, das Präfix wird als Chip vor dem Feld gezeigt (Rajdhani, `--blue-soft`) und lässt sich mit Rücktaste entfernen.
+
+| Eingabe | Wirkung |
+|---|---|
+| `user:lanix` / `u:` | nur Nutzer (Anzeigename, `@name`, ID) |
+| `bew:` / `apply:` | nur Bewerbungen |
+| `ticket:` / `t:` | nur Tickets und Transcripts |
+| `team:` | nur Teams |
+| `fall:` / `mod:` | nur Mod-Fälle |
+| `seite:` / `>` | nur Seiten und Module |
+| `status:offen`, `status:angenommen` | zusätzlich nach Status (mit Gruppen kombinierbar: `bew: status:offen lanix`) |
+| `#123` | Nummer: Bewerbung, Ticket oder Fall mit dieser Nummer, die Gruppen mit genauem Treffer zuerst |
+| `U-ABC123` (U-Code) | genau dieser Nutzer, Treffer steht allein und ist vorgewählt, Enter öffnet das Profil |
+| `123456789012345678` (Discord-ID, 17–20 Ziffern) | genau dieser Nutzer oder Kanal |
+
+Beim Tippen von `:` oder bei leerer Eingabe erscheint in „Tipps“ die Präfixliste als anklickbare Zeilen (Eintrag einfügen). Unbekanntes Präfix wird als normaler Text behandelt, ohne Fehler.
+
+### Tastatur
+
+| Taste | Wirkung |
+|---|---|
+| Strg+K (Mac: ⌘K), `/` , rechte Umschalttaste | öffnen (nicht aus Feldern oder über offenen Dialogen, wie `busy()`) |
+| ↓ / ↑ | nächster / voriger Treffer, über Gruppen hinweg, am Ende wieder an den Anfang |
+| Pos1 / Ende | erster / letzter Treffer |
+| Enter | Treffer öffnen. Seiten: wie heute. Inhalte: Detailseite |
+| Strg+Enter | in neuem Tab öffnen |
+| Tab | zum nächsten Präfix-Vorschlag vervollständigen; sonst ist der Fokus im Dialog gefangen |
+| Rücktaste in leerem Feld | Präfix-Chip entfernen |
+| Esc | Eingabe leeren, bei leerer Eingabe schließen, Fokus zurück zum Auslöser |
+
+Semantik: Feld mit `role="combobox"`, `aria-activedescendant` auf den gewählten Treffer, `aria-controls`, Liste `role="listbox"`, Gruppen als `role="group"` mit `aria-labelledby` auf den Gruppenkopf, Treffer `role="option"` mit `aria-selected`. Anzahl der Treffer per `aria-live="polite"` ansagen („7 Treffer“, „Keine Treffer“). Der gewählte Eintrag bleibt im Sichtbereich (`scrollIntoView({block:"nearest"})`).
+
+### Zustände
+
+| Zustand | Darstellung |
+|---|---|
+| Leer (nichts getippt) | „Zuletzt“ (max. 5) und „Tipps“. Ohne Verlauf nur Tipps und häufige Seiten wie heute (`browseNav`). |
+| Nur 1 Zeichen | Nur Seiten lokal. Hinweis „Mehr Zeichen für Inhalte“ ab Eingabe unter 2 Zeichen. |
+| Laden | Seitentreffer sofort, darunter pro Gruppe 2 Skelettzeilen, Spinner im Feld. |
+| Keine Treffer | `navfind__empty`: „Nichts zu ‚xyz‘ gefunden.“ Darunter Vorschläge: „Mit `user:` nur Nutzer durchsuchen“, „Nummer? Probiere `#123`“. Mit aktivem Präfix: „Ohne Filter suchen“ (entfernt den Chip). |
+| Teilausfall | Gruppe zeigt „Nutzer konnten nicht geladen werden. Erneut versuchen.“ in `--warn`, die anderen Gruppen bleiben. |
+| Keine Berechtigung | Gruppen, die man nicht sehen darf, erscheinen gar nicht (wie heute bei Seiten). Bei Präfix darauf: „Dafür fehlt dir die Berechtigung.“ |
+| Fußzeile | wie heute: `↑ ↓ wählen · Enter öffnen · Esc schließen`, ergänzt um `Strg Enter neuer Tab`; auf Touch ausgeblendet. |
+
+### Datenschutz und Sicherheit in der Suche
+
+- Inhalte (Antworten, Transcript-Text) erscheinen nur als Auszug und nur für Personen mit dem Recht auf die jeweilige Seite.
+- Suchbegriffe werden nicht in der URL oder im Protokoll abgelegt. „Zuletzt“ nur lokal (`Prefs`), nur Titel und Ziel, nie Auszüge von Antworten.
+
+---
+
+## 9. Barrierefreiheit
+
+- **Kontrast**: Text 4.5:1, große Schrift und Symbole 3:1. Rahmen und Fokus 3:1. Statusfarben immer mit Text. Auf getönten Flächen Text aufhellen (siehe Abschnitt 2).
+- **Fokus**: der globale Ring bleibt (`:focus-visible`, 2 px `--blue`, Abstand 3 px). Nicht entfernen, auch nicht in Zeilen und Chips. In Zeilen mit Balken den Ring nach außen legen (`outline-offset:3px`), damit er nicht vom Balken überdeckt wird.
+- **Tastatur**: alle Funktionen ohne Maus. Reihenfolge = visuelle Reihenfolge. Eine Zeile ist **ein** Tab-Stopp (der Knopf „Ansehen“), die Zeile selbst nicht zusätzlich, um Tab-Fallen in Listen zu vermeiden. Reiter (`.tab`) als Knopfgruppe mit `aria-pressed`, wie heute.
+- **Screenreader**: Liste als `<ul>`/`<ol>` mit `<li>`, Zeilenname im Knopf („Bewerbung #10 von Lanix ansehen“). Statuswechsel und Ladeende per `aria-live="polite"`, Fehler `role="alert"`. Überschriftenebenen ohne Sprung (h1 Seite, h2 Abschnitte).
+- **Dialoge** (`dialog`): Fokus hinein, Esc schließt, Fokus zurück zum Auslöser, Hintergrund gesperrt.
+- **Bewegung**: Übergänge 140–260 ms über die Tokens, nur `opacity`, `transform`, Farbe. Kein Animieren von Breite/Höhe. Mit `prefers-reduced-motion:reduce` entfallen Skelett-Glanz, Pulsieren und Gleiten.
+- **Touch**: Ziele ≥ 44 px (`pointer:coarse`), Hover nie einziger Weg (`@media (hover:none)` alles auch ohne Hover erreichbar).
+- **Sprache und Zoom**: `lang="de"`, Zoom 200 % ohne Verlust und ohne Quer-Scrollen, Schrift in `rem`/`px` wie heute, nie unter 11 px (nur Rajdhani-Labels).
+
+## 10. Responsive
+
+Haltepunkte wie in `style.css` verwenden, keine neuen erfinden: **1200**, **900/940**, **860**, **700**, **620**, **430**.
+
+| Breite | Liste | Detail | Suche |
+|---|---|---|---|
+| ≥ 1200 | Tabellenzeile mit allen Spalten, 4 Kennzahlen in einer Reihe | zwei Spalten (Inhalt + Profil 360 px sticky) | Fenster 640 px, oben zentriert |
+| 900–1199 | Tabellenzeile, Rang/Team schmaler | zwei Spalten, Profil 320 px | wie oben |
+| 700–899 | Zeilen zweizeilig, Kennzahlen 2 × 2 | eine Spalte, Profil als eingeklappte Karte | Fenster 90 % Breite |
+| 620–699 | wie oben | Reiter statt Spalten | Fenster fast vollbreit |
+| < 620 | Karten, Filter in einem Zuklapp-Bereich „Filter (2)“, Knopf 44 px | Reiter Antworten/Profil/Verlauf/Transcript, Entscheidung als feste untere Leiste (`position:sticky;bottom:0`, Safe-Area beachten) | Vollbild, Eingabe oben, Fußzeile ausgeblendet |
+
+Allgemein: kein horizontales Scrollen. Lange Namen und IDs mit `overflow-wrap:anywhere`. Tabellenbreite darf nie über das Panel hinausgehen. Bilder und Anhänge `max-width:100%` mit reserviertem Platz gegen Layoutsprünge.
+
+## 11. Konkrete UX-Regeln (Kurzfassung)
+
+1. Offene zuerst, älteste Wartezeit sichtbar, Wartezeit ab 7 Tagen rot.
+2. Filter und Suche stehen in der URL und überleben Zurück.
+3. Offene Mod-Fälle sind der einzige rote Hinweis in der Zeile.
+4. Entscheiden nur in der Detailansicht, mit Bestätigung, Ablehnen mit Pflichtbegründung.
+5. Nie leeren beim Neuladen, Skelette in der Zeilenhöhe, kein Layoutsprung.
+6. Jede Leere hat eine Handlung (zurücksetzen, erneut versuchen, zu den Einstellungen).
+7. Profilabschnitte laden einzeln und dürfen einzeln scheitern.
+8. Transcript lädt erst bei Sicht, Anhänge lazy, Großansicht per Dialog.
+9. Suche: Seiten sofort lokal, Inhalte nachgeladen, höchstens 5 Zeilen je Gruppe, Präfix-Chips, `#123` und U-Code treffen genau.
+10. Hervorhebung nie nur Farbe (fett dazu), nie als HTML einfügen.
+11. Tastatur voll bedienbar, Shortcuts nie in Feldern und nie ohne Bestätigung entscheidend.
+12. Bestehende Tokens, Radius 0, Rajdhani-Labels, Orbitron-Zahlen. Keine neuen Farben.
+
+## 12. Offene Punkte für die Umsetzung
+
+- Welche Status die Bewerbung wirklich kennt (z. B. „In Prüfung“, „Zurückgezogen“), bitte vor der Umsetzung gegen `GuildApply.ts` und das Schema abgleichen. Die Tabelle in Abschnitt 5 ist darauf ausgelegt, Zeilen zu streichen.
+- Serverseitige Suche (Endpunkt, Rechteprüfung, Entprellung, Auszüge) und die Felder für Rang, Team und Fälle pro Zeile gibt es heute nicht. Die Liste braucht sie gebündelt in einem Aufruf, nicht je Zeile einer.
+- Der Nutzer-Code („U-Code“) ist in den gelesenen Dateien nicht belegt. Format und Vorkommen vor der Umsetzung klären.
+- Nach Änderungen an `src/dashboard/client/` das Bundle neu bauen und einchecken (`npm run build:dashboard`, siehe Projektakte).
+
+## 13. Gewählte Entwürfe (Stand Freigabe K-0273/K-0274)
+
+Verbindlich für die Umsetzung, Dateien unter `design/entwuerfe/`:
+
+- **Liste:** `liste-c-posteingang.html`. Filterleiste links (Formular, Zeitraum, Prüfer, Hinweise mit Zählern), rechts nach Dringlichkeit gruppiert: Dringend (Mod-Fall oder über 7 Tage), Wartet, Zuletzt entschieden. Statusreiter Alle/Offen/Angenommen/Abgelehnt mit Zähler wirken als Schnellfilter. Dieser Entwurf geht Abschnitt 6 (Tabellenzeile) vor, die Zeilen bleiben aber nach Abschnitt 5 gefärbt.
+- **Bewerbungsseite:** `detail-seite.html`. Zwei Spalten wie in Abschnitt 7, dazu Kurzprofil-Streifen oben, Prüf-Häkchen vor der Entscheidung, Transcript-Filter (Nur Anhänge, Nur Staff).
+- **Rang-Karte:** Ein Tracker-Link (`rocketleague.tracker.network/.../profile/epic/<Name>/...`) oder ein Epic-Name in den Antworten wird erkannt, nur der Epic-Name wird gelesen und bei Prime abgefragt (`PrimeService`). Die Karte zeigt Ränge je Playlist (MMR, Spiele, Serie), weitere Modi, Turnier, Karriere-Werte, Ingame-Club und verknüpfte Konten. Die angegebene Rangangabe wird mit Prime verglichen und bei Abweichung gewarnt. Zustände: lädt, nicht gefunden, Prime nicht erreichbar (gespeicherter Stand mit Datum), Zugang abgelehnt (Details nur für Developer), kein Link (Eingabefeld), Abweichung. Nach Abschnitt 7 darf die Karte scheitern, ohne die Seite zu stören.
+- **Suche:** `suche-c-reiter.html`. Ein Fenster mit Typ-Reitern (Alles, Seiten, Bewerbungen, Nutzer, Tickets, Teams, Fälle) mit Zählern, Alt+1 bis 6 (nicht Strg: Chrome und Edge belegen Strg+1 bis 6 selbst) und ←/→ zum Wechseln. Präfixe aus Abschnitt 8 schalten den Reiter um, bleiben also als Abkürzung. Der Rest von Abschnitt 8 gilt.
+- Nicht gewählt und entfernt: Board-Liste, Suchseite mit Schnellfenster, Tabelle, Karten, Split-View.
+
+Offen vor der Umsetzung: aus welchen Antwortfeldern Link oder Epic-Name gelesen werden, und ein Dashboard-Aufruf für `PrimeService` (Epic-Name oder 32-stellige Konto-ID).

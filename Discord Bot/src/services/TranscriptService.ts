@@ -26,8 +26,11 @@ import {
     TRANSCRIPT_INLINE_BYTES,
     TRANSCRIPT_ROOT,
 } from "../constants/Transcripts";
+import { STATUS_LABELS } from "../constants/Apply";
+import { IApplySubmission } from "../interfaces/services/apply/IApply";
 import { ITicket, ITicketConfig } from "../interfaces/services/tickets/ITicket";
 import { ITranscript, ITranscriptMessage, ITranscriptUser } from "../interfaces/services/tickets/ITranscript";
+import { PackTranscript } from "../models/ApplyTranscripts";
 import { ITranscriptEntry } from "../models/TicketTranscripts";
 import { ITicketContext } from "./TicketService";
 import { ModuleValue } from "../utils/moduleFlags";
@@ -67,6 +70,14 @@ function Participants(list: ITranscriptMessage[]): ITranscriptUser[] {
     }
 
     return [...participants.values()];
+}
+
+/** Der Name des Not-Archivs im Ordner einer Bewerbung. */
+export const EMERGENCY_FILE = "notfall.json.zlib";
+
+/** Der Ordner der Anhänge einer Bewerbung: apply-<nr> - getrennt von den Ticket-Ordnern, deren Namen nur Zahlen sind. */
+export function ApplyDirectoryKey(submissionId: number): string {
+    return `apply-${submissionId}`;
 }
 
 /** Was eine Bewerbung für ihr Transcript mitbringt (W-0047). */
@@ -187,16 +198,19 @@ export default class TranscriptService {
     }
 
     /**
-     * Der eigene Kanal einer Bewerbung als HTML-Datei (W-0047). Eine Online-Ansicht
-     * gibt es dafür nicht: Bilder kommen eingebettet mit, bis TRANSCRIPT_INLINE_BYTES,
-     * alles andere bleibt ein Discord-Link. file ist null, wenn Discord sie nicht nähme.
+     * Der eigene Kanal einer Bewerbung als HTML-Datei (W-0047) und als Transcript für
+     * die Datenbank (J-0067, ApplyTranscripts). Bilder kommen eingebettet mit, bis
+     * TRANSCRIPT_INLINE_BYTES, alles andere bleibt ein Discord-Link. file ist null,
+     * wenn Discord sie nicht nähme - transcript ist dann trotzdem vollständig.
      */
     async Application(guild: Guild, channel: GuildTextBasedChannel, apply: IApplyTranscript): Promise<{ transcript: ITranscript; file: Buffer | null }> {
         const { messages, truncated } = await this.Read(channel);
         const ids = [apply.applicantId, ...(apply.deciderId ? [apply.deciderId] : []), ...messages.filter((message) => !message.webhookId).map((message) => message.author.id)];
         const people = await this.Lookup(guild, ids, (member) => member.id !== apply.applicantId, apply.applicantId);
         const list = messages.map((message) => this.Snapshot(message, people, apply.applicantId));
-        const inline = await this.Inline(messages);
+        // J-0067: Die Anhänge werden wie bei Tickets auf der Platte gesichert (Discord-Links laufen ab) -
+        // die HTML-Datei für Discord bettet die Bilder daraus ein, es wird nichts doppelt geladen.
+        const media = await this.SaveMedia(guild.id, ApplyDirectoryKey(apply.id), messages);
 
         const transcript: ITranscript = {
             version: 1,
@@ -223,11 +237,11 @@ export default class TranscriptService {
             },
             messages: list,
             mentions: await this.Mentions(guild, messages, people),
-            // Eingebettet gilt als gesichert - der Schlüssel ist zugleich der Name für file().
-            media: Object.fromEntries([...inline.keys()].map((key) => [key, key])),
+            media,
             truncated,
         };
 
+        const inline = await this.Embedded(this.Directory(guild.id, ApplyDirectoryKey(apply.id)), media);
         const html = Buffer.from(RenderTranscript(transcript, { file: (stored) => inline.get(stored) ?? null, apply: { decision: apply.decision } }), "utf8");
 
         return { transcript, file: html.length <= MAX_DISCORD_UPLOAD ? html : null };
@@ -251,30 +265,6 @@ export default class TranscriptService {
         }
 
         return { messages: fetched.slice(0, limit).reverse(), truncated: fetched.length >= limit };
-    }
-
-    /** Bild-Anhänge als data:-URI, zusammen höchstens TRANSCRIPT_INLINE_BYTES. Schlüssel wie in media. */
-    private async Inline(messages: Message[]): Promise<Map<string, string>> {
-        const inline = new Map<string, string>();
-        let room = TRANSCRIPT_INLINE_BYTES;
-
-        for (const message of messages) {
-            for (const attachment of message.attachments.values()) {
-                const key = AttachmentKey(attachment.url);
-                const type = key ? INLINE_TYPES[`.${Extension(attachment.url)}`] : undefined;
-
-                if (!key || inline.has(key) || !type?.startsWith("image/") || attachment.size > room) continue;
-
-                const data = await this.Fetch(attachment.url, room);
-
-                if (!data) continue;
-
-                room -= data.length;
-                inline.set(key, `data:${type};base64,${data.toString("base64")}`);
-            }
-        }
-
-        return inline;
     }
 
     /** Eine Nachricht, wie sie im Transcript steht - auch für den Chat in Live Tickets. */
@@ -459,7 +449,7 @@ export default class TranscriptService {
      * darauf laufen nach etwa einem Tag ab - ohne Kopie wären die Bilder weg.
      * Nur von Discords CDN, je Datei MAX_TRANSCRIPT_FILE, zusammen MAX_TRANSCRIPT_BYTES.
      */
-    private async SaveMedia(guildId: string, ticketId: number, messages: Message[]): Promise<Record<string, string>> {
+    private async SaveMedia(guildId: string, ticketId: number | string, messages: Message[]): Promise<Record<string, string>> {
         const wanted = new Map<string, string>();
 
         for (const message of messages) {
@@ -611,7 +601,7 @@ export default class TranscriptService {
     /* ----------------------------------------------------------
        Ansehen
        ---------------------------------------------------------- */
-    private Directory(guildId: string, ticketId: number): string {
+    private Directory(guildId: string, ticketId: number | string): string {
         return path.join(TRANSCRIPT_ROOT, guildId, String(ticketId));
     }
 
@@ -644,6 +634,91 @@ export default class TranscriptService {
         return { all: false, systems: visible };
     }
 
+    /** Gesicherte Bilder als data:-URI, zusammen höchstens TRANSCRIPT_INLINE_BYTES. Schlüssel ist der Name der Datei. */
+    private async Embedded(directory: string, media: Record<string, string>): Promise<Map<string, string>> {
+        const inline = new Map<string, string>();
+        let room = TRANSCRIPT_INLINE_BYTES;
+
+        for (const stored of Object.values(media)) {
+            const type = INLINE_TYPES[path.extname(stored)];
+
+            if (!type?.startsWith("image/") || inline.has(stored)) continue;
+
+            const data = await readFile(path.join(directory, stored)).catch(() => null);
+
+            if (!data || data.length > room) continue;
+
+            room -= data.length;
+            inline.set(stored, `data:${type};base64,${data.toString("base64")}`);
+        }
+
+        return inline;
+    }
+
+    /* ----------------------------------------------------------
+       J-0067: Transcripts von Bewerbungen ansehen
+       ---------------------------------------------------------- */
+    /** Die Adresse der Online-Ansicht einer Bewerbung (hinter der Prüfer-Prüfung der Apply-Routen). */
+    ApplyLink(guildId: string, submissionId: number): string {
+        return `${DASHBOARD_PATH}/api/guild/${guildId}/apply/${submissionId}/transcript`;
+    }
+
+    /** Wo ein gesicherter Anhang einer Bewerbung liegt - null für jeden Namen, den der Bot nicht selbst vergibt. */
+    ApplyFilePath(guildId: string, submissionId: number, name: string): string | null {
+        return STORED_FILE.test(name) ? path.join(this.Directory(guildId, ApplyDirectoryKey(submissionId)), name) : null;
+    }
+
+    /** Die Online-Ansicht: Anhänge über die Route der Bewerbung, oben der Weg zurück - eingebettet ohne. */
+    ApplyPage(transcript: ITranscript, submission: Pick<IApplySubmission, "id" | "guildId" | "status">, embed = false): string {
+        const base = this.ApplyLink(submission.guildId, submission.id);
+
+        return RenderTranscript(transcript, {
+            file: (stored) => `${base}/${stored}`,
+            bar: { back: `${DASHBOARD_PATH}/guild/${submission.guildId}/apply`, download: `${base}?download=1` },
+            embed,
+            apply: { decision: STATUS_LABELS[submission.status] },
+            // Die Seite läuft unter CSP 'self' data: - Externes erscheint als Link-Text.
+            localOnly: true,
+        });
+    }
+
+    /** Die HTML-Datei zum Mitnehmen: Bilder eingebettet, der Rest zeigt auf die Online-Ansicht. */
+    async ApplyFile(transcript: ITranscript, submission: Pick<IApplySubmission, "id" | "guildId" | "status">): Promise<Buffer> {
+        const inline = await this.Embedded(this.Directory(submission.guildId, ApplyDirectoryKey(submission.id)), transcript.media);
+        const online = this.ApplyLink(submission.guildId, submission.id);
+
+        return Buffer.from(
+            RenderTranscript(transcript, { file: (stored) => inline.get(stored) ?? `${online}/${stored}`, apply: { decision: STATUS_LABELS[submission.status] } }),
+            "utf8"
+        );
+    }
+
+    /**
+     * J-0067: Das Not-Archiv einer Bewerbung, wenn die Datenbank das Transcript nicht nimmt: der Verlauf ohne Anhang-Angaben
+     * als gepackte Datei im Ordner der Bewerbung (apply-<nr>/notfall.json.zlib). Er wird nie ausgeliefert (ApplyFilePath kennt
+     * den Namen nicht), ein Admin kann ihn von Hand einspielen. Räumt DeleteApply mit weg. Das Ergebnis sagt, ob die Datei steht.
+     */
+    async SaveEmergency(guildId: string, submissionId: number, transcript: ITranscript): Promise<boolean> {
+        try {
+            const { data } = PackTranscript(transcript);
+            const directory = this.Directory(guildId, ApplyDirectoryKey(submissionId));
+
+            await mkdir(directory, { recursive: true });
+            await writeFile(path.join(directory, EMERGENCY_FILE), data);
+
+            return true;
+        } catch (error) {
+            logger.error(`📋 Not-Archiv für Bewerbung #${submissionId} auf ${guildId}: ${error instanceof Error ? error.message : String(error)}`);
+
+            return false;
+        }
+    }
+
+    /** Die gesicherten Anhänge einer entfernten Bewerbung wegräumen (die Zeile geht per Fremdschlüssel mit). */
+    async DeleteApply(guildId: string, submissionId: number): Promise<void> {
+        await rm(this.Directory(guildId, ApplyDirectoryKey(submissionId)), { recursive: true, force: true });
+    }
+
     /** Löscht ein Transcript samt gesicherter Anhänge - etwa auf Wunsch des Erstellers. */
     async Delete(entry: ITranscriptEntry): Promise<void> {
         await this.client.ticketTranscripts.Delete(entry.ticketId);
@@ -663,23 +738,7 @@ export default class TranscriptService {
      * limit: für Discord höchstens 10 MB - darüber gibt es nur den Link.
      */
     async File(transcript: ITranscript, limit: number | null = MAX_DISCORD_UPLOAD): Promise<Buffer | null> {
-        const directory = this.Directory(transcript.guild.id, transcript.ticketId);
-        const inline = new Map<string, string>();
-        let room = TRANSCRIPT_INLINE_BYTES;
-
-        for (const stored of Object.values(transcript.media)) {
-            const type = INLINE_TYPES[path.extname(stored)];
-
-            if (!type?.startsWith("image/")) continue;
-
-            const data = await readFile(path.join(directory, stored)).catch(() => null);
-
-            if (!data || data.length > room) continue;
-
-            room -= data.length;
-            inline.set(stored, `data:${type};base64,${data.toString("base64")}`);
-        }
-
+        const inline = await this.Embedded(this.Directory(transcript.guild.id, transcript.ticketId), transcript.media);
         const online = this.Link(transcript.ticketId);
         const html = Buffer.from(
             RenderTranscript(transcript, { file: (stored) => inline.get(stored) ?? `${online}/${stored}` }),

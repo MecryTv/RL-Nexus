@@ -212,7 +212,7 @@ export function renderGuild(data: IPayload): void {
     const nav = bindNav(guild.id);
     const loadModules = bindModules(guild, only, nav);
 
-    bindNavSearch(guild.canManage && only === null, nav);
+    bindNavSearch(guild.canManage && only === null, nav, guild.id);
     bindSaveBar();
     const show = bindSections(guild.id, supportOnly ? (guild.canSupport ? "live-tickets" : guild.canRoulette ? "rocket-roulette" : "uebersicht") : "uebersicht");
 

@@ -35,6 +35,7 @@ import ServerBackupService from "../services/ServerBackupService";
 import EpicNameService from "../services/EpicNameService";
 import AbsenceService from "../services/AbsenceService";
 import ApplyService from "../services/ApplyService";
+import ApplyDetailService from "../services/ApplyDetailService";
 import TeamService from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
 import LookingForService from "../services/LookingForService";
@@ -111,6 +112,8 @@ import RouletteEvenings from "../models/RouletteEvenings";
 import RouletteRounds from "../models/RouletteRounds";
 import TeamGroups from "../models/TeamGroups";
 import ApplySubmissions from "../models/ApplySubmissions";
+import ApplyInsights from "../models/ApplyInsights";
+import ApplyTranscripts from "../models/ApplyTranscripts";
 import SupportWaits from "../models/SupportWaits";
 import { ClipEntries, ClipRounds, ClipVotes } from "../models/Clips";
 import { GuardFetch, StartBotTest, TestMode } from "../utils/botTest";
@@ -153,6 +156,7 @@ export default class BotClient extends Client implements IBotClient {
     epicNameService: EpicNameService;
     absenceService: AbsenceService;
     applyService: ApplyService;
+    applyDetailService: ApplyDetailService;
     teamService: TeamService;
     /** J-0034: Team Move. */
     teamMoveService: TeamMoveService;
@@ -217,6 +221,8 @@ export default class BotClient extends Client implements IBotClient {
     applyForms: ApplyForms;
     teamGroups: TeamGroups;
     applySubmissions: ApplySubmissions;
+    applyInsights: ApplyInsights;
+    applyTranscripts: ApplyTranscripts;
     lftRequests: LftRequests;
     matchups: MatchupsModel;
     roleLists: RoleListsModel;
@@ -325,6 +331,7 @@ export default class BotClient extends Client implements IBotClient {
         this.epicNameService = new EpicNameService(this);
         this.absenceService = new AbsenceService(this);
         this.applyService = new ApplyService(this);
+        this.applyDetailService = new ApplyDetailService(this);
         this.teamService = new TeamService(this);
         this.teamMoveService = new TeamMoveService(this);
         this.tryoutService = new TryoutService(this);
@@ -384,6 +391,8 @@ export default class BotClient extends Client implements IBotClient {
         this.selfRolePanels = new SelfRolePanels(this);
         this.applyForms = new ApplyForms(this);
         this.applySubmissions = new ApplySubmissions(this);
+        this.applyInsights = new ApplyInsights(this);
+        this.applyTranscripts = new ApplyTranscripts(this);
         this.teamGroups = new TeamGroups(this);
         this.lftRequests = new LftRequests(this);
         this.matchups = new MatchupsModel(this);

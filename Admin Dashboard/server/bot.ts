@@ -147,6 +147,56 @@ export async function botForgetUser(config: IConfig, userId: string, byId: strin
     }
 }
 
+/** Ein Ordner mit gesicherten Anhängen einer Bewerbung beim Bot: transcripts/<guildId>/apply-<submissionId>/. */
+export interface IApplyFolder {
+    readonly guildId: string;
+    readonly submissionId: number;
+}
+
+/** Mehr Ordner schickt das Admin Dashboard dem Bot nicht in einem Aufruf (der Bot nimmt höchstens 500, so bleibt Luft). */
+export const APPLY_FILES_CHUNK = 200;
+
+/**
+ * J-0067: Nach der Löschung einer Person die Anhang-Ordner ihrer Bewerbungen beim Bot löschen. Die Dateien liegen
+ * auf der Platte des Bots, das Admin Dashboard hat keinen Zugriff darauf - deshalb der interne Aufruf (wie botForgetUser,
+ * gleiche Anmeldung). Die Liste geht in Stücken zu höchstens APPLY_FILES_CHUNK. Der Bot löscht nur Ordner, deren Bewerbung
+ * nicht mehr in der Datenbank steht, und meldet die übrigen als skipped.
+ * Rückgabe: was noch offen ist (übersprungen, abgelehnt oder nicht erreicht). Leer heißt: alles erledigt.
+ */
+export async function botDeleteApplyFiles(config: IConfig, byId: string, folders: readonly IApplyFolder[]): Promise<IApplyFolder[]> {
+    const left: IApplyFolder[] = [];
+
+    for (let from = 0; from < folders.length; from += APPLY_FILES_CHUNK) {
+        const chunk = folders.slice(from, from + APPLY_FILES_CHUNK);
+        let skipped: IApplyFolder[] | null = null;
+
+        try {
+            const response = await callBot(config, byId, "/admin/apply-files/delete", "POST", { body: { folders: chunk }, timeout: 15_000 });
+
+            if (response.ok) {
+                const body = (await response.json().catch(() => null)) as { skipped?: unknown } | null;
+                const named = Array.isArray(body?.skipped) ? (body.skipped as Partial<IApplyFolder>[]) : null;
+
+                // Ohne lesbare Antwort ist nicht klar, was geschah: lieber später noch einmal (Löschen ist wiederholbar).
+                skipped = named ? chunk.filter((entry) => named.some((other) => other?.guildId === entry.guildId && other?.submissionId === entry.submissionId)) : chunk;
+            }
+        } catch {
+            skipped = null;
+        }
+
+        if (skipped === null) {
+            // Der Bot lehnt ab oder antwortet nicht: dieses und alle weiteren Stücke bleiben für die nächste Runde.
+            left.push(...folders.slice(from));
+
+            break;
+        }
+
+        left.push(...skipped);
+    }
+
+    return left;
+}
+
 /** Stößt den Neustart an. false heißt: Der Bot hat nicht angenommen oder antwortet nicht. */
 export async function restartBot(config: IConfig, userId: string): Promise<boolean> {
     try {
