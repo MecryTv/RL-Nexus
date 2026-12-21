@@ -90,10 +90,10 @@ export function DefaultFormSettings(): IFormSettings {
     };
 }
 
-/** J-0069: Der Satz, wenn ein Formular keine Entscheidungen zulässt (Dashboard, Knopf in Discord). */
 /** Die Antwort, wenn eine Bewerbung schon entschieden ist (Dashboard und Knopf in Discord). */
 export const DECIDED_ALREADY = "Darüber ist schon entschieden.";
 
+/** J-0069: Der Satz, wenn ein Formular keine Entscheidungen zulässt (Dashboard, Knopf in Discord). */
 export const DECISIONS_OFF = "Bei diesem Formular wird hier nicht angenommen oder abgelehnt. Die Bewerbungen sind nur zum Ansehen da.";
 
 export const APPLY_TARGETS: readonly ApplyTarget[] = ["shared", "channel"];
