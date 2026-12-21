@@ -9,7 +9,7 @@
 process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
-import { AttachmentBuilder, ButtonInteraction, ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, InteractionContextType, Message, MessageCreateOptions, PermissionFlagsBits, Role } from "discord.js";
+import { AttachmentBuilder, ButtonInteraction, ChannelType, Collection, Guild, GuildBasedChannel, GuildMember, InteractionContextType, Message, MessageCreateOptions, PermissionFlagsBits, Role, Routes } from "discord.js";
 import ApplyCommand from "../commands/user/Apply";
 import ComponentV2Builder from "../builder/ComponentV2Builder";
 import { ApplyCard, ApplyPanelView, ApplyTranscriptCard, DmQuestionView, DmSummaryView, IsApplyPanel } from "../builder/ApplyView";
@@ -1548,6 +1548,46 @@ async function checkTranscript(client: BotClient, form: IApplyForm): Promise<voi
     check("Unknown Channel: gilt als gelöscht (Kanal und Karte vergessen)", stored["channel:42"] === null && stored["message:42"] === null, JSON.stringify(stored));
     check("  und der Bewerber-Overwrite wird nicht mehr angefasst", !calls.some((call) => call.startsWith("close:")), calls.join(","));
     room.delete = realDelete;
+
+    // Der Kanal liegt nicht im Cache: er wird von Discord geholt.
+    const cacheMap = (guild as unknown as { channels: { cache: Map<string, unknown>; fetch: unknown } }).channels;
+    const realFetch2 = cacheMap.fetch;
+    const rest: string[] = [];
+
+    (guild as unknown as { client: unknown }).client = {
+        rest: {
+            delete: async (route: string) => void rest.push(`delete ${route}`),
+            put: async (route: string) => void rest.push(`put ${route}`),
+        },
+    };
+    cacheMap.cache.delete("556");
+
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    cacheMap.fetch = async () => room;
+    await service.AfterDecision(guild, decided, settings);
+    check("Kanal nicht im Cache: per fetch geholt, Transcript und Löschen", calls.join(",") === "transcript,delete" && stored["channel:42"] === null, calls.join(","));
+
+    calls.length = 0;
+    stored["channel:42"] = "556";
+    stored["message:42"] = "m9";
+    cacheMap.fetch = async () => {
+        throw lost(10003, "Unknown Channel");
+    };
+    await service.AfterDecision(guild, decided, settings);
+    check("Nicht im Cache, fetch: Unknown Channel → gilt als gelöscht (IDs null)", stored["channel:42"] === null && stored["message:42"] === null && calls.length === 0 && rest.length === 0, `${calls.join(",")} | ${rest.join(",")}`);
+
+    stored["channel:42"] = "556";
+    cacheMap.fetch = async () => {
+        throw lost(50001, "Missing Access");
+    };
+    await service.AfterDecision(guild, decided, settings).then(
+        () => check("Nicht im Cache, fetch scheitert anders: kein Fehler", true),
+        (error) => check("Nicht im Cache, fetch scheitert anders: kein Fehler", false, String(error))
+    );
+    check("  Bewerber wird über Discord ausgesperrt, IDs bleiben", rest.length === 1 && rest[0] === `delete ${Routes.channelPermission("556", USER)}` && stored["channel:42"] === "556", rest.join(","));
+    cacheMap.fetch = realFetch2;
+    cacheMap.cache.set("556", room);
 
     // DropChannel auf eine offene Bewerbung: abgelehnt, nichts gesendet, nichts gelöscht.
     let row = { ...decided, status: "open", decidedBy: null, decidedName: null, decidedAt: null, channelId: "556", messageId: "m9" } as IApplySubmission;

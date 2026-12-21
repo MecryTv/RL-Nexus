@@ -12,6 +12,7 @@ import {
     OverwriteType,
     PermissionFlagsBits,
     PermissionsString,
+    Routes,
 } from "discord.js";
 import BotClient from "../client/BotClient";
 import { ILimitHit } from "../builder/LimitReply";
@@ -801,25 +802,73 @@ export default class ApplyService {
     async AfterDecision(guild: Guild, submission: IApplySubmission, settings: IApplySettings): Promise<void> {
         if (!submission.channelId) return;
 
-        const channel = guild.channels.cache.get(submission.channelId);
+        const found = await this.RoomOf(guild, submission.channelId);
 
-        if (!channel || !("permissionOverwrites" in channel)) return;
+        if (found.state === "gone") {
+            // Unknown Channel: der Kanal ist weg, die Verweise auch.
+            await this.ForgetRoom(guild, submission);
 
-        if (await this.DropRoom(guild, channel, submission, settings, `Bewerbung #${submission.id} entschieden`)) return;
+            return;
+        }
 
-        // Der Kanal bleibt: Die Person muss draußen sein. Geht das Entfernen ihres Rechts schief, wird es verboten.
         const reason = `Bewerbung #${submission.id} entschieden`;
+        const channel = found.state === "here" ? found.channel : null;
+
+        if (channel && !("permissionOverwrites" in channel)) return;
+
+        if (channel && (await this.DropRoom(guild, channel, submission, settings, reason))) return;
+
+        // Der Kanal bleibt (oder war nicht erreichbar): Die Person muss draußen sein. Geht das Entfernen ihres Rechts schief, wird es verboten.
+        const failed = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
         try {
-            await channel.permissionOverwrites.delete(submission.userId, reason);
+            if (channel && "permissionOverwrites" in channel) await channel.permissionOverwrites.delete(submission.userId, reason);
+            else await guild.client.rest.delete(Routes.channelPermission(submission.channelId, submission.userId), { reason });
         } catch (error) {
-            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Recht des Bewerbers ließ sich nicht entfernen: ${error instanceof Error ? error.message : String(error)}`);
+            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Recht des Bewerbers ließ sich nicht entfernen: ${failed(error)}`);
 
             try {
-                await channel.permissionOverwrites.edit(submission.userId, { ViewChannel: false, SendMessages: false }, { reason });
+                const deny = { ViewChannel: false, SendMessages: false };
+
+                if (channel && "permissionOverwrites" in channel) await channel.permissionOverwrites.edit(submission.userId, deny, { reason });
+                else {
+                    await guild.client.rest.put(Routes.channelPermission(submission.channelId, submission.userId), {
+                        body: { type: OverwriteType.Member, allow: "0", deny: (PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages).toString() },
+                        reason,
+                    });
+                }
             } catch (again) {
-                logger.error(`📋 Bewerbung #${submission.id} auf ${guild.id}: Bewerber ist nicht ausgesperrt: ${again instanceof Error ? again.message : String(again)}`);
+                logger.error(`📋 Bewerbung #${submission.id} auf ${guild.id}: Bewerber ist nicht ausgesperrt: ${failed(again)}`);
             }
+        }
+    }
+
+    /** Der Kanal einer Bewerbung: aus dem Cache, sonst von Discord geholt (J-0071). „gone“ nur bei Unknown Channel, andere Fehler sind „unknown“. */
+    private async RoomOf(guild: Guild, channelId: string): Promise<{ state: "here"; channel: GuildBasedChannel } | { state: "gone" }
+        | { state: "unknown" }> {
+        const cached = guild.channels.cache.get(channelId);
+
+        if (cached) return { state: "here", channel: cached };
+
+        try {
+            const channel = await guild.channels.fetch(channelId);
+
+            return channel ? { state: "here", channel } : { state: "gone" };
+        } catch (error) {
+            if ((error as { code?: unknown }).code === 10003) return { state: "gone" };
+
+            logger.warn(`📋 Kanal ${channelId} auf ${guild.id} ließ sich nicht holen: ${error instanceof Error ? error.message : String(error)}`);
+
+            return { state: "unknown" };
+        }
+    }
+
+    private async ForgetRoom(guild: Guild, submission: IApplySubmission): Promise<void> {
+        try {
+            await this.client.applySubmissions.SetChannel(submission.id, null);
+            await this.client.applySubmissions.SetMessage(submission.id, null);
+        } catch (error) {
+            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Kanal gelöscht, aber nicht in der Datenbank vergessen: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
@@ -849,12 +898,7 @@ export default class ApplyService {
             }
         }
 
-        try {
-            await this.client.applySubmissions.SetChannel(submission.id, null);
-            await this.client.applySubmissions.SetMessage(submission.id, null);
-        } catch (error) {
-            logger.warn(`📋 Bewerbung #${submission.id} auf ${guild.id}: Kanal gelöscht, aber nicht in der Datenbank vergessen: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        await this.ForgetRoom(guild, submission);
 
         return true;
     }
@@ -1137,9 +1181,17 @@ export default class ApplyService {
             if (!submission || submission.guildId !== interaction.guildId) return { text: "Diesen Kanal gibt es nicht mehr.", submission: null };
             if (submission.status === "open") return { text: "Über diese Bewerbung ist noch nicht entschieden. Den Kanal löscht erst die Entscheidung.", submission };
 
-            const channel = submission.channelId ? interaction.guild.channels.cache.get(submission.channelId) : null;
+            const found = submission.channelId ? await this.RoomOf(interaction.guild, submission.channelId) : { state: "gone" as const };
 
-            if (!channel) return { text: "Diesen Kanal gibt es nicht mehr.", submission };
+            if (found.state === "gone") {
+                if (submission.channelId) await this.ForgetRoom(interaction.guild, submission);
+
+                return { text: "Diesen Kanal gibt es nicht mehr.", submission };
+            }
+
+            if (found.state === "unknown") return { text: "Den Kanal konnte ich gerade nicht abrufen. Versuch es gleich noch einmal.", submission };
+
+            const channel = found.channel;
 
             const dropped = await this.DropRoom(interaction.guild, channel, submission, await this.Settings(interaction.guildId), `Bewerbung #${id}: Kanal gelöscht von ${interaction.user.id}`).catch(() => null);
 
