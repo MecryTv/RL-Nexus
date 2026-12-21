@@ -32,6 +32,8 @@ interface IFormSettings {
     acceptRole: string | null;
     pingRoles: string[];
     dm: boolean;
+    /** Annehmen und Ablehnen erlaubt (J-0069). Alte Formulare: an. */
+    decisions: boolean;
     cooldownDays: number;
     minAccountDays: number;
     requireRole: string | null;
@@ -549,6 +551,14 @@ function mount(guildId: string): void {
                     draft.settings.dm = on;
                     touch();
                 }), el("span", "", "schicken"))
+            ),
+            row(
+                "Annehmen und Ablehnen",
+                "Aus: Die Bewerbungen sind nur zum Ansehen da, ohne Knöpfe im Dashboard und in Discord",
+                el("label", "snitem__switch", toggle(draft.settings.decisions !== false, "Annehmen und Ablehnen", (on) => {
+                    draft.settings.decisions = on;
+                    touch();
+                }), el("span", "", "erlauben"))
             ),
         ];
     }

@@ -14,6 +14,7 @@ import { avatar, linked, marked, pill, skeleton, statusPill, STATUS_TEXT, type A
 import { ageText, apiQuery, attachmentKey, bytes, countMarks, dayOf, IApplyView, mentionText, plural, stamp, viewSearch, waiting } from "../core/ApplyView.js";
 import { ago, numbers } from "../core/Format.js";
 import { toast } from "../core/Toast.js";
+import { debounce, onApplyPulse, RESYNC } from "../core/Pulse.js";
 import { button, confirmButton, el } from "../core/Ui.js";
 import type {
     IApplyDetailAnswer,
@@ -109,6 +110,8 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     let decisionError = "";
     let noteDraft = "";
     let conflict = false;
+    /** Diese Seite hat gerade selbst entschieden - dann ist die Meldung dazu kein Konflikt. */
+    let decidedHere = false;
     let removeHint = "";
     let destroyed = false;
 
@@ -190,6 +193,47 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             watchTranscript();
         }
     }
+
+    /**
+     * J-0069: Eine Meldung vom Server. Die Seite holt sich den Stand still nach und zeichnet nur neu, wenn sich Status,
+     * Entscheidung oder die Erlaubnis zum Entscheiden geändert haben - sonst bliebe beim Tippen der Notiz der Fokus nicht.
+     */
+    async function refresh(): Promise<void> {
+        if (destroyed || !data || sending) return;
+
+        const before = data;
+        const reply = await applyGet<IApplyDetailResponse>(applyUrl(guildId, `/${id}?${apiQuery(view, Date.now(), false)}`), abort.signal);
+
+        if (destroyed || reply.aborted) return;
+
+        if (!reply.ok || !reply.data) {
+            // Weg ist weg; ein Netzfehler zwischendurch stört die Seite nicht.
+            if (reply.status === 404) paintFailure(reply.error, reply.status);
+
+            return;
+        }
+
+        const next = reply.data;
+        const changed =
+            next.decision.status !== before.decision.status || next.decision.at !== before.decision.at || next.decision.by !== before.decision.by || next.decisions !== before.decisions || next.decision.note !== before.decision.note;
+
+        data = next;
+
+        if (!changed) return;
+
+        // Hat jemand anderes entschieden, während diese Seite offen war, sagt das Banner es.
+        if (before.decision.status === "open" && next.decision.status !== "open" && !decidedHere) conflict = true;
+
+        paintAll();
+        status.textContent = next.decision.status !== before.decision.status ? `Status geändert: ${STATUS_TEXT[next.decision.status as ApplyState]}.` : "Die Bewerbung wurde aktualisiert.";
+        void loadRemoveHint();
+    }
+
+    const refreshSoon = debounce(() => void refresh(), 300);
+    const unlisten = onApplyPulse(guildId, (_kind, event) => {
+        // Nummer 0 meint ein Formular, "resync" die Leitung nach einem Abbruch - beides kann diese Bewerbung betreffen.
+        if (event.event === RESYNC || event.id === id || event.id === 0) refreshSoon();
+    });
 
     function paintSkeleton(): void {
         head.replaceChildren(el("span", "apd__title", el("b", "", `Bewerbung #${id}`)));
@@ -291,7 +335,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             items.push(el("div", "apd__pager", previous, el("span", "", `${neighbors.index} von ${neighbors.total}`), next));
         }
 
-        if (result.status === "open") {
+        if (result.status === "open" && data.decisions) {
             const jump = el("a", "btn btn--quiet snitem__edit", "Zur Entscheidung");
 
             jump.href = "#entscheidung";
@@ -721,6 +765,14 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
             return;
         }
 
+        // J-0069: Bei „nur ansehen“ steht hier nur der Hinweis - keine Notiz, keine Knöpfe, keine Tasten A und R.
+        if (!data.decisions) {
+            noteDirty = false;
+            decision.replaceChildren(...children, el("div", "apd__banner is-warn", icon("#i-lock"), el("span", "", el("b", "", "Nur zum Ansehen."), " Bei diesem Formular wird nicht angenommen oder abgelehnt.")));
+
+            return;
+        }
+
         const chips = el("div", "apd__chk");
 
         chips.setAttribute("role", "group");
@@ -793,7 +845,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
     }
 
     function ask(next: "accepted" | "declined"): void {
-        if (!data || sending || data.decision.status !== "open") return;
+        if (!data || sending || !data.decisions || data.decision.status !== "open") return;
 
         const text = noteDraft.trim();
 
@@ -837,6 +889,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
 
     async function send(next: "accepted" | "declined", text: string): Promise<void> {
         sending = true;
+        decidedHere = true;
         decisionError = "";
         paintDecision();
 
@@ -847,6 +900,8 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         if (destroyed) return;
 
         if (!reply.ok) {
+            decidedHere = false;
+
             // Hat jemand anders schon entschieden, zeigt die Seite den Stand und sperrt die Knöpfe.
             if (/schon entschieden/i.test(reply.error)) {
                 conflict = true;
@@ -1372,6 +1427,7 @@ export function mountDetail(ctx: IDetailContext): IDetailHandle {
         },
         destroy: () => {
             destroyed = true;
+            unlisten();
             abort.abort();
             window.clearTimeout(rankTimer);
             document.removeEventListener("keydown", onKey);

@@ -221,6 +221,7 @@ export default class ApplyDetailService {
             form: form ? { id: form.id, name: form.name, emoji: form.emoji } : null,
             answers: this.Answers(form, submission),
             decision: { status: submission.status, by: submission.decidedBy, byName: submission.decidedName, at: submission.decidedAt, note: submission.note },
+            decisions: form?.settings.decisions !== false && form !== null,
             history: this.History(submission, transcript, head?.channelName ?? channel?.name ?? null),
             warnings,
             waitingMs: submission.status === "open" ? Math.max(0, now - submission.createdAt) : null,
