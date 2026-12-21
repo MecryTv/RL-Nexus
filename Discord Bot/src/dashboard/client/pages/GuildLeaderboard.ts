@@ -12,7 +12,7 @@ import { BASE } from "../core/Base.js";
 import { icon, need } from "../core/Dom.js";
 import { toast } from "../core/Toast.js";
 import { api, button, card, confirmButton, el, face, IPerson, loading, personPicker, row, select, stat, toggle } from "../core/Ui.js";
-import { PERIOD_LABEL, VoiceText } from "../../../constants/Levels.js";
+import { LevelPercent, PERIOD_LABEL, VoiceText } from "../../../constants/Levels.js";
 import { debounce, onPulse } from "../core/Pulse.js";
 import { BoardPostTitle } from "../constants/LevelFields.js";
 import { galleryUrl, loadGallery, pickImage } from "../layout/ImagePicker.js";
@@ -398,7 +398,7 @@ export function renderLeaderboard(guildId: string): void {
     function board(): HTMLElement {
         const entries = list?.entries ?? [];
         const rows = entries.map((entry) => {
-            const share = entry.need > 0 ? Math.round((entry.into / entry.need) * 100) : 100;
+            const share = LevelPercent(entry.into, entry.need);
             const fill = el("span", "plbar__fill", "");
 
             fill.style.width = `${share}%`;

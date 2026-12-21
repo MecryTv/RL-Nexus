@@ -1,7 +1,7 @@
 import { SKRSContext2D, createCanvas, loadImage } from "@napi-rs/canvas";
 import { RegisterFonts } from "./RankCard";
 import { COLORS } from "../constants/RankCard";
-import { LEVELS_ACCENT, VoiceText } from "../constants/Levels";
+import { LEVELS_ACCENT, LevelPercent, VoiceText } from "../constants/Levels";
 
 /**
  * Die Level-Karte als PNG - Avatar, Level, Platz und ein Fortschrittsbalken.
@@ -160,10 +160,10 @@ export async function RenderLevelCard(data: ILevelCardData): Promise<Buffer> {
     ctx.font = "600 20px Rajdhani";
     ctx.textAlign = "left";
     ctx.fillStyle = COLORS.textDim;
-    ctx.fillText(`${data.need > 0 ? Math.min(100, Math.floor((data.into / data.need) * 100)) : 100} % bis Level ${data.level + 1}`, barX, barY + barH + 26);
+    ctx.fillText(`${LevelPercent(data.into, data.need)} % bis Level ${data.level + 1}`, barX, barY + barH + 26);
 
     ctx.textAlign = "right";
-    ctx.fillText(`${number(data.messages)} Nachrichten${data.total ? ` · von ${number(data.total)}` : ""}`, right, barY + barH + 26);
+    ctx.fillText(data.total ? `von ${number(data.total)}` : "", right, barY + barH + 26);
 
     return canvas.toBuffer("image/png");
 }

@@ -20,7 +20,7 @@ import { CardLine, RenderLevelCard } from "../builder/LevelCard";
 import { RenderLeaderboard } from "../builder/LeaderboardImage";
 import { BoardChannelPayload, BoardMessage, HandleBoardButton, RankPayload } from "../services/levels/BoardMessage";
 import { BoardFingerprint, PostBoard } from "../services/levels/BoardPost";
-import { BOOST_PLACEHOLDER_KEYS, LEVEL_PLACEHOLDER_KEYS, CountsForPoints, VoiceHours, VoiceText, DefaultLevelMessage, DefaultLevelSettings, LEVEL_LOG_KEEP_DAYS, LEVEL_PULSE_MS, LevelFromXp, LevelProgress, MAX_FACTOR, MAX_XP_MANUAL, Today, XpForLevel } from "../constants/Levels";
+import { BOOST_PLACEHOLDER_KEYS, LEVEL_PLACEHOLDER_KEYS, CountsForPoints, VoiceHours, VoiceText, DefaultLevelMessage, DefaultLevelSettings, LEVEL_LOG_KEEP_DAYS, LEVEL_PULSE_MS, LevelFromXp, LevelPercent, LevelProgress, MAX_FACTOR, MAX_XP_MANUAL, Today, XpForLevel } from "../constants/Levels";
 import LevelService, { LevelError } from "../services/LevelService";
 import { IBoardPage, ILevelBoardPost, ILevelEntry, ILevelSettings, LevelBackfillMode } from "../interfaces/services/levels/ILevels";
 import { PERMANENT_MODULES } from "../constants/Modules";
@@ -138,6 +138,8 @@ function checkMath(): void {
     check("Der Fortschritt kennt das Level", progress.level === 5, String(progress.level));
     check("Und wie weit es ist", progress.into === 300 && progress.need === 600, `${progress.into}/${progress.need}`);
     check("Der Anteil passt", Math.abs(progress.share - 0.5) < 0.001, String(progress.share));
+
+    check("Prozent wird abgerundet (99,6 % → 99)", LevelPercent(996, 1000) === 99 && LevelPercent(1000, 1000) === 100 && LevelPercent(0, 0) === 100);
 
     const steep = LevelProgress(1_800, 250);
 
