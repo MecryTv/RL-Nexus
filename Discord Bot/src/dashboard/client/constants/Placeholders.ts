@@ -75,6 +75,8 @@ export const LEVEL_PLACEHOLDERS: IPlaceholder[] = [
     { key: "user.id", label: "ID des Users", sample: "123456789012345678" },
     { key: "level", label: "Neues Level", sample: "7" },
     { key: "level.old", label: "Altes Level", sample: "6" },
+    { key: "messages", label: "Nachrichten insgesamt", sample: "1248" },
+    { key: "level.progress", label: "Fortschritt zum nächsten Level (Prozent)", sample: "62" },
     { key: "xp", label: "Punkte insgesamt", sample: "2800" },
     { key: "xp.next", label: "Punkte bis zum nächsten Level", sample: "400" },
     { key: "rank", label: "Platz in der Rangliste", sample: "12" },

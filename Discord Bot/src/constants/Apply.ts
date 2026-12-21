@@ -1,4 +1,5 @@
 import { DASHBOARD_PATH } from "./Dashboard";
+import { ApplyHint, ApplyListStatus, ApplySort } from "../interfaces/services/apply/IApplyApi";
 import { AfterDecision, ApplyMode, ApplyStatus, ApplyTarget, IApplyForm, IApplyQuestion, IApplySettings, IFormSettings, QuestionKind } from "../interfaces/services/apply/IApply";
 
 /**
@@ -167,4 +168,80 @@ export function NextQuestionId(questions: IApplyQuestion[]): string {
 /** Die Adresse, unter der sich jemand bewerben kann. Im Dev-Modus mit Praefix. */
 export function ApplyLink(base: string, guildId: string): string {
     return `${base}${DASHBOARD_PATH}/bewerben/${guildId}`;
+}
+
+/* ----------------------------------------------------------
+   J-0067: Liste, Suche, Detail
+   ---------------------------------------------------------- */
+
+/** Offen und so lange ohne Entscheidung (oder mit offenem Mod-Fall): „Dringend“. */
+export const URGENT_DAYS = 7;
+
+/** Ein Discord-Konto, das jünger ist, gilt in der Liste als neu. */
+export const NEW_ACCOUNT_DAYS = 30;
+
+export const MAX_SEARCH = 100;
+export const MAX_PAGE_SIZE = 100;
+
+export const APPLY_SORTS: readonly ApplySort[] = ["open", "urgency", "new", "old", "decided"];
+export const APPLY_HINTS: readonly ApplyHint[] = ["open_case", "new_account", "declined_before", "team_member"];
+
+/**
+ * Die Statusnamen: im Schema und im Code gibt es genau open, accepted und
+ * declined. Die Oberfläche und Entwürfe sagen „denied“ und „pending“ - beides
+ * wird beim Lesen auf die echten Namen gelegt, gespeichert wird nie etwas anderes.
+ * undefined: kein (gültiger) Filter; „all“ ist ein eigener Wert für die Zähler.
+ */
+export function ParseStatus(value: unknown): ApplyListStatus | undefined {
+    const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+
+    switch (text) {
+        case "open":
+        case "pending":
+            return "open";
+        case "accepted":
+        case "approved":
+            return "accepted";
+        case "declined":
+        case "denied":
+        case "rejected":
+            return "declined";
+        case "all":
+            return "all";
+        default:
+            return undefined;
+    }
+}
+
+/** Für LIKE: Backslash, % und _ gelten als Text, nicht als Muster. Gehört zu jedem LIKE mit ESCAPE '\\'. */
+export function EscapeLike(text: string): string {
+    return text.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+/** Wann ein Discord-Konto entstand - steckt in den oberen Bits der ID. */
+export function SnowflakeTime(id: string): number {
+    if (!/^\d{1,20}$/.test(id)) return 0;
+
+    return Number((BigInt(id) >> 22n) + 1_420_070_400_000n);
+}
+
+/**
+ * Wie ein U-Code geschrieben wird (models/UserCodes): „U-“, vier oder fünf
+ * Zeichen aus dem Crockford-Alphabet ohne I, L, O und U. Eingabe darf klein sein.
+ */
+export const USER_CODE = /^U-([0-9A-HJKMNP-TV-Z]{4,5})$/i;
+
+/** Das Datum aus einem Parameter: Millisekunden oder YYYY-MM-DD (UTC, bei „to“ bis Tagesende). */
+export function ParseWhen(value: unknown, endOfDay = false): number | null {
+    const text = typeof value === "string" ? value.trim() : "";
+
+    if (/^\d{9,15}$/.test(text)) return Number(text);
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        const time = Date.parse(`${text}T00:00:00Z`);
+
+        return Number.isNaN(time) ? null : time + (endOfDay ? 86_400_000 - 1 : 0);
+    }
+
+    return null;
 }

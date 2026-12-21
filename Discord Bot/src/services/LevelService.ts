@@ -8,6 +8,7 @@ import {
     DefaultLevelMessage,
     DefaultLevelSettings,
     LevelFromXp,
+    LevelPercent,
     LevelProgress,
     MAX_BONUS,
     MAX_COOLDOWN,
@@ -629,6 +630,8 @@ export default class LevelService {
             level: String(level),
             "level.old": String(before),
             xp: String(entry.xp),
+            messages: entry.messages.toLocaleString("de-DE"),
+            "level.progress": String(LevelPercent(LevelProgress(entry.xp, settings.base).into, LevelProgress(entry.xp, settings.base).need)),
             "xp.next": String(XpForLevel(level + 1, settings.base) - entry.xp),
             rank: String(rank),
             guild: member.guild.name,
@@ -681,7 +684,8 @@ export default class LevelService {
             xp: number(entry.xp),
             "xp.into": number(progress.into),
             "xp.need": number(progress.need),
-            "xp.percent": String(Math.round(progress.share * 100)),
+            "xp.percent": String(LevelPercent(progress.into, progress.need)),
+            "level.progress": String(LevelPercent(progress.into, progress.need)),
             rank: rank > 0 ? String(rank) : "–",
             "rank.total": number(total),
             messages: number(entry.messages),
@@ -814,7 +818,7 @@ export default class LevelService {
             entries: slice.map(entry),
             range: custom ?? (days === null ? null : { from: today - days + 1, to: today }),
             viewer: viewerRow ? entry(viewerRow) : null,
-            sum: { xp: rows.reduce((total, row) => total + row.xp, 0), voiceMinutes: rows.reduce((total, row) => total + row.voiceMinutes, 0) },
+            sum: { xp: rows.reduce((total, row) => total + row.xp, 0), messages: rows.reduce((total, row) => total + row.messages, 0), voiceMinutes: rows.reduce((total, row) => total + row.voiceMinutes, 0) },
         };
     }
 

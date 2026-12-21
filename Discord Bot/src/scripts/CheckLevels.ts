@@ -20,7 +20,7 @@ import { CardLine, RenderLevelCard } from "../builder/LevelCard";
 import { RenderLeaderboard } from "../builder/LeaderboardImage";
 import { BoardChannelPayload, BoardMessage, HandleBoardButton, RankPayload } from "../services/levels/BoardMessage";
 import { BoardFingerprint, PostBoard } from "../services/levels/BoardPost";
-import { BOOST_PLACEHOLDER_KEYS, CountsForPoints, VoiceHours, VoiceText, DefaultLevelMessage, DefaultLevelSettings, LEVEL_LOG_KEEP_DAYS, LEVEL_PULSE_MS, LevelFromXp, LevelProgress, MAX_FACTOR, MAX_XP_MANUAL, Today, XpForLevel } from "../constants/Levels";
+import { BOOST_PLACEHOLDER_KEYS, LEVEL_PLACEHOLDER_KEYS, CountsForPoints, VoiceHours, VoiceText, DefaultLevelMessage, DefaultLevelSettings, LEVEL_LOG_KEEP_DAYS, LEVEL_PULSE_MS, LevelFromXp, LevelPercent, LevelProgress, MAX_FACTOR, MAX_XP_MANUAL, Today, XpForLevel } from "../constants/Levels";
 import LevelService, { LevelError } from "../services/LevelService";
 import { IBoardPage, ILevelBoardPost, ILevelEntry, ILevelSettings, LevelBackfillMode } from "../interfaces/services/levels/ILevels";
 import { PERMANENT_MODULES } from "../constants/Modules";
@@ -34,9 +34,9 @@ import DashboardLeaderboard from "../routes/DashboardLeaderboard";
 import DashboardLeaderboardImage from "../routes/DashboardLeaderboardImage";
 import { RankOrder, Trend } from "../services/levels/Board";
 import { MODULES as CLIENT_MODULES } from "../dashboard/client/constants/Modules";
-import { BOOST_PLACEHOLDERS as CLIENT_BOOST_PLACEHOLDERS } from "../dashboard/client/constants/Placeholders";
+import { BOOST_PLACEHOLDERS as CLIENT_BOOST_PLACEHOLDERS, LEVEL_PLACEHOLDERS as CLIENT_LEVEL_PLACEHOLDERS } from "../dashboard/client/constants/Placeholders";
 import { BoardPostTitle, LEVEL_FIELDS, NoChannelHint } from "../dashboard/client/constants/LevelFields";
-import { BoardDesignC, CARD_TEMPLATES, DefaultBoardStyle, UP_TEMPLATES } from "../constants/LevelDesign";
+import { BoardDesignC, CARD_TEMPLATES, DefaultBoardStyle, DESIGN_PLACEHOLDERS, UP_TEMPLATES } from "../constants/LevelDesign";
 import { RenderDesign } from "../builder/DesignRenderer";
 import { IBoardDesign } from "../interfaces/services/levels/ILevelDesign";
 import { CleanBoardStyle } from "../services/levels/Design";
@@ -138,6 +138,21 @@ function checkMath(): void {
     check("Der Fortschritt kennt das Level", progress.level === 5, String(progress.level));
     check("Und wie weit es ist", progress.into === 300 && progress.need === 600, `${progress.into}/${progress.need}`);
     check("Der Anteil passt", Math.abs(progress.share - 0.5) < 0.001, String(progress.share));
+
+    check("Prozent wird abgerundet (99,6 % → 99)", LevelPercent(996, 1000) === 99 && LevelPercent(1000, 1000) === 100 && LevelPercent(0, 0) === 100);
+    check("Prozent: Einzelfälle (29/100, 57/100, 87/300, 996/1000)", LevelPercent(29, 100) === 29 && LevelPercent(57, 100) === 57 && LevelPercent(87, 300) === 29 && LevelPercent(996, 1000) === 99, `${LevelPercent(29, 100)}/${LevelPercent(57, 100)}/${LevelPercent(87, 300)}/${LevelPercent(996, 1000)}`);
+
+    const percentBad: string[] = [];
+
+    for (const need of [100, 300, 1000, 9900]) {
+        for (let into = 0; into < need; into++) {
+            const exact = Math.floor((into * 100) / need);
+
+            if (LevelPercent(into, need) !== exact) percentBad.push(`${into}/${need}: ${LevelPercent(into, need)} statt ${exact}`);
+        }
+    }
+
+    check("Prozent ist für alle ganzen Zahlen exakt abgerundet", percentBad.length === 0, percentBad.slice(0, 3).join("; "));
 
     const steep = LevelProgress(1_800, 250);
 
@@ -1147,6 +1162,21 @@ function BoardChannels(world: IWorld) {
     return { messages, log, state };
 }
 
+/** J-0068: Standardvorlagen und Karte zeigen Nachrichten und Prozent statt Punkten, alte Platzhalter laufen weiter. */
+function checkMessagesDisplay(): void {
+    console.log("\n  — J-0068: Anzeige in Nachrichten —");
+
+    const texts = (design: { elements: { type: string; text?: string }[] }): string[] => design.elements.filter((element) => element.type === "text").map((element) => element.text ?? "");
+    const all = [...Object.values(CARD_TEMPLATES), ...Object.values(UP_TEMPLATES)].map((make) => texts(make() as never));
+    const joined = all.flat().join("\n");
+
+    check("Karten- und Aufstiegs-Vorlagen: kein {xp} und kein Wort „Punkte“ mehr", !/\{xp[.}]/.test(joined) && !joined.includes("Punkte") && !joined.includes("{xp"), joined);
+    check("Karten-Vorlagen zeigen {messages} und {level.progress}", Object.values(CARD_TEMPLATES).filter((make) => make().template !== "leer").every((make) => texts(make() as never).some((text) => text.includes("{messages} Nachrichten")) && texts(make() as never).some((text) => text.includes("{level.progress} %"))));
+    check("Standard-Aufstiegstext: Nachrichten statt Punkte", JSON.stringify(DefaultLevelMessage()).includes("{messages} Nachrichten") && !JSON.stringify(DefaultLevelMessage()).includes("{xp"));
+    check("Platzhalter-Listen kennen {messages} und {level.progress}", LEVEL_PLACEHOLDER_KEYS.includes("messages") && LEVEL_PLACEHOLDER_KEYS.includes("level.progress") && DESIGN_PLACEHOLDERS.includes("level.progress") && CLIENT_LEVEL_PLACEHOLDERS.some((entry) => entry.key === "messages") && CLIENT_LEVEL_PLACEHOLDERS.some((entry) => entry.key === "level.progress"));
+    check("Alte Platzhalter {xp} und {xp.next} bleiben in den Listen", LEVEL_PLACEHOLDER_KEYS.includes("xp") && LEVEL_PLACEHOLDER_KEYS.includes("xp.next") && DESIGN_PLACEHOLDERS.includes("xp") && DESIGN_PLACEHOLDERS.includes("xp.into"));
+}
+
 async function checkBoardPost(): Promise<void> {
     console.log("\n  — Plan 43: Rangliste im Kanal —");
 
@@ -1159,7 +1189,7 @@ async function checkBoardPost(): Promise<void> {
         entries: [{ rank: 1, userId: USER, name, avatar: null, level: 3, xp, messages: 1, voiceMinutes: 0, trend: 0, into: 1, need: 2 }],
         range: null,
         viewer: null,
-        sum: { xp, voiceMinutes: 0 },
+        sum: { xp, messages: 1, voiceMinutes: 0 },
     });
 
     check("Fingerabdruck: gleiche Seite, gleicher Abdruck", BoardFingerprint(page(100), "d") === BoardFingerprint(page(100), "d"));
@@ -1463,7 +1493,7 @@ async function checkPublic(): Promise<void> {
 
         await api(target).Handle({ params: { id: GUILD }, query, headers: cookie ? { cookie: `${SESSION_COOKIE}=${cookie}` } : {} } as never, reply as never);
 
-        return reply as IFakeReply & { body: { viewer: { me?: boolean; rank: number } | null; signedIn: boolean; entries: { rank: number; me?: boolean }[]; matches?: { rank: number; offset: number }[]; kpi: { members: number } } };
+        return reply as IFakeReply & { body: { viewer: { me?: boolean; rank: number } | null; signedIn: boolean; entries: { rank: number; me?: boolean }[]; matches?: { rank: number; offset: number }[]; kpi: { members: number; xp: number; messages: number } } };
     };
 
     // W-0118: zählt, wie oft die ganze Rangliste gerechnet wird (jede Rechnung liest alle Zeilen).
@@ -1490,6 +1520,7 @@ async function checkPublic(): Promise<void> {
     check("Antwort hängt am Cookie (Vary)", anon.headers["vary"] === "Cookie" && signed.headers["vary"] === "Cookie", JSON.stringify([anon.headers["vary"], signed.headers["vary"]]));
     check("Suche findet den Platz", search.body.matches?.[0]?.rank === 37 && search.body.matches?.[0]?.offset === 0, JSON.stringify(search.body.matches));
     check("Alle Plätze: offset 100 liefert Platz 101", page3.body.entries[0]?.rank === 101 && anon.body.kpi.members === 120, JSON.stringify(page3.body.entries[0]));
+    check("J-0068: Web-Rangliste liefert die Summe der Nachrichten (120 × 2), die Punkte bleiben", anon.body.kpi.messages === 240 && anon.body.kpi.xp > 0, JSON.stringify(anon.body.kpi));
     check("W-0118: vier Anfragen in 60 s (Seite, Anmeldung, Suche, offset) rechnen einmal", computed === 1, String(computed));
 
     await Promise.all([ask(world, { period: "7d" }), ask(world, { period: "7d", offset: "50" }), ask(world, { period: "7d", q: "spieler 3" })]);
@@ -1659,7 +1690,7 @@ async function checkDesignBot(): Promise<void> {
 
     check(
         "Platzhalter der Karte",
-        values["user.name"] === "Lara" && values.xp === "8.606" && values.messages === "1.248" && values.voice === "2.310" && values["voice.hours"] === "38,5 Std." && values["level.old"] === "11" && values.rank === "3" && values["rank.total"] === "214" && values.boost === "",
+        values["user.name"] === "Lara" && values.xp === "8.606" && values.messages === "1.248" && values.voice === "2.310" && values["voice.hours"] === "38,5 Std." && values["level.old"] === "11" && values.rank === "3" && values["rank.total"] === "214" && values.boost === "" && values["level.progress"] === String(LevelPercent(LevelProgress(8606, 100).into, LevelProgress(8606, 100).need)),
         JSON.stringify(values)
     );
 
@@ -2533,6 +2564,7 @@ async function main(): Promise<void> {
     await checkManual();
     await checkTop();
     await checkBoardBot();
+    checkMessagesDisplay();
     await checkBoardPost();
     await checkBoardApi();
     checkSettings(client);

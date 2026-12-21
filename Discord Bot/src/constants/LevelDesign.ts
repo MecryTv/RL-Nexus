@@ -34,6 +34,7 @@ export const DESIGN_PLACEHOLDERS = [
     "xp.into",
     "xp.need",
     "xp.percent",
+    "level.progress",
     "rank",
     "rank.total",
     "messages",
@@ -74,8 +75,8 @@ const TRACK = "#2b2838";
 /** Die heutige Karte (builder/LevelCard.ts, constants/RankCard.ts). */
 const TODAY = { accent: "#8a4dff", blue: "#00afff", text: "#f2f4f7", dim: "#a8b0bc", panel: "#080d12", track: "#171c22" };
 
-const LINE = "{messages} Nachrichten · {voice} Min. im Voice ({voice.hours})";
-const TO_NEXT = "{xp.into} / {xp.need} bis Level {level.next}";
+const LINE = "{voice} Min. im Voice ({voice.hours})";
+const TO_NEXT = "{level.progress} % bis Level {level.next}";
 
 const night = (): IDesignBackground => ({ mode: "gradient", image: null, dim: 40, color: "#0b0f1a", to: "#1d1240", shape: "rect", cut: 16, border: null, borderWidth: 0 });
 /** Plan 36: Bei Klassisch ist die graue Fläche das ganze Bild - abgeschrägt, mit feinem Rand. */
@@ -103,7 +104,7 @@ export const CARD_TEMPLATES: Record<"klassisch" | "mittig" | "panel" | "hud" | "
             text("level", "Level", "{level}", 742, 120, 46, { font: "Oxanium", weight: 800, color: TODAY.accent, align: "right", maxWidth: 120 }),
             text("platz", "Platz", "#{rank}", 838, 120, 46, { font: "Oxanium", weight: 800, color: TODAY.blue, align: "right", maxWidth: 90 }),
             text("bis", "Fortschritt", TO_NEXT, 226, 204, 20, { color: TODAY.dim, maxWidth: 380 }),
-            text("punkte", "Punkte", "{xp} Punkte", 838, 204, 20, { color: TODAY.dim, align: "right", maxWidth: 220 }),
+            text("punkte", "Nachrichten", "{messages} Nachrichten", 838, 204, 20, { color: TODAY.dim, align: "right", maxWidth: 220 }),
         ],
     }),
     /** Avatar oben in der Mitte, Level links und Platz rechts neben dem Balken. */
@@ -121,7 +122,7 @@ export const CARD_TEMPLATES: Record<"klassisch" | "mittig" | "panel" | "hud" | "
             text("platz-label", "Platz-Beschriftung", "PLATZ", 800, 186, 14, { color: LABEL, align: "center", maxWidth: 120 }),
             text("platz", "Platz", "#{rank}", 800, 204, 46, { font: "Oxanium", weight: 800, color: CYAN, align: "center", maxWidth: 140 }),
             text("bis", "Fortschritt", TO_NEXT, 180, 254, 15, { maxWidth: 300 }),
-            text("punkte", "Punkte", "{xp} Punkte", 720, 254, 15, { align: "right", maxWidth: 220 }),
+            text("punkte", "Nachrichten", "{messages} Nachrichten", 720, 254, 15, { align: "right", maxWidth: 220 }),
         ],
     }),
     /** Text auf einer dunklen, schrägen Fläche links, rechts das Level groß im Ring. */
@@ -137,7 +138,7 @@ export const CARD_TEMPLATES: Record<"klassisch" | "mittig" | "panel" | "hud" | "
             text("name", "Überschrift", "{user.name}", 171, 58, 34, { font: "Oxanium", weight: 700, color: WHITE, maxWidth: 330 }),
             text("zeile", "Unterzeile", LINE, 171, 102, 15, { maxWidth: 330 }),
             text("bis", "Fortschritt", TO_NEXT, 45, 213, 15, { maxWidth: 260 }),
-            text("punkte", "Punkte", "{xp} Punkte", 459, 213, 15, { align: "right", maxWidth: 160 }),
+            text("punkte", "Nachrichten", "{messages} Nachrichten", 459, 213, 15, { align: "right", maxWidth: 160 }),
             text("platz", "Platz", "PLATZ #{rank} VON {rank.total}", 864, 256, 16, { color: CYAN, align: "right", maxWidth: 300 }),
         ],
     }),
@@ -158,7 +159,7 @@ export const CARD_TEMPLATES: Record<"klassisch" | "mittig" | "panel" | "hud" | "
             text("platz-label", "Platz-Beschriftung", "PLATZ", 800, 53, 14, { color: LABEL, align: "center", maxWidth: 120 }),
             text("platz", "Platz", "#{rank}", 800, 70, 46, { font: "Oxanium", weight: 800, color: CYAN, align: "center", maxWidth: 140 }),
             text("bis", "Fortschritt", TO_NEXT, 212, 213, 15, { maxWidth: 360 }),
-            text("punkte", "Punkte", "{xp} Punkte", 837, 213, 15, { align: "right", maxWidth: 220 }),
+            text("punkte", "Nachrichten", "{messages} Nachrichten", 837, 213, 15, { align: "right", maxWidth: 220 }),
         ],
     }),
     leer: () => ({ kind: "card", template: "leer", background: night(), elements: [] }),
@@ -174,7 +175,7 @@ export const UP_TEMPLATES: Record<"banner" | "klassisch" | "mittig" | "panel" | 
         elements: [
             { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 50, y: 50, opacity: 1, size: 160, shape: "circle", ring: 8, ringColor: LILA },
             text("name", "Name", "{user.name}", 250, 76, 52, { font: "Oxanium", weight: 700, color: WHITE, maxWidth: 360 }),
-            text("zeile", "Unterzeile", "ist aufgestiegen · {xp} Punkte", 250, 142, 26, { maxWidth: 360 }),
+            text("zeile", "Unterzeile", "ist aufgestiegen · {messages} Nachrichten", 250, 142, 26, { maxWidth: 360 }),
             text("alt", "Altes Level", "{level.old} →", 742, 116, 48, { font: "Oxanium", weight: 800, color: "#6b6390", align: "right", maxWidth: 160 }),
             text("level", "Neues Level", "{level}", 754, 82, 90, { font: "Oxanium", weight: 800, color: LILA, maxWidth: 130 }),
         ],
@@ -187,7 +188,7 @@ export const UP_TEMPLATES: Record<"banner" | "klassisch" | "mittig" | "panel" | 
             { type: "shape", id: "streifen", name: "Streifen", hidden: false, x: 0, y: 0, opacity: 1, shape: "rect", w: 7, h: 260, fill: TODAY.accent, stroke: null, strokeWidth: 0, cut: 0 },
             { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 62, y: 70, opacity: 1, size: 120, shape: "circle", ring: 4, ringColor: TODAY.accent },
             text("name", "Name", "{user.name}", 214, 82, 40, { font: "Oxanium", weight: 800, color: TODAY.text, maxWidth: 400 }),
-            text("zeile", "Unterzeile", "ist aufgestiegen · {xp} Punkte", 214, 134, 22, { color: TODAY.dim, maxWidth: 400 }),
+            text("zeile", "Unterzeile", "ist aufgestiegen · {messages} Nachrichten", 214, 134, 22, { color: TODAY.dim, maxWidth: 400 }),
             text("label", "Beschriftung", "LEVEL {level.old} →", 838, 80, 22, { color: TODAY.dim, align: "right", maxWidth: 220 }),
             text("level", "Neues Level", "{level}", 838, 104, 70, { font: "Oxanium", weight: 800, color: TODAY.accent, align: "right", maxWidth: 200 }),
         ],
@@ -223,7 +224,7 @@ export const UP_TEMPLATES: Record<"banner" | "klassisch" | "mittig" | "panel" | 
             { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 63, y: 72, opacity: 1, size: 116, shape: "bevel", ring: 0, ringColor: LILA },
             text("kopf", "Kopfzeile", "LEVEL UP · {guild}", 63, 44, 14, { color: LILA, maxWidth: 400 }),
             text("name", "Name", "{user.name}", 212, 84, 40, { font: "Oxanium", weight: 700, color: WHITE, maxWidth: 380 }),
-            text("zeile", "Unterzeile", "{xp} Punkte", 212, 134, 18, { maxWidth: 380 }),
+            text("zeile", "Unterzeile", "{messages} Nachrichten", 212, 134, 18, { maxWidth: 380 }),
             text("alt", "Altes Level", "{level.old} →", 700, 110, 40, { font: "Oxanium", weight: 800, color: "#6b6390", align: "right", maxWidth: 160 }),
             text("level", "Neues Level", "{level}", 712, 84, 72, { font: "Oxanium", weight: 800, color: LILA, maxWidth: 140 }),
         ],
@@ -294,7 +295,7 @@ export function BoardDesignC(): IBoardDesign {
                 line("trend", "Trend", "{trend}", 280, 32, 17, { font: "Oxanium", weight: 700, color: "trend", align: "right", maxWidth: 60 }),
                 { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 116, y: 46, opacity: 1, size: 64, shape: "circle", ring: 4, ringColor: "medal" },
                 line("name", "Name", "{name}", 148, 140, 24, { font: "Oxanium", weight: 700, color: BOARD.text, align: "center", maxWidth: 270 }),
-                line("zeile", "Level und Punkte", "Level {level} · {xp} Punkte", 148, 166, 18, { align: "center", maxWidth: 270 }),
+                line("zeile", "Level und Nachrichten", "Level {level} · {messages} Nachrichten", 148, 166, 18, { align: "center", maxWidth: 270 }),
             ],
         },
         row: {
@@ -312,11 +313,11 @@ export function BoardDesignC(): IBoardDesign {
                 line("platz", "Platz", "{rank}", 14, 39, 24, { font: "Oxanium", weight: 700, color: "medal", maxWidth: 40 }),
                 { type: "avatar", id: "avatar", name: "Avatar", hidden: false, x: 56, y: 11, opacity: 1, size: 38, shape: "circle", ring: 0, ringColor: "medal" },
                 line("name", "Name", "{name}", 106, 28, 20, { font: "Oxanium", weight: 700, color: BOARD.text, maxWidth: 172 }),
-                line("zahlen", "Nachrichten · Voice", "{messages} Nachr. · {voice.hours}", 106, 49, 15, { maxWidth: 172 }),
+                line("zahlen", "Nachrichten · Voice", "{voice} Min. im Voice ({voice.hours})", 106, 49, 15, { maxWidth: 172 }),
                 line("lvl", "LVL", "LVL", 318, 23, 12, { align: "right", maxWidth: 40 }),
                 line("level", "Level", "{level}", 318, 48, 22, { font: "Oxanium", weight: 800, color: "accent", align: "right", maxWidth: 60 }),
-                line("punkte", "Punkte", "{xp}", 398, 31, 21, { font: "Oxanium", weight: 700, color: BOARD.text, align: "right", maxWidth: 76 }),
-                line("punkte-label", "PUNKTE", "PUNKTE", 398, 50, 12, { align: "right", maxWidth: 60 }),
+                line("punkte", "Nachrichten", "{messages}", 398, 31, 21, { font: "Oxanium", weight: 700, color: BOARD.text, align: "right", maxWidth: 76 }),
+                line("punkte-label", "NACHRICHTEN", "NACHRICHTEN", 398, 50, 12, { align: "right", maxWidth: 60 }),
                 line("trend", "Trend", "{trend}", 446, 38, 16, { font: "Oxanium", weight: 700, color: "trend", align: "right", maxWidth: 38 }),
             ],
         },

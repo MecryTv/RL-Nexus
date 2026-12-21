@@ -52,6 +52,8 @@ export const TABLES = {
     selfRolePanels: "self_role_panels",
     applyForms: "apply_forms",
     applySubmissions: "apply_submissions",
+    // J-0067: Transcripts der Bewerbungskanäle, je Bewerbung eine Zeile.
+    applyTranscripts: "apply_transcripts",
     teamGroups: "team_groups",
     lftRequests: "lft_requests",
     matchups: "matchups",

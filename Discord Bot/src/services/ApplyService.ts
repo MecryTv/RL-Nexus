@@ -387,8 +387,13 @@ export default class ApplyService {
     /** Das Formular und alles, was darauf eingegangen ist. */
     async RemoveForm(guild: Guild, id: number): Promise<void> {
         await this.Form(guild.id, id);
+
+        const gone = await this.client.applySubmissions.IdsOfForm(id).catch(() => [] as number[]);
+
         await this.client.applySubmissions.RemoveOfForm(id);
         await this.client.applyForms.Remove(id);
+        // Die Transcripts gehen per Fremdschlüssel mit, die gesicherten Anhänge liegen auf der Platte.
+        await Promise.all(gone.map((submission) => this.client.transcriptService.DeleteApply(guild.id, submission).catch(() => undefined)));
         await this.RefreshPanel(guild).catch(() => undefined);
     }
 
@@ -748,20 +753,19 @@ export default class ApplyService {
     }
 
     /**
-     * Den eigenen Kanal löschen (W-0047). Mit Transcript-Kanal geht er vorher als
-     * HTML-Datei dorthin. Klappt das nicht, bleibt er stehen und das Ergebnis ist
-     * false - sonst wäre das Gespräch weg.
+     * Den eigenen Kanal löschen (W-0047). Vorher wird das Gespräch gesichert: in
+     * der Datenbank (J-0067, apply_transcripts) und, wenn ein Transcript-Kanal
+     * eingestellt ist, als HTML-Datei dorthin. Klappt das nicht, bleibt der Kanal
+     * stehen und das Ergebnis ist false - sonst wäre das Gespräch weg.
      */
     private async DropRoom(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, settings: IApplySettings, reason: string): Promise<boolean> {
-        if (settings.transcriptChannelId) {
-            const sent = await this.Archive(guild, channel, submission, settings.transcriptChannelId).catch((error) => {
-                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: ${error instanceof Error ? error.message : String(error)}`);
+        const archived = await this.Archive(guild, channel, submission, settings.transcriptChannelId).catch((error) => {
+            logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id}: ${error instanceof Error ? error.message : String(error)}`);
 
-                return false;
-            });
+            return false;
+        });
 
-            if (!sent) return false;
-        }
+        if (!archived) return false;
 
         await channel.delete(reason);
         await this.client.applySubmissions.SetChannel(submission.id, null);
@@ -770,8 +774,12 @@ export default class ApplyService {
         return true;
     }
 
-    /** Das Transcript in den Transcript-Kanal. false: nicht angekommen. */
-    private async Archive(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, targetId: string): Promise<boolean> {
+    /**
+     * Das Transcript in die Datenbank und - mit targetId - in den Transcript-Kanal.
+     * Das Ergebnis sagt, ob der Kanal gehen darf: mit Transcript-Kanal nur, wenn die
+     * Datei dort angekommen ist (wie bisher), sonst nur, wenn die Datenbank es hat.
+     */
+    private async Archive(guild: Guild, channel: GuildBasedChannel, submission: IApplySubmission, targetId: string | null): Promise<boolean> {
         if (!channel.isTextBased()) return false;
 
         const form = await this.client.applyForms.Get(submission.formId).catch(() => null);
@@ -785,6 +793,18 @@ export default class ApplyService {
             openedAt: submission.createdAt,
             closedAt: submission.decidedAt ?? Date.now(),
         });
+
+        // Die Datenbank zuerst: auch wenn Discord die Datei nicht nimmt, soll das Gespräch im Dashboard lesbar bleiben.
+        const saved = await this.client.applyTranscripts.Save(submission.id, transcript).then(
+            () => true,
+            (error) => {
+                logger.warn(`📋 Transcript für Bewerbung #${submission.id} auf ${guild.id} nicht gespeichert: ${error instanceof Error ? error.message : String(error)}`);
+
+                return false;
+            }
+        );
+
+        if (!targetId) return saved;
 
         // ponytail: über 10 MB nimmt Discord die Datei nicht - der Kanal bleibt dann, bis jemand ihn von Hand löscht.
         if (!file) return false;
@@ -927,6 +947,8 @@ export default class ApplyService {
         }
 
         await this.client.applySubmissions.Remove(id);
+        // Das Transcript geht per Fremdschlüssel mit, die gesicherten Anhänge liegen auf der Platte.
+        await this.client.transcriptService.DeleteApply(guild.id, id).catch(() => undefined);
 
         logger.user(`📋 Bewerbung #${id} auf ${guild.id} entfernt (von ${actor.id})`);
 
