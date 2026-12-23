@@ -23,6 +23,7 @@ import { DefaultAbsenceSettings } from "./Absences";
 import { DefaultTeamMove } from "./TeamMove";
 import { DefaultTryout } from "./Tryout";
 import { DefaultTeamInfo } from "./TeamInfo";
+import { DefaultJoin } from "./PeakAsk";
 
 /**
  * RL Team-Übersicht: Grenzen, Beschriftungen und die Vorgaben. Siehe docs/Teams.md.
@@ -310,6 +311,7 @@ export function DefaultTeamSettings(): ITeamSettings {
         move: DefaultTeamMove(),
         tryout: DefaultTryout(),
         info: DefaultTeamInfo(),
+        join: DefaultJoin(),
     };
 }
 

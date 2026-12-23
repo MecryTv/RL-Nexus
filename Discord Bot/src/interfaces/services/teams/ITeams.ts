@@ -6,8 +6,9 @@ import { IAbsenceSettings } from "./IAbsences";
 import { ITeamMoveSettings } from "./ITeamMove";
 import { ITryoutSettings } from "./ITryout";
 import { ITeamInfoSettings } from "./ITeamInfo";
+import type { ITeamJoinSettings } from "./IPeakAsk";
 
-export type { ITeamInfoSettings, ITeamMoveSettings, ITryoutSettings };
+export type { ITeamInfoSettings, ITeamJoinSettings, ITeamMoveSettings, ITryoutSettings };
 
 /**
  * RL Team-Übersicht: Kader eines Servers, gegliedert in Gruppen, angezeigt in
@@ -115,6 +116,8 @@ export interface ITeamPlayer {
     peaks: Record<PlaylistSlot, number | null>;
     /** Der letzte Stand von Prime - gehört dem Bot, nicht dem Dashboard. */
     snapshot?: IPlayerSnapshot;
+    /** J-0072: "role": der Eintrag entstand, weil jemand die Team-Rolle bekam. Gehört dem Bot, nicht dem Dashboard. */
+    via?: "role";
 }
 
 /** Ein Link auf eine Liga oder ein Turnier, in dem das Team spielt. */
@@ -265,6 +268,8 @@ export interface ITeamSettings {
     tryout: ITryoutSettings;
     /** J-0063: Team-Info (Info-Kanal je Team mit Bildkarte und Knöpfen). */
     info: ITeamInfoSettings;
+    /** J-0072: Team-Rolle trägt in den Kader ein, mit Peak-DM und Willkommenskarte. */
+    join: ITeamJoinSettings;
 }
 
 /** Was eine Karte über ein Team weiß, nachdem gerechnet wurde. */

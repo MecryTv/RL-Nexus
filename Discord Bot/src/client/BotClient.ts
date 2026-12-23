@@ -34,6 +34,7 @@ import AntiVillainService from "../services/AntiVillainService";
 import CatalogService from "../services/CatalogService";
 import ServerBackupService from "../services/ServerBackupService";
 import EpicNameService from "../services/EpicNameService";
+import PeakAskService from "../services/PeakAskService";
 import AbsenceService from "../services/AbsenceService";
 import ApplyService from "../services/ApplyService";
 import ApplyDetailService from "../services/ApplyDetailService";
@@ -103,6 +104,7 @@ import AvEventsModel from "../models/AvEvents";
 import ServerIdMapModel from "../models/ServerIdMap";
 import ServerRestoresModel from "../models/ServerRestores";
 import EpicNameCasesModel from "../models/EpicNameCases";
+import TeamPeakAsksModel from "../models/TeamPeakAsks";
 import TeamAbsences from "../models/TeamAbsences";
 import TeamTryouts from "../models/TeamTryouts";
 import TryoutService from "../services/TryoutService";
@@ -156,6 +158,7 @@ export default class BotClient extends Client implements IBotClient {
     catalogService: CatalogService;
     serverBackupService: ServerBackupService;
     epicNameService: EpicNameService;
+    peakAskService: PeakAskService;
     absenceService: AbsenceService;
     applyService: ApplyService;
     applyDetailService: ApplyDetailService;
@@ -236,6 +239,7 @@ export default class BotClient extends Client implements IBotClient {
     serverIdMap: ServerIdMapModel;
     serverRestores: ServerRestoresModel;
     epicNameCases: EpicNameCasesModel;
+    teamPeakAsks: TeamPeakAsksModel;
     teamAbsences: TeamAbsences;
     teamTryouts: TeamTryouts;
     avDebris: AvDebrisModel;
@@ -332,6 +336,7 @@ export default class BotClient extends Client implements IBotClient {
         this.catalogService = new CatalogService([this.config.CONTENT_DIR || null, this.config.CONTENT_DEFAULT_DIR || null]);
         this.serverBackupService = new ServerBackupService(this);
         this.epicNameService = new EpicNameService(this);
+        this.peakAskService = new PeakAskService(this);
         this.absenceService = new AbsenceService(this);
         this.applyService = new ApplyService(this);
         this.applyDetailService = new ApplyDetailService(this);
@@ -408,6 +413,7 @@ export default class BotClient extends Client implements IBotClient {
         this.serverIdMap = new ServerIdMapModel(this);
         this.serverRestores = new ServerRestoresModel(this);
         this.epicNameCases = new EpicNameCasesModel(this);
+        this.teamPeakAsks = new TeamPeakAsksModel(this);
         this.teamAbsences = new TeamAbsences(this);
         this.teamTryouts = new TeamTryouts(this);
         this.avDebris = new AvDebrisModel(this);

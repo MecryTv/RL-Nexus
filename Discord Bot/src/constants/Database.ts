@@ -79,6 +79,8 @@ export const TABLES = {
     teamAbsences: "team_absences",
     // J-0044: Tryouts im Modul RL Team-Übersicht.
     teamTryouts: "team_tryouts",
+    // J-0072: Team-Rolle → Kader-Eintrag und Peak-DM.
+    teamPeakAsks: "team_peak_asks",
     avDebris: "av_debris",
     // W-0104: abgemeldete Sitzungen des Bot-Dashboards.
     revokedSessions: "dashboard_revoked_sessions",
