@@ -1953,18 +1953,16 @@ export default class TeamService {
         // Mitglieds wird sonst vom Zurückschreiben des ganzen Kaders überholt.
         await this.Enqueue(guild, async () => {
             try {
-                for (const team of await this.Teams(guild.id)) {
-                    if (!team.players.some((player) => player.discordId === userId)) continue;
+                for (const listed of await this.Teams(guild.id)) {
+                    if (!listed.players.some((player) => player.discordId === userId)) continue;
 
-                    // Auf Kopien arbeiten: das gelesene Objekt kann zwischengespeichert sein.
-                    const players = structuredClone(team.players);
+                    // Je Team unmittelbar vor dem Schreiben frisch lesen (wie SaveStands): was das Dashboard oder ein Eintrag
+                    // per Rolle gerade geändert hat, bleibt. Nur die Einträge dieser Person bekommen neue Peaks, und zwar als Kopie.
+                    const team = (await this.client.teams.Full(listed.id)) ?? listed;
+                    const given = PLAYLISTS.filter((slot) => Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX);
+                    const players = team.players.map((player) => (player.discordId === userId ? { ...player, peaks: { ...player.peaks, ...Object.fromEntries(given.map((slot) => [slot, values[slot]!])) } } : player));
 
-                    for (const entry of players) {
-                        if (entry.discordId !== userId) continue;
-
-                        // Auch hier nur gültige Werte: Zahlen außerhalb von MMR_MIN bis MMR_MAX kommen nie in den Kader.
-                        for (const slot of PLAYLISTS) if (values[slot] !== undefined && Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX) entry.peaks[slot] = values[slot]!;
-                    }
+                    if (!players.some((player) => player.discordId === userId)) continue;
 
                     await this.client.teams.SavePlayers(team.id, players);
                     touched.push({ ...team, players });

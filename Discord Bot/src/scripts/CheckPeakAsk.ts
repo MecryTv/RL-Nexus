@@ -731,6 +731,22 @@ async function checkRace(): Promise<void> {
     check("Gleichzeitig: Peaks gespeichert und der neue Spieler steht weiter im Kader", entryOf(world, KAI)!.peaks["3v3"] === 1612 && !!entryOf(world, LEA), JSON.stringify(players(world).map((player) => [player.discordId, player.peaks["3v3"]])));
     check("Gelesene Kader werden nicht an Ort und Stelle verändert", seen[0].players.every((player) => player.peaks["3v3"] === null));
 
+    // Das Dashboard speichert den Kader außerhalb der Schlange, nachdem SetPeaks die Teams aufgelistet hat.
+    const dash = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+    const full = dash.client.teams.Full;
+    let injected = false;
+
+    dash.client.teams.Full = async (id: number) => {
+        if (!injected) {
+            injected = true;
+            dash.store.get(1)!.players.push(Entry(LEA, "sub"));
+        }
+
+        return full(id);
+    };
+    await dash.team.SetPeaks(dash.guild as never, KAI, { "3v3": 1500 });
+    check("Das Dashboard speichert mittendrin einen neuen Spieler: er bleibt, die Peaks sind da", !!entryOf(dash, LEA) && entryOf(dash, KAI)!.peaks["3v3"] === 1500, JSON.stringify(players(dash).map((player) => [player.discordId, player.peaks["3v3"]])));
+
     const bad = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
 
     bad.client.teams.SavePlayers = async () => {
