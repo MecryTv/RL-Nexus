@@ -17,7 +17,9 @@ import { AskedModes, Average, ParsePeak, ParsePeaks } from "../services/teams/Pe
 import { AskDm, ClosedNote, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
 import { DefaultTeamSettings } from "../constants/Teams";
-import { IPeakAsk, IWelcomeRenderer } from "../interfaces/services/teams/IPeakAsk";
+import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
+import { IWelcomeRenderer } from "../services/PeakAskService";
+import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
 import { GuildMember, ModalSubmitInteraction } from "discord.js";
 
@@ -284,15 +286,16 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     client.teamService = team;
     client.peakAskService = new PeakAskService(client);
 
+    const rendered: ITeamWelcomeData[] = [];
     const renderer: IWelcomeRenderer = {
-        RenderTeamWelcomeCard: async () => Buffer.from("webp"),
-        TeamWelcomeAlt: (data) => `Willkommenskarte ${data.playerName} ${data.pending ? "ausstehend" : "fertig"}`,
-        TeamWelcomeText: (data) => `Willkommen im Team ${data.teamName}, ${data.playerName}. ${data.pending ? "Peaks ausstehend" : `Peaks: ${Object.values(data.peaks).join("/")}`}`,
+        RenderTeamWelcomeCard: async (data) => (rendered.push(data), Buffer.from("webp")),
+        TeamWelcomeAlt: (data) => `Willkommenskarte ${data.playerName}`,
+        TeamWelcomeText: (data) => `Willkommen im Team ${data.teamName}, ${data.playerName}. ${Object.values(data.peaks).includes("ausstehend") ? "Peaks ausstehend" : `Peaks: ${Object.values(data.peaks).join("/")}`}`,
     };
 
     client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
 
-    return { client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, members, asks, guild, echo: false };
+    return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, members, asks, guild, echo: false };
 }
 
 /** Ein GuildMemberUpdate: Rollen vorher gegen nachher. */
@@ -637,6 +640,35 @@ async function checkClosed(): Promise<void> {
     check("Zweites Team: Peaks der Person kommen mit, keine neue Abfrage", carried.peaks["3v3"] === 1612 && dmsTo(second, KAI).length === 1, JSON.stringify(carried.peaks));
 }
 
+/* ----------------------------------------------------------
+   Daten an die Karte (Teil B)
+   ---------------------------------------------------------- */
+async function checkCard(): Promise<void> {
+    console.log("\n  — Daten an die Karte —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+    const first = world.rendered[0];
+    check("Vor der Eingabe: gefragte Modi „ausstehend“, 1v1 bei WTSI „nicht gefragt“", first?.peaks["2v2"] === "ausstehend" && first.peaks["3v3"] === "ausstehend" && first.peaks["1v1"] === "nicht gefragt", JSON.stringify(first?.peaks));
+    check("Avatar nur als CDN-Adresse oder gar nicht, Logo nur als Buffer oder null, Name statt ID", (first.avatar === null || (typeof first.avatar === "string" && first.avatar.startsWith("https://cdn.discordapp.com/"))) && (first.logo === null || Buffer.isBuffer(first.logo)) && first.playerName.startsWith("Spieler") && first.guildName === "RL Nexus", JSON.stringify({ ...first, logo: undefined }));
+
+    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "3000" }).run();
+    const last = world.rendered.at(-1)!;
+    check("Nach der Eingabe: Zahlen an der Karte, ungefragter 1v1 bleibt „nicht gefragt“", last.peaks["2v2"] === 1450 && last.peaks["3v3"] === 3000 && last.peaks["1v1"] === "nicht gefragt", JSON.stringify(last.peaks));
+
+    const over = World();
+
+    over.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": 9999, "2v2": 3001, "3v3": 0 } }));
+
+    await Change(over, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Modal(over, 1, LEA, { "2v2": "3001", "3v3": "3000" }).run();
+    check("Werte über 3000 oder unter 1 gehen nie an die Karte und nie in den Kader", over.rendered.every((data) => Object.values(data.peaks).every((value) => typeof value === "string" || (value >= 1 && value <= 3000))) && !over.store.get(1)!.players.some((player) => player.peaks["2v2"] === 3001), JSON.stringify(over.rendered.map((data) => data.peaks)));
+
+    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: { name?: string }[]; attachments?: unknown[] } | undefined;
+    check("Anhang heißt willkommen.webp, beim Bearbeiten wird der alte ersetzt", (world.posts[0].payload as { files?: { name?: string }[] }).files?.[0]?.name === "willkommen.webp" && edited?.files?.[0]?.name === "willkommen.webp" && Array.isArray(edited?.attachments));
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -647,6 +679,7 @@ async function main(): Promise<void> {
     await checkSync();
     await checkFlow();
     await checkClosed();
+    await checkCard();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

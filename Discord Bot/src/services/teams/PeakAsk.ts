@@ -97,7 +97,7 @@ export function ShortTeam(name: string): string {
 export function PeaksOf(entries: readonly ITeamPlayer[]): Record<PlaylistSlot, number | null> {
     const peaks: Record<PlaylistSlot, number | null> = { "1v1": null, "2v2": null, "3v3": null };
 
-    for (const slot of PEAK_ORDER) for (const entry of entries) if (peaks[slot] === null && typeof entry.peaks[slot] === "number") peaks[slot] = entry.peaks[slot];
+    for (const slot of PEAK_ORDER) for (const entry of entries) if (peaks[slot] === null && typeof entry.peaks[slot] === "number" && entry.peaks[slot]! >= PEAK_MIN && entry.peaks[slot]! <= PEAK_MAX) peaks[slot] = entry.peaks[slot];
 
     return peaks;
 }

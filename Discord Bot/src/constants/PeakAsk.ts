@@ -10,8 +10,7 @@ import type { PlaylistSlot } from "../interfaces/services/teams/ITeams";
 export const PEAK_PREFIX = "peak";
 
 /** Wertebereich je Modus (MMR) - eine Konstante für Fenster, Prüfung und Fehlertext. */
-export const PEAK_MIN = 1;
-export const PEAK_MAX = 3000;
+export { MMR_MIN as PEAK_MIN, MMR_MAX as PEAK_MAX } from "./RankTable";
 
 /** So viele ungültige Eingaben im Fenster sperren die Eingabe … */
 export const PEAK_ATTEMPTS = 5;

@@ -2,13 +2,42 @@ import { AttachmentBuilder, ButtonInteraction, ChannelType, Guild, GuildMember, 
 import BotClient from "../client/BotClient";
 import { AlreadyReply, AskDm, ClosedNote, DoneReply, ErrorDm, FailedReply, FullNote, GoneReply, PeakModal, ReminderDm, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { PEAK_ATTEMPTS, PEAK_DM_CLOSED, PEAK_DM_GAP_MS, PEAK_KEEP_MS, PEAK_REMIND_AFTER_MS, PEAK_WINDOW_MS } from "../constants/PeakAsk";
-import { IPeakAsk, ITeamWelcomeData, IWelcomeRenderer } from "../interfaces/services/teams/IPeakAsk";
+import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
+import { ITeamWelcomeData, PeakValue, RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
+import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
 import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
 import { AskedModes, Complete, ParsePeaks, PeaksOf } from "./teams/PeakAsk";
 import logger from "../utils/logger";
 
 /** Länger als das darf das Rendern der Willkommenskarte nicht dauern (K9): dann geht der Text ohne Bild raus. */
 const RENDER_TIMEOUT_MS = 3000;
+
+/** Was PeakAskService von der Karte braucht. */
+export interface IWelcomeRenderer {
+    RenderTeamWelcomeCard(data: ITeamWelcomeData): Promise<Buffer>;
+    TeamWelcomeAlt(data: ITeamWelcomeData): string;
+    TeamWelcomeText(data: ITeamWelcomeData): string;
+}
+
+/** Nur Bilder von Discords CDN gehen als Adresse an die Karte - nie etwas, das jemand eingetragen hat. */
+function AvatarOf(member: GuildMember | undefined): string | null {
+    const url = typeof member?.displayAvatarURL === "function" ? member.displayAvatarURL({ extension: "png", size: 128 }) : null;
+
+    return url && url.startsWith("https://cdn.discordapp.com/") ? url : null;
+}
+
+/** Peak je Modus für die Karte: nur Werte von MMR_MIN bis MMR_MAX, sonst der Grund. */
+function CardPeaks(peaks: Record<PlaylistSlot, number | null>, modes: readonly PlaylistSlot[], pending: boolean): Record<RankMode, PeakValue> {
+    const out = {} as Record<RankMode, PeakValue>;
+
+    for (const mode of RANK_MODES) {
+        const value = peaks[mode];
+
+        out[mode] = typeof value === "number" && Number.isInteger(value) && value >= MMR_MIN && value <= MMR_MAX ? value : modes.includes(mode) ? (pending ? "ausstehend" : "nicht eingetragen") : "nicht gefragt";
+    }
+
+    return out;
+}
 /** Der Hinweis „Kader voll“ geht je Team höchstens einmal in dieser Zeit raus. */
 const FULL_NOTE_GAP_MS = 3_600_000;
 
@@ -38,8 +67,8 @@ export default class PeakAskService {
     /** Zuletzt eingegebene Werte nach einem Fehler, für das Vorbelegen. */
     private readonly lastInput = new Map<number, Partial<Record<PlaylistSlot, string>>>();
     private readonly fullNoted = new Map<number, number>();
-    /** Teil B liefert die Karte (builder/TeamWelcomeCard.ts). Die Prüfung ersetzt das durch eine Attrappe. */
-    Renderer: () => Promise<IWelcomeRenderer | null> = LoadRenderer;
+    /** Die Karte aus builder/TeamWelcomeCard.ts. Die Prüfung ersetzt das Zeichnen durch eine Attrappe. */
+    Renderer: () => Promise<IWelcomeRenderer | null> = async () => ({ RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText });
 
     constructor(client: BotClient) {
         this.client = client;
@@ -72,7 +101,7 @@ export default class PeakAskService {
         const welcomes = { ...ask.welcomes };
 
         for (const { team, entry } of results) {
-            const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, peaks, modes, !complete, welcomes[String(team.id)]);
+            const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, member, peaks, modes, !complete, welcomes[String(team.id)]);
 
             if (shown) welcomes[String(team.id)] = shown;
         }
@@ -241,7 +270,7 @@ export default class PeakAskService {
         const name = context.guild.members.cache.get(ask.userId)?.displayName ?? context.entries[0]?.name ?? "";
 
         for (const team of touched) {
-            const shown = await this.ShowWelcome(context.guild, context.settings, team, name, peaks, context.modes, false, welcomes[String(team.id)]);
+            const shown = await this.ShowWelcome(context.guild, context.settings, team, name, context.guild.members.cache.get(ask.userId) as GuildMember | undefined, peaks, context.modes, false, welcomes[String(team.id)]);
 
             if (shown) welcomes[String(team.id)] = shown;
         }
@@ -323,14 +352,16 @@ export default class PeakAskService {
     }
 
     /** Schickt die Karte oder bearbeitet die vorhandene. Gibt zurück, wo sie steht (null: kein Kanal, keine Karte von Teil B, Fehler). */
-    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], pending: boolean, known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
+    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], pending: boolean, known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
         try {
             const renderer = await this.Renderer();
             const channel = this.WelcomeChannel(guild, settings, team);
 
             if (!renderer || !channel) return known ?? null;
 
-            const data: ITeamWelcomeData = { teamName: team.name, teamColor: team.color, teamLogo: team.logo, teamBackground: team.background ?? null, playerName: name, serverName: guild.name, peaks, asked: modes, pending, at: Date.now() };
+            // Logo und Hintergrund als fertige Bilder aus der Galerie des Servers, der Avatar als Adresse von Discords CDN - sonst nichts.
+            const images = await this.client.teamService.WelcomeImages(guild, team, settings).catch(() => ({ logo: null, background: null }));
+            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes, pending), background: images.background, guildName: guild.name, date: new Date() };
             const text = renderer.TeamWelcomeText(data);
             const alt = renderer.TeamWelcomeAlt(data);
             // Dauert das Bild zu lange oder scheitert es, geht der Text ohne Bild raus - die Karte wartet nie auf das Bild.
@@ -403,18 +434,5 @@ export default class PeakAskService {
     private async Reply(interaction: PeakInteraction, payload: MessageCreateOptions): Promise<void> {
         if (interaction.deferred || interaction.replied) await interaction.editReply(payload as InteractionEditReplyOptions);
         else await interaction.reply({ ...(payload as InteractionReplyOptions), flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
-    }
-}
-
-/** Teil B: builder/TeamWelcomeCard.ts. Fehlt die Datei noch, gibt es keine Karte (und keinen Fehler). */
-async function LoadRenderer(): Promise<IWelcomeRenderer | null> {
-    const target = "../builder/TeamWelcomeCard";
-
-    try {
-        const module = (await import(target)) as Partial<IWelcomeRenderer>;
-
-        return typeof module.RenderTeamWelcomeCard === "function" && typeof module.TeamWelcomeAlt === "function" && typeof module.TeamWelcomeText === "function" ? (module as IWelcomeRenderer) : null;
-    } catch {
-        return null;
     }
 }

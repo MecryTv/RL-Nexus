@@ -106,6 +106,7 @@ import { CleanDoc } from "../builder/MessageDoc";
 import { BOT_ROLE_MARK_MS, JoinOf } from "../constants/PeakAsk";
 import type { ITeamJoinSettings } from "../interfaces/services/teams/IPeakAsk";
 import { PeaksOf } from "./teams/PeakAsk";
+import { MMR_MAX, MMR_MIN } from "../constants/RankTable";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
@@ -1952,7 +1953,8 @@ export default class TeamService {
 
             if (!entries.length) continue;
 
-            for (const entry of entries) for (const slot of PLAYLISTS) if (values[slot] !== undefined) entry.peaks[slot] = values[slot]!;
+            // Auch hier nur gültige Werte: Zahlen außerhalb von MMR_MIN bis MMR_MAX kommen nie in den Kader.
+            for (const entry of entries) for (const slot of PLAYLISTS) if (values[slot] !== undefined && Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX) entry.peaks[slot] = values[slot]!;
 
             await this.client.teams.SavePlayers(team.id, team.players);
             touched.push(team);
@@ -2437,6 +2439,17 @@ export default class TeamService {
             (team.background ? await gallery(team.background) : null) ?? (settings.card.background.mode === "own" ? await gallery(settings.card.background.image) : null);
 
         return { logo: await gallery(team.logo), background, badges };
+    }
+
+    /**
+     * J-0072: Logo und Hintergrund für die Willkommenskarte - nur aus der Galerie dieses Servers (nie ein Link), als fertige Bilder.
+     * Der Hintergrund des Teams geht vor, sonst gilt der für alle Teams.
+     */
+    async WelcomeImages(guild: Guild, team: ITeam, settings: ITeamSettings): Promise<{ logo: Buffer | null; background: Buffer | null }> {
+        const gallery = async (id: string | null): Promise<Buffer | null> => (id ? Usable(await this.client.galleryService.ReadImage(id, guild.id)) : null);
+        const background = (team.background ? await gallery(team.background) : null) ?? (settings.card.background.mode === "own" ? await gallery(settings.card.background.image) : null);
+
+        return { logo: await gallery(team.logo), background };
     }
 
     /** Alles, was die gezeichnete Karte braucht. Platz nur bei der Karte auf Abruf - bei "cards" wäre er bei den anderen Karten veraltet. */
