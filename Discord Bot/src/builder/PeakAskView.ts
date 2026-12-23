@@ -44,11 +44,17 @@ function Values(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSl
 /* ----------------------------------------------------------
    Abfrage und Erinnerung
    ---------------------------------------------------------- */
-export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean }): MessageCreateOptions {
+export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean; cards?: boolean }): MessageCreateOptions {
     const card = new ComponentV2Builder({ accentColor: BLUE });
 
     if (input.reminder) {
         card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch deine Peak Ranks:`).list(input.modes.map((slot) => `**${slot}**`));
+    } else if (input.cards === false) {
+        // Wer schon im Kader stand: nur der fehlende Peak, keine Willkommenskarte.
+        card.title("🎮 Peak Ranks fehlen", Server(input.server))
+            .text(`Für die Team-MMR im Team ${TeamList(input.teams)} fehlen noch deine Peak Ranks:`)
+            .list(input.modes.map((slot) => `**${slot}**: deine höchste MMR, z. B. ${Fmt(1450)}`))
+            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     } else {
         const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${SafeText(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
 

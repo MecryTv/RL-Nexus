@@ -1228,6 +1228,27 @@ async function checkCards(): Promise<void> {
     await known.ask.Tick(Date.now() + 5 * 86_400_000);
     check("Schon im Kader: auch nach 3 Tagen keine Karte", cardsIn(known).length === 0);
 
+    // Review 1: cards = 0 bleibt nicht an der Person hängen. Bestehender Spieler, nur nach 1v1 gefragt, dann neu in Team B.
+    const later = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+
+    later.store.get(2)!.channels.textIds = [CHANNEL];
+    await Change(later, KAI, [], [ROLE_A]);
+    check("Bestehender Spieler: Frage hat cards = false, die DM nennt keine Karte", later.asks.get(1)?.cards === false && !Text(dmsTo(later, KAI)[0].payload).includes("Willkommenskarte") && !Text(dmsTo(later, KAI)[0].payload).includes("jetzt als Spieler"), Text(dmsTo(later, KAI)[0].payload));
+    await Change(later, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
+    check("Danach neu in Team B eingetragen: cards wieder true", later.asks.get(1)?.cards === true);
+    await Modal(later, 1, KAI, FULL_PEAKS_INPUT).run();
+    check("Nach der Eingabe: genau eine Karte, für B und keine für A", cardsIn(later).length === 1 && !!later.asks.get(1)!.welcomes["2"]?.messageId && !later.asks.get(1)!.welcomes["1"]?.messageId, JSON.stringify(later.asks.get(1)!.welcomes));
+
+    // Bestehender Spieler wird gefragt, ausgetragen (Rolle weg) und wieder eingetragen: die Karte kommt.
+    const again = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { via: "role", peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+
+    await Change(again, KAI, [], [ROLE_A]);
+    await Change(again, KAI, [ROLE_A], []);
+    await Change(again, KAI, [], [ROLE_A]);
+    check("Ausgetragen und wieder eingetragen: cards wieder true", !entryOf(again, KAI)?.peaks["1v1"] && again.asks.get(1)?.cards === true, JSON.stringify(again.asks.get(1)));
+    await Modal(again, 1, KAI, FULL_PEAKS_INPUT).run();
+    check("Danach nach der Eingabe: die Karte kommt, genau eine", cardsIn(again).length === 1, String(cardsIn(again).length));
+
     // Peaks per Dashboard nachgetragen, bevor jemand antwortet: Tick erledigt die Frage und die Karte kommt.
     const dashboard = World();
 

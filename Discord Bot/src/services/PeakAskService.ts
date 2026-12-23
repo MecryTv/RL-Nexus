@@ -102,7 +102,8 @@ export default class PeakAskService {
         const teamIds = [...new Set([...ask.teamIds, ...results.map((result) => result.team.id)])];
 
         // Wer schon im Kader stand, bekommt nur die Frage, keine Karte nachträglich.
-        const cards = existing && created ? false : ask.cards;
+        // Ein echter neuer Eintrag bekommt immer Karten (auch wenn die Frage früher cards = 0 hatte); nur wer schon im Kader stand und neu gefragt wird, nicht.
+        const cards = existing ? (created ? false : ask.cards) : true;
 
         // Eine Person, die ausgetragen war und wiederkommt, ist wieder offen.
         await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null, ...(cards !== ask.cards ? { cards } : {}) });
@@ -122,7 +123,23 @@ export default class PeakAskService {
         const items = results.map((result) => ({ team: result.team, name: member.displayName || result.entry.name }));
 
         await this.throttle.Run(guild.id, async () => {
-            const fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
+            let fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
+
+            // Teams, in denen die Person schon stand: nie eine nachträgliche Karte (leerer Platzhalter in welcomes).
+            // Ein echter neuer Eintrag (auch nach Austragen und Wiedereintragen) nimmt den Platzhalter weg: dort kommt eine Karte.
+            const marked = { ...fresh.welcomes };
+
+            for (const { team } of results) {
+                const key = String(team.id);
+
+                if (existing) marked[key] ??= { channelId: "", messageId: "" };
+                else if (marked[key] && !marked[key].messageId) delete marked[key];
+            }
+
+            if (JSON.stringify(marked) !== JSON.stringify(fresh.welcomes)) {
+                await this.client.teamPeakAsks.Save(askId, { welcomes: marked });
+                fresh = { ...fresh, welcomes: marked };
+            }
 
             // Alles steht schon: Karte sofort, keine DM.
             if (complete) {
@@ -179,7 +196,7 @@ export default class PeakAskService {
         const names = (all.length ? all : teams).map((team) => team.name);
 
         try {
-            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes }));
+            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes, cards: ask.cards }));
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
 
@@ -241,7 +258,7 @@ export default class PeakAskService {
             const sent = await user.send(ReminderDm({ askId: ask.id, teams: names, modes: context.modes, firstAt: ask.dmAt ?? ask.createdAt }));
 
             // Nur ein Knopf offen: die alte Karte verliert ihren.
-            await this.EditMessage(ask.channelId, ask.messageId, AskDm({ askId: ask.id, teams: names, server: context.guild.name, modes: context.modes, withButton: false }));
+            await this.EditMessage(ask.channelId, ask.messageId, AskDm({ askId: ask.id, teams: names, server: context.guild.name, modes: context.modes, withButton: false, cards: ask.cards }));
             await this.client.teamPeakAsks.Save(ask.id, { channelId: sent.channelId, messageId: sent.id });
         } catch (error) {
             if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) throw error;
@@ -324,7 +341,7 @@ export default class PeakAskService {
         if (complete) await this.client.teamPeakAsks.Save(ask.id, { doneAt: Date.now() });
 
         // Die Antwort zuerst, die Karte danach über die Drossel (sie kann warten).
-        const first = Object.values(ask.welcomes)[0]?.channelId ?? (complete && ask.cards ? this.WelcomeChannel(context.guild, context.settings, touched[0])?.id ?? null : null);
+        const first = Object.values(ask.welcomes).find((place) => place.messageId)?.channelId ?? (complete && ask.cards ? this.WelcomeChannel(context.guild, context.settings, touched[0])?.id ?? null : null);
 
         await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, welcomeChannelId: first }));
         await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, items, peaks, context.modes, complete)));
@@ -448,6 +465,8 @@ export default class PeakAskService {
         for (const { team, name } of items) {
             const known = welcomes[String(team.id)];
 
+            // Platzhalter ohne Nachricht: dieses Team bekommt für die Person keine Karte (sie stand schon im Kader).
+            if (known && !known.messageId) continue;
             if (!known && !(allowNew && ask.cards)) continue;
 
             const shown = await this.ShowWelcome(guild, settings, team, name, member, peaks, modes, known);
