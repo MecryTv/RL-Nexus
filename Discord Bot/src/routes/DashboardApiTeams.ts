@@ -372,6 +372,20 @@ export default class DashboardApiTeams extends Route {
         }
     }
 
+    private async PeakStates(guildId: string): Promise<Record<string, "done" | "closed" | "sent">> {
+        const asks = await this.client.teamPeakAsks.OfGuild(guildId).catch(() => []);
+
+        const states: Record<string, "done" | "closed" | "sent"> = {};
+
+        for (const ask of asks) {
+            if (ask.doneAt !== null) states[ask.userId] = "done";
+            else if (ask.dmFailed) states[ask.userId] = "closed";
+            else if (ask.dmAt !== null) states[ask.userId] = "sent";
+        }
+
+        return states;
+    }
+
     private async Read(access: IManageAccess) {
         const { guild } = access;
         const { views, groups, settings } = await this.client.teamService.Views(guild);
@@ -426,6 +440,8 @@ export default class DashboardApiTeams extends Route {
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
             memberIntent: this.client.config.GUILD_MEMBER_INTENT,
+            // J-0073: je Person, was mit der Peak-DM ist: "done" (Peaks eingetragen), "closed" (DMs zu), "sent" (DM raus, Antwort offen).
+            peakAsks: await this.PeakStates(guild.id),
             defaults: { board: DefaultBoardBody(), team: DefaultTeamBody(), hubLine: DEFAULT_HUB_LINE },
             layouts: LAYOUT_LABELS,
             hubButtonLabels: HUB_BUTTON_LABELS,

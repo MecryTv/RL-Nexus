@@ -69,11 +69,12 @@ Schalter **„Team-Rolle trägt in den Kader ein“** unter *Rollen im Kader* im
 
 > **Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.**
 
-**Drossel und Namen:** DMs und Willkommenskarten laufen je Server nacheinander (`utils/guildthrottle.ts`, 1,5 s Pause nach jedem Auftrag und zwischen Karte und DM, höchstens 50 wartende Aufträge je Server; weitere werden verworfen und im Log vermerkt, der Kader-Eintrag steht trotzdem). Die Kader-Einträge selbst bleiben in der Rollen-Schlange und sofort. Namen von Spielern, Teams und Servern gehen durch `utils/safetext.ts`: Markdown und `[Text](Adresse)` sind escaped, `<@id>`, `<#id>`, `<@&id>`, `@everyone` erscheinen nicht als Erwähnung. Dazu bleibt `allowedMentions: { parse: [] }`.
+**Drossel und Namen:** DMs und Willkommenskarten laufen je Server nacheinander (`utils/guildthrottle.ts`, 1,5 s Pause nach jedem Auftrag und zwischen Karte und DM, höchstens 50 wartende Aufträge je Server; weitere werden verworfen und im Log vermerkt, der Kader-Eintrag steht trotzdem; jeder Auftrag hat eine Zeitgrenze von 30 s: hängt ein Discord-Aufruf länger, gibt es eine Warnung und der nächste Auftrag kommt dran). Die Kader-Einträge selbst bleiben in der Rollen-Schlange und sofort. Namen von Spielern, Teams und Servern gehen durch `utils/safetext.ts`: Markdown und `[Text](Adresse)` sind escaped, `<@id>`, `<#id>`, `<@&id>`, `@everyone` erscheinen nicht als Erwähnung. Dazu bleibt `allowedMentions: { parse: [] }`.
 
 **Ablauf**
 
 1. Jemand bekommt die Rolle eines Teams (von Hand, nicht vom Bot) und steht dort noch nicht im Kader (geprüft wird die `discordId`). Der `GuildMemberUpdate`-Listener (`events/teams/TeamRoleJoin.ts`) ruft `TeamService.OnMemberUpdate`. Das läuft in derselben Schlange (`roleChain`) wie das Vergeben der Rollen; einen eigenen Rollen-Abgleich gibt es nicht.
+   **Ohne Vorher-Stand (W-1099):** Ist das Mitglied nicht im Cache, schickt discord.js kein `GuildMemberUpdate`, sondern `GuildMemberAvailable` (`events/teams/TeamRoleAvailable.ts`, `before = null`), oder `before` ist partial. Dann gibt es keine Differenz: Die Team-Rollen im Nachher-Stand werden gegen den Kader abgeglichen. Wer dort steht, bleibt unberührt, alle anderen werden eingetragen und bekommen Karte und DM. Bot-Merker, Schalter, Modul und Kaderlimit gelten wie sonst; doppelte Auslösung ergibt keine zweite DM (Kader-Eintrag und `dmAt`/`PEAK_DM_GAP_MS`). **Ausgetragen wird ohne Vorher-Stand nie**, weil sich nicht sicher sagen lässt, ob die Rolle gerade erst weg ist. Am sichersten bleibt das Members-Intent (`GUILD_MEMBER_INTENT`): Fehlt es, warnt der Bot beim Start im Log, und die Karte „Team-Rolle trägt in den Kader ein“ im Bot-Dashboard zeigt einen Hinweis.
 2. Er wird **immer als Spieler** eingetragen (`via: "role"`). Hat die Person in einem anderen Team des Servers schon Peaks, kommen sie mit. Die Aufgaben-Rolle „Spieler“ geht über den normalen Plan nach.
 3. Ist der Kader voll (`maxPlayers`), gibt es keinen Eintrag, nur einen Log-Eintrag und einen Hinweis im Team-Kanal (ohne Namen, ohne Ping, höchstens einmal je Stunde).
 4. Die **Willkommenskarte** geht sofort in den Team-Kanal. Welcher: der erste Textkanal des Teams (bei einer Kategorie der erste Textkanal darin), sonst der Kanal aus den Einstellungen. Ist keiner da, wird nichts gepostet. Die Nachricht wird gemerkt und nach der Peak-Eingabe bearbeitet. Die Karte baut `builder/TeamWelcomeCard.ts` (Teil B); fehlt die Datei, bleibt es bei DM und Eintrag.
@@ -86,14 +87,17 @@ Schalter **„Team-Rolle trägt in den Kader ein“** unter *Rollen im Kader* im
 - Fehleingabe: gelbe Karte mit „Noch einmal“, nichts wird gespeichert. Nach 5 ungültigen Eingaben in 10 Minuten ist die Eingabe 10 Minuten gesperrt.
 - Klickt jemand erneut, obwohl alles steht: „Schon erledigt“. Ist die Person nicht mehr im Team: Hinweis statt Fenster.
 - **Eine Erinnerung** nach 3 Tagen, wenn nichts eingetragen ist (Zeitgeber `runnables/PeakAsks.ts`, stündlich). Danach schweigt der Bot. Die Frage steht in `team_peak_asks` (Migration 069), damit nach einem Neustart nichts doppelt kommt.
-- **Geschlossene DMs** (50007, 50278): kein Fehler, keine DM an den Captain, ein dezenter Hinweis im Team-Kanal ohne Namen und Ping. Der Eintrag bleibt, kein zweiter Versuch.
+- **Geschlossene DMs** (50007, 50278): kein Fehler, keine DM an den Captain, ein dezenter Hinweis im Team-Kanal ohne Namen und Ping. Der Eintrag bleibt, kein zweiter Versuch. `dmFailed` bleibt gesetzt (auch ohne Team-Kanal, dann ohne Hinweis dort) und steht als Info-Zeile im Log.
+- **Andere DM-Fehler** (Netz, Rate-Limit, Discord-Fehler): Warnung im Log, `dmAt` bleibt leer. Die nächste Rollenvergabe fragt erneut.
+- Im Bot-Dashboard (Teams, Kader) steht je Spieler hinter dem Wert „Peak-DM: gesendet“, „DMs zu“ oder „Peaks eingetragen“ (aus `peakAsks` der Teams-API).
 
 **Keine Kollisionen**
 
 - Rollen, die der Bot selbst gibt oder nimmt (`ApplyPlan`: Tryout-Übernahme, `SaveTeam`, Abgleich), lösen nichts aus. Erkannt wird das über einen Merker im Service (`MarkBotRole`, gilt 60 Sekunden), nicht über den Audit-Reason.
-- Wer schon im Kader steht, bekommt keinen zweiten Eintrag und keine zweite DM. Bots werden ignoriert. Ohne Vorher-Stand des Mitglieds (Cache) passiert nichts.
+- Wer schon im Kader steht, bekommt keinen zweiten Eintrag und keine zweite DM. Bots werden ignoriert. Ohne Vorher-Stand des Mitglieds siehe oben (Abgleich mit dem Kader, kein Austragen).
 - „Jetzt abgleichen“ nimmt keine Team-Rolle, wenn die Person inzwischen im Kader steht oder gerade eingetragen wird.
 - **Rolle weg:** Der Eintrag geht, wenn er per Rolle entstand (und nicht zu Captain, Co-Captain, Coach oder Manager wurde) oder die Aufgabe „Spieler“ hat. Die Aufgaben-Rolle geht mit; die Team-Rolle ist schon weg und löst nichts aus.
+- **Spuren statt Stille:** Übersprungene Fälle schreiben eine Zeile ins Log (`utils/tracelog.ts`, je Schlüssel höchstens alle 10 Minuten): Schalter oder Modul aus, Rolle keinem Team zugeordnet, Rolle vom Bot selbst, kein Vorher-Stand, schon im Kader, Peaks vollständig, schon gefragt. Info-Zeilen sieht man immer, Debug-Zeilen nur mit `--dev`.
 - Bewerbungen, Tryouts, Rollen-Listen, AntiVillain und Rang-Rollen ändern sich nicht.
 
 ### Rolle und Kanäle anlegen lassen

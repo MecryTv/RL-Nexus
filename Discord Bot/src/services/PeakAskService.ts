@@ -9,6 +9,7 @@ import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/s
 import { AskedModes, Complete, ParsePeaks, PeaksOf } from "./teams/PeakAsk";
 import logger from "../utils/logger";
 import GuildThrottle from "../utils/guildthrottle";
+import TraceLog from "../utils/tracelog";
 
 /** Länger als das darf das Rendern der Willkommenskarte nicht dauern (K9): dann geht der Text ohne Bild raus. */
 const RENDER_TIMEOUT_MS = 3000;
@@ -70,6 +71,8 @@ export default class PeakAskService {
     private readonly fullNoted = new Map<number, number>();
     /** DMs und Willkommenskarten je Server nacheinander, mit Pause und Obergrenze. */
     readonly throttle = new GuildThrottle();
+    /** Spuren, wenn keine DM geht (J-0073), je Person höchstens alle 10 Minuten. */
+    private readonly trace = new TraceLog();
     /** Die Karte aus builder/TeamWelcomeCard.ts. Die Prüfung ersetzt das Zeichnen durch eine Attrappe. */
     Renderer: () => Promise<IWelcomeRenderer | null> = async () => ({ RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText });
 
@@ -119,13 +122,18 @@ export default class PeakAskService {
 
             await this.client.teamPeakAsks.Save(askId, { welcomes });
 
-            if (!send) return;
+            if (!send) {
+                this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, ${complete ? "Peaks sind vollständig" : fresh.dmAt !== null ? "schon gefragt" : "Sperre"}`);
+
+                return;
+            }
 
             await this.throttle.Pause();
             // Zwischen Karte und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
             const latest = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? fresh;
 
             if (needsDm(latest)) await this.Ask(guild, member, { ...latest, welcomes }, teams, modes, settings);
+            else this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
         });
     }
 
@@ -168,9 +176,11 @@ export default class PeakAskService {
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
         } catch (error) {
             // Geschlossene DMs sind ein erwarteter Fall: kein Fehler fürs Log, keine DM an den Captain, nur ein Hinweis im Team-Kanal.
-            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) return void logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`);
+            // Alles andere (Netz, Rate-Limit, Discord-Fehler) ist ein Fehler: Warnung, dmAt bleibt leer - die nächste Vergabe fragt erneut.
+            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) return void logger.warn(`🎮 Peak-DM auf ${guild.id}: ${member.id} nicht zugestellt, die nächste Rollenvergabe fragt erneut: ${String(error)}`);
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: true });
+            logger.info(`🎮 Peak-DM auf ${guild.id}: ${member.id} hat DMs geschlossen (dmFailed gesetzt)${this.WelcomeChannel(guild, settings, teams[0]) ? ", Hinweis im Team-Kanal" : ", kein Team-Kanal für einen Hinweis"}`);
 
             const channel = this.WelcomeChannel(guild, settings, teams[0]);
 

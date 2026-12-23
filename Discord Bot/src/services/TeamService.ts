@@ -109,6 +109,7 @@ import { PeaksOf } from "./teams/PeakAsk";
 import { MMR_MAX, MMR_MIN } from "../constants/RankTable";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
+import TraceLog from "../utils/tracelog";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
 
 /** limit: W-0133, eine Grenze aus dem Admin ist überschritten. */
@@ -741,6 +742,8 @@ export default class TeamService {
     private readonly botRoles = new Map<string, number>();
     /** J-0072: Mitglieder, die gerade per Rolle in den Kader eingetragen werden (Server:Mitglied:Rolle) - der Abgleich nimmt ihnen die Rolle nicht. */
     private readonly joining = new Map<string, number>();
+    /** Spuren für übersprungene Rollenänderungen (J-0073), je Schlüssel höchstens alle 10 Minuten. */
+    private readonly trace = new TraceLog();
     /** Pause nach jedem Team, bei dem der Bot etwas angelegt oder umbenannt hat (Rate-Limit); Prüfungen stellen sie kürzer. */
     InfoSyncPause = 1500;
 
@@ -1813,28 +1816,59 @@ export default class TeamService {
     /**
      * GuildMemberUpdate: Jemand bekommt die Rolle eines Teams und steht dort noch nicht im Kader - dann wird er als Spieler
      * eingetragen. Verliert er sie, geht der Eintrag wieder, wenn er per Rolle entstand oder „Spieler“ ist. Bots,
-     * Änderungen des Bots selbst und Mitglieder ohne bekannten Vorher-Stand bleiben außen vor.
+     * Änderungen des Bots selbst bleiben außen vor.
+     *
+     * J-0073: Fehlt der Vorher-Stand (`before` fehlt oder ist partial, etwa bei einem Mitglied außerhalb des Caches), gibt es
+     * keine Differenz. Dann zählen die Team-Rollen im Nachher-Stand als „bekommen“ und werden gegen den Kader abgeglichen;
+     * wer dort schon steht, bleibt unberührt. Ausgetragen wird ohne Vorher-Stand nie (ob die Rolle gerade erst weg ist,
+     * lässt sich dann nicht sicher sagen). Auch GuildMemberAvailable geht diesen Weg (before = null).
      */
-    async OnMemberUpdate(before: GuildMember | PartialGuildMember, after: GuildMember): Promise<void> {
-        if (after.user.bot || before.partial) return;
-
-        const old = new Set(before.roles.cache.keys());
-        const now = new Set(after.roles.cache.keys());
-        const gained = [...now].filter((id) => !old.has(id));
-        const lost = [...old].filter((id) => !now.has(id));
-
-        if (!gained.length && !lost.length) return;
+    async OnMemberUpdate(before: GuildMember | PartialGuildMember | null | undefined, after: GuildMember): Promise<void> {
+        if (after.user.bot) return;
 
         const guild = after.guild;
+        const known = !!before && !before.partial;
+
+        if (!known && after.partial) return void this.trace.Write("debug", `part:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} übersprungen, Mitglied unvollständig`);
+
+        const now = new Set(after.roles.cache.keys());
+        let gained: string[];
+        let lost: string[];
+
+        if (known) {
+            const old = new Set(before!.roles.cache.keys());
+
+            gained = [...now].filter((id) => !old.has(id));
+            lost = [...old].filter((id) => !now.has(id));
+
+            if (!gained.length && !lost.length) return;
+        } else {
+            // Nur die Rollen, die zu einem Team gehören: andere Rollen und deren Merker gehen den Abgleich nichts an.
+            const roleIds = new Set((await this.Teams(guild.id)).flatMap((team) => (team.roleId ? [team.roleId] : [])));
+
+            gained = [...now].filter((id) => roleIds.has(id));
+            lost = [];
+
+            if (!gained.length) return;
+        }
+
         // Jeden Merker verbrauchen, auch wenn der Schalter aus ist - sonst bliebe er stehen, bis er abläuft.
         const own = new Set([...gained, ...lost].filter((id) => this.TakeBotRole(guild.id, after.id, id)));
         const wanted = [...gained, ...lost].filter((id) => !own.has(id));
 
-        if (!wanted.length) return;
+        if (!wanted.length) return void this.trace.Write("debug", `own:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} übersprungen, Rolle vom Bot selbst vergeben`);
 
         const [settings, teams] = await Promise.all([this.Settings(guild.id), this.Teams(guild.id)]);
+        const unmatched = wanted.filter((id) => !teams.some((team) => team.roleId === id));
 
-        if (!settings.join.enabled || !(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return;
+        for (const id of unmatched) this.trace.Write("debug", `nomatch:${guild.id}:${id}`, `🎮 Team-Rolle auf ${guild.id}: Rolle ${id} gehört keinem Team, übersprungen`);
+
+        if (unmatched.length === wanted.length) return;
+
+        if (!known) this.trace.Write("info", `nobefore:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} ohne Vorher-Stand (nicht im Cache), Team-Rollen werden gegen den Kader abgeglichen`);
+
+        if (!settings.join.enabled) return void this.trace.Write("info", `off:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Schalter „Team-Rolle trägt in den Kader ein“ ist aus, ${after.id} nicht eingetragen`);
+        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return void this.trace.Write("info", `module:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Modul Teams ist aus, ${after.id} nicht eingetragen`);
 
         const joined = teams.filter((team) => team.roleId && gained.includes(team.roleId) && !own.has(team.roleId));
         const left = teams.filter((team) => team.roleId && lost.includes(team.roleId) && !own.has(team.roleId));
@@ -1850,6 +1884,8 @@ export default class TeamService {
                 for (const team of joined) {
                     const result = await this.JoinByRole(guild, after, team.id);
 
+                    if (!result) this.trace.Write("debug", `gone:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} nicht eingetragen (Schalter aus, Team ohne Rolle oder Rolle schon wieder weg)`);
+                    if (result?.kind === "known") this.trace.Write("debug", `known:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} steht schon im Kader, nichts zu tun`);
                     if (result?.kind === "joined") results.push({ team: result.team, entry: result.entry });
                     if (result?.kind === "full") full.push({ max: result.max, team: result.team });
                 }

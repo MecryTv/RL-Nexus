@@ -26,6 +26,9 @@ import { createCanvas } from "@napi-rs/canvas";
 import GuildThrottle from "../utils/guildthrottle";
 import { SafeText } from "../utils/safetext";
 import { GoneReply, TeamList } from "../builder/PeakAskView";
+import logger from "../utils/logger";
+import TeamRoleJoin from "../events/teams/TeamRoleJoin";
+import TeamRoleAvailable from "../events/teams/TeamRoleAvailable";
 
 let failures = 0;
 
@@ -165,6 +168,7 @@ function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
             id,
             bot,
             send: async (payload: AnyMessage) => {
+                if (world.failing.has(id)) throw Object.assign(new Error("Discord kaputt"), { code: 500 });
                 if (world.closed.has(id)) throw Object.assign(new Error("Cannot send messages to this user"), { code: 50007 });
 
                 world.sent.push({ to: id, payload });
@@ -213,6 +217,8 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     const adds: { id: string; roles: string[] }[] = [];
     const removes: { id: string; roles: string[] }[] = [];
     const closed = new Set<string>();
+    /** Andere DM-Fehler als „DMs zu“ (J-0073). */
+    const failing = new Set<string>();
     const members = new Map<string, { id: string; roles: { cache: { has: (role: string) => boolean } }; user: unknown }>();
     const store = new Map<number, ITeam>([
         [1, { id: 1, guildId: GUILD, name: "RLN Phoenix", roleId: ROLE_A, color: "#ff7a1a", logo: options.logo ?? null, background: null, channels: { kind: "channels", categoryId: null, textIds: options.teamChannel === false ? [] : [CHANNEL], voiceIds: [] }, players: options.players ?? [Entry(CAPTAIN, "captain")] } as unknown as ITeam],
@@ -302,7 +308,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     // real: der echte Renderer von Teil B bleibt eingehängt.
     if (!options.real) client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
 
-    return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, members, asks, guild, echo: false };
+    return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, failing, members, asks, guild, echo: false };
 }
 
 /** Ein GuildMemberUpdate: Rollen vorher gegen nachher. */
@@ -872,6 +878,191 @@ async function checkThrottle(): Promise<void> {
     check("Doppelte Auslösung: keine zweite DM", twice.sent.filter((entry) => entry.to === KAI).length === 1, String(twice.sent.length));
 }
 
+/* ----------------------------------------------------------
+   J-0073: ohne Cache, andere DM-Fehler, Zeitgrenze, Listener
+   ---------------------------------------------------------- */
+/** Fängt die Logzeilen ab, solange fn läuft. */
+async function Logged(fn: () => Promise<void>): Promise<Record<"warn" | "info" | "debug", string[]>> {
+    const lines = { warn: [] as string[], info: [] as string[], debug: [] as string[] };
+    const original = { warn: logger.warn, info: logger.info, debug: logger.debug };
+
+    for (const level of ["warn", "info", "debug"] as const) (logger as unknown as Record<string, unknown>)[level] = (text: unknown) => void lines[level].push(String(text));
+
+    try {
+        await fn();
+    } finally {
+        Object.assign(logger, original);
+    }
+
+    return lines;
+}
+
+/** Ein GuildMemberUpdate ohne brauchbaren Vorher-Stand: before fehlt (null) oder ist partial. */
+async function Blind(world: IWorld, id: string, after: string[], before: "partial" | "null" = "partial", bot = false): Promise<void> {
+    const now = Member(world, id, after, bot);
+    const old = before === "null" ? null : Object.assign(Member(world, id, []), { partial: true });
+
+    await world.team.OnMemberUpdate(old as unknown as GuildMember, now as unknown as GuildMember);
+    await Settle(world);
+}
+
+async function checkBlind(): Promise<void> {
+    console.log("\n  — Ohne Vorher-Stand (Mitglied nicht im Cache) —");
+
+    const world = World();
+    const lines = await Logged(() => Blind(world, KAI, [ROLE_A]));
+
+    check("before.partial: als Spieler eingetragen", !!entryOf(world, KAI) && entryOf(world, KAI)?.via === "role");
+    check("before.partial: genau eine DM und eine Karte", dmsTo(world, KAI).length === 1 && world.posts.length === 1, `${dmsTo(world, KAI).length} ${world.posts.length}`);
+    check("before.partial: Info-Zeile im Log", lines.info.some((line) => line.includes("ohne Vorher-Stand") && line.includes(KAI)), JSON.stringify(lines));
+
+    await Blind(world, KAI, [ROLE_A], "null");
+    await Blind(world, KAI, [ROLE_A]);
+    check("Wiederholung (Available, zweites Update): keine zweite DM, kein zweiter Eintrag", dmsTo(world, KAI).length === 1 && players(world).filter((player) => player.discordId === KAI).length === 1 && world.posts.length === 1);
+
+    const available = World();
+
+    await Blind(available, LEA, [ROLE_A, ROLE_B], "null");
+    check("Ohne before (Available), zwei Team-Rollen: beide Kader, eine DM", !!entryOf(available, LEA, 1) && !!entryOf(available, LEA, 2) && dmsTo(available, LEA).length === 1, String(dmsTo(available, LEA).length));
+
+    const known = World();
+
+    await Blind(known, CAPTAIN, [ROLE_A]);
+    check("Schon im Kader: nichts geändert, keine DM", players(known).length === 1 && known.sent.length === 0 && known.posts.length === 0);
+
+    const other = World();
+
+    await Blind(other, KAI, [POSITION]);
+    check("Nur eine Rolle ohne Team: nichts passiert", !entryOf(other, KAI) && other.sent.length === 0);
+
+    const off = World({ join: false });
+    const offLines = await Logged(() => Blind(off, KAI, [ROLE_A]));
+
+    check("Schalter aus: nicht eingetragen, Spur im Log", !entryOf(off, KAI) && offLines.info.some((line) => line.includes("Schalter")), JSON.stringify(offLines));
+
+    const own = World();
+
+    own.team.MarkBotRole(GUILD, KAI, ROLE_A);
+    await Blind(own, KAI, [ROLE_A]);
+    check("Bot-Merker gilt auch ohne Vorher-Stand: nicht eingetragen", !entryOf(own, KAI) && own.sent.length === 0);
+
+    const bot = World();
+
+    await Blind(bot, BOT, [ROLE_A], "null", true);
+    check("Bots bleiben außen vor", !entryOf(bot, BOT));
+
+    const gone = World();
+
+    await Change(gone, KAI, [], [ROLE_A]);
+    await Blind(gone, KAI, [], "null");
+    await Blind(gone, KAI, [POSITION]);
+    check("Austragen ohne Vorher-Stand nie: Eintrag bleibt", !!entryOf(gone, KAI));
+
+    const full = World({ players: Array.from({ length: 40 }, (_, index) => Entry(`5000000000000000${String(index).padStart(2, "0")}`)) });
+    const fullLines = await Logged(() => Blind(full, KAI, [ROLE_A]));
+
+    check("Kader voll ohne Vorher-Stand: nicht eingetragen, Warnung", !entryOf(full, KAI) && fullLines.warn.some((line) => line.includes("Kader voll")), JSON.stringify(fullLines.warn));
+
+    const done = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": 1600 } })] });
+
+    await Blind(done, KAI, [ROLE_A]);
+    check("Peaks vollständig, schon im Kader: keine DM", done.sent.length === 0);
+}
+
+async function checkDmErrors(): Promise<void> {
+    console.log("\n  — DM-Fehler —");
+
+    const world = World();
+
+    world.failing.add(KAI);
+
+    const lines = await Logged(() => Change(world, KAI, [], [ROLE_A]));
+
+    check("Anderer Fehler (500): Warnung mit Grund, Eintrag steht", lines.warn.some((line) => line.includes("Peak-DM") && line.includes("Discord kaputt") && line.includes("erneut")) && !!entryOf(world, KAI), JSON.stringify(lines.warn));
+    check("Anderer Fehler: nicht als „DMs zu“ gemerkt, keine Hinweiskarte", world.asks.get(1)?.dmFailed === false && world.asks.get(1)?.dmAt === null && !world.posts.some((post) => Text(post.payload).includes("keine DMs offen")));
+
+    world.failing.delete(KAI);
+    await Change(world, KAI, [ROLE_A], []);
+    await Change(world, KAI, [], [ROLE_A]);
+    check("Nächste Vergabe fragt erneut: genau eine DM", dmsTo(world, KAI).length === 1 && world.asks.get(1)?.dmAt !== null, String(dmsTo(world, KAI).length));
+
+    const closed = World({ teamChannel: false });
+
+    closed.closed.add(KAI);
+
+    const closedLines = await Logged(() => Change(closed, KAI, [], [ROLE_A]));
+
+    check("DMs zu, kein Team-Kanal: dmFailed bleibt gesetzt, keine Karte, keine Warnung", closed.asks.get(1)?.dmFailed === true && closed.posts.length === 0 && closedLines.warn.length === 0);
+    check("DMs zu, kein Team-Kanal: Log-Zeile", closedLines.info.some((line) => line.includes("dmFailed") && line.includes(KAI) && line.includes("kein Team-Kanal")), JSON.stringify(closedLines.info));
+
+    await Change(closed, KAI, [ROLE_A], []);
+    await Change(closed, KAI, [], [ROLE_A]);
+    check("DMs zu: auch bei erneuter Vergabe keine DM", closed.sent.length === 0 && closed.asks.get(1)?.dmFailed === true);
+}
+
+async function checkTimeout(): Promise<void> {
+    console.log("\n  — Zeitgrenze der Drossel —");
+
+    const throttle = new GuildThrottle(0, 5, 30);
+    const order: string[] = [];
+    const started = Date.now();
+    let release = (): void => undefined;
+    const lines = await Logged(async () => {
+        const hang = throttle.Run("g", () => new Promise<void>((resolve) => (release = resolve)));
+        const next = throttle.Run("g", async () => void order.push("zweiter"));
+
+        check("Hängender Auftrag: Ergebnis erfüllt sich, der nächste läuft", (await hang) === true && (await next) === true && order.join() === "zweiter");
+    });
+
+    check("Hängender Auftrag blockiert höchstens bis zur Zeitgrenze", Date.now() - started < 1000 && throttle.Pending("g") === 0, String(Date.now() - started));
+    check("Zeitgrenze: Warnung im Log", lines.warn.some((line) => line.includes("Drossel") && line.includes("30 ms")), JSON.stringify(lines.warn));
+
+    release();
+
+    const late = new GuildThrottle(0, 5, 10);
+    const lateLines = await Logged(async () => {
+        await late.Run("g", () => new Promise<void>((_, reject) => setTimeout(() => reject(new Error("spät")), 30)));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    check("Spät scheiternder Auftrag: keine unbehandelte Ablehnung", lateLines.warn.length === 1);
+    check("Standard-Zeitgrenze gesetzt", new GuildThrottle().timeoutMs > 0 && new GuildThrottle().timeoutMs <= 60_000);
+}
+
+async function checkListeners(): Promise<void> {
+    console.log("\n  — Listener —");
+
+    const world = World();
+    const join = new TeamRoleJoin({ teamService: world.team } as unknown as BotClient);
+    const old = Member(world, KAI, []);
+    const now = Member(world, KAI, [ROLE_A]);
+
+    await join.Execute(old as unknown as GuildMember, now as unknown as GuildMember);
+    await Settle(world);
+    check("TeamRoleJoin mit dem Event: Eintrag und genau eine DM", !!entryOf(world, KAI) && dmsTo(world, KAI).length === 1);
+
+    const blind = new TeamRoleJoin({ teamService: world.team } as unknown as BotClient);
+    const partial = Object.assign(Member(world, LEA, []), { partial: true });
+
+    await blind.Execute(partial as unknown as GuildMember, Member(world, LEA, [ROLE_A]) as unknown as GuildMember);
+    await Settle(world);
+    check("TeamRoleJoin mit partial before: Eintrag und genau eine DM", !!entryOf(world, LEA) && dmsTo(world, LEA).length === 1);
+
+    const available = new TeamRoleAvailable({ teamService: world.team } as unknown as BotClient);
+    const late = Member(world, "400000000000000009", [ROLE_A]);
+
+    await available.Execute(late as unknown as GuildMember);
+    await Settle(world);
+    await available.Execute(late as unknown as GuildMember);
+    await Settle(world);
+    check("TeamRoleAvailable: Eintrag, genau eine DM auch bei zweitem Aufruf", !!entryOf(world, late.id) && dmsTo(world, late.id).length === 1 && join.name === "guildMemberUpdate" && available.name === "guildMemberAvailable", `${join.name} ${available.name}`);
+
+    const failing = new TeamRoleJoin({ teamService: { OnMemberUpdate: async () => { throw new Error("kaputt"); } } } as unknown as BotClient);
+    const lines = await Logged(() => failing.Execute(old as unknown as GuildMember, now as unknown as GuildMember));
+
+    check("Fehler im Dienst: Warnung statt Absturz", lines.warn.length === 1);
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -887,6 +1078,10 @@ async function main(): Promise<void> {
     await checkReal();
     await checkRace();
     await checkThrottle();
+    await checkBlind();
+    await checkDmErrors();
+    await checkTimeout();
+    await checkListeners();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

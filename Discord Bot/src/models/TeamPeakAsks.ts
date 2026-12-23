@@ -59,6 +59,11 @@ export default class TeamPeakAsks extends Model<ITeamPeakAskRow> {
         return rows[0] ? ToAsk(rows[0]) : null;
     }
 
+    /** Alle Fragen eines Servers - fürs Dashboard (DM-Status je Spieler). */
+    async OfGuild(guildId: string): Promise<IPeakAsk[]> {
+        return (await this.db.Query<ITeamPeakAskRow>(`SELECT * FROM \`${this.Table}\` WHERE guild_id = ?`, [guildId])).map(ToAsk);
+    }
+
     /** Legt die Frage an. Gibt es sie schon (zwei Rollen gleichzeitig), kommt die vorhandene zurück. */
     async Add(guildId: string, userId: string, teamId: number, now: number): Promise<{ ask: IPeakAsk; created: boolean }> {
         try {

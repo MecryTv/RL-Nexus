@@ -19,6 +19,9 @@ export default class Ready extends Event {
     async Execute(): Promise<void> {
         logger.info(`✅ Logged in as ${this.client.user?.username}`);
 
+        // J-0073: Ohne Members-Intent sieht der Bot nicht jede Rollenvergabe (Team-Rolle → Kader und Peak-DM, Raid-Schutz, Listen).
+        if (!this.client.config.GUILD_MEMBER_INTENT) logger.warn("⚠️  GUILD_MEMBER_INTENT ist aus: Mitglieder außerhalb des Caches lösen keine Rollenänderung aus (Team-Rolle → Kader, Peak-DM). Intent im Discord Developer Portal und in der .env einschalten.");
+
         // Holt die Mitgliederlisten, sofern das Members-Intent an ist. Ohne den
         // Aufruf stünde beim ersten Blick aufs Dashboard noch keine Bot-Zahl.
         this.client.dashboardService.Warm();
