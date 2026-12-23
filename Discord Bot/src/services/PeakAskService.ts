@@ -365,6 +365,25 @@ export default class PeakAskService {
                 return void (await this.Respond(interaction, EpicErrorDm({ askId: ask.id, kind: "down" })));
             }
 
+            // Gehört das Konto bestätigt einer anderen Person, wird es nicht übernommen (sonst reichte ein fremder Name).
+            // Kann die Datenbank nicht antworten, gilt es wie „Prüfung nicht möglich“.
+            let owner: string | null;
+
+            try {
+                owner = await this.client.accounts.TrustedOwner("epic", profile.accountId, ask.guildId);
+            } catch (error) {
+                logger.warn(`🎮 Peak-DM auf ${ask.guildId}: Besitzer des Epic-Kontos von ${ask.userId} nicht geprüft: ${String(error)}`);
+
+                return void (await this.Respond(interaction, EpicErrorDm({ askId: ask.id, kind: "down" })));
+            }
+
+            if (owner !== null && owner !== ask.userId) {
+                this.NoteInvalid(ask.userId);
+                this.lastEpic.set(ask.id, given.name);
+
+                return void (await this.Respond(interaction, EpicErrorDm({ askId: ask.id, kind: "taken" })));
+            }
+
             epic = { name: profile.name, id: profile.accountId };
         }
 

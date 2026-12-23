@@ -15,6 +15,7 @@ import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
 import { AskedModes, Average, Complete, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
 import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
+import { PublicTeam } from "../routes/DashboardApiTeams";
 import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
 import { DefaultTeamSettings } from "../constants/Teams";
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
@@ -214,7 +215,7 @@ function Entry(discordId: string | null, role: ITeamPlayer["role"] = "player", e
     return { id: `x${discordId?.slice(-2) ?? "00"}${role}`, discordId, name: "", epicName: "", role, peaks: { "1v1": null, "2v2": null, "3v3": null }, ...extra };
 }
 
-function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string; prime?: { configured?: boolean; profile?: (name: string) => Promise<unknown> }; linked?: boolean } = {}) {
+function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string; prime?: { configured?: boolean; profile?: (name: string) => Promise<unknown> }; linked?: boolean; owner?: string | null | Error } = {}) {
     const sent: ISent[] = [];
     const posts: { channelId: string; payload: AnyMessage }[] = [];
     const edits: { id: string; payload: AnyMessage }[] = [];
@@ -263,6 +264,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     /** J-0073: Aufrufe der Prime-Attrappe, der Verknüpfungen und des Abgleichs. */
     const primeCalls: string[] = [];
     const linkCalls: unknown[][] = [];
+    const ownerCalls: unknown[][] = [];
     const syncs: ITeam[][] = [];
     const model = {
         Get: async (id: number) => (asks.has(id) ? structuredClone(asks.get(id)!) : null),
@@ -292,7 +294,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
         },
         teamPeakAsks: model,
         settings: { Of: async () => ({ modules: ["teams"] }) },
-        accounts: { Linked: async (...args: unknown[]) => (options.linked ? (linkCalls.push(args), { display_name: "Verknüpft" }) : null) },
+        accounts: { TrustedOwner: async (...args: unknown[]) => { ownerCalls.push(args); if (options.owner instanceof Error) throw options.owner; return options.owner ?? null; }, Linked: async (...args: unknown[]) => (options.linked ? (linkCalls.push(args), { display_name: "Verknüpft" }) : null) },
         primeService: { IsConfigured: options.prime?.configured ?? false, Profile: async (name: string) => (primeCalls.push(name), options.prime?.profile ? options.prime.profile(name) : null) },
         galleryService: { ReadImage: async (id: string, guildId: string) => (id === "logo-key" && guildId === GUILD ? LOGO() : null) },
         absenceService: { Refresh: async () => undefined },
@@ -318,7 +320,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     // real: der echte Renderer von Teil B bleibt eingehängt.
     if (!options.real) client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
 
-    return { primeCalls, linkCalls, syncs, rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, failing, members, asks, guild, echo: false };
+    return { primeCalls, linkCalls, ownerCalls, syncs, rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, failing, members, asks, guild, echo: false };
 }
 
 /** Ein GuildMemberUpdate: Rollen vorher gegen nachher. */
@@ -1421,6 +1423,44 @@ async function checkEpic(): Promise<void> {
     await wrong.run();
     check("Grün, aber Peaks ungültig: nichts gespeichert, auch kein Epic-Name, kein Abgleich", wrong.replies[0].includes("Nichts gespeichert") && entryOf(badPeaks, KAI)!.epicName === "" && !entryOf(badPeaks, KAI)!.epicId && badPeaks.syncs.length === 0 && badPeaks.posts.length === 0);
 
+    // Nacharbeit 3: Gehört das Konto bestätigt einer anderen Person, wird nichts gespeichert.
+    const foreign = World({ prime: { configured: true, profile: Green() }, owner: LEA });
+
+    await Change(foreign, KAI, [], [ROLE_A]);
+    for (let index = 0; index < 4; index++) await Modal(foreign, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+
+    const taken = Modal(foreign, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT });
+
+    await taken.run();
+    check("Fremdes bestätigtes Konto: abgelehnt mit fester Meldung", taken.replies[0].includes("schon mit einem anderen Discord-Konto verknüpft"), taken.replies[0]);
+    check("Fremdes Konto: nichts gespeichert (keine Peaks, kein Name, keine ID), Frage offen, keine Karte, kein Abgleich", entryOf(foreign, KAI)!.peaks["1v1"] === null && entryOf(foreign, KAI)!.epicName === "" && !entryOf(foreign, KAI)!.epicId && foreign.asks.get(1)?.doneAt === null && foreign.posts.length === 0 && foreign.syncs.length === 0);
+    check("Fremdes Konto: gefragt wird mit Plattform, Konto-ID und Server", foreign.ownerCalls.every((args) => args[0] === "epic" && args[1] === "acc-kai" && args[2] === GUILD) && foreign.ownerCalls.length === 5);
+    check("Fremdes Konto zählt zur Bremse: nach 5 Versuchen gesperrt", (await (async () => { const next = Modal(foreign, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }); await next.run(); return next.replies[0]; })()).includes("viele Versuche"));
+    check("Fremdes Konto: der Knopf „Noch einmal“ bleibt, die Eingabe ist vorbelegt", Buts(EpicErrorDm({ askId: 1, kind: "taken" })).join() === "peak:ask:1");
+
+    // Gehört es dem Nutzer selbst: normal weiter.
+    const own = World({ prime: { configured: true, profile: Green() }, owner: KAI });
+
+    await Change(own, KAI, [], [ROLE_A]);
+    await Modal(own, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("Eigenes bestätigtes Konto: gespeichert", entryOf(own, KAI)!.epicId === "acc-kai" && entryOf(own, KAI)!.peaks["1v1"] === 1210 && own.asks.get(1)?.doneAt !== null);
+
+    // Ohne Besitzer: normal weiter.
+    const free = World({ prime: { configured: true, profile: Green() }, owner: null });
+
+    await Change(free, KAI, [], [ROLE_A]);
+    await Modal(free, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("Konto ohne Besitzer: gespeichert", entryOf(free, KAI)!.epicId === "acc-kai" && entryOf(free, KAI)!.peaks["1v1"] === 1210 && free.ownerCalls.length === 1);
+
+    // Datenbankfehler bei der Besitzerprüfung: „später erneut“, nichts gespeichert, zählt nicht zur Bremse.
+    const broken = World({ prime: { configured: true, profile: Green() }, owner: new Error("DB weg") });
+
+    await Change(broken, KAI, [], [ROLE_A]);
+    await Modal(broken, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("Besitzerprüfung scheitert: nichts gespeichert, Frage offen", entryOf(broken, KAI)!.epicId === undefined && entryOf(broken, KAI)!.peaks["1v1"] === null && broken.asks.get(1)?.doneAt === null);
+
+    check("Text: „Epic-Name gefunden“ statt „von Prime bestätigt“", Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, welcomeChannelId: null, epicName: "KaiRL" })).includes("Epic-Name gefunden") && !Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, welcomeChannelId: null, epicName: "KaiRL" })).includes("bestätigt"));
+
     const prefilled = modalOf(badPeaks, KAI);
 
     await prefilled.run();
@@ -1523,6 +1563,8 @@ async function checkEpic(): Promise<void> {
     const clean = (input: unknown[], previous: ITeamPlayer[]) => (cleaner.team as unknown as { CleanPlayers: (input: unknown, previous: ITeamPlayer[], guildId: string) => ITeamPlayer[] }).CleanPlayers(input, previous, GUILD);
     const before = Entry(KAI, "player", { epicName: "KaiRL", epicId: "acc-kai" });
 
+    check("Dashboard-Antwort: epicId fehlt bei jedem Spieler, Rest bleibt", (() => { const out = PublicTeam({ players: [before, Entry(LEA, "player")] }); return out.players.every((player) => !("epicId" in player)) && out.players[0].epicName === "KaiRL" && out.players[0].discordId === KAI && before.epicId === "acc-kai"; })());
+    check("Dashboard: Antwort ohne epicId, Speichern behält sie aus dem alten Stand", !("epicId" in PublicTeam({ players: [before] }).players[0]) && clean(PublicTeam({ players: [before] }).players, [before])[0].epicId === "acc-kai");
     check("Dashboard-Speichern: Konto-ID bleibt bei gleichem Namen (auch anders geschrieben)", clean([{ ...before, epicName: "kairl", epicId: "gefälscht" }], [before])[0].epicId === "acc-kai");
     check("Dashboard-Speichern: neuer Name oder andere Person: Konto-ID fällt weg, eine geschickte ID wird nie übernommen", !clean([{ ...before, epicName: "Anders" }], [before])[0].epicId && !clean([{ ...before, discordId: LEA }], [before])[0].epicId && !clean([{ ...Entry(KAI), epicName: "Neu", epicId: "x" }], [])[0].epicId);
 }
