@@ -29,13 +29,13 @@ function AvatarOf(member: GuildMember | undefined): string | null {
 }
 
 /** Peak je Modus für die Karte: nur Werte von MMR_MIN bis MMR_MAX, sonst der Grund. */
-function CardPeaks(peaks: Record<PlaylistSlot, number | null>, modes: readonly PlaylistSlot[], pending: boolean): Record<RankMode, PeakValue> {
+function CardPeaks(peaks: Record<PlaylistSlot, number | null>, modes: readonly PlaylistSlot[]): Record<RankMode, PeakValue> {
     const out = {} as Record<RankMode, PeakValue>;
 
     for (const mode of RANK_MODES) {
         const value = peaks[mode];
 
-        out[mode] = typeof value === "number" && Number.isInteger(value) && value >= MMR_MIN && value <= MMR_MAX ? value : modes.includes(mode) ? (pending ? "ausstehend" : "nicht eingetragen") : "nicht gefragt";
+        out[mode] = typeof value === "number" && Number.isInteger(value) && value >= MMR_MIN && value <= MMR_MAX ? value : modes.includes(mode) ? "nicht eingetragen" : "nicht gefragt";
     }
 
     return out;
@@ -83,19 +83,30 @@ export default class PeakAskService {
     /* ----------------------------------------------------------
        Eintrag per Rolle
        ---------------------------------------------------------- */
-    /** Jemand wurde als Spieler eingetragen: Willkommenskarte sofort, Abfrage-DM wenn Peaks fehlen. */
-    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[]): Promise<void> {
+    /**
+     * Jemand wurde als Spieler eingetragen (oder steht schon im Kader und hat noch nicht alle Pflicht-Peaks: existing).
+     * Die Willkommenskarte kommt erst, wenn alle Pflicht-Peaks stehen: sofort, wenn sie es schon tun, sonst nach der Eingabe,
+     * bei geschlossenen DMs sofort, und nach 3 Tagen ohne Eingabe (Tick). Fehlen Peaks, geht eine DM raus.
+     */
+    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[], existing = false): Promise<void> {
         const now = Date.now();
         const settings = await this.client.teamService.Settings(guild.id);
         const modes = AskedModes(settings.mmr);
-        let { ask } = await this.client.teamPeakAsks.Add(guild.id, member.id, results[0].team.id, now);
-        const teamIds = [...new Set([...ask.teamIds, ...results.map((result) => result.team.id)])];
         const peaks = PeaksOf(results.map((result) => result.entry));
         const complete = Complete(modes, peaks);
 
+        // Wer schon im Kader steht und vollständig ist, braucht weder DM noch Karte (die Karte kam damals oder nie).
+        if (existing && complete) return void this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, Peaks sind vollständig`);
+
+        let { ask, created } = await this.client.teamPeakAsks.Add(guild.id, member.id, results[0].team.id, now);
+        const teamIds = [...new Set([...ask.teamIds, ...results.map((result) => result.team.id)])];
+
+        // Wer schon im Kader stand, bekommt nur die Frage, keine Karte nachträglich.
+        const cards = existing && created ? false : ask.cards;
+
         // Eine Person, die ausgetragen war und wiederkommt, ist wieder offen.
-        await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null });
-        ask = { ...ask, teamIds, closedAt: null };
+        await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null, ...(cards !== ask.cards ? { cards } : {}) });
+        ask = { ...ask, teamIds, closedAt: null, cards };
 
         const needsDm = (current: IPeakAsk): boolean => !complete && (current.dmAt === null || ((current.doneAt !== null || current.closedAt !== null) && now - (current.dmAt ?? 0) >= PEAK_DM_GAP_MS));
 
@@ -108,32 +119,29 @@ export default class PeakAskService {
         // Die Einträge im Kader sind da längst gespeichert. Die Sperre „eine Frage je Person“ gilt erst im Auftrag, mit frischem Stand.
         const askId = ask.id;
         const teams = results.map((result) => result.team);
+        const items = results.map((result) => ({ team: result.team, name: member.displayName || result.entry.name }));
 
         await this.throttle.Run(guild.id, async () => {
             const fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
-            const welcomes = { ...fresh.welcomes };
-            const send = needsDm(fresh);
 
-            for (const { team, entry } of results) {
-                const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, member, peaks, modes, !complete, welcomes[String(team.id)]);
-
-                if (shown) welcomes[String(team.id)] = shown;
-            }
-
-            await this.client.teamPeakAsks.Save(askId, { welcomes });
-
-            if (!send) {
-                this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, ${complete ? "Peaks sind vollständig" : fresh.dmAt !== null ? "schon gefragt" : "Sperre"}`);
+            // Alles steht schon: Karte sofort, keine DM.
+            if (complete) {
+                await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, true);
+                this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, Peaks sind vollständig, Karte sofort`);
 
                 return;
             }
 
+            if (!needsDm(fresh)) return void this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, ${fresh.dmAt !== null ? "schon gefragt" : "Sperre"}, keine Karte vor den Peaks`);
+
             await this.throttle.Pause();
-            // Zwischen Karte und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
+            // Zwischen Frage und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
             const latest = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? fresh;
 
-            if (needsDm(latest)) await this.Ask(guild, member, { ...latest, welcomes }, teams, modes, settings);
-            else this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
+            if (!needsDm(latest)) return void this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
+
+            // Geschlossene DMs: Der Nutzer bekäme sonst nie eine Karte, also kommt sie sofort mit dem Hinweis.
+            if ((await this.Ask(guild, member, latest, teams, modes, settings)) === "closed") await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, true);
         });
     }
 
@@ -166,7 +174,7 @@ export default class PeakAskService {
     /* ----------------------------------------------------------
        DM
        ---------------------------------------------------------- */
-    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings): Promise<void> {
+    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings): Promise<"sent" | "closed" | "failed"> {
         const all = await this.TeamsOf(guild.id, ask.teamIds, member.id);
         const names = (all.length ? all : teams).map((team) => team.name);
 
@@ -174,10 +182,16 @@ export default class PeakAskService {
             const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes }));
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
+
+            return "sent";
         } catch (error) {
             // Geschlossene DMs sind ein erwarteter Fall: kein Fehler fürs Log, keine DM an den Captain, nur ein Hinweis im Team-Kanal.
             // Alles andere (Netz, Rate-Limit, Discord-Fehler) ist ein Fehler: Warnung, dmAt bleibt leer - die nächste Vergabe fragt erneut.
-            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) return void logger.warn(`🎮 Peak-DM auf ${guild.id}: ${member.id} nicht zugestellt, die nächste Rollenvergabe fragt erneut: ${String(error)}`);
+            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) {
+                logger.warn(`🎮 Peak-DM auf ${guild.id}: ${member.id} nicht zugestellt, die nächste Rollenvergabe fragt erneut: ${String(error)}`);
+
+                return "failed";
+            }
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: true });
             logger.info(`🎮 Peak-DM auf ${guild.id}: ${member.id} hat DMs geschlossen (dmFailed gesetzt)${this.WelcomeChannel(guild, settings, teams[0]) ? ", Hinweis im Team-Kanal" : ", kein Team-Kanal für einen Hinweis"}`);
@@ -185,6 +199,8 @@ export default class PeakAskService {
             const channel = this.WelcomeChannel(guild, settings, teams[0]);
 
             if (channel) await channel.send(ClosedNote()).catch(() => undefined);
+
+            return "closed";
         }
     }
 
@@ -206,10 +222,17 @@ export default class PeakAskService {
 
         // Nicht mehr im Team: die Erinnerung entfällt. Peaks stehen schon: auch.
         if (!context || !context.teams.length) return void (await this.client.teamPeakAsks.Save(ask.id, { closedAt: now }));
-        if (Complete(context.modes, context.peaks)) return void (await this.client.teamPeakAsks.Save(ask.id, { doneAt: now }));
+        // Die Peaks stehen schon (etwa vom Captain im Dashboard eingetragen): erledigt, und die Karte kommt, falls sie noch fehlt.
+        if (Complete(context.modes, context.peaks)) {
+            await this.client.teamPeakAsks.Save(ask.id, { doneAt: now });
+
+            return void (await this.CardsFor(ask, context));
+        }
 
         // Zuerst abhaken: kommt der Tick zweimal, geht trotzdem nur eine Erinnerung raus.
         await this.client.teamPeakAsks.Save(ask.id, { remindedAt: now });
+        // Die Frage ist nach 3 Tagen abgelaufen: die Karte kommt mit offenen Peaks (und wird nach einer späteren Eingabe bearbeitet).
+        await this.CardsFor(ask, context);
 
         const names = context.teams.map((team) => team.name);
 
@@ -293,20 +316,18 @@ export default class PeakAskService {
         this.lastInput.delete(ask.id);
 
         const peaks = PeaksOf(touched.flatMap((team) => team.players.filter((player) => player.discordId === ask.userId)));
-        const welcomes = { ...ask.welcomes };
-        const name = context.guild.members.cache.get(ask.userId)?.displayName ?? context.entries[0]?.name ?? "";
+        const complete = Complete(context.modes, peaks);
+        const member = context.guild.members.cache.get(ask.userId) as GuildMember | undefined;
+        const name = member?.displayName ?? context.entries[0]?.name ?? "";
+        const items = touched.map((team) => ({ team, name }));
 
-        for (const team of touched) {
-            const shown = await this.ShowWelcome(context.guild, context.settings, team, name, context.guild.members.cache.get(ask.userId) as GuildMember | undefined, peaks, context.modes, false, welcomes[String(team.id)]);
+        if (complete) await this.client.teamPeakAsks.Save(ask.id, { doneAt: Date.now() });
 
-            if (shown) welcomes[String(team.id)] = shown;
-        }
+        // Die Antwort zuerst, die Karte danach über die Drossel (sie kann warten).
+        const first = Object.values(ask.welcomes)[0]?.channelId ?? (complete && ask.cards ? this.WelcomeChannel(context.guild, context.settings, touched[0])?.id ?? null : null);
 
-        await this.client.teamPeakAsks.Save(ask.id, { doneAt: Date.now(), welcomes });
-
-        const first = touched.map((team) => welcomes[String(team.id)]).find(Boolean);
-
-        await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, welcomeChannelId: first?.channelId ?? null }));
+        await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, welcomeChannelId: first }));
+        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, items, peaks, context.modes, complete)));
     }
 
     private Field(interaction: ModalSubmitInteraction, slot: PlaylistSlot): string {
@@ -379,7 +400,7 @@ export default class PeakAskService {
     }
 
     /** Schickt die Karte oder bearbeitet die vorhandene. Gibt zurück, wo sie steht (null: kein Kanal, keine Karte von Teil B, Fehler). */
-    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], pending: boolean, known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
+    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
         try {
             const renderer = await this.Renderer();
             const channel = this.WelcomeChannel(guild, settings, team);
@@ -388,7 +409,7 @@ export default class PeakAskService {
 
             // Logo und Hintergrund als fertige Bilder aus der Galerie des Servers, der Avatar als Adresse von Discords CDN - sonst nichts.
             const images = await this.client.teamService.WelcomeImages(guild, team, settings).catch(() => ({ logo: null, background: null }));
-            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes, pending), background: images.background, guildName: guild.name, date: new Date() };
+            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes), background: images.background, guildName: guild.name, date: new Date() };
             const text = renderer.TeamWelcomeText(data);
             const alt = renderer.TeamWelcomeAlt(data);
             // Dauert das Bild zu lange oder scheitert es, geht der Text ohne Bild raus - die Karte wartet nie auf das Bild.
@@ -409,6 +430,43 @@ export default class PeakAskService {
 
             return known ?? null;
         }
+    }
+
+    /**
+     * Die Karten einer Frage: neue nur mit allowNew (und nur, wenn für die Frage Karten vorgesehen sind), vorhandene werden
+     * bearbeitet. Läuft immer in einem Auftrag der Drossel: der Stand der Frage wird frisch gelesen, eine Karte, die schon
+     * steht, wird nie ein zweites Mal gepostet.
+     */
+    private async PostWelcomes(guild: Guild, settings: ITeamSettings, askId: number, member: GuildMember | undefined, items: { team: ITeam; name: string }[], peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], allowNew: boolean): Promise<void> {
+        const ask = await this.client.teamPeakAsks.Get(askId);
+
+        if (!ask) return;
+
+        const welcomes = { ...ask.welcomes };
+        let changed = false;
+
+        for (const { team, name } of items) {
+            const known = welcomes[String(team.id)];
+
+            if (!known && !(allowNew && ask.cards)) continue;
+
+            const shown = await this.ShowWelcome(guild, settings, team, name, member, peaks, modes, known);
+
+            if (shown && (!known || shown.messageId !== known.messageId)) {
+                welcomes[String(team.id)] = shown;
+                changed = true;
+            }
+        }
+
+        if (changed) await this.client.teamPeakAsks.Save(askId, { welcomes });
+    }
+
+    /** Karten nach Ablauf der Frage oder wenn die Peaks anders vollständig wurden. */
+    private async CardsFor(ask: IPeakAsk, context: IContext): Promise<void> {
+        const member = context.guild.members.cache.get(ask.userId) as GuildMember | undefined;
+        const name = member?.displayName ?? context.entries[0]?.name ?? "";
+
+        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, context.teams.map((team) => ({ team, name })), context.peaks, context.modes, true)));
     }
 
     private async EditWelcome(place: { channelId: string; messageId: string }, payload: MessageEditOptions): Promise<boolean> {

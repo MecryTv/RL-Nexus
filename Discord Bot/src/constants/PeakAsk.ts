@@ -35,6 +35,9 @@ export const PEAK_DM_CLOSED: ReadonlySet<unknown> = new Set([50007, 50278]);
 /** Reihenfolge im Fenster: immer 1v1, 2v2, 3v3. */
 export const PEAK_ORDER: readonly PlaylistSlot[] = ["1v1", "2v2", "3v3"];
 
+/** Modi, die immer Pflicht sind, egal wie gerechnet wird (J-0073: der 1s-Peak). */
+export const PEAK_REQUIRED: readonly PlaylistSlot[] = ["1v1"];
+
 /** Die Fenster-Felder: Discord erlaubt fünf, wir brauchen höchstens drei. */
 export const PEAK_MAX_FIELDS = 3;
 

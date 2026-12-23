@@ -20,6 +20,8 @@ export interface IPeakAsk {
     createdAt: number;
     dmAt: number | null;
     dmFailed: boolean;
+    /** false: für diese Frage kommt keine Willkommenskarte (Migration 070). */
+    cards: boolean;
     remindedAt: number | null;
     doneAt: number | null;
     closedAt: number | null;

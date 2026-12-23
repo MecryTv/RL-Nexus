@@ -85,11 +85,12 @@ const Formula = (formula: string): IMMRSettings => ({ mode: "formula", formula }
 function checkPure(): void {
     console.log("\n  — Modi, Grenzwerte, Schnitt —");
 
-    check("WTSI fragt 2v2 und 3v3", AskedModes({ mode: "wtsi", formula: "{peak1s}" }).join() === "2v2,3v3");
+    check("WTSI fragt 1v1 (Pflicht), 2v2 und 3v3", AskedModes({ mode: "wtsi", formula: "{peak1s}" }).join() === "1v1,2v2,3v3");
     check("Formel: nur die Modi, die darin stehen (1v1 und 3v3)", AskedModes(Formula("{peak1s} + {peak3s}")).join() === "1v1,3v3");
-    check("Formel mit aktuellen Werten: current2s zählt", AskedModes(Formula("{current2s} * 0.5")).join() === "2v2");
+    check("Formel mit aktuellen Werten: current2s zählt, 1v1 ist trotzdem dabei", AskedModes(Formula("{current2s} * 0.5")).join() === "1v1,2v2");
     check("Formel mit allen drei, immer in der Reihenfolge 1v1, 2v2, 3v3", AskedModes(Formula("{peak3s} + {peak2s} + {current1s}")).join() === "1v1,2v2,3v3");
-    check("Formel nur mit {tier}: 3v3", AskedModes(Formula("{tier}")).join() === "3v3");
+    check("Formel nur mit {tier}: 1v1 (Pflicht) und 3v3", AskedModes(Formula("{tier}")).join() === "1v1,3v3");
+    check("Formel nur mit {peak2s}: 1v1 und 2v2", AskedModes(Formula("{peak2s}")).join() === "1v1,2v2");
 
     const value = (text: string): unknown => ParsePeak(text);
 
@@ -265,7 +266,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
 
             if (known) return { ask: structuredClone(known), created: false };
 
-            const made: IPeakAsk = { id: asks.size + 1, guildId, userId, teamIds: [teamId], welcomes: {}, channelId: null, messageId: null, createdAt: now, dmAt: null, dmFailed: false, remindedAt: null, doneAt: null, closedAt: null };
+            const made: IPeakAsk = { id: asks.size + 1, guildId, userId, teamIds: [teamId], welcomes: {}, channelId: null, messageId: null, createdAt: now, dmAt: null, dmFailed: false, cards: true, remindedAt: null, doneAt: null, closedAt: null };
 
             asks.set(made.id, made);
 
@@ -347,12 +348,12 @@ async function checkJoin(): Promise<void> {
 
     check("Team-Rolle bekommen: als Spieler eingetragen, Quelle Rolle gemerkt", entry?.role === "player" && entry.via === "role", JSON.stringify(entry));
     check("Aufgaben-Rolle „Spieler“ geht nach (über den Plan)", world.adds.some((add) => add.id === KAI && add.roles.includes(POSITION)), JSON.stringify(world.adds));
-    check("Genau eine Abfrage-DM mit Knopf, nur Modi der Rechnungsart", dmsTo(world, KAI).length === 1 && Buts(dmsTo(world, KAI)[0].payload).join() === "peak:ask:1" && !Text(dmsTo(world, KAI)[0].payload).includes("1v1"), JSON.stringify(world.sent.map((item) => Text(item.payload))));
-    check("Willkommenskarte sofort im Team-Kanal, Bild dabei, kein Ping", world.posts.length === 1 && world.posts[0].payload.allowedMentions?.parse?.length === 0 && Text(world.posts[0].payload).includes("Peaks ausstehend") && !!(world.posts[0].payload as { files?: unknown[] }).files?.length, JSON.stringify(world.posts));
-    check("Frage gespeichert: DM-Nachricht und Karte gemerkt", world.asks.get(1)?.messageId === "dm1" && world.asks.get(1)?.welcomes["1"]?.messageId === "w1", JSON.stringify(world.asks.get(1)));
+    check("Genau eine Abfrage-DM mit Knopf, 1v1 ist Pflicht und dabei", dmsTo(world, KAI).length === 1 && Buts(dmsTo(world, KAI)[0].payload).join() === "peak:ask:1" && Text(dmsTo(world, KAI)[0].payload).includes("**1v1**"), JSON.stringify(world.sent.map((item) => Text(item.payload))));
+    check("Keine Willkommenskarte, solange Peaks fehlen (J-0073)", world.posts.length === 0 && Object.keys(world.asks.get(1)?.welcomes ?? {}).length === 0, JSON.stringify(world.posts));
+    check("Frage gespeichert: DM-Nachricht gemerkt, noch keine Karte", world.asks.get(1)?.messageId === "dm1" && !world.asks.get(1)?.welcomes["1"], JSON.stringify(world.asks.get(1)));
 
     await Change(world, KAI, [], [ROLE_A]);
-    check("Dieselbe Rolle noch einmal: kein Doppel-Eintrag, keine zweite DM, keine zweite Karte", players(world).filter((player) => player.discordId === KAI).length === 1 && dmsTo(world, KAI).length === 1 && world.posts.length === 1);
+    check("Dieselbe Rolle noch einmal: kein Doppel-Eintrag, keine zweite DM, keine zweite Karte", players(world).filter((player) => player.discordId === KAI).length === 1 && dmsTo(world, KAI).length === 1 && world.posts.length === 0);
 
     const robot = World();
 
@@ -384,7 +385,19 @@ async function checkJoin(): Promise<void> {
     const already = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain")] });
 
     await Change(already, KAI, [], [ROLE_A]);
-    check("Wer schon im Kader ist (andere Aufgabe): kein Eintrag, keine DM", players(already).length === 2 && already.sent.length === 0 && already.posts.length === 0);
+    check("Wer schon im Kader ist (andere Aufgabe), aber ohne Peaks: kein neuer Eintrag, eine DM nach dem Fehlenden, keine Karte", players(already).length === 2 && dmsTo(already, KAI).length === 1 && already.posts.length === 0 && already.asks.get(1)?.cards === false, JSON.stringify({ n: players(already).length, dms: already.sent.length, posts: already.posts.length }));
+    await Change(already, KAI, [], [ROLE_A]);
+    check("Wer schon im Kader ist, noch einmal ausgelöst: keine zweite DM", dmsTo(already, KAI).length === 1);
+
+    const full3 = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": 1200, "2v2": 1400, "3v3": 1500 } })] });
+
+    await Change(full3, KAI, [], [ROLE_A]);
+    check("Wer schon im Kader ist und vollständig: keine DM, keine Karte", full3.sent.length === 0 && full3.posts.length === 0 && full3.asks.size === 0);
+
+    const onlyOne = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+
+    await Change(onlyOne, KAI, [], [ROLE_A]);
+    check("Im Kader, nur 1v1 fehlt: gilt als nicht vollständig, die DM nennt 1v1 (die anderen Werte stehen schon)", dmsTo(onlyOne, KAI).length === 1 && Text(dmsTo(onlyOne, KAI)[0].payload).includes("**1v1**"), JSON.stringify(onlyOne.sent.map((item) => Text(item.payload))));
 
     const second = World();
 
@@ -525,20 +538,25 @@ async function checkFlow(): Promise<void> {
     await stranger.run();
     check("Ein Fremder bekommt kein Fenster", stranger.out.modals.length === 0 && stranger.out.replies.length === 1);
 
-    const bad = Modal(world, 1, KAI, { "2v2": "3001", "3v3": "abc" });
+    const bad = Modal(world, 1, KAI, { "1v1": "1210", "2v2": "3001", "3v3": "abc" });
 
     await bad.run();
     check("Ungültig: Fehlerkarte, nichts gespeichert", bad.replies[0].includes("Nichts gespeichert") && entryOf(world, KAI)!.peaks["2v2"] === null, bad.replies[0]);
 
-    const good = Modal(world, 1, KAI, { "2v2": "1.450", "3v3": "1612" });
+    const no1s = Modal(world, 1, KAI, { "2v2": "1450", "3v3": "1612" });
+
+    await no1s.run();
+    check("(a) Ohne 1v1: Fehlerkarte, nichts gespeichert, Frage nicht erledigt, keine Karte", no1s.replies[0].includes("Nichts gespeichert") && entryOf(world, KAI)!.peaks["2v2"] === null && world.asks.get(1)?.doneAt === null && world.posts.length === 0, no1s.replies[0]);
+
+    const good = Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1.450", "3v3": "1612" });
 
     await good.run();
 
     const saved = entryOf(world, KAI)!;
 
     check("Gültig: Peaks im Eintrag, Karte wird zur Bestätigung mit „deine Angabe“", saved.peaks["2v2"] === 1450 && saved.peaks["3v3"] === 1612 && good.replies[0].includes("Peaks gespeichert") && good.replies[0].includes("Quelle: deine Angabe."), good.replies[0]);
-    check("Willkommenskarte wird bearbeitet statt neu gepostet", world.posts.length === 1 && world.edits.some((edit) => edit.id === "w1" && Text(edit.payload).includes("1450")), JSON.stringify(world.edits));
-    check("Frage ist erledigt", world.asks.get(1)?.doneAt !== null);
+    check("Nach der Eingabe aller Peaks: genau eine Karte mit den Werten", world.posts.length === 1 && Text(world.posts[0].payload).includes("1210/1450/1612") && !!world.asks.get(1)?.welcomes["1"], JSON.stringify(world.posts));
+    check("(a) Mit 1v1: Frage ist erledigt, der Wert steht im Eintrag", world.asks.get(1)?.doneAt !== null && saved.peaks["1v1"] === 1210);
 
     const again = Press(world, "peak:ask:1", KAI);
 
@@ -548,15 +566,17 @@ async function checkFlow(): Promise<void> {
     const edit = Press(world, "peak:edit:1", KAI);
 
     await edit.run();
-    check("„Peaks ändern“ öffnet das Fenster mit den gespeicherten Werten", edit.out.modals.length === 1 && edit.out.modals[0].includes('"value":"1450"'));
+    check("„Peaks ändern“ öffnet das Fenster mit den gespeicherten Werten", edit.out.modals.length === 1 && edit.out.modals[0].includes('"value":"1450"') && edit.out.modals[0].includes('"value":"1210"'));
+    await Modal(world, 1, KAI, { "1v1": "1300", "2v2": "1450", "3v3": "1612" }).run();
+    check("Peaks später ändern: die Karte wird bearbeitet, keine zweite gepostet", world.posts.length === 1 && world.edits.some((item) => item.id === "w1" && Text(item.payload).includes("1300")), JSON.stringify(world.edits));
 
     const limits = World();
 
     await Change(limits, KAI, [], [ROLE_A]);
 
-    for (let index = 0; index < 5; index++) await Modal(limits, 1, KAI, { "2v2": "0", "3v3": "1" }).run();
+    for (let index = 0; index < 5; index++) await Modal(limits, 1, KAI, { "1v1": "1210", "2v2": "0", "3v3": "1" }).run();
 
-    const blocked = Modal(limits, 1, KAI, { "2v2": "1450", "3v3": "1612" });
+    const blocked = Modal(limits, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" });
 
     await blocked.run();
     check("Nach 5 Fehleingaben in 10 Minuten: gesperrt, auch ein gültiger Wert wird nicht gespeichert", blocked.replies[0].includes("viele Versuche") && entryOf(limits, KAI)!.peaks["3v3"] === null, blocked.replies[0]);
@@ -569,13 +589,13 @@ async function checkFlow(): Promise<void> {
     const edges = World();
 
     await Change(edges, KAI, [], [ROLE_A]);
-    await Modal(edges, 1, KAI, { "2v2": "1", "3v3": "3000" }).run();
+    await Modal(edges, 1, KAI, { "1v1": "1210", "2v2": "1", "3v3": "3000" }).run();
     check("Grenzwerte 1 und 3000 werden gespeichert", entryOf(edges, KAI)!.peaks["2v2"] === 1 && entryOf(edges, KAI)!.peaks["3v3"] === 3000);
 
     const reject = World();
 
     await Change(reject, KAI, [], [ROLE_A]);
-    await Modal(reject, 1, KAI, { "2v2": "0", "3v3": "3001" }).run();
+    await Modal(reject, 1, KAI, { "1v1": "1210", "2v2": "0", "3v3": "3001" }).run();
     check("0 und 3001 werden nicht gespeichert", entryOf(reject, KAI)!.peaks["2v2"] === null && entryOf(reject, KAI)!.peaks["3v3"] === null);
 
     const left = World();
@@ -598,13 +618,16 @@ async function checkFlow(): Promise<void> {
     check("Die alte Karte verliert ihren Knopf", remind.edits.some((item) => item.id.endsWith("/dm1") && Buts(item.payload).length === 0), JSON.stringify(remind.edits.map((item) => item.id)));
     await remind.ask.Tick(Date.now() + 10 * 86_400_000);
     check("Höchstens eine Erinnerung", dmsTo(remind, KAI).length === 2);
+    check("(d) Frage abgelaufen ohne Peaks: die Karte kommt einmal, mit offenen Peaks", remind.posts.length === 1 && Text(remind.posts[0].payload).includes("nicht eingetragen/nicht eingetragen/nicht eingetragen"), JSON.stringify(remind.posts.map((post) => Text(post.payload))));
+    await Modal(remind, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
+    check("Danach doch eingetragen: die vorhandene Karte wird bearbeitet, keine zweite", remind.posts.length === 1 && remind.edits.some((item) => item.id === "w1" && Text(item.payload).includes("1210/1450/1612")), JSON.stringify(remind.edits));
 
     const done = World();
 
     await Change(done, KAI, [], [ROLE_A]);
-    await Modal(done, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+    await Modal(done, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     await done.ask.Tick(Date.now() + 4 * 86_400_000);
-    check("Schon eingetragen: keine Erinnerung", dmsTo(done, KAI).length === 1);
+    check("Schon eingetragen: keine Erinnerung, keine zweite Karte", dmsTo(done, KAI).length === 1 && done.posts.length === 1);
 }
 
 /* ----------------------------------------------------------
@@ -620,18 +643,21 @@ async function checkClosed(): Promise<void> {
     check("DMs zu: Eintrag steht, kein Fehler, nichts an den Captain", !!entryOf(world, KAI) && dmsTo(world, CAPTAIN).length === 0 && world.sent.length === 0);
     check("DMs zu: dezenter Hinweis im Team-Kanal ohne Namen und Ping", world.posts.some((post) => Text(post.payload).includes("keine DMs offen") && !Text(post.payload).includes(KAI) && !Text(post.payload).includes("<@") && post.payload.allowedMentions?.parse?.length === 0), JSON.stringify(world.posts.map((post) => Text(post.payload))));
     check("DMs zu: gemerkt", world.asks.get(1)?.dmFailed === true);
+    check("(d) DMs zu: die Karte kommt sofort (mit offenen Peaks) zusammen mit dem Hinweis", world.posts.length === 2 && world.posts.some((post) => Text(post.payload).includes("nicht eingetragen")) && !!world.asks.get(1)?.welcomes["1"], JSON.stringify(world.posts.map((post) => Text(post.payload))));
     await world.ask.Tick(Date.now() + 10 * 86_400_000);
     check("DMs zu: auch später kein zweiter Versuch, keine Erinnerung", world.sent.length === 0);
 
     const noChannel = World({ teamChannel: false });
 
     await Change(noChannel, KAI, [], [ROLE_A]);
+    await Modal(noChannel, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     check("Weder Team-Kanal noch Einstellung: keine Karte, DM geht trotzdem", noChannel.posts.length === 0 && dmsTo(noChannel, KAI).length === 1);
 
     const fallback = World({ teamChannel: false, noChannel: false });
 
     await Change(fallback, KAI, [], [ROLE_A]);
-    check("Kein Team-Kanal, aber „Kanal für Willkommenskarten“: dort steht die Karte", fallback.posts.length === 1 && fallback.posts[0].channelId === CHANNEL);
+    await Modal(fallback, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
+    check("Kein Team-Kanal, aber „Kanal für Willkommenskarten“: dort steht die Karte (nach den Peaks)", fallback.posts.length === 1 && fallback.posts[0].channelId === CHANNEL);
 
     const none = World({ renderer: false });
 
@@ -643,10 +669,15 @@ async function checkClosed(): Promise<void> {
     await Change(formula, KAI, [], [ROLE_A]);
     check("Formel mit 1v1 und 3v3: die DM nennt genau diese", Text(dmsTo(formula, KAI)[0].payload).includes("**1v1**") && Text(dmsTo(formula, KAI)[0].payload).includes("**3v3**") && !Text(dmsTo(formula, KAI)[0].payload).includes("**2v2**"));
 
+    const only3 = World({ mmr: Formula("{peak3s}") });
+
+    await Change(only3, KAI, [], [ROLE_A]);
+    check("Formel nur mit 3v3: 1v1 wird trotzdem gefragt", Text(dmsTo(only3, KAI)[0].payload).includes("**1v1**") && Text(dmsTo(only3, KAI)[0].payload).includes("**3v3**") && !Text(dmsTo(only3, KAI)[0].payload).includes("**2v2**"));
+
     const second = World();
 
     await Change(second, KAI, [], [ROLE_A]);
-    await Modal(second, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+    await Modal(second, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     await Change(second, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
 
     const carried = entryOf(second, KAI, 2)!;
@@ -673,20 +704,23 @@ async function checkReal(): Promise<void> {
 
     const world = World({ real: true, logo: "logo-key" });
 
+    // Geschlossene DMs: die Karte kommt sofort, mit offenen Peaks.
+    world.closed.add(KAI);
     await Change(world, KAI, [], [ROLE_A]);
 
-    const file = (world.posts[0]?.payload as { files?: AttachmentBuilder[] } | undefined)?.files?.[0];
+    const card = world.posts.find((post) => (post.payload as { files?: unknown[] }).files);
+    const file = (card?.payload as { files?: AttachmentBuilder[] } | undefined)?.files?.[0];
     const image = file?.attachment as Buffer | undefined;
     const header = image ? `${image.subarray(0, 4).toString("latin1")}${image.subarray(8, 12).toString("latin1")}` : "";
     const description = file?.description ?? "";
-    const text = Text(world.posts[0]?.payload ?? {});
+    const text = Text(card?.payload ?? {});
 
-    check("Echter Renderer: ein WebP entsteht (ausstehende Peaks, ungefragter 1v1, Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
-    check("Alt-Text und Begleittext enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /ausstehend/.test(description) && /1v1 nicht gefragt/.test(description), `${description} | ${text}`);
+    check("Echter Renderer: ein WebP entsteht (offene Peaks, Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
+    check("Alt-Text und Begleittext enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /nicht eingetragen/.test(description), `${description} | ${text}`);
 
-    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
 
-    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: AttachmentBuilder[] } | undefined;
+    const edited = world.edits.find((edit) => edit.id === world.asks.get(1)?.welcomes["1"]?.messageId)?.payload as { files?: AttachmentBuilder[] } | undefined;
     const again = edited?.files?.[0];
 
     check("Nach der Eingabe: neues WebP, Alt-Text nennt die Werte, kein „null“", (again?.attachment as Buffer | undefined)?.subarray(8, 12).toString("latin1") === "WEBP" && /1\.450/.test(again?.description ?? "") && !/null|undefined/i.test(again?.description ?? ""), again?.description ?? "");
@@ -697,25 +731,30 @@ async function checkCard(): Promise<void> {
 
     const world = World();
 
+    // Geschlossene DMs: die Karte kommt sofort, mit offenen Peaks.
+    world.closed.add(KAI);
     await Change(world, KAI, [], [ROLE_A]);
+    world.closed.delete(KAI);
+
     const first = world.rendered[0];
-    check("Vor der Eingabe: gefragte Modi „ausstehend“, 1v1 bei WTSI „nicht gefragt“", first?.peaks["2v2"] === "ausstehend" && first.peaks["3v3"] === "ausstehend" && first.peaks["1v1"] === "nicht gefragt", JSON.stringify(first?.peaks));
+    check("Karte mit offenen Peaks: alle drei (1v1 ist Pflicht) „nicht eingetragen“", first?.peaks["1v1"] === "nicht eingetragen" && first.peaks["2v2"] === "nicht eingetragen" && first.peaks["3v3"] === "nicht eingetragen", JSON.stringify(first?.peaks));
     check("Avatar nur als CDN-Adresse oder gar nicht, Logo nur als Buffer oder null, Name statt ID", (first.avatar === null || (typeof first.avatar === "string" && first.avatar.startsWith("https://cdn.discordapp.com/"))) && (first.logo === null || Buffer.isBuffer(first.logo)) && first.playerName.startsWith("Spieler") && first.guildName === "RL Nexus", JSON.stringify({ ...first, logo: undefined }));
 
-    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "3000" }).run();
+    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
     const last = world.rendered.at(-1)!;
-    check("Nach der Eingabe: Zahlen an der Karte, ungefragter 1v1 bleibt „nicht gefragt“", last.peaks["2v2"] === 1450 && last.peaks["3v3"] === 3000 && last.peaks["1v1"] === "nicht gefragt", JSON.stringify(last.peaks));
+    check("Nach der Eingabe: Zahlen an der Karte, auch 1v1", last.peaks["2v2"] === 1450 && last.peaks["3v3"] === 3000 && last.peaks["1v1"] === 1210, JSON.stringify(last.peaks));
 
     const over = World();
 
     over.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": 9999, "2v2": 3001, "3v3": 0 } }));
 
     await Change(over, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
-    await Modal(over, 1, LEA, { "2v2": "3001", "3v3": "3000" }).run();
+    await Modal(over, 1, LEA, { "1v1": "1210", "2v2": "3001", "3v3": "3000" }).run();
     check("Werte über 3000 oder unter 1 gehen nie an die Karte und nie in den Kader", over.rendered.every((data) => Object.values(data.peaks).every((value) => typeof value === "string" || (value >= 1 && value <= 3000))) && !over.store.get(1)!.players.some((player) => player.peaks["2v2"] === 3001), JSON.stringify(over.rendered.map((data) => data.peaks)));
 
-    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: { name?: string }[]; attachments?: unknown[] } | undefined;
-    check("Anhang heißt willkommen.webp, beim Bearbeiten wird der alte ersetzt", (world.posts[0].payload as { files?: { name?: string }[] }).files?.[0]?.name === "willkommen.webp" && edited?.files?.[0]?.name === "willkommen.webp" && Array.isArray(edited?.attachments));
+    const cardId = world.asks.get(1)?.welcomes["1"]?.messageId;
+    const edited = world.edits.find((edit) => edit.id === cardId)?.payload as { files?: { name?: string }[]; attachments?: unknown[] } | undefined;
+    check("Anhang heißt willkommen.webp, beim Bearbeiten wird der alte ersetzt", (world.posts.find((post) => `w${world.posts.indexOf(post) + 1}` === cardId)!.payload as { files?: { name?: string }[] }).files?.[0]?.name === "willkommen.webp" && edited?.files?.[0]?.name === "willkommen.webp" && Array.isArray(edited?.attachments));
 }
 
 /** SetPeaks läuft in der Rollen-Schlange: ein gleichzeitiger Eintrag geht nicht verloren, die gelesenen Objekte bleiben unberührt. */
@@ -865,6 +904,9 @@ async function checkThrottle(): Promise<void> {
 
     const ids = ["400000000000000011", "400000000000000012", "400000000000000013", "400000000000000014"];
 
+    // Geschlossene DMs: jede Karte kommt sofort.
+    for (const id of ids) world.closed.add(id);
+
     await Promise.all(ids.map((id) => Change(world, id, [], [ROLE_A])));
 
     check("Massen-Vergabe: alle Karten werden gerendert, nie zwei gleichzeitig", real.length === ids.length && !parallel, `${real.length} ${parallel}`);
@@ -914,12 +956,12 @@ async function checkBlind(): Promise<void> {
     const lines = await Logged(() => Blind(world, KAI, [ROLE_A]));
 
     check("before.partial: als Spieler eingetragen", !!entryOf(world, KAI) && entryOf(world, KAI)?.via === "role");
-    check("before.partial: genau eine DM und eine Karte", dmsTo(world, KAI).length === 1 && world.posts.length === 1, `${dmsTo(world, KAI).length} ${world.posts.length}`);
+    check("before.partial: genau eine DM, keine Karte vor den Peaks", dmsTo(world, KAI).length === 1 && world.posts.length === 0, `${dmsTo(world, KAI).length} ${world.posts.length}`);
     check("before.partial: Info-Zeile im Log", lines.info.some((line) => line.includes("ohne Vorher-Stand") && line.includes(KAI)), JSON.stringify(lines));
 
     await Blind(world, KAI, [ROLE_A], "null");
     await Blind(world, KAI, [ROLE_A]);
-    check("Wiederholung (Available, zweites Update): keine zweite DM, kein zweiter Eintrag", dmsTo(world, KAI).length === 1 && players(world).filter((player) => player.discordId === KAI).length === 1 && world.posts.length === 1);
+    check("Wiederholung (Available, zweites Update): keine zweite DM, kein zweiter Eintrag", dmsTo(world, KAI).length === 1 && players(world).filter((player) => player.discordId === KAI).length === 1 && world.posts.length === 0);
 
     const available = World();
 
@@ -929,7 +971,10 @@ async function checkBlind(): Promise<void> {
     const known = World();
 
     await Blind(known, CAPTAIN, [ROLE_A]);
-    check("Schon im Kader: nichts geändert, keine DM", players(known).length === 1 && known.sent.length === 0 && known.posts.length === 0);
+    check("Schon im Kader, ohne Peaks: kein neuer Eintrag, eine DM nach dem Fehlenden, keine Karte", players(known).length === 1 && dmsTo(known, CAPTAIN).length === 1 && known.posts.length === 0);
+
+    await Blind(known, CAPTAIN, [ROLE_A], "null");
+    check("Schon im Kader, wiederholt (Available): keine zweite DM", dmsTo(known, CAPTAIN).length === 1);
 
     const other = World();
 
@@ -964,10 +1009,10 @@ async function checkBlind(): Promise<void> {
 
     check("Kader voll ohne Vorher-Stand: nicht eingetragen, Warnung", !entryOf(full, KAI) && fullLines.warn.some((line) => line.includes("Kader voll")), JSON.stringify(fullLines.warn));
 
-    const done = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": 1600 } })] });
+    const done = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": 1200, "2v2": 1450, "3v3": 1600 } })] });
 
     await Blind(done, KAI, [ROLE_A]);
-    check("Peaks vollständig, schon im Kader: keine DM", done.sent.length === 0);
+    check("Peaks vollständig, schon im Kader: keine DM, keine Karte", done.sent.length === 0 && done.posts.length === 0);
 }
 
 async function checkDmErrors(): Promise<void> {
@@ -1093,6 +1138,107 @@ async function checkTraceLog(): Promise<void> {
     check("Speicher bleibt klein (höchstens maxKeys Schlüssel)", (small as unknown as { seen: Map<string, number> }).seen.size <= 3);
 }
 
+/* ----------------------------------------------------------
+   J-0073: 1s-Pflicht und Karte erst nach den Peaks
+   ---------------------------------------------------------- */
+const FULL_PEAKS = { "1v1": 1210, "2v2": 1450, "3v3": 1612 };
+const cardsIn = (world: IWorld) => world.posts.filter((post) => (post.payload as { files?: unknown[] }).files?.length);
+
+async function checkCards(): Promise<void> {
+    console.log("\n  — 1s Pflicht, Karte erst nach den Peaks —");
+
+    // (b) Eintragen per Rolle: keine Karte, bis alle Peaks da sind - dann genau eine.
+    const flow = World();
+
+    await Change(flow, KAI, [], [ROLE_A]);
+    check("(b) Nach dem Eintragen per Rolle: DM, aber keine Karte", dmsTo(flow, KAI).length === 1 && cardsIn(flow).length === 0);
+    await Modal(flow, 1, KAI, { "1v1": "", "2v2": "1450", "3v3": "1612" }).run();
+    check("(b) Nur 2v2 und 3v3 ohne 1v1: weiter keine Karte, Frage offen", cardsIn(flow).length === 0 && flow.asks.get(1)?.doneAt === null);
+    await Modal(flow, 1, KAI, FULL_PEAKS_INPUT).run();
+    check("(b) Nach allen Peaks: genau eine Karte, Frage erledigt", cardsIn(flow).length === 1 && flow.asks.get(1)?.doneAt !== null && Object.keys(flow.asks.get(1)!.welcomes).join() === "1");
+    await Modal(flow, 1, KAI, FULL_PEAKS_INPUT).run();
+    await Change(flow, KAI, [], [ROLE_A]);
+    await Blind(flow, KAI, [ROLE_A], "null");
+    check("(e) Wiederholte Eingabe und Auslösung: keine zweite Karte, keine zweite DM", cardsIn(flow).length === 1 && dmsTo(flow, KAI).length === 1, `${cardsIn(flow).length} ${dmsTo(flow, KAI).length}`);
+
+    // Rolle weg und wieder da (erneute Vergabe): weder zweite Karte noch zweite DM.
+    await Change(flow, KAI, [ROLE_A], []);
+    await Change(flow, KAI, [], [ROLE_A]);
+    check("(e) Rolle weg und wieder da: keine zweite Karte, keine zweite DM", cardsIn(flow).length === 1 && dmsTo(flow, KAI).length === 1, `${cardsIn(flow).length} ${dmsTo(flow, KAI).length}`);
+
+    // (c) Peaks schon vollständig (aus einem anderen Team): Karte sofort, keine DM.
+    const complete = World();
+
+    complete.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
+    await Change(complete, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    check("(c) Peaks schon vollständig: die Karte kommt sofort, keine DM", cardsIn(complete).length === 1 && complete.sent.length === 0 && Text(cardsIn(complete)[0].payload).includes("1210/1450/1612"), JSON.stringify(complete.posts.map((post) => Text(post.payload))));
+    check("(c) Frage gleich erledigt", complete.asks.get(1)?.doneAt !== null);
+    await Change(complete, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Blind(complete, LEA, [ROLE_A, ROLE_B], "null");
+    check("(e) (c) wiederholt: weiter eine Karte, keine DM", cardsIn(complete).length === 1 && complete.sent.length === 0, String(cardsIn(complete).length));
+
+    // 2v2 und 3v3 da, 1v1 fehlt: gilt als unvollständig, gefragt wird.
+    const missing = World();
+
+    missing.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": 1612 } }));
+    await Change(missing, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    check("Nur 1v1 fehlt: DM, die Frage ist offen, noch keine Karte", dmsTo(missing, LEA).length === 1 && cardsIn(missing).length === 0 && missing.asks.get(1)?.doneAt === null);
+    await Modal(missing, 1, LEA, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
+    check("Nur 1v1 fehlt, dann eingetragen: erledigt, 1v1 gespeichert, eine Karte", missing.asks.get(1)?.doneAt !== null && entryOf(missing, LEA)?.peaks["1v1"] === 1210 && cardsIn(missing).length === 1);
+
+    // (d) DMs zu: Karte sofort mit Hinweis, beim zweiten Auslösen nicht noch einmal.
+    const closed = World();
+
+    closed.closed.add(KAI);
+    await Change(closed, KAI, [], [ROLE_A]);
+    await Change(closed, KAI, [ROLE_A], []);
+    await Change(closed, KAI, [], [ROLE_A]);
+    await closed.ask.Tick(Date.now() + 10 * 86_400_000);
+    check("(d) DMs zu: genau eine Karte, auch nach erneuter Vergabe und Tick", cardsIn(closed).length === 1, String(cardsIn(closed).length));
+
+    // (e) Wettlauf: zwei Auslösungen gleichzeitig, mit und ohne Vorher-Stand.
+    const race = World();
+
+    race.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
+    await Promise.all([Change(race, LEA, [ROLE_B], [ROLE_B, ROLE_A]), Blind(race, LEA, [ROLE_A, ROLE_B], "null")]);
+    check("(e) Update und Available gleichzeitig (Peaks vollständig): eine Karte je Team, keine DM", cardsIn(race).length === 1 && race.sent.length === 0, String(cardsIn(race).length));
+
+    // (e) Eingabe und neue Rolle gleichzeitig: je Team eine Karte.
+    const mixed = World();
+
+    mixed.store.get(2)!.channels.textIds = [CHANNEL];
+    await Change(mixed, KAI, [], [ROLE_A]);
+    await Promise.all([Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Change(mixed, KAI, [ROLE_A], [ROLE_A, ROLE_B])]);
+    check("(e) Eingabe doppelt und zweites Team gleichzeitig: je Team höchstens eine Karte", Object.keys(mixed.asks.get(1)!.welcomes).sort().join() === "1,2" && cardsIn(mixed).length === 2, `${cardsIn(mixed).length} ${JSON.stringify(mixed.asks.get(1)!.welcomes)}`);
+
+    // Abgelaufen ohne Eingabe: Karte mit offenen Peaks, nur einmal (Tick zweimal).
+    const expired = World();
+
+    await Change(expired, KAI, [], [ROLE_A]);
+    await expired.ask.Tick(Date.now() + 4 * 86_400_000);
+    await expired.ask.Tick(Date.now() + 5 * 86_400_000);
+    check("(d) Frage abgelaufen: eine Karte mit offenen Peaks, der zweite Tick postet nichts", cardsIn(expired).length === 1 && Text(cardsIn(expired)[0].payload).includes("nicht eingetragen"), String(cardsIn(expired).length));
+
+    // Wer schon im Kader stand: Antwort auf die DM löst keine nachträgliche Karte aus.
+    const known = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+
+    await Change(known, KAI, [], [ROLE_A]);
+    await Modal(known, 1, KAI, FULL_PEAKS_INPUT).run();
+    check("Schon im Kader, nur 1v1 gefragt und eingetragen: erledigt, aber keine nachträgliche Karte", known.asks.get(1)?.doneAt !== null && entryOf(known, KAI)?.peaks["1v1"] === 1210 && cardsIn(known).length === 0);
+    await known.ask.Tick(Date.now() + 5 * 86_400_000);
+    check("Schon im Kader: auch nach 3 Tagen keine Karte", cardsIn(known).length === 0);
+
+    // Peaks per Dashboard nachgetragen, bevor jemand antwortet: Tick erledigt die Frage und die Karte kommt.
+    const dashboard = World();
+
+    await Change(dashboard, KAI, [], [ROLE_A]);
+    Object.assign(entryOf(dashboard, KAI)!.peaks, FULL_PEAKS);
+    await dashboard.ask.Tick(Date.now() + 4 * 86_400_000);
+    check("Peaks anders vollständig geworden: Tick erledigt die Frage, eine Karte, keine Erinnerung", cardsIn(dashboard).length === 1 && dashboard.asks.get(1)?.doneAt !== null && dmsTo(dashboard, KAI).length === 1);
+}
+
+const FULL_PEAKS_INPUT = { "1v1": "1210", "2v2": "1450", "3v3": "1612" };
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -1105,6 +1251,7 @@ async function main(): Promise<void> {
     await checkFlow();
     await checkClosed();
     await checkCard();
+    await checkCards();
     await checkReal();
     await checkRace();
     await checkThrottle();

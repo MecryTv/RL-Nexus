@@ -1876,6 +1876,7 @@ export default class TeamService {
         for (const team of joined) this.joining.set(this.RoleKey(guild.id, after.id, team.roleId!), Date.now() + 5 * 60_000);
 
         const results: { team: ITeam; entry: ITeamPlayer }[] = [];
+        const present: { team: ITeam; entry: ITeamPlayer }[] = [];
         const full: { max: number; team: ITeam }[] = [];
         const gone: ITeam[] = [];
 
@@ -1885,7 +1886,10 @@ export default class TeamService {
                     const result = await this.JoinByRole(guild, after, team.id);
 
                     if (!result) this.trace.Write("debug", `gone:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} nicht eingetragen (Schalter aus, Team ohne Rolle oder Rolle schon wieder weg)`);
-                    if (result?.kind === "known") this.trace.Write("debug", `known:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} steht schon im Kader, nichts zu tun`);
+                    if (result?.kind === "known") {
+                        this.trace.Write("debug", `known:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} steht schon im Kader, kein neuer Eintrag`);
+                        present.push({ team: result.team, entry: result.entry });
+                    }
                     if (result?.kind === "joined") results.push({ team: result.team, entry: result.entry });
                     if (result?.kind === "full") full.push({ max: result.max, team: result.team });
                 }
@@ -1899,19 +1903,24 @@ export default class TeamService {
         // Die Nachrichten gehen außerhalb der Schlange raus: eine DM oder ein Bild darf das Vergeben der Rollen nicht aufhalten.
         for (const entry of full) await this.client.peakAskService.Full(guild, entry.team, entry.max).catch(() => undefined);
 
+        // Wer schon im Kader stand und noch nicht alle Pflicht-Peaks hat, wird bei dieser Auslösung nach dem Fehlenden gefragt (ohne Karte).
         if (results.length) await this.client.peakAskService.Joined(guild, after, results).catch((error) => logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`));
+        else if (present.length) await this.client.peakAskService.Joined(guild, after, present, true).catch((error) => logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`));
         if (gone.length) await this.client.peakAskService.Left(guild, after.id, gone).catch(() => undefined);
     }
 
     /** Trägt jemanden als Spieler ein. Gibt es ihn dort schon, oder ist der Kader voll, ändert sich nichts. */
-    private async JoinByRole(guild: Guild, member: GuildMember, teamId: number): Promise<{ kind: "joined"; team: ITeam; entry: ITeamPlayer } | { kind: "full"; team: ITeam; max: number } | { kind: "known" } | null> {
+    private async JoinByRole(guild: Guild, member: GuildMember, teamId: number): Promise<{ kind: "joined"; team: ITeam; entry: ITeamPlayer } | { kind: "full"; team: ITeam; max: number } | { kind: "known"; team: ITeam; entry: ITeamPlayer } | null> {
         const [teams, settings] = await Promise.all([this.Teams(guild.id), this.Settings(guild.id)]);
         const team = teams.find((entry) => entry.id === teamId);
 
         if (!settings.join.enabled || !team || !team.roleId) return null;
         // Die Rolle ist inzwischen wieder weg: nichts zu tun.
         if (!member.roles.cache.has(team.roleId)) return null;
-        if (team.players.some((player) => player.discordId === member.id)) return { kind: "known" };
+        const present = team.players.find((player) => player.discordId === member.id);
+
+        // Steht schon im Kader: Peaks der Person aus allen ihren Einträgen, damit nur gefragt wird, was wirklich fehlt (J-0073).
+        if (present) return { kind: "known", team, entry: { ...present, peaks: PeaksOf(teams.flatMap((entry) => entry.players.filter((player) => player.discordId === member.id))) } };
 
         const max = ModuleValue("teams", "maxPlayers", guild.id);
 

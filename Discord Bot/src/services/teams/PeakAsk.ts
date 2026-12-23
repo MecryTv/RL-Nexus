@@ -1,4 +1,4 @@
-import { PEAK_MAX, PEAK_MIN, PEAK_ORDER } from "../../constants/PeakAsk";
+import { PEAK_MAX, PEAK_MIN, PEAK_ORDER, PEAK_REQUIRED } from "../../constants/PeakAsk";
 import { UsedSlots } from "../../constants/Teams";
 import { IPeakParsed } from "../../interfaces/services/teams/IPeakAsk";
 import { IMMRSettings, ITeamPlayer, PlaylistSlot } from "../../interfaces/services/teams/ITeams";
@@ -11,11 +11,11 @@ export function Fmt(value: number): string {
 }
 
 /**
- * Nach welchen Modi gefragt wird: bei WTSI 2v2 und 3v3, bei einer eigenen Rechnung die,
+ * Nach welchen Modi gefragt wird: immer 1v1 (Pflicht, J-0073), dazu bei WTSI 2v2 und 3v3, bei einer eigenen Rechnung die,
  * deren {peakNs} oder {currentNs} darin stehen (UsedSlots). Immer in der Reihenfolge 1v1, 2v2, 3v3.
  */
 export function AskedModes(mmr: IMMRSettings): PlaylistSlot[] {
-    const used = new Set(UsedSlots(mmr));
+    const used = new Set<PlaylistSlot>([...UsedSlots(mmr), ...PEAK_REQUIRED]);
 
     return PEAK_ORDER.filter((slot) => used.has(slot));
 }

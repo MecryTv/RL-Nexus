@@ -55,7 +55,7 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
         card.title(title, Server(input.server))
             .text(`Du bist jetzt als Spieler im Kader${input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : ""}. Trag deine Peak Ranks ein, damit der Kader stimmt:`)
             .list(input.modes.map((slot) => `**${slot}**: deine höchste MMR, z. B. ${Fmt(1450)}`))
-            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Danach steht deine Willkommenskarte im Teamkanal. Ändern kannst du die Werte später mit „Peaks ändern“.`);
+            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Deine Willkommenskarte steht im Teamkanal, sobald alle Peaks eingetragen sind. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     }
 
     if (input.withButton !== false) card.buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });

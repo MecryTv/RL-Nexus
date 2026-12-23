@@ -962,10 +962,10 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     function neededPeaks(): Slot[] {
         const mmr = data!.settings.mmr;
 
-        // WTSI rechnet mit 2v2 und 3v3; eine eigene Formel mit dem, was darin steht.
-        if (mmr.mode === "wtsi") return ["2v2", "3v3"];
+        // 1v1 ist immer Pflicht (Peak-DM, J-0073). WTSI rechnet mit 2v2 und 3v3; eine eigene Formel mit dem, was darin steht.
+        if (mmr.mode === "wtsi") return ["1v1", "2v2", "3v3"];
 
-        return data!.playlists.filter((slot) => mmr.formula.includes(`{peak${slot[0]}s}`));
+        return data!.playlists.filter((slot) => slot === "1v1" || mmr.formula.includes(`{peak${slot[0]}s}`));
     }
 
     /**
