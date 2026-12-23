@@ -23,6 +23,9 @@ import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
 import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
+import GuildThrottle from "../utils/guildthrottle";
+import { SafeText } from "../utils/safetext";
+import { GoneReply, TeamList } from "../builder/PeakAskView";
 
 let failures = 0;
 
@@ -287,6 +290,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     team.Settings = async () => structuredClone(settings);
     client.teamService = team;
     client.peakAskService = new PeakAskService(client);
+    client.peakAskService.throttle.gapMs = 0;
 
     const rendered: ITeamWelcomeData[] = [];
     const renderer: IWelcomeRenderer = {
@@ -755,11 +759,118 @@ async function checkRace(): Promise<void> {
     check("Scheitert das Speichern, kommt der Fehler beim Aufrufer an", await bad.team.SetPeaks(bad.guild as never, KAI, { "3v3": 1500 }).then(() => false, () => true));
 }
 
+/** Wie ein Name in der Nachricht aussieht, wenn Discord ihn anzeigt (unsichtbare Zeichen weg, Backslash-Escapes aufgelöst). */
+function Shown(text: string): string {
+    return text.replace(/\u200b/g, "").replace(/\\(.)/g, "$1");
+}
+
+function checkSafeText(): void {
+    console.log("\n  — Namen: keine Links, keine Erwähnungen —");
+
+    const evil = ["[x](https://evil.example)", "<@123>", "<#123>", "<@&123>", "@everyone", "@here"];
+
+    for (const name of evil) {
+        const safe = SafeText(name);
+        const dm = JSON.stringify(AskDm({ askId: 1, teams: [name], server: name, modes: ["2v2"] }));
+        const gone = JSON.stringify(GoneReply(name));
+        const list = TeamList([name, name]);
+        const clean = (text: string): boolean => !/<[@#]/.test(text) && !/@(everyone|here)/.test(text) && !/(?<!\\)\[x\]\(/.test(text) && !/https?:\/\//.test(text);
+
+        check(`Name ${name}: SafeText entschärft`, clean(safe) && Shown(safe).length >= name.length, safe);
+        check(`Name ${name}: DM, „nicht mehr im Team“ und Liste entschärft`, clean(dm) && clean(gone) && clean(list), dm.slice(0, 200));
+    }
+
+    check("Zeilenumbrüche im Namen werden zu Leerzeichen", !SafeText("a\n# b").includes("\n"));
+    check("Normale Namen bleiben lesbar", SafeText("Team Alpha 7") === "Team Alpha 7" && SafeText("Ünï Cödé") === "Ünï Cödé");
+    check("Jede Nachricht trägt allowedMentions parse: []", JSON.stringify(AskDm({ askId: 1, teams: ["x"], server: "s", modes: ["2v2"] }).allowedMentions) === '{"parse":[]}');
+}
+
+async function checkThrottle(): Promise<void> {
+    console.log("\n  — Drossel je Server —");
+
+    const throttle = new GuildThrottle(5, 3);
+    const order: string[] = [];
+    let running = 0;
+    let overlap = false;
+    const job = (name: string) => async (): Promise<void> => {
+        if (name !== "x") running++;
+        overlap ||= running > 1;
+        order.push(`${name}+`);
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        order.push(`${name}-`);
+        if (name !== "x") running--;
+    };
+
+    // Vier Aufträge: einer läuft, drei warten (Obergrenze 3) - der fünfte hat keinen Platz.
+    const first = [throttle.Run("g1", job("a")), throttle.Run("g1", job("b")), throttle.Run("g1", job("c"))];
+    const other = throttle.Run("g2", job("x"));
+    const refused = await throttle.Run("g1", job("d"));
+    const results = await Promise.all([...first, other]);
+
+    check("Aufträge eines Servers laufen nacheinander, in der Reihenfolge", !overlap && order.filter((entry) => /^[abc]/.test(entry)).join(",") === "a+,a-,b+,b-,c+,c-", order.join(","));
+    check("Ist die Schlange voll, wird der Auftrag nicht angenommen und läuft nie", refused === false && !order.includes("d+") && results.every((ok) => ok));
+    check("Ein anderer Server wird dadurch nicht aufgehalten oder gesperrt", order.includes("x-"));
+    check("Danach ist die Schlange leer und nimmt wieder an", throttle.Pending("g1") === 0 && (await throttle.Run("g1", job("e"))) === true && order.includes("e-"));
+
+    const failing = new GuildThrottle(0, 3);
+    const seen: string[] = [];
+
+    await failing.Run("g", async () => { throw new Error("kaputt"); });
+    await failing.Run("g", async () => void seen.push("danach"));
+
+    check("Ein Fehler im Auftrag stoppt die Schlange nicht", seen[0] === "danach" && failing.Pending("g") === 0);
+
+    // Mit gesteuertem Tor statt Wartezeit: der zweite Auftrag beginnt erst, wenn der erste durch ist.
+    const gated = new GuildThrottle(0, 5);
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const log: string[] = [];
+    const one = gated.Run("g", async () => { log.push("1 start"); await gate; log.push("1 ende"); });
+    const two = gated.Run("g", async () => void log.push("2 start"));
+
+    await new Promise((resolve) => setImmediate(resolve));
+    const beforeOpen = log.join(",");
+    open();
+    await Promise.all([one, two]);
+
+    check("Auftrag 2 wartet auf das Ende von Auftrag 1", beforeOpen === "1 start" && log.join(",") === "1 start,1 ende,2 start", log.join(","));
+
+    // Massen-Vergabe im Dienst: viele Personen auf einmal - alle im Kader, aber die Nachrichten nacheinander.
+    const world = World();
+    const times: number[] = [];
+    const real = world.rendered;
+    let active = 0;
+    let parallel = false;
+
+    world.ask.throttle.gapMs = 0;
+    world.ask.Renderer = async () => ({
+        RenderTeamWelcomeCard: async (data: ITeamWelcomeData) => { active++; parallel ||= active > 1; times.push(Date.now()); await new Promise((resolve) => setTimeout(resolve, 2)); active--; real.push(data); return Buffer.from("webp"); },
+        TeamWelcomeAlt: () => "alt",
+        TeamWelcomeText: () => "text",
+    });
+
+    const ids = ["400000000000000011", "400000000000000012", "400000000000000013", "400000000000000014"];
+
+    await Promise.all(ids.map((id) => Change(world, id, [], [ROLE_A])));
+
+    check("Massen-Vergabe: alle Karten werden gerendert, nie zwei gleichzeitig", real.length === ids.length && !parallel, `${real.length} ${parallel}`);
+    check("Massen-Vergabe: höchstens eine DM je Person", ids.every((id) => world.sent.filter((entry) => entry.to === id).length <= 1));
+
+    // Doppelte Auslösung für dieselbe Person: eine DM.
+    const twice = World();
+
+    twice.ask.throttle.gapMs = 0;
+    await Promise.all([Change(twice, KAI, [], [ROLE_A]), Change(twice, KAI, [], [ROLE_A])]);
+
+    check("Doppelte Auslösung: keine zweite DM", twice.sent.filter((entry) => entry.to === KAI).length === 1, String(twice.sent.length));
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
     checkPure();
     checkViews();
+    checkSafeText();
     await checkJoin();
     await checkLeave();
     await checkSync();
@@ -768,6 +879,7 @@ async function main(): Promise<void> {
     await checkCard();
     await checkReal();
     await checkRace();
+    await checkThrottle();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

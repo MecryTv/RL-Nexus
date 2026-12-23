@@ -1438,7 +1438,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             "Bekommt jemand die Rolle eines Teams, trägt der Bot ihn als Spieler ein und fragt per DM nach seinen Peak Ranks. Verliert er die Rolle, geht der Eintrag wieder (nur, wenn er so entstand oder „Spieler“ ist).",
             row(
                 "Team-Rolle trägt in den Kader ein",
-                "Aus: Rollen von Hand ändern den Kader nicht",
+                "Aus: Rollen von Hand ändern den Kader nicht. Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.",
                 el("label", "snitem__switch", toggle(draft.join.enabled, "Team-Rolle trägt in den Kader ein", (on) => {
                     draft.join.enabled = on;
                     state.textContent = on ? "an" : "aus";

@@ -1,8 +1,8 @@
 import path from "path";
 import { Image, SKRSContext2D, createCanvas, loadImage } from "@napi-rs/canvas";
-import { escapeMarkdown } from "discord.js";
 import { RegisterFonts } from "./RankCard";
 import { Alpha, Caps, Cover, Fit, Logo, Round } from "./CardKit";
+import { SafeText } from "../utils/safetext";
 import { RankIconFile } from "../constants/RankCard";
 import { GALLERY_ROOT } from "../constants/Gallery";
 import { RANK_MODES, RankFromMMR, RankMode } from "../constants/RankTable";
@@ -88,7 +88,7 @@ export function TeamWelcomeAlt(data: ITeamWelcomeData): string {
 export function TeamWelcomeText(data: ITeamWelcomeData): string {
     const team = data.teamName.length > 40 ? `${data.teamName.slice(0, 39)}…` : data.teamName;
 
-    return `Willkommen im Team **${escapeMarkdown(team)}**, ${escapeMarkdown(data.playerName)}.`;
+    return `Willkommen im Team **${SafeText(team)}**, ${SafeText(data.playerName)}.`;
 }
 
 function Timed<T>(promise: Promise<T>): Promise<T | null> {

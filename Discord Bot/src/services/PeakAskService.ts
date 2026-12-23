@@ -8,6 +8,7 @@ import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
 import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
 import { AskedModes, Complete, ParsePeaks, PeaksOf } from "./teams/PeakAsk";
 import logger from "../utils/logger";
+import GuildThrottle from "../utils/guildthrottle";
 
 /** Länger als das darf das Rendern der Willkommenskarte nicht dauern (K9): dann geht der Text ohne Bild raus. */
 const RENDER_TIMEOUT_MS = 3000;
@@ -67,6 +68,8 @@ export default class PeakAskService {
     /** Zuletzt eingegebene Werte nach einem Fehler, für das Vorbelegen. */
     private readonly lastInput = new Map<number, Partial<Record<PlaylistSlot, string>>>();
     private readonly fullNoted = new Map<number, number>();
+    /** DMs und Willkommenskarten je Server nacheinander, mit Pause und Obergrenze. */
+    readonly throttle = new GuildThrottle();
     /** Die Karte aus builder/TeamWelcomeCard.ts. Die Prüfung ersetzt das Zeichnen durch eine Attrappe. */
     Renderer: () => Promise<IWelcomeRenderer | null> = async () => ({ RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText });
 
@@ -91,25 +94,39 @@ export default class PeakAskService {
         await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null });
         ask = { ...ask, teamIds, closedAt: null };
 
-        const needDm = !complete && (ask.dmAt === null || ((ask.doneAt !== null || ask.closedAt !== null) && now - (ask.dmAt ?? 0) >= PEAK_DM_GAP_MS));
+        const needsDm = (current: IPeakAsk): boolean => !complete && (current.dmAt === null || ((current.doneAt !== null || current.closedAt !== null) && now - (current.dmAt ?? 0) >= PEAK_DM_GAP_MS));
 
         if (complete && ask.doneAt === null) {
             await this.client.teamPeakAsks.Save(ask.id, { doneAt: now });
             ask = { ...ask, doneAt: now };
         }
 
-        const welcomes = { ...ask.welcomes };
+        // DM und Karte gehen über die Drossel des Servers (eine Welle von Rollen soll keine Welle von Nachrichten werden).
+        // Die Einträge im Kader sind da längst gespeichert. Die Sperre „eine Frage je Person“ gilt erst im Auftrag, mit frischem Stand.
+        const askId = ask.id;
+        const teams = results.map((result) => result.team);
 
-        for (const { team, entry } of results) {
-            const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, member, peaks, modes, !complete, welcomes[String(team.id)]);
+        await this.throttle.Run(guild.id, async () => {
+            const fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
+            const welcomes = { ...fresh.welcomes };
+            const send = needsDm(fresh);
 
-            if (shown) welcomes[String(team.id)] = shown;
-        }
+            for (const { team, entry } of results) {
+                const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, member, peaks, modes, !complete, welcomes[String(team.id)]);
 
-        await this.client.teamPeakAsks.Save(ask.id, { welcomes });
-        ask = { ...ask, welcomes };
+                if (shown) welcomes[String(team.id)] = shown;
+            }
 
-        if (needDm) await this.Ask(guild, member, ask, results.map((result) => result.team), modes, settings);
+            await this.client.teamPeakAsks.Save(askId, { welcomes });
+
+            if (!send) return;
+
+            await this.throttle.Pause();
+            // Zwischen Karte und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
+            const latest = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? fresh;
+
+            if (needsDm(latest)) await this.Ask(guild, member, { ...latest, welcomes }, teams, modes, settings);
+        });
     }
 
     /** Jemand wurde per Rollenentzug ausgetragen: ohne Team bleibt die Frage zu. */

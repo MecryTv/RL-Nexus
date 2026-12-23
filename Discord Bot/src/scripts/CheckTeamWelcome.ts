@@ -120,6 +120,12 @@ async function Main(): Promise<void> {
     Check("Begleittext escaped Namen", text === String.raw`Willkommen im Team **\*Fett\* Team**, \_Kaito\_.`, text);
     Check("Begleittext kürzt den Teamnamen auf 40", TeamWelcomeText({ teamName: "x".repeat(60), playerName: "A", peaks: STATES.alle! }).includes(`${"x".repeat(39)}…`));
 
+    for (const name of ["[x](https://evil.example)", "<@123>", "<#1>", "<@&1>", "@everyone"]) {
+        const evil = TeamWelcomeText({ teamName: name, playerName: name, peaks: STATES.alle! });
+
+        Check(`Begleittext entschärft ${name}`, !/<[@#]/.test(evil) && !/@(everyone|here)/.test(evil) && !/(?<!\\)\[[^\]]*\]\(/.test(evil) && !/https?:\/\//.test(evil), evil);
+    }
+
     console.log(failures ? `\n${failures} Prüfung(en) fehlgeschlagen.` : "\nAlles in Ordnung.");
     process.exit(failures ? 1 : 0);
 }

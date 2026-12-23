@@ -67,6 +67,10 @@ Was im Weg steht, zeigt das Dashboard über den Rollen: fehlt „Rollen verwalte
 
 Schalter **„Team-Rolle trägt in den Kader ein“** unter *Rollen im Kader* im Bot-Dashboard, Vorgabe **aus**. Dazu der **Kanal für Willkommenskarten**.
 
+> **Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.**
+
+**Drossel und Namen:** DMs und Willkommenskarten laufen je Server nacheinander (`utils/guildthrottle.ts`, 1,5 s Pause nach jedem Auftrag und zwischen Karte und DM, höchstens 50 wartende Aufträge je Server; weitere werden verworfen und im Log vermerkt, der Kader-Eintrag steht trotzdem). Die Kader-Einträge selbst bleiben in der Rollen-Schlange und sofort. Namen von Spielern, Teams und Servern gehen durch `utils/safetext.ts`: Markdown und `[Text](Adresse)` sind escaped, `<@id>`, `<#id>`, `<@&id>`, `@everyone` erscheinen nicht als Erwähnung. Dazu bleibt `allowedMentions: { parse: [] }`.
+
 **Ablauf**
 
 1. Jemand bekommt die Rolle eines Teams (von Hand, nicht vom Bot) und steht dort noch nicht im Kader (geprüft wird die `discordId`). Der `GuildMemberUpdate`-Listener (`events/teams/TeamRoleJoin.ts`) ruft `TeamService.OnMemberUpdate`. Das läuft in derselben Schlange (`roleChain`) wie das Vergeben der Rollen; einen eigenen Rollen-Abgleich gibt es nicht.

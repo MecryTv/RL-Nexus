@@ -1,8 +1,9 @@
-import { LabelBuilder, MessageCreateOptions, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle, escapeMarkdown } from "discord.js";
+import { LabelBuilder, MessageCreateOptions, ModalBuilder, TextDisplayBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import ComponentV2Builder from "./ComponentV2Builder";
 import { PEAK_MAX, PEAK_MAX_FIELDS, PEAK_MIN, PEAK_PREFIX } from "../constants/PeakAsk";
 import { PlaylistSlot } from "../interfaces/services/teams/ITeams";
 import { Average, Fmt, ShortTeam } from "../services/teams/PeakAsk";
+import { SafeText } from "../utils/safetext";
 
 /**
  * Peak-DM (J-0072): Abfrage, Fenster, Bestätigung, Fehler, Erinnerung, „bereits
@@ -14,7 +15,7 @@ const GREEN = 0x57f287;
 const YELLOW = 0xfee75c;
 const DAY = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" });
 
-const Name = (name: string): string => `**${escapeMarkdown(ShortTeam(name))}**`;
+const Name = (name: string): string => `**${SafeText(ShortTeam(name))}**`;
 
 function Message(card: ComponentV2Builder): MessageCreateOptions {
     return { ...card.toMessage(), allowedMentions: { parse: [] } };
@@ -32,7 +33,7 @@ export function Range(): string {
 }
 
 function Server(name: string): string | undefined {
-    return name ? escapeMarkdown(name) : undefined;
+    return name ? SafeText(name) : undefined;
 }
 
 /** Wert je Modus als eine Zeile: „**2v2** 1.450 · **3v3** 1.612“. */
@@ -49,7 +50,7 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
     if (input.reminder) {
         card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch deine Peak Ranks:`).list(input.modes.map((slot) => `**${slot}**`));
     } else {
-        const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${escapeMarkdown(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
+        const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${SafeText(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
 
         card.title(title, Server(input.server))
             .text(`Du bist jetzt als Spieler im Kader${input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : ""}. Trag deine Peak Ranks ein, damit der Kader stimmt:`)
