@@ -40,7 +40,7 @@ function Range(value: number, text: string): { value: number } | { error: string
 }
 
 /** Auf 20 Zeichen gekürzt, in Anführungszeichen, ohne Markdown. Text ohne „“ unterbricht die Zeile nicht. */
-function Quote(text: string): string {
+export function Quote(text: string): string {
     const short = text.length > 20 ? `${text.slice(0, 20)}…` : text;
 
     return `„${short.replace(/[\\*_~`|>[\]()<@#:]/g, "")}“`;
@@ -83,9 +83,32 @@ export function Average(peaks: Partial<Record<PlaylistSlot, number | null>>): nu
     return Math.floor((sum * 2 + values.length) / (values.length * 2));
 }
 
-/** Steht für jeden gefragten Modus ein Wert? */
-export function Complete(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSlot, number | null>>): boolean {
-    return modes.length > 0 && modes.every((slot) => typeof peaks[slot] === "number");
+/**
+ * Steht für jeden gefragten Modus ein Wert - und fehlt kein Epic-Name (J-0073)? needsEpic: der Epic-Schritt ist noch offen
+ * (kein Epic-Konto verknüpft, kein bestätigter Name im Kader, Prime ist eingerichtet).
+ */
+export function Complete(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSlot, number | null>>, needsEpic = false): boolean {
+    return !needsEpic && modes.length > 0 && modes.every((slot) => typeof peaks[slot] === "number");
+}
+
+/** So lang darf ein Epic-Name im Fenster höchstens sein (Epic selbst erlaubt 16, Prime-Namen anderer Plattformen sind länger). */
+export const EPIC_NAME_MAX = 32;
+
+/** Eine Eingabe „Epic-Name“: NFKC, ohne Steuerzeichen, Leerraum zusammengefasst, getrimmt. null: leer. */
+export function ParseEpic(raw: string): { name: string } | { error: string } | null {
+    const text = raw.normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim();
+
+    if (!text) return null;
+    if (text.length > EPIC_NAME_MAX) return { error: `${Quote(text)} ist zu lang (höchstens ${EPIC_NAME_MAX} Zeichen).` };
+
+    return { name: text };
+}
+
+/** Der Epic-Name samt Konto-ID der Person: der erste Eintrag, der beides hat (ein bestätigter Name, J-0073). */
+export function EpicOf(entries: readonly ITeamPlayer[]): { name: string; id: string } | null {
+    const found = entries.find((entry) => entry.epicName && entry.epicId);
+
+    return found ? { name: found.epicName, id: found.epicId! } : null;
 }
 
 /** Für Wort und Name in Nachrichten: Teamname auf 40 Zeichen gekürzt. */

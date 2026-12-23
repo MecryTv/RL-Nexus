@@ -10,7 +10,7 @@ export default class TraceLog {
     constructor(private readonly gapMs: number = 10 * 60_000, private readonly maxKeys: number = 500) {}
 
     /** true, wenn die Zeile geschrieben wurde. */
-    Write(level: "debug" | "info", key: string, text: string): boolean {
+    Write(level: "debug" | "info" | "warn", key: string, text: string): boolean {
         const now = Date.now();
         const last = this.seen.get(key);
 

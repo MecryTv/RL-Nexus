@@ -13,8 +13,8 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
-import { AskedModes, Average, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
-import { AskDm, ClosedNote, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
+import { AskedModes, Average, Complete, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
+import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
 import { DefaultTeamSettings } from "../constants/Teams";
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
@@ -28,6 +28,7 @@ import TraceLog from "../utils/tracelog";
 import { SafeText } from "../utils/safetext";
 import { GoneReply, TeamList } from "../builder/PeakAskView";
 import logger from "../utils/logger";
+import { PrimeError } from "../services/PrimeService";
 import TeamRoleJoin from "../events/teams/TeamRoleJoin";
 import TeamRoleAvailable from "../events/teams/TeamRoleAvailable";
 
@@ -146,6 +147,7 @@ function checkViews(): void {
     const error = ErrorDm({ askId: 7, errors: [{ slot: "3v3", text: "x" }], empty: false });
 
     check("Fehler: Knopf „Noch einmal“, nichts gespeichert", Text(error).includes("Nichts gespeichert") && Buts(error).join() === "peak:ask:7");
+    check("Epic-Fehler: Knopf „Noch einmal“ (derselbe Knopf), Wortlaut, nichts gespeichert", (["unknown", "down", "empty", "invalid"] as const).every((kind) => Buts(EpicErrorDm({ askId: 7, kind })).join() === "peak:ask:7" && Text(EpicErrorDm({ askId: 7, kind })).includes("nichts gespeichert")) && Text(EpicErrorDm({ askId: 7, kind: "down" })).includes("Prüfung gerade nicht möglich, bitte später erneut") && Text(EpicErrorDm({ askId: 7, kind: "unknown", name: "x" })).includes("Epic-Name nicht gefunden"));
     check("Sperre: Wortlaut wie bei Epic, ohne Knopf", Text(TooManyReply()).startsWith("Das waren viele Versuche hintereinander.") && Buts(TooManyReply()).length === 0);
     check("Hinweis bei geschlossenen DMs: ohne Namen, ohne Ping, ohne Werte", !/<@|\d{4}/.test(Text(ClosedNote())) && ClosedNote().allowedMentions?.parse?.length === 0);
 }
@@ -212,7 +214,7 @@ function Entry(discordId: string | null, role: ITeamPlayer["role"] = "player", e
     return { id: `x${discordId?.slice(-2) ?? "00"}${role}`, discordId, name: "", epicName: "", role, peaks: { "1v1": null, "2v2": null, "3v3": null }, ...extra };
 }
 
-function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string } = {}) {
+function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string; prime?: { configured?: boolean; profile?: (name: string) => Promise<unknown> }; linked?: boolean } = {}) {
     const sent: ISent[] = [];
     const posts: { channelId: string; payload: AnyMessage }[] = [];
     const edits: { id: string; payload: AnyMessage }[] = [];
@@ -258,6 +260,10 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
         channels: { cache: new Map([[CHANNEL, channel]]) },
     };
     const asks = new Map<number, IPeakAsk>();
+    /** J-0073: Aufrufe der Prime-Attrappe, der Verknüpfungen und des Abgleichs. */
+    const primeCalls: string[] = [];
+    const linkCalls: unknown[][] = [];
+    const syncs: ITeam[][] = [];
     const model = {
         Get: async (id: number) => (asks.has(id) ? structuredClone(asks.get(id)!) : null),
         Of: async (guildId: string, userId: string) => structuredClone([...asks.values()].find((ask) => ask.guildId === guildId && ask.userId === userId) ?? null),
@@ -286,7 +292,8 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
         },
         teamPeakAsks: model,
         settings: { Of: async () => ({ modules: ["teams"] }) },
-        accounts: { Linked: async () => null },
+        accounts: { Linked: async (...args: unknown[]) => (options.linked ? (linkCalls.push(args), { display_name: "Verknüpft" }) : null) },
+        primeService: { IsConfigured: options.prime?.configured ?? false, Profile: async (name: string) => (primeCalls.push(name), options.prime?.profile ? options.prime.profile(name) : null) },
         galleryService: { ReadImage: async (id: string, guildId: string) => (id === "logo-key" && guildId === GUILD ? LOGO() : null) },
         absenceService: { Refresh: async () => undefined },
         guilds: { cache: new Map([[GUILD, guild]]) },
@@ -296,6 +303,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     const team = new TeamService(client);
 
     team.Settings = async () => structuredClone(settings);
+    if (options.prime) team.Sync = async (teams: ITeam[]) => (syncs.push(teams), 0);
     client.teamService = team;
     client.peakAskService = new PeakAskService(client);
     client.peakAskService.throttle.gapMs = 0;
@@ -310,7 +318,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     // real: der echte Renderer von Teil B bleibt eingehängt.
     if (!options.real) client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
 
-    return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, failing, members, asks, guild, echo: false };
+    return { primeCalls, linkCalls, syncs, rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, failing, members, asks, guild, echo: false };
 }
 
 /** Ein GuildMemberUpdate: Rollen vorher gegen nachher. */
@@ -499,6 +507,8 @@ function Modal(world: IWorld, askId: number, user: string, values: Record<string
         fields: { getTextInputValue: (key: string) => values[key] ?? "" },
         update: async (payload: AnyMessage) => void replies.push(Text(payload)),
         reply: async (payload: AnyMessage) => void replies.push(Text(payload)),
+        deferUpdate: async () => void (interaction.deferred = true),
+        editReply: async (payload: AnyMessage) => void replies.push(Text(payload)),
     };
 
     return { replies, run: () => world.ask.OnButton(interaction as unknown as ModalSubmitInteraction) };
@@ -1038,7 +1048,7 @@ async function checkDmErrors(): Promise<void> {
 
     const closedLines = await Logged(() => Change(closed, KAI, [], [ROLE_A]));
 
-    check("DMs zu, kein Team-Kanal: dmFailed bleibt gesetzt, keine Karte, keine Warnung", closed.asks.get(1)?.dmFailed === true && closed.posts.length === 0 && closedLines.warn.length === 0);
+    check("DMs zu, kein Team-Kanal: dmFailed bleibt gesetzt, keine Karte, keine Warnung", closed.asks.get(1)?.dmFailed === true && closed.posts.length === 0 && closedLines.warn.filter((line) => !line.includes("PRIME_API_TOKEN")).length === 0);
     check("DMs zu, kein Team-Kanal: Log-Zeile", closedLines.info.some((line) => line.includes("dmFailed") && line.includes(KAI) && line.includes("kein Team-Kanal")), JSON.stringify(closedLines.info));
 
     await Change(closed, KAI, [ROLE_A], []);
@@ -1260,12 +1270,270 @@ async function checkCards(): Promise<void> {
 
 const FULL_PEAKS_INPUT = { "1v1": "1210", "2v2": "1450", "3v3": "1612" };
 
+
+/* ----------------------------------------------------------
+   Epic-Name vor den Peaks (J-0073)
+   ---------------------------------------------------------- */
+const Green = (name = "KaiRL", id = "acc-kai") => async () => ({ name, accountId: id });
+const ALL_PEAKS = { "1v1": 1210, "2v2": 1450, "3v3": 1612 };
+const modalOf = (world: IWorld, user: string) => Press(world, "peak:ask:1", user);
+
+function checkEpicPure(): void {
+    console.log("\n  — Epic-Name: Eingabe und Vollständigkeit —");
+
+    check("Epic-Name: getrimmt, NFKC (Breitschrift), Leerraum zusammengefasst", (ParseEpic("  ＫａｉＲＬ  x\n y ") as { name: string }).name === "KaiRL x y");
+    check("Epic-Name: leer ist null", ParseEpic("   ") === null && ParseEpic("\u200b") === null);
+    check("Epic-Name: zu lang, Fehlertext gekürzt und ohne Markdown und Erwähnungen", (() => {
+        const result = ParseEpic(`**<@123456789012345678>**_${"x".repeat(60)}`) as { error: string };
+
+        return "error" in result && result.error.includes("zu lang") && !/[*<>@_]/.test(result.error.replace(/^„|“.*$/g, "")) && result.error.length < 80;
+    })());
+    check("Vollständig heißt: Peaks und Epic (needsEpic hält es offen)", Complete(["1v1"], { "1v1": 1200 }) && !Complete(["1v1"], { "1v1": 1200 }, true) && Complete(["1v1"], { "1v1": 1200 }, false));
+    check("EpicOf: nur Name mit Konto-ID zählt", EpicOf([Entry(KAI, "player", { epicName: "A" })]) === null && EpicOf([Entry(KAI, "player", { epicName: "A", epicId: "i" })])?.id === "i");
+}
+
+async function checkEpic(): Promise<void> {
+    console.log("\n  — Epic-Name: Fenster, Prime, Speichern —");
+
+    // (a) Ohne Verknüpfung: Epic-Feld als Pflicht vor den Peaks, höchstens 5 Teile.
+    const world = World({ prime: { configured: true, profile: Green() } });
+
+    await Change(world, KAI, [], [ROLE_A]);
+
+    const dm = Text(dmsTo(world, KAI)[0].payload);
+
+    check("(a) DM nennt den Epic-Namen vor den Peaks", dm.includes("**Epic-Name**") && dm.indexOf("Epic-Name") < dm.indexOf("**1v1**"), dm);
+
+    const open = modalOf(world, KAI);
+
+    await open.run();
+
+    const modalJson = JSON.parse(open.out.modals[0]) as { components: { type: number; component?: { custom_id: string; required: boolean } }[] };
+    const ids = modalJson.components.filter((part) => part.component).map((part) => part.component!.custom_id);
+
+    check("(a) Fenster: Epic-Feld zuerst, Pflicht, dann 1v1, 2v2, 3v3", ids.join() === "epic,1v1,2v2,3v3" && modalJson.components.find((part) => part.component?.custom_id === "epic")!.component!.required === true, ids.join());
+    check("(a) Fenster: höchstens 5 Teile", modalJson.components.length <= 5, String(modalJson.components.length));
+    check("(a) Fenster mit nur zwei Peaks: auch höchstens 5 Teile", JSON.parse(JSON.stringify(PeakModal({ askId: 1, teams: ["A"], modes: ["1v1", "3v3"], values: {}, epic: { value: "" } }).toJSON())).components.length <= 5);
+
+    // (b) Unbekannter Name: nichts gespeichert, Frage offen, erneut möglich.
+    const unknown = World({ prime: { configured: true, profile: async () => null } });
+
+    await Change(unknown, KAI, [], [ROLE_A]);
+
+    const lost = Modal(unknown, 1, KAI, { epic: "*_Gibtsnicht_*<@1234567>", ...FULL_PEAKS_INPUT });
+
+    await lost.run();
+    check("(b) Unbekannt: „Epic-Name nicht gefunden“, kein Markdown, keine Erwähnung", lost.replies[0].includes("Epic-Name nicht gefunden") && !lost.replies[0].includes("<@") && !lost.replies[0].includes("*_"), lost.replies[0]);
+    check("(b) Unbekannt: nichts gespeichert (keine Peaks, kein Epic), Frage offen, keine Karte, kein Abgleich", entryOf(unknown, KAI)!.peaks["1v1"] === null && entryOf(unknown, KAI)!.epicName === "" && !entryOf(unknown, KAI)!.epicId && unknown.asks.get(1)?.doneAt === null && unknown.posts.length === 0 && unknown.syncs.length === 0);
+    const again = modalOf(unknown, KAI);
+
+    await again.run();
+    check("(b) Unbekannt: derselbe Knopf bietet es wieder an, das Feld ist mit der Eingabe vorbelegt", again.out.modals.length === 1 && again.out.modals[0].includes("Gibtsnicht"));
+
+    for (let index = 0; index < 4; index++) await Modal(unknown, 1, KAI, { epic: "Nope", ...FULL_PEAKS_INPUT }).run();
+
+    const blocked = Modal(unknown, 1, KAI, { epic: "Nope", ...FULL_PEAKS_INPUT });
+    const callsBefore = unknown.primeCalls.length;
+
+    await blocked.run();
+    check("(b) Unbekannt zählt zur Bremse: nach 5 Versuchen gesperrt, Prime wird dann nicht mehr gefragt", blocked.replies[0].includes("viele Versuche") && unknown.primeCalls.length === callsBefore, blocked.replies[0]);
+
+    const empty = World({ prime: { configured: true, profile: Green() } });
+
+    await Change(empty, KAI, [], [ROLE_A]);
+
+    const blank = Modal(empty, 1, KAI, { epic: "  ", ...FULL_PEAKS_INPUT });
+
+    await blank.run();
+    check("(b) Leerer Epic-Name: Hinweis, Prime nicht gefragt, nichts gespeichert", blank.replies[0].includes("Trag deinen Epic-Namen ein") && empty.primeCalls.length === 0 && entryOf(empty, KAI)!.peaks["1v1"] === null);
+
+    // (b) Prime nicht erreichbar, Zeitüberschreitung, alter Stand, Token fehlt: „später erneut“.
+    const trouble: [string, () => Promise<unknown>][] = [
+        ["Zeitüberschreitung", async () => { throw new PrimeError("https://prime.example/?key=GEHEIM zu langsam", "Timeout"); }],
+        ["Prime-Fehler", async () => { throw new PrimeError("Prime 500 Token GEHEIM", "Unknown", 500); }],
+        ["Token fehlt (Prime wirft)", async () => { throw new PrimeError("PRIME_API_TOKEN fehlt in der .env", "Unconfigured"); }],
+        ["alter Stand (stale)", async () => ({ name: "KaiRL", accountId: "acc-kai", stale: true })],
+        ["alter Stand (down)", async () => ({ name: "KaiRL", accountId: "acc-kai", stale: "down" })],
+    ];
+
+    for (const [label, profile] of trouble) {
+        const down = World({ prime: { configured: true, profile } });
+
+        await Change(down, KAI, [], [ROLE_A]);
+
+        const lines = await Logged(async () => {
+            const reply = Modal(down, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT });
+
+            await reply.run();
+            check(`(b) ${label}: „Prüfung gerade nicht möglich, bitte später erneut“, nichts vom Fehler`, reply.replies[0].includes("Prüfung gerade nicht möglich, bitte später erneut") && !/GEHEIM|prime\.example|Token|\.env/.test(reply.replies[0]), reply.replies[0]);
+        });
+
+        check(`(b) ${label}: nichts gespeichert, Frage offen, keine Karte, kein Abgleich`, entryOf(down, KAI)!.peaks["1v1"] === null && entryOf(down, KAI)!.epicName === "" && down.asks.get(1)?.doneAt === null && down.posts.length === 0 && down.syncs.length === 0);
+        check(`(b) ${label}: das Log nennt nur die Art, nicht den Rohtext`, !lines.warn.some((line) => /GEHEIM|prime\.example/.test(line)));
+
+        for (let index = 0; index < 6; index++) await Modal(down, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+
+        const retry = Modal(down, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT });
+
+        await retry.run();
+        check(`(b) ${label}: zählt nicht zur Bremse, erneute Eingabe bleibt möglich`, !retry.replies[0].includes("viele Versuche"));
+    }
+
+    // Prime kommt später zurück: dieselbe Frage lässt sich erledigen.
+    let up = false;
+    const later = World({ prime: { configured: true, profile: async () => { if (!up) throw new PrimeError("x", "Timeout"); return { name: "KaiRL", accountId: "acc-kai" }; } } });
+
+    await Change(later, KAI, [], [ROLE_A]);
+    await Modal(later, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    up = true;
+    await Modal(later, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("(b) Später erneut: klappt mit derselben Frage", entryOf(later, KAI)!.epicId === "acc-kai" && later.asks.get(1)?.doneAt !== null);
+
+    // (c) Grün plus gültige Peaks.
+    const green = World({ prime: { configured: true, profile: Green("KaiRL", "acc-kai") } });
+
+    await Change(green, KAI, [], [ROLE_A, ROLE_B]);
+
+    check("(c) Vor der Eingabe: keine Karte", green.posts.length === 0);
+
+    const ok = Modal(green, 1, KAI, { epic: "  kairl ", ...FULL_PEAKS_INPUT });
+    const warnings = await Logged(() => ok.run());
+
+    check("(c) Prime wird mit dem getrimmten Namen gefragt", green.primeCalls.join() === "kairl", green.primeCalls.join());
+    check("(c) Epic-Name (DisplayName aus Prime) und Konto-ID stehen an allen Einträgen der Person auf dem Server", [1, 2].every((teamId) => entryOf(green, KAI, teamId)?.epicName === "KaiRL" && entryOf(green, KAI, teamId)?.epicId === "acc-kai"), JSON.stringify([1, 2].map((teamId) => entryOf(green, KAI, teamId))));
+    check("(c) Peaks gespeichert, Antwort nennt den Epic-Namen", [1, 2].every((teamId) => entryOf(green, KAI, teamId)?.peaks["1v1"] === 1210) && ok.replies[0].includes("Peaks gespeichert") && ok.replies[0].includes("KaiRL"), ok.replies[0]);
+    check("(c) Abgleich angestoßen (einmal, mit den betroffenen Teams)", green.syncs.length === 1 && green.syncs[0].length === 2, String(green.syncs.length));
+    check("(c) Genau eine Karte (Team 2 hat keinen Kanal), Frage erledigt", cardsIn(green).length === 1 && green.asks.get(1)?.doneAt !== null);
+    check("(f) Kein Aufruf, der eine Verknüpfung anlegt (die Attrappe kennt nur Linked), keine Warnung", warnings.warn.length === 0);
+
+    const twice = Modal(green, 1, KAI, { epic: "kairl", ...FULL_PEAKS_INPUT });
+
+    await twice.run();
+    check("(c) Danach kein Epic-Feld mehr: Fenster zeigt nur die Peaks", !(await (async () => { const reopen = Press(green, "peak:edit:1", KAI); await reopen.run(); return reopen.out.modals[0].includes('"epic"'); })()) && green.primeCalls.length === 1 && cardsIn(green).length === 1);
+
+    // Grün, aber Peaks ungültig: nichts gespeichert, auch das Epic nicht.
+    const badPeaks = World({ prime: { configured: true, profile: Green() } });
+
+    await Change(badPeaks, KAI, [], [ROLE_A]);
+
+    const wrong = Modal(badPeaks, 1, KAI, { epic: "KaiRL", "1v1": "0", "2v2": "1450", "3v3": "1612" });
+
+    await wrong.run();
+    check("Grün, aber Peaks ungültig: nichts gespeichert, auch kein Epic-Name, kein Abgleich", wrong.replies[0].includes("Nichts gespeichert") && entryOf(badPeaks, KAI)!.epicName === "" && !entryOf(badPeaks, KAI)!.epicId && badPeaks.syncs.length === 0 && badPeaks.posts.length === 0);
+
+    const prefilled = modalOf(badPeaks, KAI);
+
+    await prefilled.run();
+    check("Danach ist der bestätigte Name im Feld vorbelegt", prefilled.out.modals[0].includes('"value":"KaiRL"'));
+
+    // (d) Mit zählender Verknüpfung: kein Epic-Feld, wie bisher.
+    const linked = World({ prime: { configured: true, profile: Green() }, linked: true });
+
+    await Change(linked, KAI, [], [ROLE_A]);
+
+    const linkedModal = modalOf(linked, KAI);
+
+    await linkedModal.run();
+    check("(d) Verknüpft: kein Epic-Feld, DM ohne Epic-Zeile, epicName kommt aus der Verknüpfung", !linkedModal.out.modals[0].includes('"epic"') && !Text(dmsTo(linked, KAI)[0].payload).includes("Epic-Name") && entryOf(linked, KAI)!.epicName === "Verknüpft" && !entryOf(linked, KAI)!.epicId);
+    check("(d) Die Verknüpfung wird für diesen Server gefragt (epic, card, Server)", linked.linkCalls.some((args) => args[1] === "epic" && args[2] === "card" && args[3] === GUILD));
+    await Modal(linked, 1, KAI, FULL_PEAKS_INPUT).run();
+    check("(d) Verknüpft: Peaks wie bisher gespeichert, Prime nicht gefragt, kein Abgleich nötig, eine Karte", entryOf(linked, KAI)!.peaks["3v3"] === 1612 && linked.primeCalls.length === 0 && cardsIn(linked).length === 1);
+
+    // (d) Ein bestätigter Name in einem Kader-Eintrag zählt ebenfalls (und wandert in das neue Team).
+    const carried = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { epicName: "KaiRL", epicId: "acc-kai" })] });
+
+    await Change(carried, KAI, [], [ROLE_B]);
+
+    const carriedModal = modalOf(carried, KAI);
+
+    await carriedModal.run();
+    check("(d) Bestätigter Name aus einem anderen Team: kein Epic-Feld, der neue Eintrag erbt Name und Konto-ID", !carriedModal.out.modals[0].includes('"epic"') && entryOf(carried, KAI, 2)?.epicName === "KaiRL" && entryOf(carried, KAI, 2)?.epicId === "acc-kai", JSON.stringify(entryOf(carried, KAI, 2)));
+
+    // (e) Keine DM an Bestehende mit vollständigen Peaks nur wegen des Epic-Namens.
+    const existingFull = World({ prime: { configured: true }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { ...ALL_PEAKS }, epicName: "", via: undefined })] });
+
+    await Change(existingFull, KAI, [], [ROLE_A]);
+    check("(e) Bestehende mit vollständigen Peaks, ohne Epic: keine DM, keine Karte, keine Frage", dmsTo(existingFull, KAI).length === 0 && existingFull.posts.length === 0 && existingFull.asks.size === 0);
+
+    const existingNames = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": null } })] });
+
+    await Change(existingNames, KAI, [], [ROLE_A]);
+
+    const existingText = Text(dmsTo(existingNames, KAI)[0]?.payload ?? {});
+
+    check("(e) Bestehende, denen Peaks fehlen: DM „Peak Ranks fehlen“ nennt auch den Epic-Namen, ohne Karte", existingText.includes("Peak Ranks fehlen") && existingText.includes("Epic-Name") && existingText.includes("dein Epic-Name und deine Peak Ranks") && existingNames.posts.length === 0, existingText);
+
+    const existingLinked = World({ prime: { configured: true }, linked: true, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+
+    await Change(existingLinked, KAI, [], [ROLE_A]);
+    check("(e) Bestehende mit Verknüpfung: „Peak Ranks fehlen“ ohne Epic-Namen", !Text(dmsTo(existingLinked, KAI)[0].payload).includes("Epic-Name") && Text(dmsTo(existingLinked, KAI)[0].payload).includes("Peak Ranks fehlen"));
+
+    await Modal(existingNames, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("(e) Bestehende nach der Eingabe: Epic und Peaks gespeichert, weiterhin keine Karte nachträglich", entryOf(existingNames, KAI)!.epicId === "acc-kai" && entryOf(existingNames, KAI)!.peaks["1v1"] === 1210 && existingNames.posts.length === 0);
+
+    // (e) Neuer Spieler mit vollständigen Peaks aus einem anderen Team, aber ohne Epic: wird gefragt, Karte erst danach.
+    const peaksOnly = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain")] });
+
+    peaksOnly.store.get(2)!.players = [Entry(KAI, "player", { peaks: { ...ALL_PEAKS } })];
+    await Change(peaksOnly, KAI, [], [ROLE_A]);
+    check("(e) Neuer Eintrag mit Peaks, aber ohne Epic: DM mit Epic-Feld, noch keine Karte", dmsTo(peaksOnly, KAI).length === 1 && Text(dmsTo(peaksOnly, KAI)[0].payload).includes("**Epic-Name**") && peaksOnly.posts.length === 0);
+
+    const peaksOnlyModal = modalOf(peaksOnly, KAI);
+
+    await peaksOnlyModal.run();
+    await Modal(peaksOnly, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("(e) Danach genau eine Karte", cardsIn(peaksOnly).length === 1 && peaksOnly.asks.get(1)?.doneAt !== null);
+
+    // Erinnerung nach 3 Tagen nennt den Epic-Schritt; die Karte kommt dann einmal, auch ohne Epic.
+    const remind = World({ prime: { configured: true, profile: Green() } });
+
+    await Change(remind, KAI, [], [ROLE_A]);
+    await remind.ask.Tick(Date.now() + 3 * 86_400_000 + 1000);
+
+    const reminder = Text(dmsTo(remind, KAI)[1]?.payload ?? {});
+
+    check("(e) Erinnerung nennt den Epic-Namen und die Peaks", reminder.includes("dein Epic-Name und deine Peak Ranks") && reminder.includes("**Epic-Name**") && reminder.includes("**1v1**"), reminder);
+    check("(e) Erinnerung: die Karte kommt einmal (Frage abgelaufen)", remind.posts.length === 1);
+    await Modal(remind, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
+    check("(e) Nach der Erinnerung geht es mit demselben Knopf: Karte wird bearbeitet, keine zweite", entryOf(remind, KAI)!.epicId === "acc-kai" && remind.posts.length === 1 && remind.edits.some((item) => item.id === "w1"));
+
+    // Geschlossene DMs: Karte sofort wie bisher, auch mit offenem Epic.
+    const closed = World({ prime: { configured: true } });
+
+    closed.closed.add(KAI);
+    await Change(closed, KAI, [], [ROLE_A]);
+    check("Geschlossene DMs mit offenem Epic: Karte sofort, wie bisher", cardsIn(closed).length === 1 && closed.asks.get(1)?.dmFailed === true);
+
+    // (g) Ohne PRIME_API_TOKEN: Epic-Schritt entfällt, Peaks gehen, Log-Warnung.
+    const none = World();
+    const noneLines = await Logged(() => Change(none, KAI, [], [ROLE_A]));
+    const noneModal = modalOf(none, KAI);
+
+    await noneModal.run();
+    check("(g) Ohne Token: kein Epic-Feld, DM ohne Epic-Zeile", !noneModal.out.modals[0].includes('"epic"') && !Text(dmsTo(none, KAI)[0].payload).includes("Epic-Name"));
+    check("(g) Ohne Token: Log-Warnung genannt", noneLines.warn.some((line) => line.includes("PRIME_API_TOKEN")), JSON.stringify(noneLines.warn));
+
+    const noneSave = Modal(none, 1, KAI, FULL_PEAKS_INPUT);
+
+    await noneSave.run();
+    check("(g) Ohne Token: Peak-Eingabe geht, eine Karte, Prime nie gefragt", entryOf(none, KAI)!.peaks["1v1"] === 1210 && cardsIn(none).length === 1 && none.primeCalls.length === 0);
+
+    // Schlüssel des Dashboards: die Konto-ID bleibt nur beim selben Namen und derselben Person.
+    const cleaner = World();
+    const clean = (input: unknown[], previous: ITeamPlayer[]) => (cleaner.team as unknown as { CleanPlayers: (input: unknown, previous: ITeamPlayer[], guildId: string) => ITeamPlayer[] }).CleanPlayers(input, previous, GUILD);
+    const before = Entry(KAI, "player", { epicName: "KaiRL", epicId: "acc-kai" });
+
+    check("Dashboard-Speichern: Konto-ID bleibt bei gleichem Namen (auch anders geschrieben)", clean([{ ...before, epicName: "kairl", epicId: "gefälscht" }], [before])[0].epicId === "acc-kai");
+    check("Dashboard-Speichern: neuer Name oder andere Person: Konto-ID fällt weg, eine geschickte ID wird nie übernommen", !clean([{ ...before, epicName: "Anders" }], [before])[0].epicId && !clean([{ ...before, discordId: LEA }], [before])[0].epicId && !clean([{ ...Entry(KAI), epicName: "Neu", epicId: "x" }], [])[0].epicId);
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
     checkPure();
     checkViews();
     checkSafeText();
+    checkEpicPure();
     await checkJoin();
     await checkLeave();
     await checkSync();
@@ -1281,6 +1549,7 @@ async function main(): Promise<void> {
     await checkTimeout();
     await checkTraceLog();
     await checkListeners();
+    await checkEpic();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

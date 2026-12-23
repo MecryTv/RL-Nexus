@@ -105,7 +105,7 @@ import { TeamInfoOf, UnknownInfoNamePlaceholders, INFO_NAME_KINDS, INFO_NAME_LAB
 import { CleanDoc } from "../builder/MessageDoc";
 import { BOT_ROLE_MARK_MS, JoinOf } from "../constants/PeakAsk";
 import type { ITeamJoinSettings } from "../interfaces/services/teams/IPeakAsk";
-import { PeaksOf } from "./teams/PeakAsk";
+import { EpicOf, PeaksOf } from "./teams/PeakAsk";
 import { MMR_MAX, MMR_MIN } from "../constants/RankTable";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
@@ -1937,8 +1937,10 @@ export default class TeamService {
 
         for (let index = 1; taken.has(id); index++) id = `r${Date.now().toString(36)}${index}`;
 
-        const link = await this.client.accounts.Linked(member.id, "epic", "card").catch(() => null);
-        const entry: ITeamPlayer = { id, discordId: member.id, name: member.displayName.slice(0, MAX_NAME), epicName: link?.display_name ?? "", role: "player", peaks: PeaksOf(own), via: "role" };
+        const link = await this.client.accounts.Linked(member.id, "epic", "card", guild.id).catch(() => null);
+        // J-0073: Ohne Verknüpfung bringt die Person einen in der Peak-DM bestätigten Epic-Namen aus einem anderen Team mit.
+        const known = link ? null : EpicOf(own);
+        const entry: ITeamPlayer = { id, discordId: member.id, name: member.displayName.slice(0, MAX_NAME), epicName: link?.display_name ?? known?.name ?? "", ...(known ? { epicId: known.id } : {}), role: "player", peaks: PeaksOf(own), via: "role" };
         const players = [...team.players, entry];
 
         await this.client.teams.Save(team.id, { players });
@@ -1990,7 +1992,7 @@ export default class TeamService {
      * Schreibt die Peaks einer Person in jeden ihrer Einträge auf diesem Server (Peaks gehören zur Person). Gibt die
      * Teams zurück, die sich geändert haben. Was nicht in values steht, bleibt.
      */
-    async SetPeaks(guild: Guild, userId: string, values: Partial<Record<PlaylistSlot, number>>): Promise<ITeam[]> {
+    async SetPeaks(guild: Guild, userId: string, values: Partial<Record<PlaylistSlot, number>>, epic?: { name: string; id: string }): Promise<ITeam[]> {
         const touched: ITeam[] = [];
         let failure: unknown = null;
 
@@ -2005,7 +2007,8 @@ export default class TeamService {
                     // per Rolle gerade geändert hat, bleibt. Nur die Einträge dieser Person bekommen neue Peaks, und zwar als Kopie.
                     const team = (await this.client.teams.Full(listed.id)) ?? listed;
                     const given = PLAYLISTS.filter((slot) => Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX);
-                    const players = team.players.map((player) => (player.discordId === userId ? { ...player, peaks: { ...player.peaks, ...Object.fromEntries(given.map((slot) => [slot, values[slot]!])) } } : player));
+                    // J-0073: Der von Prime bestätigte Epic-Name samt Konto-ID geht im selben Schreiben mit in alle Einträge der Person.
+                    const players = team.players.map((player) => (player.discordId === userId ? { ...player, ...(epic ? { epicName: epic.name.slice(0, 100), epicId: epic.id } : {}), peaks: { ...player.peaks, ...Object.fromEntries(given.map((slot) => [slot, values[slot]!])) } } : player));
 
                     if (!players.some((player) => player.discordId === userId)) continue;
 
@@ -2203,6 +2206,8 @@ export default class TeamService {
             const via = before?.via === "role" && discordId && before.discordId === discordId && role(entry.role) === "player" ? ("role" as const) : undefined;
             // Ein neuer Name heisst: der alte Stand gehoert jemand anderem.
             const keep = before && before.epicName.toLowerCase() === epicName.toLowerCase() ? before.snapshot : undefined;
+            // J-0073: Die Konto-ID gehört dem Bot und gilt nur für denselben Namen und dieselbe Person.
+            const epicId = before?.epicId && epicName && before.epicName.toLowerCase() === epicName.toLowerCase() && before.discordId === discordId ? before.epicId : undefined;
 
             seen.add(id);
             players.push({
@@ -2210,6 +2215,7 @@ export default class TeamService {
                 discordId,
                 name,
                 epicName,
+                ...(epicId ? { epicId } : {}),
                 role: role(entry.role),
                 peaks,
                 ...(keep ? { snapshot: keep } : {}),
