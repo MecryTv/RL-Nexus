@@ -26,13 +26,6 @@ const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`
 /* ---------- Teamlogo (Platzhalter) ---------- */
 const logo = (size) => `<svg width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="Teamlogo"><rect width="100" height="100" rx="18" fill="#121a24"/><path d="M50 12 84 31v38L50 88 16 69V31z" fill="${COLOR}"/><path d="M50 22 75 36v28L50 78 25 64V36z" fill="#121a24"/><text x="50" y="62" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="30" fill="#f2f4f7">P</text></svg>`;
 
-/* ---------- Rang-Symbole (nur Variante C, Schwellen sind Platzhalter) ---------- */
-const TIERS = [
-  [500, "Bronze", "#b4753f"], [700, "Silber", "#aab4c0"], [900, "Gold", "#e8b93a"], [1100, "Platin", "#47c2d6"],
-  [1300, "Diamant", "#4a8cff"], [1700, "Champion", "#a35df0"], [1900, "Grand Champion", "#ff5b5b"], [Infinity, "Supersonic Legend", "#f4f6fa"],
-];
-const tier = (mmr) => TIERS.find((t) => mmr < t[0]);
-const badge = (mmr) => `<svg class="badge" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1.5 23.5 7.5v11L13 24.5 2.5 18.5v-11z" fill="${tier(mmr)[2]}"/><path d="M13 7 18.5 10v6L13 19 7.5 16v-6z" fill="rgba(7,11,16,.55)"/></svg>`;
 const nf = (n) => new Intl.NumberFormat("de-DE").format(n);
 
 /* ---------- Willkommens-Bildkarte (1000 × 360, wie TeamCard) ---------- */
@@ -59,7 +52,10 @@ const WK_CSS = `
 .wk .tile .m{font-weight:700;font-size:15px;color:#a8b0bc;letter-spacing:2px;line-height:18px;text-transform:uppercase}
 .wk .tile .w{position:absolute;left:14px;top:34px;font-family:Orbitron,sans-serif;font-weight:700;font-size:34px;line-height:42px;color:#f2f4f7}
 .wk .tile .r{position:absolute;left:14px;top:72px;font-weight:600;font-size:13px;color:#a8b0bc;line-height:16px}
-.wk .tile .badge{position:absolute;right:12px;top:8px}
+.wk .tile .badge{position:absolute;right:10px;top:6px;width:44px;height:44px;object-fit:contain}
+.wk.d .tile{width:232px}
+.wk.d .tile.nicht{background:transparent;border:1px dotted rgba(255,255,255,.28)}
+.wk.d .tile.nicht .w{color:#a8b0bc}
 .wk.c .tile{height:100px;top:0}
 .wk.c .tiles{top:196px}
 .wk.c .tile .r{top:76px}
@@ -70,6 +66,19 @@ const WK_CSS = `
 .wk .fuss{position:absolute;left:210px;right:44px;bottom:22px;display:flex;justify-content:space-between;font-weight:600;font-size:16px;color:#a8b0bc;line-height:20px}
 `;
 
+/* Echte Rang-Symbole aus dem Bot (Dashboard-Bilder). Die Zuordnung Wert -> Rang ist hier nur Beispiel. */
+const RANKDIR = join(HERE, "..", "..", "Discord Bot", "src", "dashboard", "public", "assets", "images", "rocketleague", "rlranks", "small");
+const EX = { 1210: ["Diamond 3", "Diamond III"], 1450: ["Champion 1", "Champion I"], 1612: ["Champion 3", "Champion III"] };
+const icon = (mmr) => `<img class="badge" width="44" height="44" alt="" src="data:image/webp;base64,${readFileSync(join(RANKDIR, EX[mmr][0] + ".webp")).toString("base64")}">`;
+
+/* Zustände der Variante D: 1v1, 2v2, 3v3 immer sichtbar. null = in diesem Server nicht gefragt, "w" = ausstehend. */
+const D_STATES = {
+  wtsi: { titel: "Mit Peaks, Rechnungsart WTSI (2v2 und 3v3 gefragt)", modes: [["1v1", null], ["2v2", 1450], ["3v3", 1612]] },
+  formel: { titel: "Mit Peaks, Formel mit 1v1 und 3v3 (2v2 nicht gefragt)", modes: [["1v1", 1210], ["2v2", null], ["3v3", 1612]] },
+  alle: { titel: "Mit Peaks, Formel mit allen drei Modi", modes: [["1v1", 1210], ["2v2", 1450], ["3v3", 1612]] },
+  warte: { titel: "Peaks ausstehend (WTSI)", modes: [["1v1", null], ["2v2", "w"], ["3v3", "w"]] },
+};
+
 function wk(variant, state) {
   const modes = [["2v2", 1450], ["3v3", 1612]];
   const warte = state === "warte";
@@ -78,18 +87,31 @@ function wk(variant, state) {
     mitte = warte
       ? `<div class="zeile warte">Peaks ausstehend</div>`
       : `<div class="zeile">${modes.map(([m, v]) => `<i>${m}</i>${nf(v)}`).join("")}</div>`;
+  } else if (variant === "d") {
+    mitte = `<div class="tiles">${D_STATES[state].modes.map(([m, v]) => {
+      if (v === null) return `<div class="tile nicht"><div class="m">${m}</div><div class="w">–</div><div class="r">nicht gefragt</div></div>`;
+      if (v === "w") return `<div class="tile leer"><div class="m">${m}</div><div class="w">–</div><div class="r">ausstehend</div></div>`;
+      return `<div class="tile"><div class="m">${m}</div><div class="w">${nf(v)}</div>${icon(v)}<div class="r">${EX[v][1]}</div></div>`;
+    }).join("")}</div>`;
   } else {
-    mitte = `<div class="tiles">${modes.map(([m, v]) => `<div class="tile${warte ? " leer" : ""}"><div class="m">${m}</div><div class="w">${warte ? "–" : nf(v)}</div>${variant === "c" && !warte ? `${badge(v)}<div class="r">${tier(v)[1]}</div>` : ""}</div>`).join("")}</div>`;
+    mitte = `<div class="tiles">${modes.map(([m, v]) => `<div class="tile${warte ? " leer" : ""}"><div class="m">${m}</div><div class="w">${warte ? "–" : nf(v)}</div>${variant === "c" && !warte ? `${icon(v)}<div class="r">${EX[v][1]}</div>` : ""}</div>`).join("")}</div>`;
   }
-  return `<div class="wk${variant === "c" ? " c" : ""}" role="img" aria-label="Willkommenskarte"><div class="pic"></div><div class="dim"></div><div class="glow"></div><div class="red"></div><div class="lines"></div><div class="rand"></div><div class="bar"></div>
+  const kls = variant === "c" ? " c" : variant === "d" ? " c d" : "";
+  const warteChip = warte && variant !== "a";
+  return `<div class="wk${kls}" role="img" aria-label="Willkommenskarte"><div class="pic"></div><div class="dim"></div><div class="glow"></div><div class="red"></div><div class="lines"></div><div class="rand"></div><div class="bar"></div>
 <div class="lg">${logo(140)}</div><div class="kopf">Willkommen im Team</div><div class="team">${esc(TEAM)}</div><div class="name">${esc(PLAYER)}</div>
-<div class="chips"><span class="chip">Spieler</span>${warte && variant !== "a" ? `<span class="chip warte">Peaks ausstehend</span>` : ""}</div>${mitte}
+<div class="chips"><span class="chip">Spieler</span>${warteChip ? `<span class="chip warte">Peaks ausstehend</span>` : ""}</div>${mitte}
 <div class="fuss"><span>${esc(SERVER)}</span><span>23.12.2026</span></div></div>`;
 }
 
-const altText = (state) => state === "warte"
-  ? `Willkommenskarte: ${PLAYER} ist jetzt Spieler im Team ${TEAM} auf ${SERVER}. Peaks ausstehend.`
-  : `Willkommenskarte: ${PLAYER} ist jetzt Spieler im Team ${TEAM} auf ${SERVER}. Peaks: 2v2 1.450, 3v3 1.612.`;
+const altText = (state) => {
+  const kopf = `Willkommenskarte: ${PLAYER} ist jetzt Spieler im Team ${TEAM} auf ${SERVER}.`;
+  if (state === "warte") return `${kopf} Peaks ausstehend.`;
+  if (state === "wtsi") return `${kopf} Peaks: 2v2 1.450 (Champion I), 3v3 1.612 (Champion III). 1v1 nicht gefragt.`;
+  if (state === "formel") return `${kopf} Peaks: 1v1 1.210 (Diamond III), 3v3 1.612 (Champion III). 2v2 nicht gefragt.`;
+  if (state === "alle") return `${kopf} Peaks: 1v1 1.210 (Diamond III), 2v2 1.450 (Champion I), 3v3 1.612 (Champion III).`;
+  return `${kopf} Peaks: 2v2 1.450, 3v3 1.612.`;
+};
 
 /* ---------- Discord-Oberfläche (Mock) ---------- */
 const DC_CSS = `
@@ -176,6 +198,7 @@ const FORMEL = ["1v1", "3v3"];
 const bold = (a) => a.map((m) => `**${m}**`);
 const mmrZeile = (v) => `**2v2** ${nf(v[0])} · **3v3** ${nf(v[1])}`;
 
+const VAR_D_ZEILEN = { wtsi: "Peaks: **2v2** 1.450 · **3v3** 1.612", formel: "Peaks: **1v1** 1.210 · **3v3** 1.612", alle: "Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612", warte: "Peaks: ausstehend" };
 const VAR = {
   a: {
     name: "A · Kompakt",
@@ -223,6 +246,24 @@ const VAR = {
     willkommen: (state) => card({ text: `Willkommen im Team **${TEAM}**, ${PLAYER}.`, media: bild("c", state) }),
     hinweis: () => card({ text: `Willkommen im Team **${TEAM}**, ${PLAYER}.`, media: bild("c", "warte"), sep: true, subtext: ["Peaks ausstehend: Der Spieler hat keine DMs offen. Ein Captain kann sie im Dashboard eintragen."] }),
   },
+  d: {
+    name: "D · Ausarbeitung (Wahl)",
+    satz: "Gewählte Richtung, überarbeitet: Willkommenskarte zeigt immer 1v1, 2v2 und 3v3 mit echtem Rang-Symbol, die Abfrage-DM ist klarer aufgebaut und beruhigt (Platz im Kader bleibt).",
+    ask: (modes) => card({ title: `🎮 Willkommen im Team ${TEAM}`, sub: SERVER, text: "Du bist jetzt als Spieler im Kader. Trag deine Peak Ranks ein, damit der Kader stimmt:", list: modes.map((m) => `**${m}**: deine höchste MMR`), subtext: [`Zahl von ${MIN} bis ${nf(MAX)}. Ohne Eingabe bleibt dein Platz im Kader bestehen.`, "Die Zahl kommt von dir, ändern kannst du sie später mit „Peaks ändern“."], thumb: logo(72), button: { label: "Peaks eintragen" } }),
+    modalKopf: `**${TEAM}** · trag je Modus deine höchste MMR ein.`,
+    modalFuss: "Du kannst die Werte später ändern.",
+    label: (m) => `Peak ${m}`,
+    desc: (m) => `Deine höchste MMR im ${m}, ${MIN} bis ${nf(MAX)}`,
+    ok: () => card({ color: GREEN, title: "✅ Peaks gespeichert", sub: SERVER, text: `Das steht jetzt für **${TEAM}** im Kader:`, list: ["**2v2** 1.450", "**3v3** 1.612"], subtext: ["Der Kader ist aktualisiert. Quelle: deine Angabe."], thumb: logo(72), button: { label: "Peaks ändern", tone: "sek" } }),
+    fehler: (zeilen, extra) => card({ color: YELLOW, title: "⚠️ Nichts gespeichert", text: zeilen.length > 1 ? "Diese Werte passen noch nicht:" : zeilen[0], list: zeilen.length > 1 ? zeilen : undefined, subtext: ["Richtige Eingaben bleiben beim nächsten Öffnen stehen."], button: { label: "Noch einmal" }, ...extra }),
+    erinnerung: () => card({ text: `Für deinen Platz im Team **${TEAM}** fehlen noch deine Peak Ranks.`, subtext: ["Erste Nachricht am 20.12."], thumb: logo(56), button: { label: "Peaks eintragen" } }),
+    fertig: () => card({ color: GREEN, text: `Schon erledigt, danke. Eingetragen: ${mmrZeile([1450, 1612])}.`, thumb: logo(56) }),
+    zeilen: { wtsi: "Peaks: **2v2** 1.450 · **3v3** 1.612", formel: "Peaks: **1v1** 1.210 · **3v3** 1.612", alle: "Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612", warte: "Peaks: ausstehend" },
+    willkommen: (state) => card({ text: `Willkommen im Team **${TEAM}**, ${PLAYER}.
+${VAR_D_ZEILEN[state]}`, media: bild("d", state) }),
+    hinweis: () => card({ text: `Willkommen im Team **${TEAM}**, ${PLAYER}.
+${VAR_D_ZEILEN.warte}`, media: bild("d", "warte"), sep: true, subtext: ["Der Spieler hat keine DMs offen. Ein Captain kann die Peaks im Dashboard eintragen."] }),
+  },
 };
 
 /* ---------- Seite je Variante ---------- */
@@ -256,6 +297,8 @@ function seite(key) {
   const mod = (modes, werte, titel = "Deine Peak Ranks") => modal({ titel, kopf: v.modalKopf, felder: felderFuer(modes, werte), fuss: v.modalFuss });
   const fehlerZeilen = [`**3v3**: „abc“ ist keine Zahl. Trag nur Ziffern ein, z. B. 1450.`, `**2v2**: 3500 liegt nicht zwischen ${MIN} und ${nf(MAX)}.`];
 
+  const zust = key === "d" ? ["wtsi", "formel", "alle", "warte"] : ["peaks", "warte"];
+  const titelZ = (z) => (key === "d" ? D_STATES[z].titel : z === "warte" ? "Peaks ausstehend" : "Mit Peaks");
   const S = [];
   S.push(`<h2>1 · Abfrage-DM und Fenster</h2><p class="n">Die Karte kommt per DM, Akzent Blau. Der Knopf öffnet das Fenster. Gefragt werden nur die Modi der Rechnungsart (K1). Die Rechnungsart selbst steht nie in der DM, die Beschriftungen unter den Bildern sind nur Anmerkung für dich.</p>
 <div class="grid">${fr("Abfrage-DM (WTSI: 2v2, 3v3)", dm(v.ask(WTSI)))}${fr("Abfrage-DM (Formel mit 1v1: 1v1, 3v3)", dm(v.ask(FORMEL)))}</div>
@@ -269,31 +312,36 @@ function seite(key) {
   S.push(`<h2>5 · „Bereits eingetragen“</h2><p class="n">Antwort auf den Knopf einer alten Abfrage, nur für das Mitglied sichtbar, Grün, ohne Knopf.</p>
 <div class="grid">${fr("Alles vorhanden", dm(v.fertig(), { eph: true, kopf: "Direktnachricht · <b>RL Nexus Bot</b>" }))}${fr("Nicht mehr im Team", dm(card({ color: YELLOW, text: `Du bist nicht mehr im Team **${TEAM}**. Dazu musst du nichts mehr eintragen.` }), { eph: true }))}</div>`);
   S.push(`<h2>6 · Willkommenskarte im Team-Kanal</h2><p class="n">Das Bild (1000 × 360 px, mit Faktor 2 gerendert) geht in den Team-Kanal, nicht in die DM. Es pingt nicht (<code>allowedMentions: { parse: [] }</code>). Der Begleittext steht über dem Bild. Hat der Spieler noch keine Peaks, zeigt die Karte „Peaks ausstehend“. Vorschlag: Der Bot schickt sie sofort bei der Rollenvergabe und aktualisiert dieselbe Nachricht, sobald die Peaks da sind.</p>
-<div class="grid">${fr("Mit Peaks", kanal(v.willkommen("peaks")), `<span class="alt-box">Alt-Text: ${esc(altText("peaks"))}</span>`)}${fr("Peaks ausstehend", kanal(v.willkommen("warte")), `<span class="alt-box">Alt-Text: ${esc(altText("warte"))}</span>`)}</div>
-<h3>Das Bild in voller Größe (1000 × 360 px)</h3><div style="overflow-x:auto;margin-bottom:12px">${wk(key, "peaks")}</div><div style="overflow-x:auto">${wk(key, "warte")}</div>`);
+<div class="grid">${zust.map((z) => fr(titelZ(z), kanal(v.willkommen(z)), `<span class="alt-box">Alt-Text: ${esc(altText(z))}</span>`)).join("")}</div>
+<h3>Das Bild in voller Größe (1000 × 360 px)</h3>${zust.map((z) => `<div style="overflow-x:auto;margin-bottom:12px">${wk(key, z)}</div>`).join("")}`);
   S.push(`<h2>7 · Hinweis bei geschlossenen DMs</h2><p class="n">Der Spieler merkt nichts, es gibt keinen Fehler und kein Log. Im Team-Kanal steht ein dezenter Hinweis ohne Namen und ohne Ping. Der Kadereintrag bleibt, es gibt keinen zweiten Versuch und keine Erinnerung.</p>
 <div class="grid">${fr("Hinweis im Kanal", kanal(v.hinweis()))}</div>`);
 
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J-0072 ${esc(v.name)}</title><style>${FONTS}\n${PAGE_CSS}</style></head><body><div class="wrap">
-<div class="nav"><a href="index.html">← Übersicht</a><a href="variante-a.html">A</a><a href="variante-b.html">B</a><a href="variante-c.html">C</a></div>
+<div class="nav"><a href="index.html">← Übersicht</a><a href="variante-a.html">A</a><a href="variante-b.html">B</a><a href="variante-c.html">C</a><a href="variante-d.html">D</a></div>
 <h1>Variante ${esc(v.name)}</h1><p class="n">${esc(v.satz)} Beispiel: Team „${TEAM}“, Server „${SERVER}“, Spieler „${PLAYER}“. Alle Texte sind Vorschläge nach K1–K14.</p>${S.join("\n")}</div></body></html>`;
 }
 
 for (const k of Object.keys(VAR)) writeFileSync(join(HERE, `variante-${k}.html`), seite(k));
 
 /* ---------- Einzelkarten für die PNG-Bilder ---------- */
-for (const k of Object.keys(VAR)) for (const s of ["peaks", "warte"]) {
+for (const k of Object.keys(VAR)) for (const s of (k === "d" ? ["wtsi", "formel", "alle", "warte"] : ["peaks", "warte"])) {
   writeFileSync(join(HERE, "karten", `willkommen-${k}-${s}.html`), `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Willkommenskarte ${k} ${s}</title><style>${FONTS}\nbody{margin:0;background:#070b10}${WK_CSS}</style></head><body>${wk(k, s)}</body></html>`);
 }
 
 /* ---------- Übersicht ---------- */
-const kartenReihe = (k) => `<div><span class="tagw">${VAR[k].name}</span><div style="overflow-x:auto">${wk(k, "peaks")}</div></div>`;
+const kartenReihe = (k) => `<div><span class="tagw">${VAR[k].name}</span><div style="overflow-x:auto">${wk(k, k === "d" ? "alle" : "peaks")}</div></div>`;
 const index = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J-0072 Übersicht</title><style>${PAGE_CSS}
 table{border-collapse:collapse;width:100%;font-size:14px;margin:10px 0}th,td{border:1px solid #3b3e44;padding:8px 10px;text-align:left;vertical-align:top}th{background:#25272b}
 a{color:#8ab4ff}li{margin:4px 0}.k{background:#25272b;border:1px solid #3b3e44;border-radius:8px;padding:14px 18px;margin:14px 0}</style></head><body><div class="wrap">
 <h1>J-0072 · Peak-Rang-Abfrage: Nachrichten und Karten</h1>
-<p class="n">Drei Varianten, alle nach <code>design/vorgaben.md</code> Abschnitt „Discord-Nachrichten &amp; Karten“ (K1–K14). Jede Variante zeigt die sieben Teile aus dem Auftrag. Es wurde kein Code geändert.</p>
-<p class="nav"><a href="variante-a.html">Variante A öffnen</a><a href="variante-b.html">Variante B öffnen</a><a href="variante-c.html">Variante C öffnen</a></p>
+<p class="n">Vier Varianten (D ist die Ausarbeitung), alle nach <code>design/vorgaben.md</code> Abschnitt „Discord-Nachrichten &amp; Karten“ (K1–K14). Jede Variante zeigt die sieben Teile aus dem Auftrag. Es wurde kein Code geändert.</p>
+<p class="nav"><a href="variante-a.html">Variante A öffnen</a><a href="variante-b.html">Variante B öffnen</a><a href="variante-c.html">Variante C öffnen</a><a href="variante-d.html"><b>Variante D öffnen (Ausarbeitung)</b></a></p>
+<div class="k"><b>Stand nach der Rückmeldung zu A–C:</b> Die Willkommenskarte soll <b>1v1, 2v2 und 3v3</b> zeigen, dazu das <b>Rang-Logo</b>, und die DM soll besser werden. Das ist <a href="variante-d.html">Variante D</a>.<ul>
+<li><b>Willkommenskarte:</b> immer drei Kacheln (1v1, 2v2, 3v3). Ein Modus, den der Server nicht abfragt, steht als „nicht gefragt“ da (gepunktet), damit keine Zahl vorgetäuscht wird. Noch fehlende Werte stehen als „ausstehend“ da. Das Rang-Logo ist das echte Symbol aus den Bildern des Bots (<code>rlranks</code>), mit Rangname darunter.</li>
+<li><b>Abfrage-DM:</b> Teamlogo neben dem Text, je Modus eine Zeile („deine höchste MMR“), der Hinweis, dass der Platz im Kader auch ohne Eingabe bleibt, und die Quelle „deine Angabe“ mit Verweis auf „Peaks ändern“. Das Fenster beschreibt die Felder genauer.</li>
+<li><b>Bestätigung:</b> mit Teamlogo, Werte als Liste, Knopf „Peaks ändern“. Fehler und Erinnerung sind klarer gegliedert („Nichts gespeichert“, Datum der ersten Nachricht).</li></ul>
+<b>Bitte prüfen:</b> Die Zuordnung Wert → Rang (z. B. 1.450 = Champion I) ist nur ein Beispiel. Im Bot gibt es dafür keine Tabelle für MMR, sie müsste vor dem Bauen festgelegt werden. K1 sagt „nur gefragte Modi“. Die Karte zeigt deshalb nicht gefragte Modi nur als Platzhalter, nie mit Wert.</div>
 <h2>Die Willkommenskarte im Vergleich</h2><div style="display:grid;gap:14px">${["a", "b", "c"].map(kartenReihe).join("")}</div>
 <h2>Unterschiede</h2>
 <table><tr><th></th><th>A · Kompakt</th><th>B · Ausführlich</th><th>C · Mit Bildern</th></tr>
@@ -317,12 +365,12 @@ a{color:#8ab4ff}li{margin:4px 0}.k{background:#25272b;border:1px solid #3b3e44;b
 <li><b>Fußtext im Fenster (K4/K14 Punkt 1):</b> „Du kannst die Werte später ändern.“ steht jetzt drin, weil es mit dem Knopf einen Weg dafür gibt.</li>
 <li><b>Willkommenskarte sofort oder erst nach den Peaks:</b> Der Entwurf zeigt beide Zustände. Vorschlag: sofort senden und dieselbe Nachricht danach aktualisieren. Das kostet ein zweites Rendern.</li>
 <li><b>Variante A, Bild:</b> Die Peaks stehen als eine Zeile statt als Kacheln. Das weicht von der Kachel-Vorgabe in K9 ab, damit der Unterschied sichtbar wird.</li>
-<li><b>Variante C, Rang-Symbole:</b> Rangname und Farbe leiten sich aus den Peak-Werten ab. Die Schwellen im Entwurf (z. B. Champion ab 1.300) sind Platzhalter und müssen aus einer geprüften Tabelle kommen. Das ist eine Rechnung, die K5 für die DM ausschließt. Deshalb stehen die Symbole nur im Bild, nicht in der DM. Dazu der Logo-Thumbnail im Text (Section mit Thumbnail), der in <code>ComponentV2Builder</code> vorgesehen sein muss.</li>
+<li><b>Rang-Symbole (C und D):</b> Rangname und Symbol leiten sich aus den Peak-Werten ab. Die Zuordnung im Entwurf ist nur ein Beispiel und muss aus einer geprüften Tabelle kommen. Das ist eine Rechnung, die K5 für die DM ausschließt. Deshalb stehen die Symbole nur im Bild, nicht in der DM. Dazu der Logo-Thumbnail im Text (Section mit Thumbnail), der in <code>ComponentV2Builder</code> vorgesehen sein muss.</li>
 <li><b>Peaks über 3.000</b> (K14 Punkt 4): Sie lassen sich weiter nicht eintragen.</li>
 <li><b>Bildformat:</b> Im Bot ist es WebP (K9). Hier sind die Karten als HTML nachgebaut (PNG war in dieser Umgebung nicht renderbar).</li>
 <li><b>Teamfarbe der Kanal-Nachricht:</b> Die Karte um das Bild bleibt blau, die Teamfarbe zeigt nur das Bild (K3).</li></ul></div>
 <h2>Dateien</h2>
-<ul><li><code>variante-a.html</code>, <code>variante-b.html</code>, <code>variante-c.html</code>: alle sieben Teile je Variante (statisch, ohne Skripte, Schriften eingebettet).</li>
+<ul><li><code>variante-a.html</code>, <code>variante-b.html</code>, <code>variante-c.html</code>: <code>variante-d.html</code>: die Ausarbeitung. Alle sieben Teile je Variante (statisch, ohne Skripte, Schriften eingebettet).</li>
 <li><code>karten/*.html</code>: die Bildkarten einzeln (zum Ausdrucken oder Screenshot). <code>_bauen.mjs</code>: erzeugt alle Dateien.</li></ul>
 </div></body></html>`;
 writeFileSync(join(HERE, "index.html"), index);
