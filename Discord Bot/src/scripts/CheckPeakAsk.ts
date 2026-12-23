@@ -21,7 +21,8 @@ import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { IWelcomeRenderer } from "../services/PeakAskService";
 import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
-import { GuildMember, ModalSubmitInteraction } from "discord.js";
+import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
+import { createCanvas } from "@napi-rs/canvas";
 
 let failures = 0;
 
@@ -202,7 +203,7 @@ function Entry(discordId: string | null, role: ITeamPlayer["role"] = "player", e
     return { id: `x${discordId?.slice(-2) ?? "00"}${role}`, discordId, name: "", epicName: "", role, peaks: { "1v1": null, "2v2": null, "3v3": null }, ...extra };
 }
 
-function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean } = {}) {
+function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string } = {}) {
     const sent: ISent[] = [];
     const posts: { channelId: string; payload: AnyMessage }[] = [];
     const edits: { id: string; payload: AnyMessage }[] = [];
@@ -211,7 +212,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     const closed = new Set<string>();
     const members = new Map<string, { id: string; roles: { cache: { has: (role: string) => boolean } }; user: unknown }>();
     const store = new Map<number, ITeam>([
-        [1, { id: 1, guildId: GUILD, name: "RLN Phoenix", roleId: ROLE_A, color: "#ff7a1a", logo: null, background: null, channels: { kind: "channels", categoryId: null, textIds: options.teamChannel === false ? [] : [CHANNEL], voiceIds: [] }, players: options.players ?? [Entry(CAPTAIN, "captain")] } as unknown as ITeam],
+        [1, { id: 1, guildId: GUILD, name: "RLN Phoenix", roleId: ROLE_A, color: "#ff7a1a", logo: options.logo ?? null, background: null, channels: { kind: "channels", categoryId: null, textIds: options.teamChannel === false ? [] : [CHANNEL], voiceIds: [] }, players: options.players ?? [Entry(CAPTAIN, "captain")] } as unknown as ITeam],
         [2, { id: 2, guildId: GUILD, name: "RLN Academy", roleId: ROLE_B, color: null, logo: null, background: null, channels: { kind: "channels", categoryId: null, textIds: [], voiceIds: [] }, players: [] } as unknown as ITeam],
     ]);
     const defaults = DefaultTeamSettings();
@@ -275,6 +276,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
         teamPeakAsks: model,
         settings: { Of: async () => ({ modules: ["teams"] }) },
         accounts: { Linked: async () => null },
+        galleryService: { ReadImage: async (id: string, guildId: string) => (id === "logo-key" && guildId === GUILD ? LOGO() : null) },
         absenceService: { Refresh: async () => undefined },
         guilds: { cache: new Map([[GUILD, guild]]) },
         users: { fetch: async (id: string) => members.get(id)?.user ?? { send: async (payload: AnyMessage) => (sent.push({ to: id, payload }), { id: "x", channelId: `dmc-${id}` }) } },
@@ -293,7 +295,8 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
         TeamWelcomeText: (data) => `Willkommen im Team ${data.teamName}, ${data.playerName}. ${Object.values(data.peaks).includes("ausstehend") ? "Peaks ausstehend" : `Peaks: ${Object.values(data.peaks).join("/")}`}`,
     };
 
-    client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
+    // real: der echte Renderer von Teil B bleibt eingehängt.
+    if (!options.real) client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
 
     return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, members, asks, guild, echo: false };
 }
@@ -643,6 +646,41 @@ async function checkClosed(): Promise<void> {
 /* ----------------------------------------------------------
    Daten an die Karte (Teil B)
    ---------------------------------------------------------- */
+/** Ein kleines PNG als Teamlogo aus der Galerie. */
+function LOGO(): Buffer {
+    const canvas = createCanvas(64, 64);
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#ff7a1a";
+    ctx.fillRect(0, 0, 64, 64);
+
+    return canvas.toBuffer("image/png");
+}
+
+async function checkReal(): Promise<void> {
+    console.log("\n  — Echter Renderer —");
+
+    const world = World({ real: true, logo: "logo-key" });
+
+    await Change(world, KAI, [], [ROLE_A]);
+
+    const file = (world.posts[0]?.payload as { files?: AttachmentBuilder[] } | undefined)?.files?.[0];
+    const image = file?.attachment as Buffer | undefined;
+    const header = image ? `${image.subarray(0, 4).toString("latin1")}${image.subarray(8, 12).toString("latin1")}` : "";
+    const description = file?.description ?? "";
+    const text = Text(world.posts[0]?.payload ?? {});
+
+    check("Echter Renderer: ein WebP entsteht (ausstehende Peaks, ungefragter 1v1, Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
+    check("Alt-Text und Begleittext enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /ausstehend/.test(description) && /1v1 nicht gefragt/.test(description), `${description} | ${text}`);
+
+    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+
+    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: AttachmentBuilder[] } | undefined;
+    const again = edited?.files?.[0];
+
+    check("Nach der Eingabe: neues WebP, Alt-Text nennt die Werte, kein „null“", (again?.attachment as Buffer | undefined)?.subarray(8, 12).toString("latin1") === "WEBP" && /1\.450/.test(again?.description ?? "") && !/null|undefined/i.test(again?.description ?? ""), again?.description ?? "");
+}
+
 async function checkCard(): Promise<void> {
     console.log("\n  — Daten an die Karte —");
 
@@ -669,6 +707,38 @@ async function checkCard(): Promise<void> {
     check("Anhang heißt willkommen.webp, beim Bearbeiten wird der alte ersetzt", (world.posts[0].payload as { files?: { name?: string }[] }).files?.[0]?.name === "willkommen.webp" && edited?.files?.[0]?.name === "willkommen.webp" && Array.isArray(edited?.attachments));
 }
 
+/** SetPeaks läuft in der Rollen-Schlange: ein gleichzeitiger Eintrag geht nicht verloren, die gelesenen Objekte bleiben unberührt. */
+async function checkRace(): Promise<void> {
+    console.log("\n  — Peaks und Eintrag gleichzeitig —");
+
+    const world = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+    const seen = await world.client.teams.AllOfGuild(GUILD);
+    const original = world.client.teams.SavePlayers;
+    let slow = true;
+
+    // Das Zurückschreiben des Kaders dauert: ohne Schlange würde der Eintrag von LEA dazwischen überschrieben.
+    world.client.teams.SavePlayers = async (id: number, list: ITeamPlayer[]) => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, 30));
+
+        await original(id, list);
+    };
+
+    const peaks = world.team.SetPeaks(world.guild as never, KAI, { "2v2": 1450, "3v3": 1612 });
+
+    await Change(world, LEA, [], [ROLE_A]);
+    await peaks;
+    slow = false;
+    check("Gleichzeitig: Peaks gespeichert und der neue Spieler steht weiter im Kader", entryOf(world, KAI)!.peaks["3v3"] === 1612 && !!entryOf(world, LEA), JSON.stringify(players(world).map((player) => [player.discordId, player.peaks["3v3"]])));
+    check("Gelesene Kader werden nicht an Ort und Stelle verändert", seen[0].players.every((player) => player.peaks["3v3"] === null));
+
+    const bad = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+
+    bad.client.teams.SavePlayers = async () => {
+        throw new Error("Datenbank weg");
+    };
+    check("Scheitert das Speichern, kommt der Fehler beim Aufrufer an", await bad.team.SetPeaks(bad.guild as never, KAI, { "3v3": 1500 }).then(() => false, () => true));
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -680,6 +750,8 @@ async function main(): Promise<void> {
     await checkFlow();
     await checkClosed();
     await checkCard();
+    await checkReal();
+    await checkRace();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

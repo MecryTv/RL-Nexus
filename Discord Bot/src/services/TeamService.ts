@@ -1947,18 +1947,34 @@ export default class TeamService {
      */
     async SetPeaks(guild: Guild, userId: string, values: Partial<Record<PlaylistSlot, number>>): Promise<ITeam[]> {
         const touched: ITeam[] = [];
+        let failure: unknown = null;
 
-        for (const team of await this.Teams(guild.id)) {
-            const entries = team.players.filter((player) => player.discordId === userId);
+        // In der Schlange der Rollen und mit frisch gelesenem Kader: ein gleichzeitiger Eintrag oder Austrag eines anderen
+        // Mitglieds wird sonst vom Zurückschreiben des ganzen Kaders überholt.
+        await this.Enqueue(guild, async () => {
+            try {
+                for (const team of await this.Teams(guild.id)) {
+                    if (!team.players.some((player) => player.discordId === userId)) continue;
 
-            if (!entries.length) continue;
+                    // Auf Kopien arbeiten: das gelesene Objekt kann zwischengespeichert sein.
+                    const players = structuredClone(team.players);
 
-            // Auch hier nur gültige Werte: Zahlen außerhalb von MMR_MIN bis MMR_MAX kommen nie in den Kader.
-            for (const entry of entries) for (const slot of PLAYLISTS) if (values[slot] !== undefined && Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX) entry.peaks[slot] = values[slot]!;
+                    for (const entry of players) {
+                        if (entry.discordId !== userId) continue;
 
-            await this.client.teams.SavePlayers(team.id, team.players);
-            touched.push(team);
-        }
+                        // Auch hier nur gültige Werte: Zahlen außerhalb von MMR_MIN bis MMR_MAX kommen nie in den Kader.
+                        for (const slot of PLAYLISTS) if (values[slot] !== undefined && Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX) entry.peaks[slot] = values[slot]!;
+                    }
+
+                    await this.client.teams.SavePlayers(team.id, players);
+                    touched.push({ ...team, players });
+                }
+            } catch (error) {
+                failure = error;
+            }
+        });
+
+        if (failure) throw failure;
 
         for (const team of touched) await this.Refresh(guild, team).catch(() => undefined);
 
