@@ -113,6 +113,8 @@ interface ISettings {
     layout: "hub" | "cards";
     mmr: { mode: "wtsi" | "formula"; formula: string };
     roles: { sync: boolean; positions: Record<string, string | null> };
+    /** J-0072: Team-Rolle trägt in den Kader ein. */
+    join: { enabled: boolean; channelId: string | null };
     rankStyle: "text" | "icon" | "both";
     roleStyle: "text" | "icon" | "both";
     badges: Partial<Record<string, Badge>>;
@@ -1402,6 +1404,57 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 `„Jetzt abgleichen“ geht alle Kader durch: Wem eine Rolle fehlt, der bekommt sie. Wer eine dieser Rollen hat und in keinem Kader steht, verliert sie.${data!.memberIntent ? "" : " Das Members-Intent ist aus. Der Bot sieht dabei nur Mitglieder, die er gerade kennt."}`
             ),
             el("div", "mcsave lvsave", save, sync)
+        );
+    }
+
+    /* ------------------------------------------------------------
+       J-0072: Team-Rolle trägt in den Kader ein
+       ------------------------------------------------------------ */
+    function joinCard(): HTMLElement {
+        const draft = structuredClone(data!.settings);
+        const save = button("btn btn--primary", icon("#i-check"), "Speichern");
+        const touch = (): void => {
+            save.disabled = false;
+        };
+
+        save.disabled = true;
+        save.addEventListener("click", async () => {
+            save.disabled = true;
+
+            if (!(await call("", { action: "settings", settings: draft }))) {
+                save.disabled = false;
+
+                return;
+            }
+
+            toast("info", "Gespeichert", draft.join.enabled ? "Wer eine Team-Rolle bekommt, steht ab sofort im Kader." : "Team-Rollen tragen niemanden mehr in den Kader ein.");
+            void reload();
+        });
+
+        const state = el("span", "", draft.join.enabled ? "an" : "aus");
+
+        return card(
+            "Team-Rolle trägt in den Kader ein",
+            "Bekommt jemand die Rolle eines Teams, trägt der Bot ihn als Spieler ein und fragt per DM nach seinen Peak Ranks. Verliert er die Rolle, geht der Eintrag wieder (nur, wenn er so entstand oder „Spieler“ ist).",
+            row(
+                "Team-Rolle trägt in den Kader ein",
+                "Aus: Rollen von Hand ändern den Kader nicht. Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.",
+                el("label", "snitem__switch", toggle(draft.join.enabled, "Team-Rolle trägt in den Kader ein", (on) => {
+                    draft.join.enabled = on;
+                    state.textContent = on ? "an" : "aus";
+                    touch();
+                }), state)
+            ),
+            row(
+                "Kanal für Willkommenskarten",
+                "Gilt für Teams ohne eigenen Textkanal. Ohne Kanal und ohne Team-Kanal gibt es keine Karte.",
+                select(channelOptions("(kein Kanal)"), draft.join.channelId ?? "", (value) => {
+                    draft.join.channelId = value || null;
+                    touch();
+                }, "Kanal für Willkommenskarten")
+            ),
+            el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ist der Kader voll, trägt der Bot niemanden ein und schreibt nur einen Hinweis in den Team-Kanal."),
+            el("div", "mcsave lvsave", save)
         );
     }
 
@@ -3343,7 +3396,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         if (!data) return;
 
         host.replaceChildren(
-            ...(view === "move" ? moveView() : [head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), absenceCard(), formula()])])
+            ...(view === "move" ? moveView() : [head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), joinCard(), absenceCard(), formula()])])
         );
     }
 

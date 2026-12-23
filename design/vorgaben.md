@@ -519,3 +519,254 @@ Alles aus `:root`, nichts Neues.
 - Gespeicherte Transcripts enthalten Embeds und Components womöglich nicht als Daten. Prüfen, ob `RenderLive` aus dem gespeicherten Transcript dieselbe Qualität liefert (die Bot-Nachricht im Bild zeigt keinen Inhalt).
 - Die Definition von „Nur Staff“ in Bezug auf Bots klären (Vorschlag oben: Bot zählt nicht als Staff).
 - Nach Änderungen an `src/dashboard/client/` das Bundle neu bauen und einchecken (`npm run build:dashboard`).
+
+---
+
+# Teil J-0072: Discord-Nachrichten & Karten
+
+## Discord-Nachrichten & Karten
+
+Gegenstand: Peak-Rang-Abfrage per DM, wenn ein Mitglied eine Team-Rolle bekommt. Dieser Teil ändert keinen Code. Er gilt für Components-V2-Karten (`ComponentV2Builder`) und Canvas-Bildkarten (`CardKit.ts`, `TeamCard.ts`, `RankCard.ts`).
+
+Herkunft: Die Werte stammen aus `EpicNameView.ts`, `ApplyView.ts` (`TONE`, `ApplyNotice`), `ApplyFlow.ts` (`DM_CLOSED`), `TeamCard.ts` und `CardKit.ts`. Neu ist nur, was dort fehlt. Das Dashboard-Farbsystem weiter oben gilt nicht für Discord-Karten. `RankCard.ts` wurde nur für die Schriftfamilien herangezogen; Maße und Farben stammen aus `TeamCard.ts`.
+
+### K1. Ablauf
+
+1. Das Mitglied bekommt eine Team-Rolle. Der Bot trägt es als „Spieler“ in den Kader ein.
+2. Der Bot schickt **eine** Abfrage-DM (K3). Das Mitglied drückt den Knopf, ein Modal öffnet sich (K4).
+3. Gültige Werte: Bestätigung (K5). Ungültige Werte: Fehler (K6), der Knopf bleibt.
+4. Kommt keine Antwort: höchstens eine Erinnerung (K7).
+5. Ist alles eingetragen und der Server hat die Bildkarte eingeschaltet: Willkommenskarte (K9).
+6. Geht keine DM durch: K10.
+
+Gefragt wird nur, was die Rechnungsart des Servers braucht (`MMRMode`):
+
+| Rechnungsart | Modi im Modal |
+|---|---|
+| `wtsi` | 2v2, 3v3 |
+| `formula` | nur die Modi, die in der Formel vorkommen (1v1, 2v2, 3v3) |
+
+Reihenfolge im Modal immer 1v1, 2v2, 3v3. Die Modi kommen aus der Servereinstellung und werden nie fest eingebaut. Wertebereich je Feld: ganze Zahl von **1 bis 3000** (MMR), als eine gemeinsame Konstante für Modal, Prüfung und Fehlertext.
+
+### K2. Gemeinsame Regeln für alle Karten
+
+**Aufbau.** Jede Nachricht ist eine `ComponentV2Builder`-Karte mit `accentColor` und `allowedMentions: { parse: [] }` (wie `Message()` in `EpicNameView.ts`). Reihenfolge: `title` mit Servername als Untertitel, `text`, optional `list`, `subtext` als Hinweis, `buttons`. Höchstens ein Knopf pro Karte. Keine Embeds.
+
+**Akzentfarben** (bestehende Werte, keine neuen):
+
+| Zweck | Farbe | Quelle |
+|---|---|---|
+| Abfrage, Info, Erinnerung | `0x5865f2` (Blau) | `EpicNameView` `BLUE` |
+| Bestätigung, schon erledigt | `0x57f287` (Grün) | `EpicNameView` `GREEN` |
+| Fehler, Hinweis zum Korrigieren | `0xfee75c` (Gelb) | `EpicNameView` `YELLOW` |
+
+Fehler sind gelb, nicht rot, wie bei den Epic-Name-Fehlern. Rot (`0xed4245`, `ApplyView` `TONE.declined`) steht für Ablehnung und kommt hier nicht vor.
+
+**Zustand nie nur durch Farbe.** Jede Karte hat ein Wort oder Symbol in der Überschrift (✅ bei Erfolg, bei Fehlern der Grund im Text). Emojis stehen nur am Anfang der Überschrift, nie mitten im Satz und nie statt Text.
+
+**Knöpfe.** Beschriftung ein Verb, höchstens 3 Wörter: „Peaks eintragen“, „Noch einmal“. Stil `primary` für die Hauptaktion, nie `danger`. `customId` nach dem Muster `peak:<aktion>:<id>` (wie `epic:ask:<id>`), ohne Namen oder Werte.
+
+**Texte.** Deutsch, du-Form, knapp:
+- Ein bis drei Sätze pro Karte. Erst was los ist, dann was zu tun ist.
+- Kein „Leider“, keine Ausrufezeichen, keine Fachwörter („Validierung“, „Payload“). Ton wie „Schon erledigt, danke.“ und „Probier es gleich noch einmal.“
+- Fett nur für Teamname, Modus und Werte. Zahlen mit Tausenderpunkt (`Intl.NumberFormat("de-DE")`), Datum `TT.MM.`.
+- Team- und Servernamen mit `escapeMarkdown`, Teamnamen auf 40 Zeichen mit „…“ kürzen.
+- Die Rechnungsart („WTSI“, „Formel“) steht nie in der DM.
+
+**Sichtbarkeit.** Abfrage und Erinnerung gehen per DM. Antworten auf Knopf und Modal in einem Server sind `ephemeral`. In der DM wird die Karte bearbeitet (K5).
+
+### K3. Begrüßungs- und Abfrage-DM
+
+Zweck: Das Mitglied weiß, warum der Bot schreibt, und kommt mit einem Tipp zum Modal.
+
+| Teil | Text |
+|---|---|
+| Überschrift | `🎮 Willkommen im Team <Team>` |
+| Untertitel | Servername |
+| Text | „Du bist jetzt als Spieler im Kader. Trag deine Peak Ranks ein, damit der Kader stimmt:“ |
+| Liste | die gefragten Modi, z. B. „2v2“, „3v3“ |
+| Hinweis (`subtext`) | „Peak = deine höchste MMR im Modus, von 1 bis 3000.“ |
+| Knopf | „Peaks eintragen“ (`primary`, `peak:ask:<id>`) |
+
+Regeln:
+- Akzent Blau, auch wenn das Team eine Farbe hat. Die Teamfarbe zeigt nur die Willkommenskarte (K9).
+- Wer in mehreren Teams desselben Servers ist, bekommt **eine** Karte, die alle Teams nennt („im Kader von **A** und **B**“, Muster `Places()`). Peaks gehören zur Person, nicht zum Team.
+- Hat die Person schon Peaks, fragt der Bot nicht neu, sondern antwortet nach K8.
+- Wo die Person ihre MMR findet, steht nur drin, wenn die Quelle geklärt ist (K14, Punkt 3).
+
+### K4. Modal „Deine Peak Ranks“
+
+Aufbau wie `EpicModal`: `ModalBuilder` mit `TextDisplay`, `Label` und `TextInput` (Short).
+
+| Teil | Vorgabe |
+|---|---|
+| Titel | „Deine Peak Ranks“ (Discord erlaubt höchstens 45 Zeichen) |
+| Kopftext | „**<Team>** · trag je Modus deine höchste MMR ein.“ |
+| Felder | je Modus ein Label „Peak 2v2“ usw., Beschreibung „Zahl von 1 bis 3000“, Platzhalter „z. B. 1450“ |
+| Eingabe | `Short`, Pflicht, `maxLength` 5 (Platz für „1.450“) |
+| Fußtext | „Du kannst die Werte später ändern.“ nur, wenn es dafür einen Weg gibt (K14, Punkt 1) |
+
+Regeln:
+- Das Label nennt den Modus, die Beschreibung den Wertebereich. Der Platzhalter ersetzt kein Label.
+- Höchstens 3 Felder (Discord erlaubt 5).
+- Schon gespeicherte Werte werden vorbelegt (`setValue`). Nach einem Fehler werden die zuletzt eingegebenen Werte vorbelegt.
+
+### K5. Bestätigung
+
+Die Abfrage-Karte wird **bearbeitet**: Knopf weg, Akzent Grün. So bleibt der Verlauf sauber.
+
+| Teil | Text |
+|---|---|
+| Überschrift | „✅ Peaks gespeichert“ (Untertitel Server) |
+| Text | „**2v2** 1.450 · **3v3** 1.612“ |
+| Hinweis | „Der Kader ist aktualisiert.“ |
+
+- Jeder Wert steht mit Modus da, damit Vertippen auffällt.
+- Scheitert das Speichern: keine grüne Karte, sondern „Das hat nicht geklappt. Probier es gleich noch einmal.“ (gelb, Knopf bleibt).
+- Die Karte verspricht nichts, was erst später berechnet wird (Team-MMR, Rang-Rolle).
+
+### K6. Fehler (ungültiger Wert)
+
+Eine Karte, Akzent Gelb, Knopf „Noch einmal“ (`peak:ask:<id>`). Der Text nennt Feld und Grund:
+
+| Fall | Text |
+|---|---|
+| Keine Zahl | „**3v3**: „abc“ ist keine Zahl. Trag nur Ziffern ein, z. B. 1450.“ |
+| Außerhalb | „**2v2**: 3500 liegt nicht zwischen 1 und 3000.“ |
+| Dezimalzahl | „**2v2**: Trag eine ganze Zahl ein.“ |
+| Mehrere Fehler | eine Zeile je Feld |
+| Alles leer | „Du hast nichts eingetragen.“ |
+
+Regeln:
+- Ein Punkt als Tausendertrenner („1.450“) wird als 1450 gelesen. Leerzeichen am Rand werden ignoriert.
+- Eingegebener Text wird auf 20 Zeichen gekürzt, in Anführungszeichen gesetzt und mit `escapeMarkdown` entschärft.
+- Der Satz endet mit dem, was zu tun ist. Keine Schuldzuweisung.
+- Ein Fehler in einem Feld heißt: nichts wird gespeichert. Richtige Felder bleiben beim erneuten Öffnen vorbelegt.
+- Nach 5 ungültigen Versuchen in 10 Minuten: „Das waren viele Versuche hintereinander. Probier es in ein paar Minuten noch einmal.“ (Wortlaut `TooManyReply`), ohne Knopf.
+
+### K7. Erinnerung
+
+- **Eine** Erinnerung, 3 Tage nach der ersten DM (Vorschlag, K14 Punkt 5), nur wenn noch nichts eingetragen ist und die Person noch im Team ist. Danach schweigt der Bot.
+- Kurze zweite Nachricht nach dem Muster `TypedHint`, Akzent Blau:
+
+| Teil | Text |
+|---|---|
+| Text | „Für deinen Platz im Team **<Team>** fehlen noch deine Peak Ranks.“ |
+| Knopf | „Peaks eintragen“ (`peak:ask:<id>`) |
+
+- Keine Wörter wie „Dringend“ oder „Letzte Erinnerung“.
+- Der Knopf der alten Karte wird entfernt, damit nur ein Knopf offen ist.
+- Ist die Person nicht mehr im Team oder hat DMs geschlossen, entfällt die Erinnerung. Für „keine Antwort“ gibt es keine Nachricht an den Captain.
+
+### K8. „Bereits eingetragen“
+
+Drückt jemand den Knopf einer alten Abfrage, obwohl alles steht (alte DM, doppelter Klick): `ephemeral`-Antwort, Akzent Grün, ohne Knopf.
+
+| Fall | Text |
+|---|---|
+| Alle gefragten Modi vorhanden | „Schon erledigt, danke. Eingetragen: **2v2** 1.450 · **3v3** 1.612.“ |
+| Es fehlen Modi (Rechnungsart geändert) | kein „Schon erledigt“, sondern das Modal nur mit den fehlenden Modi |
+| Person nicht mehr im Team | „Du bist nicht mehr im Team **<Team>**. Dazu musst du nichts mehr eintragen.“ (gelb) |
+
+„Schon erledigt, danke.“ ist der Wortlaut von `DoneReply` und bleibt so.
+
+### K9. Optionale Willkommens-Bildkarte
+
+Nur wenn der Server sie in den Teameinstellungen einschaltet. Voreinstellung: aus. Sie ersetzt die Bestätigung nicht, sondern ergänzt sie. Ob in DM oder Teamkanal, ist offen (K14, Punkt 2). Sie pingt nie.
+
+**Maße.** 1000 × 360 px Grundmaß (Breite wie `BASE_WIDTH` in `TeamCard`), mit Faktor 2 gerendert (`TEAM_CARD_SCALE`), Ausgabe WebP Qualität 90 (`canvas.encode("webp", 90)`).
+
+**Aufbau von hinten nach vorn**, wie in `TeamCard.ts`:
+
+1. Grund `#070b10`.
+2. Hintergrundbild des Teams (`Cover()`), abgedunkelt mit `rgba(5,8,12,dim)`. Ohne eigenes Bild der Standard (`RL Card background.webp`), und wenn der Server keinen Hintergrund will, nur der Grund.
+3. Schein in der Teamfarbe oben rechts (Radialverlauf bei 92 % / −8 %, Deckkraft 0,3 auf 0), ein Hauch Rot `rgba(255,30,45,0.10)` unten links, feine Zeilen `rgba(255,255,255,0.025)` alle 4 px.
+4. Rand 1 px in `Alpha(teamfarbe, 0.45)` und links ein 7 px breiter Balken in der Teamfarbe.
+5. Inhalt.
+
+**Inhalt.**
+
+| Element | Vorgabe |
+|---|---|
+| Teamlogo | links, 140 × 140 px, geladen mit `Logo()`. Fehlt es: Anfangsbuchstaben des Teams in `700 34px Orbitron` auf `#121a24` |
+| Kopfzeile | „WILLKOMMEN IM TEAM“ mit `Caps()`, `700 15px Rajdhani`, Spreizung 3 px, `#c9d1dc` |
+| Teamname | `800 44px Oxanium`, `#f2f4f7`, mit `Fit()` gekürzt |
+| Spielername | `600 28px Oxanium`, `#f2f4f7`, mit `Fit()` gekürzt. Anzeigename, nie die ID |
+| Rolle | Chip „SPIELER“, `700 13px Rajdhani`, Fläche `Alpha(teamfarbe, 0.14)`, Text `#c9d1dc` |
+| Peaks | je gefragtem Modus eine Kachel: Modus `700 15px Rajdhani` in `#a8b0bc`, Wert `700 34px Orbitron` in `#f2f4f7` |
+| Fuß | Servername `600 16px Rajdhani` in `#a8b0bc`, rechts das Datum `TT.MM.JJJJ` |
+
+**Teamfarbe** ist nur Fläche und Linie (Balken, Rand, Chip, Schein), nie Textfarbe, außer eine Zahl ab 34 px erreicht 3:1 (K12). Fehlt die Farbe, gilt `#00afff` (`COLORS.blue` in `TeamCard`).
+
+**Hintergrundbild** wird immer abgedunkelt, mindestens mit Deckkraft 0,55, damit Weiß auch auf hellem Bild lesbar bleibt.
+
+**Nachricht dazu.** Über dem Bild steht immer ein Text („Willkommen im Team **<Team>**, <Name>.“). Das Bild hat Alt-Text (K12).
+
+**Rendern.**
+- Dauert das Rendern über 3 Sekunden oder schlägt es fehl, geht die Bestätigung ohne Bild raus. Die DM wartet nie auf das Bild.
+- Das Bild wird bei Bedarf erzeugt und nicht gespeichert. Logo und Hintergrund kommen aus dem Bot, nie aus dem Netz.
+- Dateiname ohne Personenbezug: `willkommen.webp`.
+
+### K10. Geschlossene DMs
+
+Discord meldet sie mit 50007 und 50278 (Menge `DM_CLOSED` in `ApplyFlow.ts`). Dieselbe Menge verwenden, nicht neu schreiben.
+
+1. Kein Fehler im Log, kein Stacktrace. Es ist ein erwarteter Fall.
+2. Kein öffentlicher Ersatz mit Namen („Name hat DMs zu“).
+3. Der Kadereintrag bleibt. Er hängt nicht an der DM.
+4. Der Captain bekommt **einmal** eine DM im Aufbau von `CaptainDm`, Akzent Gelb, Knopf „Im Dashboard“:
+   - Überschrift „🎮 Peak Ranks fehlen“, Untertitel Server.
+   - Text: „**<Name>** ist neu bei **<Team>** und hat keine DMs offen. Du kannst die Peaks im Dashboard beim Spieler eintragen.“
+5. Nachholen: Nutzt die Person später einen Befehl des Bots, darf der Bot eine `ephemeral`-Karte anbieten: „Dir fehlen noch Peak Ranks.“ mit Knopf „Peaks eintragen“.
+6. Kein zweiter Zustellversuch, keine Erinnerung.
+
+### K11. Grenzen und Sonderfälle
+
+- Einmal pro Person und Server. Rolle weg und wieder da: keine neue Abfrage, wenn Peaks stehen.
+- Mehrere Rollen kurz hintereinander: höchstens eine DM pro Person in 10 Minuten.
+- Bots sowie Coach und Manager (spielen nicht): keine Abfrage. Nur wer als „Spieler“ eingetragen wird, wird gefragt. Trial wird gefragt, zählt aber nicht in der Team-MMR.
+- Wechselt die Rechnungsart später, bleiben gespeicherte Werte. Fehlende Modi werden nicht automatisch nachgefragt, das Dashboard weist darauf hin.
+- Keine Pings in irgendeiner Karte.
+- Peaks sind personenbezogen: Die DM zeigt nur die Werte der angesprochenen Person. Captain-DM und Kanalnachrichten nennen keine Werte, außer die Willkommenskarte ist eingeschaltet.
+
+### K12. Barrierefreiheit
+
+**Kontrast** (WCAG AA, gerechnet gegen den Kartengrund `#070b10`):
+- Text unter 24 px: mindestens **4,5:1**. Große Zahlen ab 34 px, Rand und Balken: mindestens **3:1**.
+- Die Textfarben der Karte sind ausreichend: `#f2f4f7` (rund 17:1), `#c9d1dc` (rund 12:1), `#a8b0bc` (rund 9:1). Dunklere Grautöne als `#a8b0bc` sind auf der Karte nicht erlaubt.
+- Auf Hintergrundbildern muss der Kontrast hinter dem Text gelten. Im Zweifel stärker abdunkeln oder eine Fläche `rgba(5,8,12,0.65)` unter den Textblock legen.
+- Teamfarbe als Schrift nur, wenn sie die Werte oben erreicht, sonst `#f2f4f7`. Vor dem Zeichnen rechnen, nicht schätzen.
+- Kleinste Schrift 13 px (Grundmaß). Kleiner Text ist nie die einzige Quelle einer Aussage.
+
+**Alt-Text.**
+- Jedes Bild trägt eine Beschreibung (`MediaGalleryItemBuilder.setDescription`, bis 1024 Zeichen).
+- Vorlage: „Willkommenskarte: <Name> ist jetzt Spieler im Team <Team> auf <Server>. Peaks: 2v2 1.450, 3v3 1.612.“
+- Der Alt-Text nennt alle Werte der Karte. Dekor (Schein, Zeilen, Hintergrund) kommt nicht hinein.
+- Die Werte stehen zusätzlich als Text in der Nachricht (K5), das Bild ist nie die einzige Quelle.
+
+**Bedienung.**
+- Knöpfe tragen ein Wort, kein reines Symbol. Das Modal hat sichtbare Labels und ist per Tastatur bedienbar.
+- Nichts steht nur in Farbe oder nur im Bild.
+- Die Bildkarte ist statisch, ohne Animation.
+- Zeitangaben mit Datum, keine „heute“/„gestern“-Texte, die später falsch sind.
+
+### K13. Prüfliste vor Abnahme
+
+- [ ] Texte deutsch, du-Form, ohne Ausrufezeichen, höchstens drei Sätze je Karte.
+- [ ] Nur Modi fragen, die die Rechnungsart braucht, Reihenfolge 1v1, 2v2, 3v3.
+- [ ] Wertebereich 1–3000 überall aus einer Konstante.
+- [ ] Akzentfarben nur aus K2, dazu Wort oder Symbol.
+- [ ] `allowedMentions: { parse: [] }` an jeder Nachricht, `escapeMarkdown` an Namen.
+- [ ] Geschlossene DMs (50007, 50278) laufen ohne Log-Fehler durch, der Captain bekommt eine DM.
+- [ ] Bildkarte: Kontrast nachgerechnet (heller Hintergrund, helle Teamfarbe), Alt-Text gesetzt, Renderfehler bricht die DM nicht ab.
+- [ ] Geprüft: Teamname mit 40 Zeichen, mit Sonderzeichen, Team ohne Logo, ohne Farbe, Spieler mit langem Namen.
+- [ ] Erinnerung kommt höchstens einmal und nie bei schon Eingetragenen.
+
+### K14. Offene Punkte (vor dem Bauen klären)
+
+1. Gibt es einen Befehl oder eine Dashboard-Seite, mit der Spieler ihre Peaks später selbst ändern? Davon hängen der Fußtext in K4 und die Erwähnung in K5 ab.
+2. Geht die Willkommenskarte in die DM, in den Teamkanal oder in beides? Vorschlag: nur Teamkanal, weil die DM schon die Bestätigung enthält. Das entscheidet der Chef.
+3. Welche Quelle für die Peak-MMR darf in der DM stehen? Ohne Klärung gar keine nennen.
+4. Der Wertebereich 1–3000 ist vorgegeben. Spieler mit Peak über 3000 können sich nicht eintragen. Prüfen, ob das gewollt ist.
+5. Die Erinnerung nach 3 Tagen ist ein Vorschlag, angelehnt an „seit 3 Tagen nicht reagiert“ in `CaptainDm`.
+6. Das Fehlerlimit (5 Versuche in 10 Minuten) und die Bündelung (eine DM je 10 Minuten) sind Vorschläge ohne Vorbild im Code.

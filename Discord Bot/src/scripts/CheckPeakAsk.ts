@@ -1,0 +1,896 @@
+/**
+ * Prüft „Team-Rolle trägt in den Kader ein“ und die Peak-DM (J-0072) ohne Discord und Datenbank:
+ * Modus-Auswahl je Rechnungsart, Grenzwerte, Eintrag per Rolle, keine Kollisionen (Bot-Vergabe, Doppel-Eintrag,
+ * Bots, Abgleich), Austragen, geschlossene DMs, Kader voll, Knopf, Fenster, Sperre, Erinnerung.
+ *
+ *   npm run check:peak
+ *
+ * Ob die DM wirklich ankommt und die Karte hübsch aussieht, sieht nur ein echter Server.
+ */
+process.env.CLIENT_SECRET ||= "check-secret";
+process.env.DEV_CLIENT_SECRET ||= "check-secret";
+
+import BotClient from "../client/BotClient";
+import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
+import PeakAskService from "../services/PeakAskService";
+import { AskedModes, Average, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
+import { AskDm, ClosedNote, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
+import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
+import { DefaultTeamSettings } from "../constants/Teams";
+import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
+import { IWelcomeRenderer } from "../services/PeakAskService";
+import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
+import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
+import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
+import { createCanvas } from "@napi-rs/canvas";
+import GuildThrottle from "../utils/guildthrottle";
+import { SafeText } from "../utils/safetext";
+import { GoneReply, TeamList } from "../builder/PeakAskView";
+
+let failures = 0;
+
+function check(name: string, passed: boolean, detail = ""): void {
+    if (!passed) failures++;
+
+    console.log(`  ${passed ? "ok  " : "FAIL"} ${name}${passed || !detail ? "" : `  → ${detail}`}`);
+}
+
+type AnyMessage = { components?: readonly unknown[]; content?: string; allowedMentions?: { parse?: readonly string[] } };
+
+function Tree(message: AnyMessage): unknown[] {
+    return (message.components ?? []).map((part) => (part as { toJSON?: () => unknown }).toJSON?.() ?? part);
+}
+
+function Contents(node: unknown): string {
+    if (Array.isArray(node)) return node.map(Contents).filter(Boolean).join("\n");
+    if (!node || typeof node !== "object") return "";
+
+    const entry = node as { content?: unknown; label?: unknown; description?: unknown; title?: unknown; components?: unknown; accessory?: unknown; component?: unknown };
+    const own = [entry.title, entry.content, entry.label, entry.description].filter((value): value is string => typeof value === "string");
+
+    return [...own, Contents(entry.components), Contents(entry.accessory), Contents(entry.component)].filter(Boolean).join("\n");
+}
+
+function Buttons(node: unknown): { custom_id?: string; label?: string }[] {
+    if (Array.isArray(node)) return node.flatMap(Buttons);
+    if (!node || typeof node !== "object") return [];
+
+    const entry = node as { type?: unknown; components?: unknown; accessory?: unknown };
+
+    return [...(entry.type === 2 ? [entry as { custom_id?: string; label?: string }] : []), ...Buttons(entry.components), ...Buttons(entry.accessory)];
+}
+
+const Text = (message: AnyMessage): string => (message.components ? Contents(Tree(message)) : (message.content ?? ""));
+const Buts = (message: AnyMessage): string[] => Buttons(Tree(message)).map((button) => button.custom_id ?? "");
+
+const GUILD = "100000000000000001";
+const ROLE_A = "200000000000000001";
+const ROLE_B = "200000000000000002";
+const POSITION = "200000000000000003";
+const CHANNEL = "300000000000000001";
+const KAI = "400000000000000001";
+const LEA = "400000000000000002";
+const BOT = "400000000000000003";
+const CAPTAIN = "400000000000000004";
+
+const Formula = (formula: string): IMMRSettings => ({ mode: "formula", formula });
+
+/* ----------------------------------------------------------
+   Reine Teile
+   ---------------------------------------------------------- */
+function checkPure(): void {
+    console.log("\n  — Modi, Grenzwerte, Schnitt —");
+
+    check("WTSI fragt 2v2 und 3v3", AskedModes({ mode: "wtsi", formula: "{peak1s}" }).join() === "2v2,3v3");
+    check("Formel: nur die Modi, die darin stehen (1v1 und 3v3)", AskedModes(Formula("{peak1s} + {peak3s}")).join() === "1v1,3v3");
+    check("Formel mit aktuellen Werten: current2s zählt", AskedModes(Formula("{current2s} * 0.5")).join() === "2v2");
+    check("Formel mit allen drei, immer in der Reihenfolge 1v1, 2v2, 3v3", AskedModes(Formula("{peak3s} + {peak2s} + {current1s}")).join() === "1v1,2v2,3v3");
+    check("Formel nur mit {tier}: 3v3", AskedModes(Formula("{tier}")).join() === "3v3");
+
+    const value = (text: string): unknown => ParsePeak(text);
+
+    check(`Grenze ${PEAK_MIN - 1} ist ungültig`, "error" in (value("0") as object));
+    check(`Grenze ${PEAK_MIN} gilt`, (value("1") as { value: number }).value === 1);
+    check(`Grenze ${PEAK_MAX} gilt`, (value("3000") as { value: number }).value === 3000);
+    check(`Grenze ${PEAK_MAX + 1} ist ungültig, Text nennt den Bereich`, "error" in (value("3001") as object) && (value("3001") as { error: string }).error.includes("nicht zwischen 1 und 3.000"), JSON.stringify(value("3001")));
+    check("„1.450“ gilt als 1450, Leerzeichen am Rand egal", (value(" 1.450 ") as { value: number }).value === 1450);
+    check("Dezimalzahl: ganze Zahl verlangt", (value("1450,5") as { error: string }).error === "Trag eine ganze Zahl ein.");
+    check("Keine Zahl: Text gekürzt und entschärft", (value("**abc**xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") as { error: string }).error.startsWith("„abcxxxxxxxxxxxxx…“ ist keine Zahl."), JSON.stringify(value("**abc**xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")));
+    check("Leer: null", value("  ") === null);
+    check("Riesenzahl: außerhalb statt Absturz", "error" in (value("9".repeat(40)) as object));
+
+    const parsed = ParsePeaks(["2v2", "3v3"], { "2v2": "3500", "3v3": "abc" });
+
+    check("Zwei Fehler: eine Zeile je Feld, nichts übernommen", parsed.errors.length === 2 && Object.keys(parsed.values).length === 0 && !parsed.empty);
+    check("Alles leer: empty", ParsePeaks(["2v2", "3v3"], { "2v2": "", "3v3": " " }).empty);
+    check("Ein Feld leer, eines gefüllt: Fehler am leeren", ParsePeaks(["2v2", "3v3"], { "2v2": "1450", "3v3": "" }).errors[0]?.slot === "3v3");
+    check("Schnitt ganzzahlig: 1531 und 1424", Average({ "2v2": 1450, "3v3": 1612 }) === 1531 && Average({ "1v1": 1210, "2v2": 1450, "3v3": 1612 }) === 1424);
+    check("Schnitt ohne Werte: null, halbe Zahlen nach oben", Average({}) === null && Average({ "2v2": 1, "3v3": 2 }) === 2);
+
+    const settings = JoinOf({ enabled: "yes", channelId: "abc" });
+
+    check("Schalter: nur ein echtes true schaltet ein, falsche Kanal-ID wird null", settings.enabled === false && settings.channelId === null);
+    check("Vorgabe aus, Normalisieren ergänzt join bei alten Zeilen", DefaultTeamSettings().join.enabled === false && NormalizeTeamSettings({ layout: "hub" }).join.enabled === false);
+    check("Normalisieren behält einen gespeicherten Schalter", NormalizeTeamSettings({ join: { enabled: true, channelId: CHANNEL } }).join.channelId === CHANNEL);
+}
+
+/* ----------------------------------------------------------
+   Karten
+   ---------------------------------------------------------- */
+function checkViews(): void {
+    console.log("\n  — Karten und Fenster —");
+
+    const ask = AskDm({ askId: 7, teams: ["RLN Phoenix"], server: "RL Nexus", modes: ["2v2", "3v3"] });
+    const text = Text(ask);
+
+    check("Abfrage: Überschrift, Modi, Bereich, Knopf, keine Pings", text.includes("Willkommen im Team RLN Phoenix") && text.includes("**2v2**") && text.includes("**3v3**") && !text.includes("1v1") && text.includes("1 bis 3.000") && Buts(ask).join() === "peak:ask:7" && ask.allowedMentions?.parse?.length === 0, text);
+    check("Abfrage: Rechnungsart steht nicht drin", !/wtsi|formel/i.test(text));
+    check("Abfrage mit zwei Teams: eine Karte nennt beide", Text(AskDm({ askId: 1, teams: ["A", "B"], server: "S", modes: ["3v3"] })).includes("**A** und **B**"));
+    check("Teamname auf 40 Zeichen gekürzt, Markdown entschärft", Text(AskDm({ askId: 1, teams: ["x".repeat(60)], server: "S", modes: ["3v3"] })).includes("…") && !Text(AskDm({ askId: 1, teams: ["_x_"], server: "S", modes: ["3v3"] })).includes("**_x_**"));
+
+    const modal = PeakModal({ askId: 7, teams: ["RLN Phoenix"], modes: ["1v1", "3v3"], values: { "3v3": 1612 } }).toJSON();
+    const json = JSON.stringify(modal);
+
+    check("Fenster: Titel, zwei Felder in der Reihenfolge, Vorbelegung, höchstens 5 Zeichen", modal.title === "Deine Peak Ranks" && modal.custom_id === "peak:modal:7" && json.indexOf("Peak 1v1") < json.indexOf("Peak 3v3") && !json.includes("Peak 2v2") && json.includes('"value":"1612"') && json.includes('"max_length":5'), json);
+
+    const saved = SavedDm({ askId: 7, teams: ["RLN Phoenix"], server: "RL Nexus", modes: ["2v2", "3v3"], peaks: { "1v1": null, "2v2": 1450, "3v3": 1612 }, welcomeChannelId: CHANNEL });
+
+    check("Bestätigung: Werte, Schnitt, Quelle „deine Angabe“, Knopf „Peaks ändern“", Text(saved).includes("1.450") && Text(saved).includes("1.612") && Text(saved).includes("1.531") && Text(saved).includes("Quelle: deine Angabe.") && Buts(saved).join() === "peak:edit:7" && Text(saved).includes(`<#${CHANNEL}>`), Text(saved));
+    check("Bestätigung: ungefragter 1v1 ohne Wert wird nicht gezeigt", !Text(saved).includes("1v1"));
+
+    const error = ErrorDm({ askId: 7, errors: [{ slot: "3v3", text: "x" }], empty: false });
+
+    check("Fehler: Knopf „Noch einmal“, nichts gespeichert", Text(error).includes("Nichts gespeichert") && Buts(error).join() === "peak:ask:7");
+    check("Sperre: Wortlaut wie bei Epic, ohne Knopf", Text(TooManyReply()).startsWith("Das waren viele Versuche hintereinander.") && Buts(TooManyReply()).length === 0);
+    check("Hinweis bei geschlossenen DMs: ohne Namen, ohne Ping, ohne Werte", !/<@|\d{4}/.test(Text(ClosedNote())) && ClosedNote().allowedMentions?.parse?.length === 0);
+}
+
+/* ----------------------------------------------------------
+   Welt
+   ---------------------------------------------------------- */
+interface ISent {
+    to: string;
+    payload: AnyMessage;
+}
+
+type IWorld = ReturnType<typeof World>;
+type Applier = { ApplyPlan: (guild: unknown, steps: unknown[]) => Promise<void>; joining: Map<string, number> };
+
+function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
+    const set = new Set(roles);
+    const member = {
+        id,
+        displayName: `Spieler ${id.slice(-1)}`,
+        user: {
+            id,
+            bot,
+            send: async (payload: AnyMessage) => {
+                if (world.closed.has(id)) throw Object.assign(new Error("Cannot send messages to this user"), { code: 50007 });
+
+                world.sent.push({ to: id, payload });
+
+                return { id: `dm${world.sent.length}`, channelId: `dmc-${id}` };
+            },
+        },
+        roles: {
+            cache: { has: (role: string) => set.has(role), keys: () => set.keys() },
+            add: async (ids: string[]) => {
+                const before = Member(world, id, [...set]);
+
+                for (const role of ids) set.add(role);
+
+                world.adds.push({ id, roles: ids });
+
+                if (world.echo) await world.team.OnMemberUpdate(before as unknown as GuildMember, member as unknown as GuildMember);
+            },
+            remove: async (ids: string[]) => {
+                const before = Member(world, id, [...set]);
+
+                for (const role of ids) set.delete(role);
+
+                world.removes.push({ id, roles: ids });
+
+                if (world.echo) await world.team.OnMemberUpdate(before as unknown as GuildMember, member as unknown as GuildMember);
+            },
+        },
+        partial: false,
+        guild: world.guild,
+    };
+
+    world.members.set(id, member);
+
+    return member;
+}
+
+function Entry(discordId: string | null, role: ITeamPlayer["role"] = "player", extra: Partial<ITeamPlayer> = {}): ITeamPlayer {
+    return { id: `x${discordId?.slice(-2) ?? "00"}${role}`, discordId, name: "", epicName: "", role, peaks: { "1v1": null, "2v2": null, "3v3": null }, ...extra };
+}
+
+function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPlayer[]; noChannel?: boolean; renderer?: boolean; teamChannel?: boolean; real?: boolean; logo?: string } = {}) {
+    const sent: ISent[] = [];
+    const posts: { channelId: string; payload: AnyMessage }[] = [];
+    const edits: { id: string; payload: AnyMessage }[] = [];
+    const adds: { id: string; roles: string[] }[] = [];
+    const removes: { id: string; roles: string[] }[] = [];
+    const closed = new Set<string>();
+    const members = new Map<string, { id: string; roles: { cache: { has: (role: string) => boolean } }; user: unknown }>();
+    const store = new Map<number, ITeam>([
+        [1, { id: 1, guildId: GUILD, name: "RLN Phoenix", roleId: ROLE_A, color: "#ff7a1a", logo: options.logo ?? null, background: null, channels: { kind: "channels", categoryId: null, textIds: options.teamChannel === false ? [] : [CHANNEL], voiceIds: [] }, players: options.players ?? [Entry(CAPTAIN, "captain")] } as unknown as ITeam],
+        [2, { id: 2, guildId: GUILD, name: "RLN Academy", roleId: ROLE_B, color: null, logo: null, background: null, channels: { kind: "channels", categoryId: null, textIds: [], voiceIds: [] }, players: [] } as unknown as ITeam],
+    ]);
+    const defaults = DefaultTeamSettings();
+    const settings: ITeamSettings = { ...defaults, join: { enabled: options.join ?? true, channelId: options.noChannel === false ? CHANNEL : null }, mmr: options.mmr ?? { mode: "wtsi", formula: "" }, roles: { sync: true, positions: { ...defaults.roles.positions, player: POSITION } } };
+    const messages = new Map<string, { edit: (payload: AnyMessage) => Promise<void> }>();
+    const channel = {
+        id: CHANNEL,
+        isTextBased: () => true,
+        isThread: () => false,
+        isSendable: () => true,
+        permissionsFor: () => ({ has: () => true }),
+        send: async (payload: AnyMessage) => {
+            const id = `w${posts.length + 1}`;
+
+            posts.push({ channelId: CHANNEL, payload });
+            messages.set(id, { edit: async (next: AnyMessage) => void edits.push({ id, payload: next }) });
+
+            return { id, channelId: CHANNEL };
+        },
+        messages: { fetch: async (id: string) => messages.get(id) },
+    };
+    const role = (id: string) => ({ id, name: `Rolle ${id.slice(-1)}`, managed: false, comparePositionTo: () => -1 });
+    const guild = {
+        id: GUILD,
+        name: "RL Nexus",
+        members: {
+            me: { permissions: { has: () => true }, roles: { highest: { comparePositionTo: () => 1 } } },
+            cache: { get: (id: string) => members.get(id) },
+            fetch: async (id: string) => members.get(id) ?? null,
+        },
+        roles: { cache: new Map([ROLE_A, ROLE_B, POSITION].map((id) => [id, role(id)])) },
+        channels: { cache: new Map([[CHANNEL, channel]]) },
+    };
+    const asks = new Map<number, IPeakAsk>();
+    const model = {
+        Get: async (id: number) => (asks.has(id) ? structuredClone(asks.get(id)!) : null),
+        Of: async (guildId: string, userId: string) => structuredClone([...asks.values()].find((ask) => ask.guildId === guildId && ask.userId === userId) ?? null),
+        Add: async (guildId: string, userId: string, teamId: number, now: number) => {
+            const known = [...asks.values()].find((ask) => ask.guildId === guildId && ask.userId === userId);
+
+            if (known) return { ask: structuredClone(known), created: false };
+
+            const made: IPeakAsk = { id: asks.size + 1, guildId, userId, teamIds: [teamId], welcomes: {}, channelId: null, messageId: null, createdAt: now, dmAt: null, dmFailed: false, remindedAt: null, doneAt: null, closedAt: null };
+
+            asks.set(made.id, made);
+
+            return { ask: structuredClone(made), created: true };
+        },
+        Save: async (id: number, patch: Partial<IPeakAsk>) => void Object.assign(asks.get(id)!, structuredClone(patch)),
+        RemindDue: async (before: number) => structuredClone([...asks.values()].filter((ask) => ask.doneAt === null && ask.closedAt === null && ask.remindedAt === null && !ask.dmFailed && ask.dmAt !== null && ask.dmAt <= before)),
+        Prune: async () => 0,
+    };
+    const client = {
+        teams: {
+            Save: async (id: number, patch: Partial<ITeam>) => void Object.assign(store.get(id)!, structuredClone(patch)),
+            SavePlayers: async (id: number, list: ITeamPlayer[]) => void (store.get(id)!.players = structuredClone(list)),
+            SyncMembers: async () => undefined,
+            Full: async (id: number) => structuredClone(store.get(id) ?? null),
+            AllOfGuild: async () => structuredClone([...store.values()]),
+        },
+        teamPeakAsks: model,
+        settings: { Of: async () => ({ modules: ["teams"] }) },
+        accounts: { Linked: async () => null },
+        galleryService: { ReadImage: async (id: string, guildId: string) => (id === "logo-key" && guildId === GUILD ? LOGO() : null) },
+        absenceService: { Refresh: async () => undefined },
+        guilds: { cache: new Map([[GUILD, guild]]) },
+        users: { fetch: async (id: string) => members.get(id)?.user ?? { send: async (payload: AnyMessage) => (sent.push({ to: id, payload }), { id: "x", channelId: `dmc-${id}` }) } },
+        channels: { fetch: async (id: string) => (id === CHANNEL ? channel : { messages: { fetch: async (messageId: string) => ({ edit: async (payload: AnyMessage) => void edits.push({ id: `${id}/${messageId}`, payload }) }) } }) },
+    } as unknown as BotClient & { teamService: TeamService; peakAskService: PeakAskService };
+    const team = new TeamService(client);
+
+    team.Settings = async () => structuredClone(settings);
+    client.teamService = team;
+    client.peakAskService = new PeakAskService(client);
+    client.peakAskService.throttle.gapMs = 0;
+
+    const rendered: ITeamWelcomeData[] = [];
+    const renderer: IWelcomeRenderer = {
+        RenderTeamWelcomeCard: async (data) => (rendered.push(data), Buffer.from("webp")),
+        TeamWelcomeAlt: (data) => `Willkommenskarte ${data.playerName}`,
+        TeamWelcomeText: (data) => `Willkommen im Team ${data.teamName}, ${data.playerName}. ${Object.values(data.peaks).includes("ausstehend") ? "Peaks ausstehend" : `Peaks: ${Object.values(data.peaks).join("/")}`}`,
+    };
+
+    // real: der echte Renderer von Teil B bleibt eingehängt.
+    if (!options.real) client.peakAskService.Renderer = async () => (options.renderer === false ? null : renderer);
+
+    return { rendered, client, team, ask: client.peakAskService, store, settings, sent, posts, edits, adds, removes, closed, members, asks, guild, echo: false };
+}
+
+/** Ein GuildMemberUpdate: Rollen vorher gegen nachher. */
+async function Change(world: IWorld, id: string, before: string[], after: string[], bot = false): Promise<void> {
+    const old = Member(world, id, before, bot);
+    const now = Member(world, id, after, bot);
+
+    await world.team.OnMemberUpdate(old as unknown as GuildMember, now as unknown as GuildMember);
+    await Settle(world);
+}
+
+/** Wartet, bis die Rollen-Schlange des Servers leer ist (die Rollen gehen im Hintergrund raus). */
+async function Settle(world: IWorld): Promise<void> {
+    const chain = (world.team as unknown as { roleChain: Map<string, Promise<void>> }).roleChain;
+
+    for (let round = 0; round < 10 && chain.get(GUILD); round++) await chain.get(GUILD);
+}
+
+const players = (world: IWorld, teamId = 1) => world.store.get(teamId)!.players;
+const dmsTo = (world: IWorld, id: string) => world.sent.filter((entry) => entry.to === id);
+const applier = (world: IWorld) => world.team as unknown as Applier;
+const entryOf = (world: IWorld, id: string, teamId = 1) => players(world, teamId).find((player) => player.discordId === id);
+
+/* ----------------------------------------------------------
+   Eintrag per Rolle
+   ---------------------------------------------------------- */
+async function checkJoin(): Promise<void> {
+    console.log("\n  — Eintrag per Rolle —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+
+    const entry = entryOf(world, KAI);
+
+    check("Team-Rolle bekommen: als Spieler eingetragen, Quelle Rolle gemerkt", entry?.role === "player" && entry.via === "role", JSON.stringify(entry));
+    check("Aufgaben-Rolle „Spieler“ geht nach (über den Plan)", world.adds.some((add) => add.id === KAI && add.roles.includes(POSITION)), JSON.stringify(world.adds));
+    check("Genau eine Abfrage-DM mit Knopf, nur Modi der Rechnungsart", dmsTo(world, KAI).length === 1 && Buts(dmsTo(world, KAI)[0].payload).join() === "peak:ask:1" && !Text(dmsTo(world, KAI)[0].payload).includes("1v1"), JSON.stringify(world.sent.map((item) => Text(item.payload))));
+    check("Willkommenskarte sofort im Team-Kanal, Bild dabei, kein Ping", world.posts.length === 1 && world.posts[0].payload.allowedMentions?.parse?.length === 0 && Text(world.posts[0].payload).includes("Peaks ausstehend") && !!(world.posts[0].payload as { files?: unknown[] }).files?.length, JSON.stringify(world.posts));
+    check("Frage gespeichert: DM-Nachricht und Karte gemerkt", world.asks.get(1)?.messageId === "dm1" && world.asks.get(1)?.welcomes["1"]?.messageId === "w1", JSON.stringify(world.asks.get(1)));
+
+    await Change(world, KAI, [], [ROLE_A]);
+    check("Dieselbe Rolle noch einmal: kein Doppel-Eintrag, keine zweite DM, keine zweite Karte", players(world).filter((player) => player.discordId === KAI).length === 1 && dmsTo(world, KAI).length === 1 && world.posts.length === 1);
+
+    const robot = World();
+
+    await Change(robot, BOT, [], [ROLE_A], true);
+    check("Bots werden ignoriert", players(robot).length === 1 && robot.sent.length === 0);
+
+    const off = World({ join: false });
+
+    await Change(off, KAI, [], [ROLE_A]);
+    check("Schalter aus (Standard): nichts passiert", players(off).length === 1 && off.sent.length === 0 && off.posts.length === 0);
+
+    const marked = World();
+
+    marked.team.MarkBotRole(GUILD, KAI, ROLE_A);
+    await Change(marked, KAI, [], [ROLE_A]);
+    check("Der Bot selbst hat die Rolle gegeben (Merker): nichts passiert", players(marked).length === 1 && marked.sent.length === 0);
+    await Change(marked, KAI, [ROLE_A], []);
+    await Change(marked, KAI, [], [ROLE_A]);
+    check("Der Merker ist verbraucht: eine spätere Vergabe von Hand zählt wieder", !!entryOf(marked, KAI));
+
+    // ApplyPlan setzt den Merker selbst, ohne dass der Audit-Reason gelesen wird.
+    const plan = World();
+
+    plan.echo = true;
+    Member(plan, LEA, []);
+    await applier(plan).ApplyPlan(plan.guild, [{ userId: LEA, wanted: [ROLE_A], dropped: [] }]);
+    check("ApplyPlan gibt eine Team-Rolle: das Ereignis dazu löst keinen Eintrag und keine DM aus", plan.adds.length === 1 && players(plan).length === 1 && plan.sent.length === 0, JSON.stringify({ players: players(plan).length, sent: plan.sent.length }));
+
+    const already = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain")] });
+
+    await Change(already, KAI, [], [ROLE_A]);
+    check("Wer schon im Kader ist (andere Aufgabe): kein Eintrag, keine DM", players(already).length === 2 && already.sent.length === 0 && already.posts.length === 0);
+
+    const second = World();
+
+    await Change(second, KAI, [], [ROLE_A]);
+    await Change(second, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
+    check("Zweites Team: Eintrag dort, Abfrage-DM bleibt eine", players(second, 2).length === 1 && dmsTo(second, KAI).length === 1 && second.asks.get(1)?.teamIds.join() === "1,2", JSON.stringify(second.asks.get(1)));
+}
+
+/* ----------------------------------------------------------
+   Austragen
+   ---------------------------------------------------------- */
+async function checkLeave(): Promise<void> {
+    console.log("\n  — Austragen bei entzogener Rolle —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+    await Change(world, KAI, [ROLE_A, POSITION], [POSITION]);
+    check("Rolle weg: Eintrag per Rolle wird ausgetragen", !entryOf(world, KAI));
+    check("Die Aufgaben-Rolle geht mit, die Team-Rolle ist schon weg", world.removes.length === 1 && world.removes[0].roles.join() === POSITION, JSON.stringify(world.removes));
+    check("Die Frage wird geschlossen", world.asks.get(1)?.closedAt !== null);
+
+    const manual = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player"), Entry(LEA, "sub")] });
+
+    await Change(manual, KAI, [ROLE_A], []);
+    await Change(manual, LEA, [ROLE_A], []);
+    check("Von Hand eingetragener Spieler wird ausgetragen, ein Ersatz nicht", !entryOf(manual, KAI) && !!entryOf(manual, LEA));
+
+    const promoted = World();
+
+    await Change(promoted, KAI, [], [ROLE_A]);
+    players(promoted)[1].role = "captain";
+    await Change(promoted, KAI, [ROLE_A], []);
+    check("Per Rolle eingetragen, dann befördert: bleibt", !!entryOf(promoted, KAI));
+
+    const echo = World();
+
+    echo.echo = true;
+    await Change(echo, KAI, [], [ROLE_A]);
+    await Change(echo, KAI, [ROLE_A, POSITION], [POSITION]);
+    check("Mit Echo der eigenen Rollenänderungen: keine Schleife, Kader ohne ihn", !entryOf(echo, KAI) && echo.removes.length === 1, JSON.stringify(echo.removes));
+
+    const back = World();
+
+    await Change(back, KAI, [], [ROLE_A]);
+    await Change(back, KAI, [ROLE_A], []);
+    await Change(back, KAI, [], [ROLE_A]);
+    check("Rolle weg und wieder da: Eintrag steht wieder, keine zweite DM", !!entryOf(back, KAI) && dmsTo(back, KAI).length === 1, String(dmsTo(back, KAI).length));
+}
+
+/* ----------------------------------------------------------
+   Abgleich
+   ---------------------------------------------------------- */
+async function checkSync(): Promise<void> {
+    console.log("\n  — Abgleich und Kader voll —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+    await applier(world).ApplyPlan(world.guild, [{ userId: KAI, wanted: [], dropped: [ROLE_A] }]);
+    check("Abgleich mit altem Plan: nimmt dem frisch Eingetragenen die Team-Rolle nicht", world.removes.length === 0, JSON.stringify(world.removes));
+
+    const racing = World();
+
+    Member(racing, LEA, [ROLE_A]);
+    applier(racing).joining.set(`${GUILD}:${LEA}:${ROLE_A}`, Date.now() + 60_000);
+    await applier(racing).ApplyPlan(racing.guild, [{ userId: LEA, wanted: [], dropped: [ROLE_A] }]);
+    check("Abgleich, während der Eintrag noch läuft: Rolle bleibt", racing.removes.length === 0);
+
+    const stranger = World();
+
+    Member(stranger, LEA, [ROLE_A]);
+    await applier(stranger).ApplyPlan(stranger.guild, [{ userId: LEA, wanted: [], dropped: [ROLE_A] }]);
+    check("Abgleich bleibt, wie er war: wer in keinem Kader steht, verliert die Rolle", stranger.removes.length === 1);
+
+    const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub")) });
+
+    await Change(full, KAI, [], [ROLE_A]);
+    check("Kader voll (maxPlayers): kein Eintrag, keine DM", players(full).length === 12 && full.sent.length === 0);
+    check("Kader voll: nur ein Hinweis im Kanal, ohne Namen und Ping", full.posts.length === 1 && !Text(full.posts[0].payload).includes(KAI) && full.posts[0].payload.allowedMentions?.parse?.length === 0, JSON.stringify(full.posts));
+    await Change(full, KAI, [ROLE_A], []);
+    await Change(full, KAI, [], [ROLE_A]);
+    check("Kader voll, wieder und wieder: der Hinweis kommt nicht doppelt", full.posts.length === 1);
+}
+
+/* ----------------------------------------------------------
+   DM, Knopf, Fenster
+   ---------------------------------------------------------- */
+function Modal(world: IWorld, askId: number, user: string, values: Record<string, string>) {
+    const replies: string[] = [];
+    const interaction = {
+        customId: `peak:modal:${askId}`,
+        user: { id: user },
+        replied: false,
+        deferred: false,
+        isButton: () => false,
+        isModalSubmit: () => true,
+        isFromMessage: () => true,
+        fields: { getTextInputValue: (key: string) => values[key] ?? "" },
+        update: async (payload: AnyMessage) => void replies.push(Text(payload)),
+        reply: async (payload: AnyMessage) => void replies.push(Text(payload)),
+    };
+
+    return { replies, run: () => world.ask.OnButton(interaction as unknown as ModalSubmitInteraction) };
+}
+
+function Press(world: IWorld, customId: string, user: string) {
+    const out = { modals: [] as string[], replies: [] as string[] };
+    const interaction = {
+        customId,
+        user: { id: user },
+        replied: false,
+        deferred: false,
+        isButton: () => true,
+        isModalSubmit: () => false,
+        showModal: async (modal: { toJSON: () => unknown }) => void out.modals.push(JSON.stringify(modal.toJSON())),
+        reply: async (payload: AnyMessage) => void out.replies.push(Text(payload)),
+        update: async (payload: AnyMessage) => void out.replies.push(Text(payload)),
+    };
+
+    return { out, run: () => world.ask.OnButton(interaction as never) };
+}
+
+async function checkFlow(): Promise<void> {
+    console.log("\n  — Knopf, Fenster, Sperre, Erinnerung —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+
+    const open = Press(world, "peak:ask:1", KAI);
+
+    await open.run();
+    check("Knopf öffnet das Fenster", open.out.modals.length === 1 && open.out.modals[0].includes("peak:modal:1"));
+
+    const stranger = Press(world, "peak:ask:1", LEA);
+
+    await stranger.run();
+    check("Ein Fremder bekommt kein Fenster", stranger.out.modals.length === 0 && stranger.out.replies.length === 1);
+
+    const bad = Modal(world, 1, KAI, { "2v2": "3001", "3v3": "abc" });
+
+    await bad.run();
+    check("Ungültig: Fehlerkarte, nichts gespeichert", bad.replies[0].includes("Nichts gespeichert") && entryOf(world, KAI)!.peaks["2v2"] === null, bad.replies[0]);
+
+    const good = Modal(world, 1, KAI, { "2v2": "1.450", "3v3": "1612" });
+
+    await good.run();
+
+    const saved = entryOf(world, KAI)!;
+
+    check("Gültig: Peaks im Eintrag, Karte wird zur Bestätigung mit „deine Angabe“", saved.peaks["2v2"] === 1450 && saved.peaks["3v3"] === 1612 && good.replies[0].includes("Peaks gespeichert") && good.replies[0].includes("Quelle: deine Angabe."), good.replies[0]);
+    check("Willkommenskarte wird bearbeitet statt neu gepostet", world.posts.length === 1 && world.edits.some((edit) => edit.id === "w1" && Text(edit.payload).includes("1450")), JSON.stringify(world.edits));
+    check("Frage ist erledigt", world.asks.get(1)?.doneAt !== null);
+
+    const again = Press(world, "peak:ask:1", KAI);
+
+    await again.run();
+    check("Erneut geklickt: „Schon erledigt“, kein Fenster", again.out.modals.length === 0 && again.out.replies[0].includes("Schon erledigt, danke."), again.out.replies[0]);
+
+    const edit = Press(world, "peak:edit:1", KAI);
+
+    await edit.run();
+    check("„Peaks ändern“ öffnet das Fenster mit den gespeicherten Werten", edit.out.modals.length === 1 && edit.out.modals[0].includes('"value":"1450"'));
+
+    const limits = World();
+
+    await Change(limits, KAI, [], [ROLE_A]);
+
+    for (let index = 0; index < 5; index++) await Modal(limits, 1, KAI, { "2v2": "0", "3v3": "1" }).run();
+
+    const blocked = Modal(limits, 1, KAI, { "2v2": "1450", "3v3": "1612" });
+
+    await blocked.run();
+    check("Nach 5 Fehleingaben in 10 Minuten: gesperrt, auch ein gültiger Wert wird nicht gespeichert", blocked.replies[0].includes("viele Versuche") && entryOf(limits, KAI)!.peaks["3v3"] === null, blocked.replies[0]);
+
+    const blockedPress = Press(limits, "peak:ask:1", KAI);
+
+    await blockedPress.run();
+    check("Gesperrt: auch der Knopf öffnet nichts", blockedPress.out.modals.length === 0 && blockedPress.out.replies[0].includes("viele Versuche"));
+
+    const edges = World();
+
+    await Change(edges, KAI, [], [ROLE_A]);
+    await Modal(edges, 1, KAI, { "2v2": "1", "3v3": "3000" }).run();
+    check("Grenzwerte 1 und 3000 werden gespeichert", entryOf(edges, KAI)!.peaks["2v2"] === 1 && entryOf(edges, KAI)!.peaks["3v3"] === 3000);
+
+    const reject = World();
+
+    await Change(reject, KAI, [], [ROLE_A]);
+    await Modal(reject, 1, KAI, { "2v2": "0", "3v3": "3001" }).run();
+    check("0 und 3001 werden nicht gespeichert", entryOf(reject, KAI)!.peaks["2v2"] === null && entryOf(reject, KAI)!.peaks["3v3"] === null);
+
+    const left = World();
+
+    await Change(left, KAI, [], [ROLE_A]);
+    await Change(left, KAI, [ROLE_A], []);
+
+    const gone = Press(left, "peak:ask:1", KAI);
+
+    await gone.run();
+    check("Nicht mehr im Team: Hinweis statt Fenster", gone.out.modals.length === 0 && gone.out.replies[0].includes("nicht mehr im Team"), gone.out.replies[0]);
+
+    const remind = World();
+
+    await Change(remind, KAI, [], [ROLE_A]);
+    await remind.ask.Tick(Date.now() + 86_400_000);
+    check("Nach 1 Tag keine Erinnerung", dmsTo(remind, KAI).length === 1);
+    await remind.ask.Tick(Date.now() + 3 * 86_400_000 + 1000);
+    check("Nach 3 Tagen: eine Erinnerung mit Knopf", dmsTo(remind, KAI).length === 2 && Buts(dmsTo(remind, KAI)[1].payload).join() === "peak:ask:1" && Text(dmsTo(remind, KAI)[1].payload).includes("fehlen noch deine Peak Ranks"), JSON.stringify(remind.sent.map((item) => Text(item.payload))));
+    check("Die alte Karte verliert ihren Knopf", remind.edits.some((item) => item.id.endsWith("/dm1") && Buts(item.payload).length === 0), JSON.stringify(remind.edits.map((item) => item.id)));
+    await remind.ask.Tick(Date.now() + 10 * 86_400_000);
+    check("Höchstens eine Erinnerung", dmsTo(remind, KAI).length === 2);
+
+    const done = World();
+
+    await Change(done, KAI, [], [ROLE_A]);
+    await Modal(done, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+    await done.ask.Tick(Date.now() + 4 * 86_400_000);
+    check("Schon eingetragen: keine Erinnerung", dmsTo(done, KAI).length === 1);
+}
+
+/* ----------------------------------------------------------
+   Geschlossene DMs, Karte, Kanal
+   ---------------------------------------------------------- */
+async function checkClosed(): Promise<void> {
+    console.log("\n  — Geschlossene DMs, Karte und Kanal —");
+
+    const world = World();
+
+    world.closed.add(KAI);
+    await Change(world, KAI, [], [ROLE_A]);
+    check("DMs zu: Eintrag steht, kein Fehler, nichts an den Captain", !!entryOf(world, KAI) && dmsTo(world, CAPTAIN).length === 0 && world.sent.length === 0);
+    check("DMs zu: dezenter Hinweis im Team-Kanal ohne Namen und Ping", world.posts.some((post) => Text(post.payload).includes("keine DMs offen") && !Text(post.payload).includes(KAI) && !Text(post.payload).includes("<@") && post.payload.allowedMentions?.parse?.length === 0), JSON.stringify(world.posts.map((post) => Text(post.payload))));
+    check("DMs zu: gemerkt", world.asks.get(1)?.dmFailed === true);
+    await world.ask.Tick(Date.now() + 10 * 86_400_000);
+    check("DMs zu: auch später kein zweiter Versuch, keine Erinnerung", world.sent.length === 0);
+
+    const noChannel = World({ teamChannel: false });
+
+    await Change(noChannel, KAI, [], [ROLE_A]);
+    check("Weder Team-Kanal noch Einstellung: keine Karte, DM geht trotzdem", noChannel.posts.length === 0 && dmsTo(noChannel, KAI).length === 1);
+
+    const fallback = World({ teamChannel: false, noChannel: false });
+
+    await Change(fallback, KAI, [], [ROLE_A]);
+    check("Kein Team-Kanal, aber „Kanal für Willkommenskarten“: dort steht die Karte", fallback.posts.length === 1 && fallback.posts[0].channelId === CHANNEL);
+
+    const none = World({ renderer: false });
+
+    await Change(none, KAI, [], [ROLE_A]);
+    check("Teil B noch nicht da: keine Karte, kein Fehler, Eintrag und DM laufen", none.posts.length === 0 && dmsTo(none, KAI).length === 1 && !!entryOf(none, KAI));
+
+    const formula = World({ mmr: Formula("{peak1s} + {peak3s}") });
+
+    await Change(formula, KAI, [], [ROLE_A]);
+    check("Formel mit 1v1 und 3v3: die DM nennt genau diese", Text(dmsTo(formula, KAI)[0].payload).includes("**1v1**") && Text(dmsTo(formula, KAI)[0].payload).includes("**3v3**") && !Text(dmsTo(formula, KAI)[0].payload).includes("**2v2**"));
+
+    const second = World();
+
+    await Change(second, KAI, [], [ROLE_A]);
+    await Modal(second, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+    await Change(second, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
+
+    const carried = entryOf(second, KAI, 2)!;
+
+    check("Zweites Team: Peaks der Person kommen mit, keine neue Abfrage", carried.peaks["3v3"] === 1612 && dmsTo(second, KAI).length === 1, JSON.stringify(carried.peaks));
+}
+
+/* ----------------------------------------------------------
+   Daten an die Karte (Teil B)
+   ---------------------------------------------------------- */
+/** Ein kleines PNG als Teamlogo aus der Galerie. */
+function LOGO(): Buffer {
+    const canvas = createCanvas(64, 64);
+    const ctx = canvas.getContext("2d");
+
+    ctx.fillStyle = "#ff7a1a";
+    ctx.fillRect(0, 0, 64, 64);
+
+    return canvas.toBuffer("image/png");
+}
+
+async function checkReal(): Promise<void> {
+    console.log("\n  — Echter Renderer —");
+
+    const world = World({ real: true, logo: "logo-key" });
+
+    await Change(world, KAI, [], [ROLE_A]);
+
+    const file = (world.posts[0]?.payload as { files?: AttachmentBuilder[] } | undefined)?.files?.[0];
+    const image = file?.attachment as Buffer | undefined;
+    const header = image ? `${image.subarray(0, 4).toString("latin1")}${image.subarray(8, 12).toString("latin1")}` : "";
+    const description = file?.description ?? "";
+    const text = Text(world.posts[0]?.payload ?? {});
+
+    check("Echter Renderer: ein WebP entsteht (ausstehende Peaks, ungefragter 1v1, Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
+    check("Alt-Text und Begleittext enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /ausstehend/.test(description) && /1v1 nicht gefragt/.test(description), `${description} | ${text}`);
+
+    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "1612" }).run();
+
+    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: AttachmentBuilder[] } | undefined;
+    const again = edited?.files?.[0];
+
+    check("Nach der Eingabe: neues WebP, Alt-Text nennt die Werte, kein „null“", (again?.attachment as Buffer | undefined)?.subarray(8, 12).toString("latin1") === "WEBP" && /1\.450/.test(again?.description ?? "") && !/null|undefined/i.test(again?.description ?? ""), again?.description ?? "");
+}
+
+async function checkCard(): Promise<void> {
+    console.log("\n  — Daten an die Karte —");
+
+    const world = World();
+
+    await Change(world, KAI, [], [ROLE_A]);
+    const first = world.rendered[0];
+    check("Vor der Eingabe: gefragte Modi „ausstehend“, 1v1 bei WTSI „nicht gefragt“", first?.peaks["2v2"] === "ausstehend" && first.peaks["3v3"] === "ausstehend" && first.peaks["1v1"] === "nicht gefragt", JSON.stringify(first?.peaks));
+    check("Avatar nur als CDN-Adresse oder gar nicht, Logo nur als Buffer oder null, Name statt ID", (first.avatar === null || (typeof first.avatar === "string" && first.avatar.startsWith("https://cdn.discordapp.com/"))) && (first.logo === null || Buffer.isBuffer(first.logo)) && first.playerName.startsWith("Spieler") && first.guildName === "RL Nexus", JSON.stringify({ ...first, logo: undefined }));
+
+    await Modal(world, 1, KAI, { "2v2": "1450", "3v3": "3000" }).run();
+    const last = world.rendered.at(-1)!;
+    check("Nach der Eingabe: Zahlen an der Karte, ungefragter 1v1 bleibt „nicht gefragt“", last.peaks["2v2"] === 1450 && last.peaks["3v3"] === 3000 && last.peaks["1v1"] === "nicht gefragt", JSON.stringify(last.peaks));
+
+    const over = World();
+
+    over.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": 9999, "2v2": 3001, "3v3": 0 } }));
+
+    await Change(over, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Modal(over, 1, LEA, { "2v2": "3001", "3v3": "3000" }).run();
+    check("Werte über 3000 oder unter 1 gehen nie an die Karte und nie in den Kader", over.rendered.every((data) => Object.values(data.peaks).every((value) => typeof value === "string" || (value >= 1 && value <= 3000))) && !over.store.get(1)!.players.some((player) => player.peaks["2v2"] === 3001), JSON.stringify(over.rendered.map((data) => data.peaks)));
+
+    const edited = world.edits.find((edit) => edit.id === "w1")?.payload as { files?: { name?: string }[]; attachments?: unknown[] } | undefined;
+    check("Anhang heißt willkommen.webp, beim Bearbeiten wird der alte ersetzt", (world.posts[0].payload as { files?: { name?: string }[] }).files?.[0]?.name === "willkommen.webp" && edited?.files?.[0]?.name === "willkommen.webp" && Array.isArray(edited?.attachments));
+}
+
+/** SetPeaks läuft in der Rollen-Schlange: ein gleichzeitiger Eintrag geht nicht verloren, die gelesenen Objekte bleiben unberührt. */
+async function checkRace(): Promise<void> {
+    console.log("\n  — Peaks und Eintrag gleichzeitig —");
+
+    const world = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+    const seen = await world.client.teams.AllOfGuild(GUILD);
+    const original = world.client.teams.SavePlayers;
+    let slow = true;
+
+    // Das Zurückschreiben des Kaders dauert: ohne Schlange würde der Eintrag von LEA dazwischen überschrieben.
+    world.client.teams.SavePlayers = async (id: number, list: ITeamPlayer[]) => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, 30));
+
+        await original(id, list);
+    };
+
+    const peaks = world.team.SetPeaks(world.guild as never, KAI, { "2v2": 1450, "3v3": 1612 });
+
+    await Change(world, LEA, [], [ROLE_A]);
+    await peaks;
+    slow = false;
+    check("Gleichzeitig: Peaks gespeichert und der neue Spieler steht weiter im Kader", entryOf(world, KAI)!.peaks["3v3"] === 1612 && !!entryOf(world, LEA), JSON.stringify(players(world).map((player) => [player.discordId, player.peaks["3v3"]])));
+    check("Gelesene Kader werden nicht an Ort und Stelle verändert", seen[0].players.every((player) => player.peaks["3v3"] === null));
+
+    // Das Dashboard speichert den Kader außerhalb der Schlange, nachdem SetPeaks die Teams aufgelistet hat.
+    const dash = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+    const full = dash.client.teams.Full;
+    let injected = false;
+
+    dash.client.teams.Full = async (id: number) => {
+        if (!injected) {
+            injected = true;
+            dash.store.get(1)!.players.push(Entry(LEA, "sub"));
+        }
+
+        return full(id);
+    };
+    await dash.team.SetPeaks(dash.guild as never, KAI, { "3v3": 1500 });
+    check("Das Dashboard speichert mittendrin einen neuen Spieler: er bleibt, die Peaks sind da", !!entryOf(dash, LEA) && entryOf(dash, KAI)!.peaks["3v3"] === 1500, JSON.stringify(players(dash).map((player) => [player.discordId, player.peaks["3v3"]])));
+
+    const bad = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
+
+    bad.client.teams.SavePlayers = async () => {
+        throw new Error("Datenbank weg");
+    };
+    check("Scheitert das Speichern, kommt der Fehler beim Aufrufer an", await bad.team.SetPeaks(bad.guild as never, KAI, { "3v3": 1500 }).then(() => false, () => true));
+}
+
+/** Wie ein Name in der Nachricht aussieht, wenn Discord ihn anzeigt (unsichtbare Zeichen weg, Backslash-Escapes aufgelöst). */
+function Shown(text: string): string {
+    return text.replace(/\u200b/g, "").replace(/\\(.)/g, "$1");
+}
+
+function checkSafeText(): void {
+    console.log("\n  — Namen: keine Links, keine Erwähnungen —");
+
+    const evil = ["[x](https://evil.example)", "<@123>", "<#123>", "<@&123>", "@everyone", "@here"];
+
+    for (const name of evil) {
+        const safe = SafeText(name);
+        const dm = JSON.stringify(AskDm({ askId: 1, teams: [name], server: name, modes: ["2v2"] }));
+        const gone = JSON.stringify(GoneReply(name));
+        const list = TeamList([name, name]);
+        const clean = (text: string): boolean => !/<[@#]/.test(text) && !/@(everyone|here)/.test(text) && !/(?<!\\)\[x\]\(/.test(text) && !/https?:\/\//.test(text);
+
+        check(`Name ${name}: SafeText entschärft`, clean(safe) && Shown(safe).length >= name.length, safe);
+        check(`Name ${name}: DM, „nicht mehr im Team“ und Liste entschärft`, clean(dm) && clean(gone) && clean(list), dm.slice(0, 200));
+    }
+
+    for (const name of ["Team [EU]", "a[b", "][", "Preis $& $1 $$ $'"]) {
+        const safe = SafeText(name);
+        const dm = JSON.stringify(AskDm({ askId: 1, teams: [name], server: name, modes: ["2v2"] }));
+
+        check(`Name ${name}: bleibt unverändert lesbar, ohne Ersetzungsreste`, safe === name && !safe.includes("${") && dm.includes(JSON.stringify(name).slice(1, -1)) && !dm.includes("${"), safe);
+    }
+
+    check("Zeilenumbrüche im Namen werden zu Leerzeichen", !SafeText("a\n# b").includes("\n"));
+    check("Normale Namen bleiben lesbar", SafeText("Team Alpha 7") === "Team Alpha 7" && SafeText("Ünï Cödé") === "Ünï Cödé");
+    check("Jede Nachricht trägt allowedMentions parse: []", JSON.stringify(AskDm({ askId: 1, teams: ["x"], server: "s", modes: ["2v2"] }).allowedMentions) === '{"parse":[]}');
+}
+
+async function checkThrottle(): Promise<void> {
+    console.log("\n  — Drossel je Server —");
+
+    const throttle = new GuildThrottle(5, 3);
+    const order: string[] = [];
+    let running = 0;
+    let overlap = false;
+    const job = (name: string) => async (): Promise<void> => {
+        if (name !== "x") running++;
+        overlap ||= running > 1;
+        order.push(`${name}+`);
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        order.push(`${name}-`);
+        if (name !== "x") running--;
+    };
+
+    // Vier Aufträge: einer läuft, drei warten (Obergrenze 3) - der fünfte hat keinen Platz.
+    const first = [throttle.Run("g1", job("a")), throttle.Run("g1", job("b")), throttle.Run("g1", job("c"))];
+    const other = throttle.Run("g2", job("x"));
+    const refused = await throttle.Run("g1", job("d"));
+    const results = await Promise.all([...first, other]);
+
+    check("Aufträge eines Servers laufen nacheinander, in der Reihenfolge", !overlap && order.filter((entry) => /^[abc]/.test(entry)).join(",") === "a+,a-,b+,b-,c+,c-", order.join(","));
+    check("Ist die Schlange voll, wird der Auftrag nicht angenommen und läuft nie", refused === false && !order.includes("d+") && results.every((ok) => ok));
+    check("Ein anderer Server wird dadurch nicht aufgehalten oder gesperrt", order.includes("x-"));
+    check("Danach ist die Schlange leer und nimmt wieder an", throttle.Pending("g1") === 0 && (await throttle.Run("g1", job("e"))) === true && order.includes("e-"));
+
+    const failing = new GuildThrottle(0, 3);
+    const seen: string[] = [];
+
+    await failing.Run("g", async () => { throw new Error("kaputt"); });
+    await failing.Run("g", async () => void seen.push("danach"));
+
+    check("Ein Fehler im Auftrag stoppt die Schlange nicht", seen[0] === "danach" && failing.Pending("g") === 0);
+
+    // Mit gesteuertem Tor statt Wartezeit: der zweite Auftrag beginnt erst, wenn der erste durch ist.
+    const gated = new GuildThrottle(0, 5);
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const log: string[] = [];
+    const one = gated.Run("g", async () => { log.push("1 start"); await gate; log.push("1 ende"); });
+    const two = gated.Run("g", async () => void log.push("2 start"));
+
+    await new Promise((resolve) => setImmediate(resolve));
+    const beforeOpen = log.join(",");
+    open();
+    await Promise.all([one, two]);
+
+    check("Auftrag 2 wartet auf das Ende von Auftrag 1", beforeOpen === "1 start" && log.join(",") === "1 start,1 ende,2 start", log.join(","));
+
+    // Massen-Vergabe im Dienst: viele Personen auf einmal - alle im Kader, aber die Nachrichten nacheinander.
+    const world = World();
+    const times: number[] = [];
+    const real = world.rendered;
+    let active = 0;
+    let parallel = false;
+
+    world.ask.throttle.gapMs = 0;
+    world.ask.Renderer = async () => ({
+        RenderTeamWelcomeCard: async (data: ITeamWelcomeData) => { active++; parallel ||= active > 1; times.push(Date.now()); await new Promise((resolve) => setTimeout(resolve, 2)); active--; real.push(data); return Buffer.from("webp"); },
+        TeamWelcomeAlt: () => "alt",
+        TeamWelcomeText: () => "text",
+    });
+
+    const ids = ["400000000000000011", "400000000000000012", "400000000000000013", "400000000000000014"];
+
+    await Promise.all(ids.map((id) => Change(world, id, [], [ROLE_A])));
+
+    check("Massen-Vergabe: alle Karten werden gerendert, nie zwei gleichzeitig", real.length === ids.length && !parallel, `${real.length} ${parallel}`);
+    check("Massen-Vergabe: höchstens eine DM je Person", ids.every((id) => world.sent.filter((entry) => entry.to === id).length <= 1));
+
+    // Doppelte Auslösung für dieselbe Person: eine DM.
+    const twice = World();
+
+    twice.ask.throttle.gapMs = 0;
+    await Promise.all([Change(twice, KAI, [], [ROLE_A]), Change(twice, KAI, [], [ROLE_A])]);
+
+    check("Doppelte Auslösung: keine zweite DM", twice.sent.filter((entry) => entry.to === KAI).length === 1, String(twice.sent.length));
+}
+
+async function main(): Promise<void> {
+    console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
+
+    checkPure();
+    checkViews();
+    checkSafeText();
+    await checkJoin();
+    await checkLeave();
+    await checkSync();
+    await checkFlow();
+    await checkClosed();
+    await checkCard();
+    await checkReal();
+    await checkRace();
+    await checkThrottle();
+
+    console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
+
+    process.exit(failures > 0 ? 1 : 0);
+}
+
+void main();

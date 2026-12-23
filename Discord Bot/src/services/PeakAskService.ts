@@ -1,0 +1,455 @@
+import { AttachmentBuilder, ButtonInteraction, ChannelType, Guild, GuildMember, InteractionEditReplyOptions, InteractionReplyOptions, Message, MessageCreateOptions, MessageEditOptions, MessageFlags, ModalSubmitInteraction, PermissionFlagsBits, SendableChannels } from "discord.js";
+import BotClient from "../client/BotClient";
+import { AlreadyReply, AskDm, ClosedNote, DoneReply, ErrorDm, FailedReply, FullNote, GoneReply, PeakModal, ReminderDm, SavedDm, TooManyReply } from "../builder/PeakAskView";
+import { PEAK_ATTEMPTS, PEAK_DM_CLOSED, PEAK_DM_GAP_MS, PEAK_KEEP_MS, PEAK_REMIND_AFTER_MS, PEAK_WINDOW_MS } from "../constants/PeakAsk";
+import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
+import { ITeamWelcomeData, PeakValue, RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
+import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
+import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
+import { AskedModes, Complete, ParsePeaks, PeaksOf } from "./teams/PeakAsk";
+import logger from "../utils/logger";
+import GuildThrottle from "../utils/guildthrottle";
+
+/** Länger als das darf das Rendern der Willkommenskarte nicht dauern (K9): dann geht der Text ohne Bild raus. */
+const RENDER_TIMEOUT_MS = 3000;
+
+/** Was PeakAskService von der Karte braucht. */
+export interface IWelcomeRenderer {
+    RenderTeamWelcomeCard(data: ITeamWelcomeData): Promise<Buffer>;
+    TeamWelcomeAlt(data: ITeamWelcomeData): string;
+    TeamWelcomeText(data: ITeamWelcomeData): string;
+}
+
+/** Nur Bilder von Discords CDN gehen als Adresse an die Karte - nie etwas, das jemand eingetragen hat. */
+function AvatarOf(member: GuildMember | undefined): string | null {
+    const url = typeof member?.displayAvatarURL === "function" ? member.displayAvatarURL({ extension: "png", size: 128 }) : null;
+
+    return url && url.startsWith("https://cdn.discordapp.com/") ? url : null;
+}
+
+/** Peak je Modus für die Karte: nur Werte von MMR_MIN bis MMR_MAX, sonst der Grund. */
+function CardPeaks(peaks: Record<PlaylistSlot, number | null>, modes: readonly PlaylistSlot[], pending: boolean): Record<RankMode, PeakValue> {
+    const out = {} as Record<RankMode, PeakValue>;
+
+    for (const mode of RANK_MODES) {
+        const value = peaks[mode];
+
+        out[mode] = typeof value === "number" && Number.isInteger(value) && value >= MMR_MIN && value <= MMR_MAX ? value : modes.includes(mode) ? (pending ? "ausstehend" : "nicht eingetragen") : "nicht gefragt";
+    }
+
+    return out;
+}
+/** Der Hinweis „Kader voll“ geht je Team höchstens einmal in dieser Zeit raus. */
+const FULL_NOTE_GAP_MS = 3_600_000;
+
+type PeakInteraction = ButtonInteraction | ModalSubmitInteraction;
+
+/** Was zu einer Frage gehört, frisch gelesen. */
+interface IContext {
+    guild: Guild;
+    settings: ITeamSettings;
+    modes: PlaylistSlot[];
+    /** Teams der Frage, in denen die Person noch steht. */
+    teams: ITeam[];
+    entries: ITeamPlayer[];
+    peaks: Record<PlaylistSlot, number | null>;
+}
+
+/**
+ * Peak-DM (J-0072): Wer per Team-Rolle in den Kader kommt, bekommt eine DM mit Knopf und Fenster für seine Peak Ranks.
+ * Danach geht die Willkommenskarte in den Team-Kanal und wird nach der Eingabe bearbeitet. Siehe docs/Teams.md.
+ */
+export default class PeakAskService {
+    private readonly client: BotClient;
+    /** Ungültige Eingaben im Fenster je Person - nach PEAK_ATTEMPTS ist die Eingabe für PEAK_WINDOW_MS gesperrt. */
+    private readonly invalid = new Map<string, number[]>();
+    /** Fragen, deren Fenster gerade verarbeitet wird: zweimal Absenden trägt nicht zweimal ein. */
+    private readonly busy = new Set<number>();
+    /** Zuletzt eingegebene Werte nach einem Fehler, für das Vorbelegen. */
+    private readonly lastInput = new Map<number, Partial<Record<PlaylistSlot, string>>>();
+    private readonly fullNoted = new Map<number, number>();
+    /** DMs und Willkommenskarten je Server nacheinander, mit Pause und Obergrenze. */
+    readonly throttle = new GuildThrottle();
+    /** Die Karte aus builder/TeamWelcomeCard.ts. Die Prüfung ersetzt das Zeichnen durch eine Attrappe. */
+    Renderer: () => Promise<IWelcomeRenderer | null> = async () => ({ RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText });
+
+    constructor(client: BotClient) {
+        this.client = client;
+    }
+
+    /* ----------------------------------------------------------
+       Eintrag per Rolle
+       ---------------------------------------------------------- */
+    /** Jemand wurde als Spieler eingetragen: Willkommenskarte sofort, Abfrage-DM wenn Peaks fehlen. */
+    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[]): Promise<void> {
+        const now = Date.now();
+        const settings = await this.client.teamService.Settings(guild.id);
+        const modes = AskedModes(settings.mmr);
+        let { ask } = await this.client.teamPeakAsks.Add(guild.id, member.id, results[0].team.id, now);
+        const teamIds = [...new Set([...ask.teamIds, ...results.map((result) => result.team.id)])];
+        const peaks = PeaksOf(results.map((result) => result.entry));
+        const complete = Complete(modes, peaks);
+
+        // Eine Person, die ausgetragen war und wiederkommt, ist wieder offen.
+        await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null });
+        ask = { ...ask, teamIds, closedAt: null };
+
+        const needsDm = (current: IPeakAsk): boolean => !complete && (current.dmAt === null || ((current.doneAt !== null || current.closedAt !== null) && now - (current.dmAt ?? 0) >= PEAK_DM_GAP_MS));
+
+        if (complete && ask.doneAt === null) {
+            await this.client.teamPeakAsks.Save(ask.id, { doneAt: now });
+            ask = { ...ask, doneAt: now };
+        }
+
+        // DM und Karte gehen über die Drossel des Servers (eine Welle von Rollen soll keine Welle von Nachrichten werden).
+        // Die Einträge im Kader sind da längst gespeichert. Die Sperre „eine Frage je Person“ gilt erst im Auftrag, mit frischem Stand.
+        const askId = ask.id;
+        const teams = results.map((result) => result.team);
+
+        await this.throttle.Run(guild.id, async () => {
+            const fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
+            const welcomes = { ...fresh.welcomes };
+            const send = needsDm(fresh);
+
+            for (const { team, entry } of results) {
+                const shown = await this.ShowWelcome(guild, settings, team, member.displayName || entry.name, member, peaks, modes, !complete, welcomes[String(team.id)]);
+
+                if (shown) welcomes[String(team.id)] = shown;
+            }
+
+            await this.client.teamPeakAsks.Save(askId, { welcomes });
+
+            if (!send) return;
+
+            await this.throttle.Pause();
+            // Zwischen Karte und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
+            const latest = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? fresh;
+
+            if (needsDm(latest)) await this.Ask(guild, member, { ...latest, welcomes }, teams, modes, settings);
+        });
+    }
+
+    /** Jemand wurde per Rollenentzug ausgetragen: ohne Team bleibt die Frage zu. */
+    async Left(guild: Guild, userId: string, teams: ITeam[]): Promise<void> {
+        const ask = await this.client.teamPeakAsks.Of(guild.id, userId);
+
+        if (!ask) return;
+
+        const gone = new Set(teams.map((team) => team.id));
+        const rest = ask.teamIds.filter((id) => !gone.has(id));
+
+        // Ist das letzte Team weg, bleibt die Liste stehen: der alte Knopf kann dann noch das Team nennen.
+        await this.client.teamPeakAsks.Save(ask.id, rest.length ? { teamIds: rest } : { closedAt: Date.now() });
+    }
+
+    /** Kader voll: nur ein Hinweis im Team-Kanal, ohne Namen und ohne Ping. */
+    async Full(guild: Guild, team: ITeam, max: number): Promise<void> {
+        const now = Date.now();
+
+        if (now - (this.fullNoted.get(team.id) ?? 0) < FULL_NOTE_GAP_MS) return;
+
+        this.fullNoted.set(team.id, now);
+
+        const channel = this.WelcomeChannel(guild, await this.client.teamService.Settings(guild.id), team);
+
+        if (channel) await channel.send(FullNote(max)).catch(() => undefined);
+    }
+
+    /* ----------------------------------------------------------
+       DM
+       ---------------------------------------------------------- */
+    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings): Promise<void> {
+        const all = await this.TeamsOf(guild.id, ask.teamIds, member.id);
+        const names = (all.length ? all : teams).map((team) => team.name);
+
+        try {
+            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes }));
+
+            await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
+        } catch (error) {
+            // Geschlossene DMs sind ein erwarteter Fall: kein Fehler fürs Log, keine DM an den Captain, nur ein Hinweis im Team-Kanal.
+            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) return void logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`);
+
+            await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: true });
+
+            const channel = this.WelcomeChannel(guild, settings, teams[0]);
+
+            if (channel) await channel.send(ClosedNote()).catch(() => undefined);
+        }
+    }
+
+    /** Stündlich: Erinnerungen nach 3 Tagen, danach aufräumen. */
+    async Tick(now: number): Promise<void> {
+        for (const ask of await this.client.teamPeakAsks.RemindDue(now - PEAK_REMIND_AFTER_MS)) {
+            try {
+                await this.Remind(ask, now);
+            } catch (error) {
+                logger.warn(`🎮 Peak-Erinnerung ${ask.id}: ${String(error)}`);
+            }
+        }
+
+        await this.client.teamPeakAsks.Prune(now - PEAK_KEEP_MS);
+    }
+
+    private async Remind(ask: IPeakAsk, now: number): Promise<void> {
+        const context = await this.Context(ask);
+
+        // Nicht mehr im Team: die Erinnerung entfällt. Peaks stehen schon: auch.
+        if (!context || !context.teams.length) return void (await this.client.teamPeakAsks.Save(ask.id, { closedAt: now }));
+        if (Complete(context.modes, context.peaks)) return void (await this.client.teamPeakAsks.Save(ask.id, { doneAt: now }));
+
+        // Zuerst abhaken: kommt der Tick zweimal, geht trotzdem nur eine Erinnerung raus.
+        await this.client.teamPeakAsks.Save(ask.id, { remindedAt: now });
+
+        const names = context.teams.map((team) => team.name);
+
+        try {
+            const user = await this.client.users.fetch(ask.userId);
+            const sent = await user.send(ReminderDm({ askId: ask.id, teams: names, modes: context.modes, firstAt: ask.dmAt ?? ask.createdAt }));
+
+            // Nur ein Knopf offen: die alte Karte verliert ihren.
+            await this.EditMessage(ask.channelId, ask.messageId, AskDm({ askId: ask.id, teams: names, server: context.guild.name, modes: context.modes, withButton: false }));
+            await this.client.teamPeakAsks.Save(ask.id, { channelId: sent.channelId, messageId: sent.id });
+        } catch (error) {
+            if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) throw error;
+
+            await this.client.teamPeakAsks.Save(ask.id, { dmFailed: true });
+        }
+    }
+
+    /* ----------------------------------------------------------
+       Knopf und Fenster
+       ---------------------------------------------------------- */
+    /** peak:ask, peak:edit und das Fenster peak:modal - nur für die Person der Frage. */
+    async OnButton(interaction: PeakInteraction): Promise<void> {
+        const [, action, rawId] = interaction.customId.split(":");
+        const id = Number(rawId);
+        const ask = Number.isInteger(id) ? await this.client.teamPeakAsks.Get(id) : null;
+
+        if (!ask || ask.userId !== interaction.user.id) return void (await this.Reply(interaction, AlreadyReply()));
+
+        const context = await this.Context(ask);
+
+        if (!context || !context.teams.length) return void (await this.Gone(interaction, ask));
+
+        const names = context.teams.map((team) => team.name);
+
+        if (interaction.isButton()) {
+            if (this.Blocked(ask.userId)) return void (await this.Reply(interaction, TooManyReply()));
+            // Alles steht schon und es ist die alte Abfrage (zweiter Klick, alte DM): „Schon erledigt“.
+            if (action === "ask" && Complete(context.modes, context.peaks)) return void (await this.Reply(interaction, DoneReply(context.modes, context.peaks)));
+
+            const values: Partial<Record<PlaylistSlot, string | number | null>> = { ...context.peaks, ...(this.lastInput.get(ask.id) ?? {}) };
+
+            return void (await interaction.showModal(PeakModal({ askId: ask.id, teams: names, modes: context.modes, values })));
+        }
+
+        if (this.busy.has(ask.id)) return void (await this.Reply(interaction, AlreadyReply()));
+        if (this.Blocked(ask.userId)) return void (await this.Reply(interaction, TooManyReply()));
+
+        this.busy.add(ask.id);
+
+        try {
+            await this.Submit(interaction, ask, context);
+        } finally {
+            this.busy.delete(ask.id);
+        }
+    }
+
+    private async Submit(interaction: ModalSubmitInteraction, ask: IPeakAsk, context: IContext): Promise<void> {
+        const raw: Partial<Record<PlaylistSlot, string>> = {};
+
+        for (const slot of context.modes) raw[slot] = this.Field(interaction, slot);
+
+        const parsed = ParsePeaks(context.modes, raw);
+
+        if (parsed.empty || parsed.errors.length) {
+            this.NoteInvalid(ask.userId);
+            this.lastInput.set(ask.id, raw);
+
+            return void (await this.Respond(interaction, ErrorDm({ askId: ask.id, errors: parsed.errors, empty: parsed.empty })));
+        }
+
+        let touched: ITeam[];
+
+        try {
+            touched = await this.client.teamService.SetPeaks(context.guild, ask.userId, parsed.values);
+        } catch (error) {
+            logger.warn(`🎮 Peaks von ${ask.userId} auf ${ask.guildId} nicht gespeichert: ${String(error)}`);
+
+            return void (await this.Respond(interaction, FailedReply(ask.id)));
+        }
+
+        this.lastInput.delete(ask.id);
+
+        const peaks = PeaksOf(touched.flatMap((team) => team.players.filter((player) => player.discordId === ask.userId)));
+        const welcomes = { ...ask.welcomes };
+        const name = context.guild.members.cache.get(ask.userId)?.displayName ?? context.entries[0]?.name ?? "";
+
+        for (const team of touched) {
+            const shown = await this.ShowWelcome(context.guild, context.settings, team, name, context.guild.members.cache.get(ask.userId) as GuildMember | undefined, peaks, context.modes, false, welcomes[String(team.id)]);
+
+            if (shown) welcomes[String(team.id)] = shown;
+        }
+
+        await this.client.teamPeakAsks.Save(ask.id, { doneAt: Date.now(), welcomes });
+
+        const first = touched.map((team) => welcomes[String(team.id)]).find(Boolean);
+
+        await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, welcomeChannelId: first?.channelId ?? null }));
+    }
+
+    private Field(interaction: ModalSubmitInteraction, slot: PlaylistSlot): string {
+        try {
+            return interaction.fields.getTextInputValue(slot);
+        } catch {
+            return "";
+        }
+    }
+
+    /** true ab PEAK_ATTEMPTS ungültigen Eingaben im Fenster. */
+    private Blocked(userId: string): boolean {
+        const now = Date.now();
+        const recent = (this.invalid.get(userId) ?? []).filter((at) => now - at < PEAK_WINDOW_MS);
+
+        if (recent.length) this.invalid.set(userId, recent);
+        else this.invalid.delete(userId);
+
+        return recent.length >= PEAK_ATTEMPTS;
+    }
+
+    private NoteInvalid(userId: string): void {
+        this.invalid.set(userId, [...(this.invalid.get(userId) ?? []), Date.now()]);
+    }
+
+    private async Gone(interaction: PeakInteraction, ask: IPeakAsk): Promise<void> {
+        const team = ask.teamIds.length ? await this.client.teams.Full(ask.teamIds[0]).catch(() => null) : null;
+
+        if (ask.closedAt === null) await this.client.teamPeakAsks.Save(ask.id, { closedAt: Date.now() });
+
+        await this.Reply(interaction, team ? GoneReply(team.name) : AlreadyReply());
+    }
+
+    /* ----------------------------------------------------------
+       Willkommenskarte
+       ---------------------------------------------------------- */
+    /** Der Kanal der Karte: ein Textkanal des Teams, sonst der Kanal aus den Einstellungen. null: keiner, dann wird nichts gepostet. */
+    WelcomeChannel(guild: Guild, settings: ITeamSettings, team: ITeam | undefined): SendableChannels | null {
+        const me = guild.members.me;
+        const usable = (id: string | null | undefined): SendableChannels | null => {
+            const channel = id ? guild.channels.cache.get(id) : undefined;
+
+            if (!channel || !channel.isTextBased() || channel.isThread() || !channel.isSendable()) return null;
+            if (me && !channel.permissionsFor(me).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles])) return null;
+
+            return channel;
+        };
+
+        if (team) {
+            for (const id of team.channels.textIds) {
+                const channel = usable(id);
+
+                if (channel) return channel;
+            }
+
+            if (team.channels.kind === "category" && team.channels.categoryId) {
+                const category = guild.channels.cache.get(team.channels.categoryId);
+
+                if (category?.type === ChannelType.GuildCategory) {
+                    for (const child of category.children.cache.values()) {
+                        const channel = child.type === ChannelType.GuildText ? usable(child.id) : null;
+
+                        if (channel) return channel;
+                    }
+                }
+            }
+        }
+
+        return usable(settings.join.channelId);
+    }
+
+    /** Schickt die Karte oder bearbeitet die vorhandene. Gibt zurück, wo sie steht (null: kein Kanal, keine Karte von Teil B, Fehler). */
+    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], pending: boolean, known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
+        try {
+            const renderer = await this.Renderer();
+            const channel = this.WelcomeChannel(guild, settings, team);
+
+            if (!renderer || !channel) return known ?? null;
+
+            // Logo und Hintergrund als fertige Bilder aus der Galerie des Servers, der Avatar als Adresse von Discords CDN - sonst nichts.
+            const images = await this.client.teamService.WelcomeImages(guild, team, settings).catch(() => ({ logo: null, background: null }));
+            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes, pending), background: images.background, guildName: guild.name, date: new Date() };
+            const text = renderer.TeamWelcomeText(data);
+            const alt = renderer.TeamWelcomeAlt(data);
+            // Dauert das Bild zu lange oder scheitert es, geht der Text ohne Bild raus - die Karte wartet nie auf das Bild.
+            const image = await Promise.race([renderer.RenderTeamWelcomeCard(data).catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), RENDER_TIMEOUT_MS).unref())]);
+            const files = image ? [new AttachmentBuilder(image, { name: "willkommen.webp", description: alt.slice(0, 1024) })] : [];
+
+            if (known) {
+                const edited = await this.EditWelcome(known, { content: text, files, attachments: [], allowedMentions: { parse: [] } });
+
+                if (edited) return known;
+            }
+
+            const sent = await channel.send({ content: text, files, allowedMentions: { parse: [] } });
+
+            return { channelId: sent.channelId, messageId: sent.id };
+        } catch (error) {
+            logger.warn(`🎮 Willkommenskarte für Team ${team.id} auf ${guild.id}: ${String(error)}`);
+
+            return known ?? null;
+        }
+    }
+
+    private async EditWelcome(place: { channelId: string; messageId: string }, payload: MessageEditOptions): Promise<boolean> {
+        return this.EditMessage(place.channelId, place.messageId, payload);
+    }
+
+    /* ----------------------------------------------------------
+       Intern
+       ---------------------------------------------------------- */
+    /** Frisch gelesen: Server, Einstellungen, die Teams der Frage, in denen die Person noch steht, und ihre Peaks. */
+    private async Context(ask: IPeakAsk): Promise<IContext | null> {
+        const guild = this.client.guilds.cache.get(ask.guildId);
+
+        if (!guild) return null;
+
+        const settings = await this.client.teamService.Settings(guild.id);
+        const teams = await this.TeamsOf(guild.id, ask.teamIds, ask.userId);
+        const entries = teams.flatMap((team) => team.players.filter((player) => player.discordId === ask.userId));
+
+        return { guild, settings, modes: AskedModes(settings.mmr), teams, entries, peaks: PeaksOf(entries) };
+    }
+
+    private async TeamsOf(guildId: string, teamIds: number[], userId: string): Promise<ITeam[]> {
+        const teams = await this.client.teamService.Teams(guildId);
+
+        return teams.filter((team) => teamIds.includes(team.id) && team.players.some((player) => player.discordId === userId));
+    }
+
+    private async EditMessage(channelId: string | null, messageId: string | null, payload: MessageCreateOptions | MessageEditOptions): Promise<boolean> {
+        if (!channelId || !messageId) return false;
+
+        try {
+            const channel = (await this.client.channels.fetch(channelId)) as { messages: { fetch: (id: string) => Promise<Message> } } | null;
+            const message = await channel?.messages.fetch(messageId);
+
+            await message?.edit(payload as MessageEditOptions);
+
+            return !!message;
+        } catch {
+            return false;
+        }
+    }
+
+    /** Antwort auf das Fenster: die Karte in der DM wird bearbeitet; ohne Karte als Antwort. */
+    private async Respond(interaction: ModalSubmitInteraction, payload: MessageCreateOptions): Promise<void> {
+        if (interaction.isFromMessage() && !interaction.replied && !interaction.deferred) await interaction.update(payload as never);
+        else await this.Reply(interaction, payload);
+    }
+
+    private async Reply(interaction: PeakInteraction, payload: MessageCreateOptions): Promise<void> {
+        if (interaction.deferred || interaction.replied) await interaction.editReply(payload as InteractionEditReplyOptions);
+        else await interaction.reply({ ...(payload as InteractionReplyOptions), flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
+    }
+}

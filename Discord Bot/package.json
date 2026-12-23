@@ -55,6 +55,8 @@
         "check:roulette": "tsx src/scripts/CheckRoulette.ts",
         "check:staffgrant": "tsx src/scripts/CheckStaffGrant.ts",
         "check:teams": "tsx src/scripts/CheckTeams.ts",
+        "check:peak": "tsx src/scripts/CheckPeakAsk.ts",
+        "check:teamwelcome": "tsx src/scripts/CheckTeamWelcome.ts",
         "check:teaminfo": "tsx src/scripts/CheckTeamInfo.ts",
         "check:teammove": "tsx src/scripts/CheckTeamMove.ts",
         "check:tryout": "tsx src/scripts/CheckTryout.ts",
