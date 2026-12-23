@@ -17,6 +17,5 @@ export function SafeText(text: string): string {
         .replace(/</g, `<${BREAK}`)
         .replace(/>/g, `>${BREAK}`)
         .replace(/@/g, `@${BREAK}`)
-        .replace(/(https?|ftp):\/\//gi, `$1:/${BREAK}/`)
-        .replace(/\[/g, (match, offset: number, whole: string) => (whole[offset - 1] === "\\" ? match : `\${match}`));
+        .replace(/(https?|ftp):\/\//gi, `$1:/${BREAK}/`);
 }

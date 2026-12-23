@@ -5,7 +5,7 @@ export const THROTTLE_GAP_MS = 1500;
 export const THROTTLE_MAX_WAITING = 50;
 
 interface ILane {
-    /** Aufträge, die noch warten (der laufende zählt nicht mit). */
+    /** Aufträge, die warten oder gerade laufen (der laufende zählt mit, bis er und seine Pause durch sind). */
     waiting: number;
     tail: Promise<void>;
 }

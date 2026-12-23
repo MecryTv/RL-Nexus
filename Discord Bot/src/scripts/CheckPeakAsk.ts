@@ -780,6 +780,13 @@ function checkSafeText(): void {
         check(`Name ${name}: DM, „nicht mehr im Team“ und Liste entschärft`, clean(dm) && clean(gone) && clean(list), dm.slice(0, 200));
     }
 
+    for (const name of ["Team [EU]", "a[b", "][", "Preis $& $1 $$ $'"]) {
+        const safe = SafeText(name);
+        const dm = JSON.stringify(AskDm({ askId: 1, teams: [name], server: name, modes: ["2v2"] }));
+
+        check(`Name ${name}: bleibt unverändert lesbar, ohne Ersetzungsreste`, safe === name && !safe.includes("${") && dm.includes(JSON.stringify(name).slice(1, -1)) && !dm.includes("${"), safe);
+    }
+
     check("Zeilenumbrüche im Namen werden zu Leerzeichen", !SafeText("a\n# b").includes("\n"));
     check("Normale Namen bleiben lesbar", SafeText("Team Alpha 7") === "Team Alpha 7" && SafeText("Ünï Cödé") === "Ünï Cödé");
     check("Jede Nachricht trägt allowedMentions parse: []", JSON.stringify(AskDm({ askId: 1, teams: ["x"], server: "s", modes: ["2v2"] }).allowedMentions) === '{"parse":[]}');
