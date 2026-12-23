@@ -24,6 +24,7 @@ import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/s
 import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
 import GuildThrottle from "../utils/guildthrottle";
+import TraceLog from "../utils/tracelog";
 import { SafeText } from "../utils/safetext";
 import { GoneReply, TeamList } from "../builder/PeakAskView";
 import logger from "../utils/logger";
@@ -1063,6 +1064,35 @@ async function checkListeners(): Promise<void> {
     check("Fehler im Dienst: Warnung statt Absturz", lines.warn.length === 1);
 }
 
+async function checkTraceLog(): Promise<void> {
+    console.log("\n  — Log-Drosselung (tracelog) —");
+
+    const trace = new TraceLog(40, 3);
+    const results: boolean[] = [];
+    const lines = await Logged(async () => {
+        for (let i = 0; i < 100; i++) results.push(trace.Write("debug", "k", "Spur"));
+
+        results.push(trace.Write("info", "anders", "Andere Spur"));
+    });
+
+    check("Gleicher Schlüssel: 100 Aufrufe, genau eine Zeile", lines.debug.length === 1 && results.slice(0, 100).filter(Boolean).length === 1, String(lines.debug.length));
+    check("Anderer Schlüssel wird nicht verschluckt, Stufe stimmt", results[100] === true && lines.info.length === 1);
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const again = await Logged(async () => void trace.Write("debug", "k", "Spur"));
+
+    check("Nach Ablauf der Zeit schreibt derselbe Schlüssel wieder", again.debug.length === 1);
+
+    const small = new TraceLog(60_000, 3);
+
+    await Logged(async () => {
+        for (let i = 0; i < 50; i++) small.Write("debug", `k${i}`, "x");
+    });
+
+    check("Speicher bleibt klein (höchstens maxKeys Schlüssel)", (small as unknown as { seen: Map<string, number> }).seen.size <= 3);
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -1081,6 +1111,7 @@ async function main(): Promise<void> {
     await checkBlind();
     await checkDmErrors();
     await checkTimeout();
+    await checkTraceLog();
     await checkListeners();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
