@@ -91,7 +91,10 @@ img.shot{max-width:100%;border-radius:6px}
 .wk .tile .w{position:absolute;left:14px;top:34px;font-family:Orbitron,sans-serif;font-weight:700;font-size:34px;line-height:42px;color:#f2f4f7}
 .wk .tile .r{position:absolute;left:14px;top:72px;font-weight:600;font-size:13px;color:#a8b0bc;line-height:16px}
 .wk .tile .badge{position:absolute;right:10px;top:6px;width:44px;height:44px;object-fit:contain}
-.wk.d .tile{width:232px}
+.wk.d .tiles{gap:12px}
+.wk.d .tile{width:176px}
+.wk.d .tile.avg{background:#ff7a1a24;border-color:#ff7a1a73}
+.wk.d .tile.avg.leer{border-style:dashed}
 .wk.d .tile.nicht{background:transparent;border:1px dotted rgba(255,255,255,.28)}
 .wk.d .tile.nicht .w{color:#a8b0bc}
 .wk.c .tile{height:100px;top:0}
@@ -110,7 +113,8 @@ a{color:#8ab4ff}li{margin:4px 0}.k{background:#25272b;border:1px solid #3b3e44;b
 <p class="n">Vier Varianten (D ist die Ausarbeitung), alle nach <code>design/vorgaben.md</code> Abschnitt „Discord-Nachrichten &amp; Karten“ (K1–K14). Jede Variante zeigt die sieben Teile aus dem Auftrag. Es wurde kein Code geändert.</p>
 <p class="nav"><a href="variante-a.html">Variante A öffnen</a><a href="variante-b.html">Variante B öffnen</a><a href="variante-c.html">Variante C öffnen</a><a href="variante-d.html"><b>Variante D öffnen (Ausarbeitung)</b></a></p>
 <div class="k"><b>Stand nach der Rückmeldung zu A–C:</b> Die Willkommenskarte soll <b>1v1, 2v2 und 3v3</b> zeigen, dazu das <b>Rang-Logo</b>, und die DM soll besser werden. Das ist <a href="variante-d.html">Variante D</a>.<ul>
-<li><b>Willkommenskarte:</b> immer drei Kacheln (1v1, 2v2, 3v3). Ein Modus, den der Server nicht abfragt, steht als „nicht gefragt“ da (gepunktet), damit keine Zahl vorgetäuscht wird. Noch fehlende Werte stehen als „ausstehend“ da. Das Rang-Logo ist das echte Symbol aus den Bildern des Bots (<code>rlranks</code>), mit Rangname darunter.</li>
+<li><b>Willkommenskarte:</b> vier Kacheln: 1v1, 2v2, 3v3 und <b>Schnitt</b> (Durchschnitt der vorhandenen Peaks, mit Rang-Logo). Ein vorhandener 1v1-Wert wird auch gezeigt, wenn der Server ihn nicht abfragt. Ein Modus, den der Server nicht abfragt, steht als „nicht gefragt“ da (gepunktet), damit keine Zahl vorgetäuscht wird. Noch fehlende Werte stehen als „ausstehend“ da. Das Rang-Logo ist das echte Symbol aus den Bildern des Bots (<code>rlranks</code>), mit Rangname darunter.</li>
+<li><b>Zweite Runde (1v1 und Durchschnitt):</b> Die Karte zeigt jetzt auch einen vorhandenen 1v1-Rang und einen Durchschnitt über die gezeigten Werte. Offen: Woher stammt ein „vorhandener“ 1v1-Wert, wenn der Server ihn nicht abfragt (früher gespeichert, vom Captain im Dashboard)? Oder sollte 1v1 als freiwilliges Feld ins Fenster? Letzteres widerspräche K1 und ist nicht gezeigt. Die DM nennt jetzt Beispielwert, Ablauf („danach steht deine Karte im Teamkanal“), den Durchschnitt und, bei der Sperre, dass der Platz bleibt.</li>
 <li><b>Abfrage-DM:</b> Teamlogo neben dem Text, je Modus eine Zeile („deine höchste MMR“), der Hinweis, dass der Platz im Kader auch ohne Eingabe bleibt, und die Quelle „deine Angabe“ mit Verweis auf „Peaks ändern“. Das Fenster beschreibt die Felder genauer.</li>
 <li><b>Bestätigung:</b> mit Teamlogo, Werte als Liste, Knopf „Peaks ändern“. Fehler und Erinnerung sind klarer gegliedert („Nichts gespeichert“, Datum der ersten Nachricht).</li></ul>
 <b>Bitte prüfen:</b> Die Zuordnung Wert → Rang (z. B. 1.450 = Champion I) ist nur ein Beispiel. Im Bot gibt es dafür keine Tabelle für MMR, sie müsste vor dem Bauen festgelegt werden. K1 sagt „nur gefragte Modi“. Die Karte zeigt deshalb nicht gefragte Modi nur als Platzhalter, nie mit Wert.</div>

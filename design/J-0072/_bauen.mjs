@@ -205,11 +205,8 @@ const FORMEL = ["1v1", "3v3"];
 const bold = (a) => a.map((m) => `**${m}**`);
 const mmrZeile = (v) => `**2v2** ${nf(v[0])} · **3v3** ${nf(v[1])}`;
 
-const VAR_D_ZEILEN = { wtsi: "Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612
-Durchschnitt: **1.424**", wtsi0: "Peaks: **2v2** 1.450 · **3v3** 1.612
-Durchschnitt: **1.531**", formel: "Peaks: **1v1** 1.210 · **3v3** 1.612
-Durchschnitt: **1.411**", alle: "Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612
-Durchschnitt: **1.424**", warte: "Peaks: ausstehend" };
+const DS = "\nDurchschnitt: ";
+const VAR_D_ZEILEN = { wtsi: `Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612${DS}**1.424**`, wtsi0: `Peaks: **2v2** 1.450 · **3v3** 1.612${DS}**1.531**`, formel: `Peaks: **1v1** 1.210 · **3v3** 1.612${DS}**1.411**`, alle: `Peaks: **1v1** 1.210 · **2v2** 1.450 · **3v3** 1.612${DS}**1.424**`, warte: "Peaks: ausstehend" };
 const VAR = {
   a: {
     name: "A · Kompakt",
