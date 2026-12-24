@@ -22,7 +22,7 @@ import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { IWelcomeRenderer } from "../services/PeakAskService";
 import { ITeamWelcomeData, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
-import { AttachmentBuilder, Guild, GuildMember, ModalSubmitInteraction } from "discord.js";
+import { AttachmentBuilder, Guild, GuildMember, ModalSubmitInteraction, PermissionFlagsBits } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
 import GuildThrottle from "../utils/guildthrottle";
 import TraceLog from "../utils/tracelog";
@@ -331,11 +331,23 @@ async function Change(world: IWorld, id: string, before: string[], after: string
     await Settle(world);
 }
 
-/** J-0075: Ein Mitglied mit Rechten. owner: Besitzer, manage: „Server verwalten“, roles: Rollen (etwa Staff-Rolle). */
-function Actor(id: string, options: { owner?: boolean; manage?: boolean; roles?: string[] } = {}): GuildMember {
+/**
+ * J-0075: Ein Mitglied mit Rechten. owner: Besitzer, manage: „Server verwalten“ (und, wenn nicht anders gesagt, „Rollen verwalten“),
+ * manageRoles: „Rollen verwalten“ einzeln, roles: Rollen (etwa Staff-Rolle), below: false - die Team-Rolle liegt nicht unter seiner höchsten Rolle.
+ */
+function Actor(id: string, options: { owner?: boolean; manage?: boolean; manageRoles?: boolean; roles?: string[]; below?: boolean } = {}): GuildMember {
     const roles = new Set(options.roles ?? []);
+    const rank = options.below === false ? 1 : -1;
+    const known = new Map([ROLE_A, ROLE_B, POSITION].map((role) => [role, { id: role, name: `Rolle ${role.slice(-1)}`, managed: false, comparePositionTo: () => rank }]));
 
-    return { id, displayName: `Staff ${id.slice(-1)}`, user: { id, bot: false }, permissions: { has: () => options.manage === true }, roles: { cache: { has: (role: string) => roles.has(role) } }, guild: { ownerId: options.owner ? id : OWNER } } as unknown as GuildMember;
+    return {
+        id,
+        displayName: `Staff ${id.slice(-1)}`,
+        user: { id, bot: false },
+        permissions: { has: (flag: bigint) => (flag === PermissionFlagsBits.ManageGuild ? options.manage === true : options.manageRoles ?? options.manage === true) },
+        roles: { cache: { has: (role: string) => roles.has(role) }, highest: {} },
+        guild: { ownerId: options.owner ? id : OWNER, roles: { cache: known } },
+    } as unknown as GuildMember;
 }
 
 /** J-0075: Staff trägt jemanden per Kontextmenü ein (AddByStaff). Gibt das Ergebnis zurück; wartet auf die Rollen-Schlange. */
@@ -485,7 +497,7 @@ async function checkRights(): Promise<void> {
 
     check("„Server verwalten“ darf eintragen (Ersatz)", manager.ok && entryOf(world, KAI)?.role === "sub", JSON.stringify(manager));
 
-    const staffRole = await Add(world, "400000000000000052", "trial", 1, Actor("400000000000000053", { roles: [STAFF_ROLE] }));
+    const staffRole = await Add(world, "400000000000000052", "trial", 1, Actor("400000000000000053", { roles: [STAFF_ROLE], manageRoles: true }));
 
     check("Staff-Rolle (tryout.staffRoles) darf eintragen", staffRole.ok, JSON.stringify(staffRole));
 
@@ -506,6 +518,32 @@ async function checkRights(): Promise<void> {
 
     check("Server-Team darf Stab vergeben", serverStab.ok, JSON.stringify(serverStab));
 
+    // Rollenhierarchie wie beim Speichern eines Teams (CheckActor/NewRoleProblem): nur das Server-Team wird daran gemessen.
+    const noRoles = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { roles: [STAFF_ROLE], manageRoles: false }));
+    const tooHigh = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { manage: true, below: false }));
+    const rolesOk = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { roles: [STAFF_ROLE], manageRoles: true }));
+
+    check("Server-Team ohne „Rollen verwalten“ oder mit zu hoher Team-Rolle: „actor_hierarchy“, nichts gespeichert", !noRoles.ok && noRoles.reason === "actor_hierarchy" && !tooHigh.ok && tooHigh.reason === "actor_hierarchy" && rolesOk.ok, JSON.stringify([noRoles, tooHigh, rolesOk].map((entry) => (entry.ok ? entry.state : entry.reason))));
+
+    const ownerHigh = await Add(world, "400000000000000060", "player", 1, Actor(OWNER, { owner: true, below: false }));
+
+    check("Der Besitzer ist von der Hierarchie ausgenommen", ownerHigh.ok, JSON.stringify(ownerHigh));
+
+    const leadHigh = await Add(world, "400000000000000061", "trial", 1, Actor(CAPTAIN, { below: false }));
+
+    check("Die Führung des Teams trägt in ihr eigenes Team ein, ohne „Rollen verwalten“ (Trial)", leadHigh.ok, JSON.stringify(leadHigh));
+
+    const coach = await Add(world, "400000000000000062", "coach", 1, Actor(CAPTAIN));
+
+    check("Die Führung darf auch einen Coach eintragen", coach.ok, JSON.stringify(coach));
+
+    // Staff darf sich selbst eintragen (gleiche Regeln).
+    const selfWorld = World();
+    const self = await Add(selfWorld, "400000000000000063", "player", 1, Actor("400000000000000063", { manage: true }));
+    const selfNo = await Add(selfWorld, "400000000000000064", "player", 1, Actor("400000000000000064"));
+
+    check("Staff trägt sich selbst ein: ausstehend wie jeder andere; ohne Rechte geht es nicht", self.ok && self.state === "pending" && !!entryOf(selfWorld, "400000000000000063") && !selfNo.ok && selfNo.reason === "no_rights", JSON.stringify([self, selfNo].map((entry) => (entry.ok ? entry.state : entry.reason))));
+
     const other = World({ players: [Entry(CAPTAIN, "captain")] });
 
     other.store.get(2)!.players = [Entry(LEA, "captain")];
@@ -522,7 +560,7 @@ async function checkRights(): Promise<void> {
     const menu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor(CAPTAIN));
     const staffMenu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor("400000000000000051", { manage: true }));
 
-    check("Teamauswahl: die Führung sieht nur ihr Team (ohne Stab-Aufgaben), das Server-Team alle", menu.length === 1 && menu[0].id === 1 && !menu[0].roles.includes("captain") && !menu[0].roles.includes("manager") && menu[0].roles.includes("sub") && staffMenu.length === 2 && staffMenu[0].roles.includes("captain"), JSON.stringify({ menu, staffMenu: staffMenu.map((team) => team.id) }));
+    check("Teamauswahl: die Führung sieht nur ihr Team (ohne Stab-Aufgaben), das Server-Team alle", menu.length === 1 && menu[0].id === 1 && menu[0].roles.join() === "player,sub,trial,coach" && staffMenu.length === 2 && staffMenu[0].roles.join() === "player,sub,trial,captain,cocaptain,coach,manager", JSON.stringify({ menu, staffMenu: staffMenu.map((team) => team.id) }));
 
     // Kader voll: ausstehende belegen Plätze.
     const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub", index > 8 ? { pending: true } : {})) });

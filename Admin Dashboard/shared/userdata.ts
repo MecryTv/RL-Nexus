@@ -369,7 +369,7 @@ export const USERDATA_IGNORED: Readonly<Record<string, string>> = {
     "roulette_evenings.announce": "Kanal und Nachricht der Ankündigung, keine Person",
     "roulette_evenings.control": "Kanal und Nachricht der Steuerkarte, keine Person",
     "roulette_evenings.history": "Zähler je Paar aus zwei IDs, dieselben Personen wie participants; der Abend fällt 30 Tage nach dem Ende weg",
-    "teams.*": "Einstellungen des Teams; Spieler stehen als Quelle players",
+    "teams.*": "Einstellungen des Teams; Spieler stehen als Quelle players (auch Einträge mit pending: ausstehend, ohne Team-Rolle, mit Discord-ID)",
     "matchups.*": "Notiz und Ergebnis eines Matchups",
     "shop_products.*": "Produkt im Shop",
     "server_restores.*": "Zustand eines Zurückladens",

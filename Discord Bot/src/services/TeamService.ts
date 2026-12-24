@@ -124,8 +124,11 @@ export class TeamError extends Error {
     }
 }
 
+/** J-0075: So stehen die Aufgaben im Menü. */
+export const MENU_ROLE_ORDER: readonly TeamRole[] = ["player", "sub", "trial", "captain", "cocaptain", "coach", "manager"];
+
 /** J-0075: Warum AddByStaff nicht eingetragen hat. */
-export type StaffAddFailure = "module_off" | "feature_off" | "target_bot" | "invalid_role" | "team_not_found" | "no_rights" | "role_forbidden" | "team_without_role" | "bot_role" | "already" | "full" | "failed";
+export type StaffAddFailure = "module_off" | "feature_off" | "target_bot" | "invalid_role" | "team_not_found" | "no_rights" | "role_forbidden" | "team_without_role" | "bot_role" | "actor_hierarchy" | "already" | "full" | "failed";
 
 /** J-0075: Ergebnis von AddByStaff. message ist ein fertiger Satz für die Antwort an den Eintragenden. */
 export type IStaffAddResult =
@@ -1923,9 +1926,12 @@ export default class TeamService {
     /* ----------------------------------------------------------
        J-0075: Eintragen durch Staff oder Führung (Kontextmenü)
        ---------------------------------------------------------- */
-    /** Welche Aufgaben darf jemand vergeben: das Server-Team alle, die Führung des Teams nur die ohne Stab (Captain, Co-Captain, Manager). */
+    /**
+     * Welche Aufgaben darf jemand vergeben, in der Reihenfolge des Menüs (Stamm, Ersatz, Trial, Captain, Co-Captain, Coach, Manager):
+     * das Server-Team alle, die Führung des Teams nur die ohne Stab - also Stamm, Ersatz, Trial und Coach.
+     */
     AssignableRoles(serverTeam: boolean): TeamRole[] {
-        return ROLE_ORDER.filter((role) => serverTeam || !TRYOUT_LEADERS.includes(role));
+        return MENU_ROLE_ORDER.filter((role) => serverTeam || !TRYOUT_LEADERS.includes(role));
     }
 
     /** Wer darf eintragen? Das Server-Team (Besitzer, „Server verwalten“, Rollen aus tryout.staffRoles) für jedes Team, sonst die offizielle Führung des Teams. */
@@ -1993,6 +1999,14 @@ export default class TeamService {
         const positionProblem = position ? RoleProblem(guild, position) : null;
 
         if (positionProblem) return fail("bot_role", positionProblem);
+
+        // Rollenhierarchie wie beim Speichern eines Teams (CheckActor): Das Server-Team vergibt nur Rollen, die es selbst vergeben dürfte.
+        // Die Führung des Teams trägt in die eigene, schon bekannte Team-Rolle ein und braucht dafür kein „Rollen verwalten“.
+        if (serverTeam) {
+            const hierarchy = NewRoleProblem(actor, [team.roleId, position], []);
+
+            if (hierarchy) return fail("actor_hierarchy", hierarchy);
+        }
 
         const max = ModuleValue("teams", "maxPlayers", guild.id);
         let outcome: IStaffAddResult | null = null;
