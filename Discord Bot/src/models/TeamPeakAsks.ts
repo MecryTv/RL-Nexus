@@ -13,6 +13,7 @@ export interface ITeamPeakAskRow {
     created_at: number | string;
     dm_at: number | string | null;
     dm_failed: number;
+    cards?: number | null;
     reminded_at: number | string | null;
     done_at: number | string | null;
     closed_at: number | string | null;
@@ -34,13 +35,14 @@ function ToAsk(row: ITeamPeakAskRow): IPeakAsk {
         createdAt: Number(row.created_at),
         dmAt: Time(row.dm_at),
         dmFailed: Number(row.dm_failed) === 1,
+        cards: row.cards === undefined || row.cards === null ? true : Number(row.cards) === 1,
         remindedAt: Time(row.reminded_at),
         doneAt: Time(row.done_at),
         closedAt: Time(row.closed_at),
     };
 }
 
-export type PeakAskPatch = Partial<Pick<IPeakAsk, "teamIds" | "welcomes" | "channelId" | "messageId" | "dmAt" | "dmFailed" | "remindedAt" | "doneAt" | "closedAt">>;
+export type PeakAskPatch = Partial<Pick<IPeakAsk, "teamIds" | "welcomes" | "channelId" | "messageId" | "dmAt" | "dmFailed" | "cards" | "remindedAt" | "doneAt" | "closedAt">>;
 
 /** J-0072: eine Peak-Frage je Person und Server, damit nach einem Neustart nichts doppelt kommt. */
 export default class TeamPeakAsks extends Model<ITeamPeakAskRow> {
@@ -57,6 +59,11 @@ export default class TeamPeakAsks extends Model<ITeamPeakAskRow> {
         const rows = await this.db.Query<ITeamPeakAskRow>(`SELECT * FROM \`${this.Table}\` WHERE guild_id = ? AND user_id = ? LIMIT 1`, [guildId, userId]);
 
         return rows[0] ? ToAsk(rows[0]) : null;
+    }
+
+    /** Alle Fragen eines Servers - fürs Dashboard (DM-Status je Spieler). */
+    async OfGuild(guildId: string): Promise<IPeakAsk[]> {
+        return (await this.db.Query<ITeamPeakAskRow>(`SELECT * FROM \`${this.Table}\` WHERE guild_id = ?`, [guildId])).map(ToAsk);
     }
 
     /** Legt die Frage an. Gibt es sie schon (zwei Rollen gleichzeitig), kommt die vorhandene zurück. */
@@ -81,6 +88,7 @@ export default class TeamPeakAsks extends Model<ITeamPeakAskRow> {
         if (patch.messageId !== undefined) row.message_id = patch.messageId;
         if (patch.dmAt !== undefined) row.dm_at = patch.dmAt;
         if (patch.dmFailed !== undefined) row.dm_failed = patch.dmFailed ? 1 : 0;
+        if (patch.cards !== undefined) row.cards = patch.cards ? 1 : 0;
         if (patch.remindedAt !== undefined) row.reminded_at = patch.remindedAt;
         if (patch.doneAt !== undefined) row.done_at = patch.doneAt;
         if (patch.closedAt !== undefined) row.closed_at = patch.closedAt;

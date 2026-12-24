@@ -105,10 +105,11 @@ import { TeamInfoOf, UnknownInfoNamePlaceholders, INFO_NAME_KINDS, INFO_NAME_LAB
 import { CleanDoc } from "../builder/MessageDoc";
 import { BOT_ROLE_MARK_MS, JoinOf } from "../constants/PeakAsk";
 import type { ITeamJoinSettings } from "../interfaces/services/teams/IPeakAsk";
-import { PeaksOf } from "./teams/PeakAsk";
+import { EpicOf, PeaksOf } from "./teams/PeakAsk";
 import { MMR_MAX, MMR_MIN } from "../constants/RankTable";
 import { IsWaitVoice } from "./teams/TeamMove";
 import logger from "../utils/logger";
+import TraceLog from "../utils/tracelog";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
 
 /** limit: W-0133, eine Grenze aus dem Admin ist überschritten. */
@@ -741,6 +742,8 @@ export default class TeamService {
     private readonly botRoles = new Map<string, number>();
     /** J-0072: Mitglieder, die gerade per Rolle in den Kader eingetragen werden (Server:Mitglied:Rolle) - der Abgleich nimmt ihnen die Rolle nicht. */
     private readonly joining = new Map<string, number>();
+    /** Spuren für übersprungene Rollenänderungen (J-0073), je Schlüssel höchstens alle 10 Minuten. */
+    private readonly trace = new TraceLog();
     /** Pause nach jedem Team, bei dem der Bot etwas angelegt oder umbenannt hat (Rate-Limit); Prüfungen stellen sie kürzer. */
     InfoSyncPause = 1500;
 
@@ -1813,28 +1816,59 @@ export default class TeamService {
     /**
      * GuildMemberUpdate: Jemand bekommt die Rolle eines Teams und steht dort noch nicht im Kader - dann wird er als Spieler
      * eingetragen. Verliert er sie, geht der Eintrag wieder, wenn er per Rolle entstand oder „Spieler“ ist. Bots,
-     * Änderungen des Bots selbst und Mitglieder ohne bekannten Vorher-Stand bleiben außen vor.
+     * Änderungen des Bots selbst bleiben außen vor.
+     *
+     * J-0073: Fehlt der Vorher-Stand (`before` fehlt oder ist partial, etwa bei einem Mitglied außerhalb des Caches), gibt es
+     * keine Differenz. Dann zählen die Team-Rollen im Nachher-Stand als „bekommen“ und werden gegen den Kader abgeglichen;
+     * wer dort schon steht, bleibt unberührt. Ausgetragen wird ohne Vorher-Stand nie (ob die Rolle gerade erst weg ist,
+     * lässt sich dann nicht sicher sagen). Auch GuildMemberAvailable geht diesen Weg (before = null).
      */
-    async OnMemberUpdate(before: GuildMember | PartialGuildMember, after: GuildMember): Promise<void> {
-        if (after.user.bot || before.partial) return;
-
-        const old = new Set(before.roles.cache.keys());
-        const now = new Set(after.roles.cache.keys());
-        const gained = [...now].filter((id) => !old.has(id));
-        const lost = [...old].filter((id) => !now.has(id));
-
-        if (!gained.length && !lost.length) return;
+    async OnMemberUpdate(before: GuildMember | PartialGuildMember | null | undefined, after: GuildMember): Promise<void> {
+        if (after.user.bot) return;
 
         const guild = after.guild;
+        const known = !!before && !before.partial;
+
+        if (!known && after.partial) return void this.trace.Write("debug", `part:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} übersprungen, Mitglied unvollständig`);
+
+        const now = new Set(after.roles.cache.keys());
+        let gained: string[];
+        let lost: string[];
+
+        if (known) {
+            const old = new Set(before!.roles.cache.keys());
+
+            gained = [...now].filter((id) => !old.has(id));
+            lost = [...old].filter((id) => !now.has(id));
+
+            if (!gained.length && !lost.length) return;
+        } else {
+            // Nur die Rollen, die zu einem Team gehören: andere Rollen und deren Merker gehen den Abgleich nichts an.
+            const roleIds = new Set((await this.Teams(guild.id)).flatMap((team) => (team.roleId ? [team.roleId] : [])));
+
+            gained = [...now].filter((id) => roleIds.has(id));
+            lost = [];
+
+            if (!gained.length) return;
+        }
+
         // Jeden Merker verbrauchen, auch wenn der Schalter aus ist - sonst bliebe er stehen, bis er abläuft.
         const own = new Set([...gained, ...lost].filter((id) => this.TakeBotRole(guild.id, after.id, id)));
         const wanted = [...gained, ...lost].filter((id) => !own.has(id));
 
-        if (!wanted.length) return;
+        if (!wanted.length) return void this.trace.Write("debug", `own:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} übersprungen, Rolle vom Bot selbst vergeben`);
 
         const [settings, teams] = await Promise.all([this.Settings(guild.id), this.Teams(guild.id)]);
+        const unmatched = wanted.filter((id) => !teams.some((team) => team.roleId === id));
 
-        if (!settings.join.enabled || !(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return;
+        for (const id of unmatched) this.trace.Write("debug", `nomatch:${guild.id}:${id}`, `🎮 Team-Rolle auf ${guild.id}: Rolle ${id} gehört keinem Team, übersprungen`);
+
+        if (unmatched.length === wanted.length) return;
+
+        if (!known) this.trace.Write("info", `nobefore:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: ${after.id} ohne Vorher-Stand (nicht im Cache), Team-Rollen werden gegen den Kader abgeglichen`);
+
+        if (!settings.join.enabled) return void this.trace.Write("info", `off:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Schalter „Team-Rolle trägt in den Kader ein“ ist aus, ${after.id} nicht eingetragen`);
+        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return void this.trace.Write("info", `module:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Modul Teams ist aus, ${after.id} nicht eingetragen`);
 
         const joined = teams.filter((team) => team.roleId && gained.includes(team.roleId) && !own.has(team.roleId));
         const left = teams.filter((team) => team.roleId && lost.includes(team.roleId) && !own.has(team.roleId));
@@ -1842,6 +1876,7 @@ export default class TeamService {
         for (const team of joined) this.joining.set(this.RoleKey(guild.id, after.id, team.roleId!), Date.now() + 5 * 60_000);
 
         const results: { team: ITeam; entry: ITeamPlayer }[] = [];
+        const present: { team: ITeam; entry: ITeamPlayer }[] = [];
         const full: { max: number; team: ITeam }[] = [];
         const gone: ITeam[] = [];
 
@@ -1850,6 +1885,11 @@ export default class TeamService {
                 for (const team of joined) {
                     const result = await this.JoinByRole(guild, after, team.id);
 
+                    if (!result) this.trace.Write("debug", `gone:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} nicht eingetragen (Schalter aus, Team ohne Rolle oder Rolle schon wieder weg)`);
+                    if (result?.kind === "known") {
+                        this.trace.Write("debug", `known:${guild.id}:${after.id}:${team.id}`, `🎮 Team ${team.id} auf ${guild.id}: ${after.id} steht schon im Kader, kein neuer Eintrag`);
+                        present.push({ team: result.team, entry: result.entry });
+                    }
                     if (result?.kind === "joined") results.push({ team: result.team, entry: result.entry });
                     if (result?.kind === "full") full.push({ max: result.max, team: result.team });
                 }
@@ -1863,19 +1903,24 @@ export default class TeamService {
         // Die Nachrichten gehen außerhalb der Schlange raus: eine DM oder ein Bild darf das Vergeben der Rollen nicht aufhalten.
         for (const entry of full) await this.client.peakAskService.Full(guild, entry.team, entry.max).catch(() => undefined);
 
+        // Wer schon im Kader stand und noch nicht alle Pflicht-Peaks hat, wird bei dieser Auslösung nach dem Fehlenden gefragt (ohne Karte).
         if (results.length) await this.client.peakAskService.Joined(guild, after, results).catch((error) => logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`));
+        else if (present.length) await this.client.peakAskService.Joined(guild, after, present, true).catch((error) => logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`));
         if (gone.length) await this.client.peakAskService.Left(guild, after.id, gone).catch(() => undefined);
     }
 
     /** Trägt jemanden als Spieler ein. Gibt es ihn dort schon, oder ist der Kader voll, ändert sich nichts. */
-    private async JoinByRole(guild: Guild, member: GuildMember, teamId: number): Promise<{ kind: "joined"; team: ITeam; entry: ITeamPlayer } | { kind: "full"; team: ITeam; max: number } | { kind: "known" } | null> {
+    private async JoinByRole(guild: Guild, member: GuildMember, teamId: number): Promise<{ kind: "joined"; team: ITeam; entry: ITeamPlayer } | { kind: "full"; team: ITeam; max: number } | { kind: "known"; team: ITeam; entry: ITeamPlayer } | null> {
         const [teams, settings] = await Promise.all([this.Teams(guild.id), this.Settings(guild.id)]);
         const team = teams.find((entry) => entry.id === teamId);
 
         if (!settings.join.enabled || !team || !team.roleId) return null;
         // Die Rolle ist inzwischen wieder weg: nichts zu tun.
         if (!member.roles.cache.has(team.roleId)) return null;
-        if (team.players.some((player) => player.discordId === member.id)) return { kind: "known" };
+        const present = team.players.find((player) => player.discordId === member.id);
+
+        // Steht schon im Kader: Peaks der Person aus allen ihren Einträgen, damit nur gefragt wird, was wirklich fehlt (J-0073).
+        if (present) return { kind: "known", team, entry: { ...present, peaks: PeaksOf(teams.flatMap((entry) => entry.players.filter((player) => player.discordId === member.id))) } };
 
         const max = ModuleValue("teams", "maxPlayers", guild.id);
 
@@ -1892,8 +1937,10 @@ export default class TeamService {
 
         for (let index = 1; taken.has(id); index++) id = `r${Date.now().toString(36)}${index}`;
 
-        const link = await this.client.accounts.Linked(member.id, "epic", "card").catch(() => null);
-        const entry: ITeamPlayer = { id, discordId: member.id, name: member.displayName.slice(0, MAX_NAME), epicName: link?.display_name ?? "", role: "player", peaks: PeaksOf(own), via: "role" };
+        const link = await this.client.accounts.Linked(member.id, "epic", "card", guild.id).catch(() => null);
+        // J-0073: Ohne Verknüpfung bringt die Person einen in der Peak-DM bestätigten Epic-Namen aus einem anderen Team mit.
+        const known = link ? null : EpicOf(own);
+        const entry: ITeamPlayer = { id, discordId: member.id, name: member.displayName.slice(0, MAX_NAME), epicName: link?.display_name ?? known?.name ?? "", ...(known ? { epicId: known.id } : {}), role: "player", peaks: PeaksOf(own), via: "role" };
         const players = [...team.players, entry];
 
         await this.client.teams.Save(team.id, { players });
@@ -1945,7 +1992,7 @@ export default class TeamService {
      * Schreibt die Peaks einer Person in jeden ihrer Einträge auf diesem Server (Peaks gehören zur Person). Gibt die
      * Teams zurück, die sich geändert haben. Was nicht in values steht, bleibt.
      */
-    async SetPeaks(guild: Guild, userId: string, values: Partial<Record<PlaylistSlot, number>>): Promise<ITeam[]> {
+    async SetPeaks(guild: Guild, userId: string, values: Partial<Record<PlaylistSlot, number>>, epic?: { name: string; id: string }): Promise<ITeam[]> {
         const touched: ITeam[] = [];
         let failure: unknown = null;
 
@@ -1960,7 +2007,8 @@ export default class TeamService {
                     // per Rolle gerade geändert hat, bleibt. Nur die Einträge dieser Person bekommen neue Peaks, und zwar als Kopie.
                     const team = (await this.client.teams.Full(listed.id)) ?? listed;
                     const given = PLAYLISTS.filter((slot) => Number.isInteger(values[slot]) && values[slot]! >= MMR_MIN && values[slot]! <= MMR_MAX);
-                    const players = team.players.map((player) => (player.discordId === userId ? { ...player, peaks: { ...player.peaks, ...Object.fromEntries(given.map((slot) => [slot, values[slot]!])) } } : player));
+                    // J-0073: Der von Prime bestätigte Epic-Name samt Konto-ID geht im selben Schreiben mit in alle Einträge der Person.
+                    const players = team.players.map((player) => (player.discordId === userId ? { ...player, ...(epic ? { epicName: epic.name.slice(0, 100), epicId: epic.id } : {}), peaks: { ...player.peaks, ...Object.fromEntries(given.map((slot) => [slot, values[slot]!])) } } : player));
 
                     if (!players.some((player) => player.discordId === userId)) continue;
 
@@ -2158,6 +2206,8 @@ export default class TeamService {
             const via = before?.via === "role" && discordId && before.discordId === discordId && role(entry.role) === "player" ? ("role" as const) : undefined;
             // Ein neuer Name heisst: der alte Stand gehoert jemand anderem.
             const keep = before && before.epicName.toLowerCase() === epicName.toLowerCase() ? before.snapshot : undefined;
+            // J-0073: Die Konto-ID gehört dem Bot und gilt nur für denselben Namen und dieselbe Person.
+            const epicId = before?.epicId && epicName && before.epicName.toLowerCase() === epicName.toLowerCase() && before.discordId === discordId ? before.epicId : undefined;
 
             seen.add(id);
             players.push({
@@ -2165,6 +2215,7 @@ export default class TeamService {
                 discordId,
                 name,
                 epicName,
+                ...(epicId ? { epicId } : {}),
                 role: role(entry.role),
                 peaks,
                 ...(keep ? { snapshot: keep } : {}),

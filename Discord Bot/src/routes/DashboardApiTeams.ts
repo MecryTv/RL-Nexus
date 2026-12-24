@@ -337,6 +337,11 @@ export function CheckTryout(input: unknown, guildId?: string): void {
  * RL Team-Übersicht im Dashboard: Gruppen und Teams pflegen, die Rechnung
  * einstellen und die Übersicht in den Kanal schicken. Siehe docs/Teams.md.
  */
+/** J-0073: Die Konto-ID aus Prime gehört dem Bot und geht nie ans Dashboard. Gespeichert wird sie weiter aus dem alten Stand (TeamService.CleanPlayers). */
+export function PublicTeam<T extends { players: object[] }>(team: T): T {
+    return { ...team, players: team.players.map(({ epicId: _epicId, ...player }: { epicId?: string }) => player) } as T;
+}
+
 export default class DashboardApiTeams extends Route {
     constructor(client: BotClient) {
         super(client, {
@@ -372,6 +377,20 @@ export default class DashboardApiTeams extends Route {
         }
     }
 
+    private async PeakStates(guildId: string): Promise<Record<string, "done" | "closed" | "sent">> {
+        const asks = await this.client.teamPeakAsks.OfGuild(guildId).catch(() => []);
+
+        const states: Record<string, "done" | "closed" | "sent"> = {};
+
+        for (const ask of asks) {
+            if (ask.doneAt !== null) states[ask.userId] = "done";
+            else if (ask.dmFailed) states[ask.userId] = "closed";
+            else if (ask.dmAt !== null) states[ask.userId] = "sent";
+        }
+
+        return states;
+    }
+
     private async Read(access: IManageAccess) {
         const { guild } = access;
         const { views, groups, settings } = await this.client.teamService.Views(guild);
@@ -386,7 +405,7 @@ export default class DashboardApiTeams extends Route {
             settings,
             groups,
             teams: views.map((view) => ({
-                ...view.team,
+                ...PublicTeam(view.team),
                 mmr: view.mmr,
                 fetchedAt: view.fetchedAt,
                 // Der gerechnete Wert je Spieler - die Seite rechnet nichts selbst.
@@ -426,6 +445,8 @@ export default class DashboardApiTeams extends Route {
             problems: this.client.teamService.RoleProblems(guild, views.map((view) => view.team), settings),
             bot: { roles: Boolean(me?.permissions.has(PermissionFlagsBits.ManageRoles)), channels: Boolean(me?.permissions.has(PermissionFlagsBits.ManageChannels)) },
             memberIntent: this.client.config.GUILD_MEMBER_INTENT,
+            // J-0073: je Person, was mit der Peak-DM ist: "done" (Peaks eingetragen), "closed" (DMs zu), "sent" (DM raus, Antwort offen).
+            peakAsks: await this.PeakStates(guild.id),
             defaults: { board: DefaultBoardBody(), team: DefaultTeamBody(), hubLine: DEFAULT_HUB_LINE },
             layouts: LAYOUT_LABELS,
             hubButtonLabels: HUB_BUTTON_LABELS,
@@ -647,10 +668,10 @@ export default class DashboardApiTeams extends Route {
                 return { ok: true };
 
             case "team.create":
-                return { ok: true, team: await service.CreateTeam(guild, body.team, member) };
+                return { ok: true, team: PublicTeam(await service.CreateTeam(guild, body.team, member)) };
 
             case "team.save":
-                return { ok: true, team: await service.SaveTeam(guild, id, body.team, member) };
+                return { ok: true, team: PublicTeam(await service.SaveTeam(guild, id, body.team, member)) };
 
             case "team.delete": {
                 const cleanup = typeof body.cleanup === "object" && body.cleanup !== null ? (body.cleanup as Record<string, unknown>) : {};

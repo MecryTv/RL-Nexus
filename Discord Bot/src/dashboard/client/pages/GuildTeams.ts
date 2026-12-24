@@ -182,6 +182,8 @@ interface IPayload {
     /** Was der Bot anlegen darf. */
     bot: { roles: boolean; channels: boolean };
     memberIntent: boolean;
+    /** J-0073: Peak-DM je Person (Discord-ID): Peaks eingetragen, DMs zu oder DM gesendet. */
+    peakAsks?: Record<string, "done" | "closed" | "sent">;
     defaults: { board: IBody; team: IBody; hubLine: string };
     layouts: Record<string, string>;
     /** Wohin der Knopf unter dem Menü im Hub führen kann. */
@@ -960,10 +962,10 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     function neededPeaks(): Slot[] {
         const mmr = data!.settings.mmr;
 
-        // WTSI rechnet mit 2v2 und 3v3; eine eigene Formel mit dem, was darin steht.
-        if (mmr.mode === "wtsi") return ["2v2", "3v3"];
+        // 1v1 ist immer Pflicht (Peak-DM, J-0073). WTSI rechnet mit 2v2 und 3v3; eine eigene Formel mit dem, was darin steht.
+        if (mmr.mode === "wtsi") return ["1v1", "2v2", "3v3"];
 
-        return data!.playlists.filter((slot) => mmr.formula.includes(`{peak${slot[0]}s}`));
+        return data!.playlists.filter((slot) => slot === "1v1" || mmr.formula.includes(`{peak${slot[0]}s}`));
     }
 
     /**
@@ -1278,6 +1280,10 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
             facts.push(`Stand ${ago(snapshot.at)}`);
         } else if (player.epicName) facts.push("noch nicht geholt");
 
+        const asked = player.discordId ? data!.peakAsks?.[player.discordId] : undefined;
+
+        if (asked) facts.push(asked === "done" ? "Peak-DM: Peaks eingetragen" : asked === "closed" ? "Peak-DM: DMs zu" : "Peak-DM: gesendet");
+
         hint.textContent = `${value ? `Wert ${value}` : "kein Wert"}${facts.length ? ` · ${facts.join(" · ")}` : ""}`;
 
         const up = button("btn btn--quiet btn--icon", icon("#i-up"));
@@ -1453,6 +1459,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     touch();
                 }, "Kanal für Willkommenskarten")
             ),
+            ...(data!.memberIntent ? [] : [el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Dem Bot fehlt das Members-Intent (GUILD_MEMBER_INTENT). Ohne es sieht er nicht jede Rollenvergabe: bei Mitgliedern, die er nicht kennt, bleibt der Eintrag in den Kader und die Peak-DM aus. Es muss im Discord Developer Portal und in der .env an sein."))]),
             el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ist der Kader voll, trägt der Bot niemanden ein und schreibt nur einen Hinweis in den Team-Kanal."),
             el("div", "mcsave lvsave", save)
         );

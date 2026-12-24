@@ -2,7 +2,7 @@ import { LabelBuilder, MessageCreateOptions, ModalBuilder, TextDisplayBuilder, T
 import ComponentV2Builder from "./ComponentV2Builder";
 import { PEAK_MAX, PEAK_MAX_FIELDS, PEAK_MIN, PEAK_PREFIX } from "../constants/PeakAsk";
 import { PlaylistSlot } from "../interfaces/services/teams/ITeams";
-import { Average, Fmt, ShortTeam } from "../services/teams/PeakAsk";
+import { Average, EPIC_NAME_MAX, Fmt, Quote, ShortTeam } from "../services/teams/PeakAsk";
 import { SafeText } from "../utils/safetext";
 
 /**
@@ -14,6 +14,9 @@ const BLUE = 0x5865f2;
 const GREEN = 0x57f287;
 const YELLOW = 0xfee75c;
 const DAY = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit" });
+
+/** customId des Epic-Felds im Fenster (die Peak-Felder heißen 1v1, 2v2, 3v3). */
+export const EPIC_FIELD = "epic";
 
 const Name = (name: string): string => `**${SafeText(ShortTeam(name))}**`;
 
@@ -44,18 +47,28 @@ function Values(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSl
 /* ----------------------------------------------------------
    Abfrage und Erinnerung
    ---------------------------------------------------------- */
-export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean }): MessageCreateOptions {
+export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean; cards?: boolean; epic?: boolean }): MessageCreateOptions {
     const card = new ComponentV2Builder({ accentColor: BLUE });
+    // J-0073: Fehlt der Epic-Name, steht er an erster Stelle und wird bei Prime gesucht.
+    const epic = input.epic === true;
+    const lines = (example: boolean): string[] => [...(epic ? [example ? "**Epic-Name**: dein Name in Rocket League" : "**Epic-Name**"] : []), ...input.modes.map((slot) => (example ? `**${slot}**: deine höchste MMR, z. B. ${Fmt(1450)}` : `**${slot}**`))];
+    const what = epic ? "dein Epic-Name und deine Peak Ranks" : "deine Peak Ranks";
 
     if (input.reminder) {
-        card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch deine Peak Ranks:`).list(input.modes.map((slot) => `**${slot}**`));
+        card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${what}:`).list(lines(false));
+    } else if (input.cards === false) {
+        // Wer schon im Kader stand: nur der fehlende Peak, keine Willkommenskarte.
+        card.title("🎮 Peak Ranks fehlen", Server(input.server))
+            .text(`Für die Team-MMR im Team ${TeamList(input.teams)} fehlen noch ${what}:`)
+            .list(lines(true))
+            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     } else {
         const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${SafeText(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
 
         card.title(title, Server(input.server))
-            .text(`Du bist jetzt als Spieler im Kader${input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : ""}. Trag deine Peak Ranks ein, damit der Kader stimmt:`)
-            .list(input.modes.map((slot) => `**${slot}**: deine höchste MMR, z. B. ${Fmt(1450)}`))
-            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Danach steht deine Willkommenskarte im Teamkanal. Ändern kannst du die Werte später mit „Peaks ändern“.`);
+            .text(`Du bist jetzt als Spieler im Kader${input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : ""}. Trag ${epic ? "deinen Epic-Namen und " : ""}deine Peak Ranks ein, damit der Kader stimmt:`)
+            .list(lines(true))
+            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Deine Willkommenskarte steht im Teamkanal, sobald alles eingetragen ist. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     }
 
     if (input.withButton !== false) card.buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });
@@ -63,10 +76,10 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
     return Message(card);
 }
 
-export function ReminderDm(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; firstAt: number }): MessageCreateOptions {
+export function ReminderDm(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; firstAt: number; epic?: boolean }): MessageCreateOptions {
     const card = new ComponentV2Builder({ accentColor: BLUE })
-        .text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch deine Peak Ranks:`)
-        .list(input.modes.map((slot) => `**${slot}**`))
+        .text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${input.epic ? "dein Epic-Name und deine Peak Ranks" : "deine Peak Ranks"}:`)
+        .list([...(input.epic ? ["**Epic-Name**"] : []), ...input.modes.map((slot) => `**${slot}**`)])
         .subtext(`Erste Nachricht am ${DAY.format(input.firstAt)}.`)
         .buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });
 
@@ -76,11 +89,20 @@ export function ReminderDm(input: { askId: number; teams: readonly string[]; mod
 /* ----------------------------------------------------------
    Fenster
    ---------------------------------------------------------- */
-export function PeakModal(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; values: Partial<Record<PlaylistSlot, string | number | null>> }): ModalBuilder {
+export function PeakModal(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; values: Partial<Record<PlaylistSlot, string | number | null>>; epic?: { value: string } }): ModalBuilder {
     const modal = new ModalBuilder()
         .setCustomId(`${PEAK_PREFIX}:modal:${input.askId}`)
-        .setTitle("Deine Peak Ranks")
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${TeamList(input.teams)} · trag je Modus deine höchste MMR ein.`));
+        .setTitle(input.epic ? "Dein Epic-Name und deine Peaks" : "Deine Peak Ranks")
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(`${TeamList(input.teams)} · ${input.epic ? "trag deinen Epic-Namen und je Modus deine höchste MMR ein." : "trag je Modus deine höchste MMR ein."}`));
+
+    // J-0073: Das Epic-Feld steht vor den Peaks. Pflicht; Prime sucht den Namen beim Absenden.
+    if (input.epic) {
+        const field = new TextInputBuilder().setCustomId(EPIC_FIELD).setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(EPIC_NAME_MAX).setPlaceholder("Dein Name in Rocket League");
+
+        if (input.epic.value) field.setValue(input.epic.value.slice(0, EPIC_NAME_MAX));
+
+        modal.addLabelComponents(new LabelBuilder().setLabel("Epic-Name").setDescription("Dein Epic-Name, so wie er in Rocket League steht").setTextInputComponent(field));
+    }
 
     for (const slot of input.modes.slice(0, PEAK_MAX_FIELDS)) {
         const given = input.values[slot];
@@ -91,14 +113,15 @@ export function PeakModal(input: { askId: number; teams: readonly string[]; mode
         modal.addLabelComponents(new LabelBuilder().setLabel(`Peak ${slot}`).setDescription(`Deine höchste MMR im ${slot}, ${Range()}`).setTextInputComponent(field));
     }
 
-    return modal.addTextDisplayComponents(new TextDisplayBuilder().setContent("Du kannst die Werte später ändern."));
+    // Discord erlaubt fünf Teile im Fenster: mit Epic-Feld und drei Peaks ist das der Text oben plus vier Felder, der Fußtext entfällt.
+    return input.epic && input.modes.slice(0, PEAK_MAX_FIELDS).length >= 3 ? modal : modal.addTextDisplayComponents(new TextDisplayBuilder().setContent("Du kannst die Werte später ändern."));
 }
 
 /* ----------------------------------------------------------
    Antworten
    ---------------------------------------------------------- */
 /** Grün, Knopf „Peaks ändern“: die Abfrage-Karte wird zur Bestätigung. */
-export function SavedDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; peaks: Partial<Record<PlaylistSlot, number | null>>; welcomeChannelId: string | null }): MessageCreateOptions {
+export function SavedDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; peaks: Partial<Record<PlaylistSlot, number | null>>; welcomeChannelId: string | null; epicName?: string }): MessageCreateOptions {
     const shown = (["1v1", "2v2", "3v3"] as const).filter((slot) => input.modes.includes(slot) || typeof input.peaks[slot] === "number");
     const average = Average(Object.fromEntries(shown.map((slot) => [slot, input.peaks[slot]])));
     const card = new ComponentV2Builder({ accentColor: GREEN })
@@ -107,6 +130,7 @@ export function SavedDm(input: { askId: number; teams: readonly string[]; server
         .list(shown.map((slot) => (typeof input.peaks[slot] === "number" ? `**${slot}** ${Fmt(input.peaks[slot] as number)}` : `**${slot}** nicht eingetragen`)));
 
     if (average !== null) card.text(`Durchschnitt: **${Fmt(average)}**`);
+    if (input.epicName) card.text(`Epic-Name gefunden: **${SafeText(input.epicName)}**`);
 
     card.subtext(`${input.welcomeChannelId ? `Deine Willkommenskarte steht in <#${input.welcomeChannelId}>. ` : ""}Quelle: deine Angabe.`).buttons({ customId: `${PEAK_PREFIX}:edit:${input.askId}`, label: "Peaks ändern", tone: "secondary" });
 
@@ -121,6 +145,22 @@ export function ErrorDm(input: { askId: number; errors: readonly { slot: Playlis
     else card.text(input.errors.map((error) => `**${error.slot}**: ${error.text}`).join("\n"));
 
     card.subtext(`Erlaubt ist eine ganze Zahl von ${Range()}. Richtige Eingaben bleiben stehen.`).buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Noch einmal", tone: "primary" });
+
+    return Message(card);
+}
+
+/** Gelb, Knopf „Noch einmal“ - nichts wurde gespeichert, weil der Epic-Name nicht bestätigt wurde. */
+export function EpicErrorDm(input: { askId: number; kind: "empty" | "invalid" | "unknown" | "taken" | "down"; name?: string; text?: string }): MessageCreateOptions {
+    const text = {
+        empty: "Trag deinen Epic-Namen ein.",
+        invalid: input.text ?? "Dieser Epic-Name geht nicht.",
+        unknown: `Epic-Name nicht gefunden${input.name ? `: ${Quote(input.name)}` : ""}. Prüf die Schreibweise und probier es noch einmal.`,
+        taken: "Dieses Epic-Konto ist schon mit einem anderen Discord-Konto verknüpft.",
+        down: "Prüfung gerade nicht möglich, bitte später erneut. Dein Platz im Kader bleibt bestehen.",
+    }[input.kind];
+    const card = new ComponentV2Builder({ accentColor: YELLOW }).title("⚠️ Nichts gespeichert").text(text);
+
+    card.subtext(input.kind === "down" ? "Es wurde nichts gespeichert. Über denselben Knopf kannst du es später erneut versuchen." : "Es wurde nichts gespeichert, auch keine Peaks.").buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Noch einmal", tone: "primary" });
 
     return Message(card);
 }

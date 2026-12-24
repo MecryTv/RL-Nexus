@@ -111,6 +111,11 @@ export interface ITeamPlayer {
     name: string;
     /** Der Epic-Name für Prime. Leer: für diesen Spieler wird nichts geholt. */
     epicName: string;
+    /**
+     * J-0073: Die Prime-Konto-ID zum Epic-Namen, wenn der Name in der Peak-DM von Prime bestätigt wurde. Gehört dem Bot,
+     * nicht dem Dashboard; sie gilt nur, solange der Name derselbe ist. Fehlt bei älteren Einträgen.
+     */
+    epicId?: string;
     role: TeamRole;
     /** Peak je Playlist, von Hand eingetragen. null: zählt nicht mit. */
     peaks: Record<PlaylistSlot, number | null>;
