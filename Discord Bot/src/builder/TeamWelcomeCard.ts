@@ -6,10 +6,11 @@ import { SafeText } from "../utils/safetext";
 import { RankIconFile } from "../constants/RankCard";
 import { GALLERY_ROOT } from "../constants/Gallery";
 import { RANK_MODES, RankFromMMR, RankMode } from "../constants/RankTable";
+import { RankFromMMR as TeamRank, RankText } from "../constants/Prime";
 
 /**
  * Die Willkommenskarte für einen neuen Spieler im Team (J-0072, design/J-0072 Variante D): Logo, Teamname, Spieler,
- * je Modus eine Kachel mit Peak und Rang-Symbol und dazu „Ø deine Peaks“. Gezeichnet wie TeamCard, 1000 × 360 px mit
+ * je Modus eine Kachel mit Peak und Rang-Symbol und dazu „Dein Team-MMR“ (J-0074: der Wert nach der Team-Rechnung, nicht ein fester Schnitt). Gezeichnet wie TeamCard, 1000 × 360 px mit
  * Faktor 2, als WebP. Lädt nichts aus dem Netz, außer ein Logo oder Avatar kommt als Adresse (dann mit kurzer Frist).
  */
 
@@ -36,6 +37,10 @@ export interface ITeamWelcomeData {
     /** Immer „Spieler“, wenn nichts anderes gesetzt ist. */
     position?: string;
     peaks: Record<RankMode, PeakValue>;
+    /** J-0074: der Wert nach der Team-Rechnung (TeamService.Value). Die Karte rechnet nie selbst. null oder fehlt: „—“. */
+    value?: number | null;
+    /** J-0074: Modi, die in diese Rechnung eingehen (UsedSlots). Alle anderen zeigt die Karte als „nicht gewertet“. Fehlt es: alle zählen. */
+    counted?: readonly RankMode[];
     /** Eigener Hintergrund (fertige Daten). Fehlt er: der Standard des Bots. */
     background?: Buffer | null;
     /** Fuß links, zum Beispiel der Servername. */
@@ -46,11 +51,11 @@ export interface ITeamWelcomeData {
 
 const isNumber = (value: PeakValue): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
-/** Der Durchschnitt der gezeigten Werte, ganzzahlig gerundet. null: es gibt keinen Wert. */
-export function PeakAverage(peaks: Record<RankMode, PeakValue>): number | null {
-    const values = RANK_MODES.map((mode) => peaks[mode]).filter(isNumber);
+const Counted = (data: ITeamWelcomeData, mode: RankMode): boolean => !data.counted || data.counted.includes(mode);
 
-    return values.length ? Math.floor((values.reduce((sum, value) => sum + Math.round(value), 0) * 2 + values.length) / (values.length * 2)) : null;
+/** Der Team-Wert, wenn er eine gültige Zahl ist, sonst null. */
+function TeamValue(data: ITeamWelcomeData): number | null {
+    return typeof data.value === "number" && Number.isFinite(data.value) && data.value > 0 ? Math.round(data.value) : null;
 }
 
 function Safe(color: string | null | undefined): string {
@@ -67,19 +72,29 @@ function Rank(mode: RankMode, mmr: number): string {
     return RankFromMMR(mode, mmr).name;
 }
 
+/** Der Rang zum Team-Wert, wie in der Team-Übersicht (Prime.RankFromMMR). */
+function TeamRankText(value: number): string {
+    const rank = TeamRank(value);
+
+    return RankText(rank.tier, rank.division);
+}
+
 /** Alt-Text: alle Werte mit Rang, die nicht gezeigten mit Grund. */
 export function TeamWelcomeAlt(data: ITeamWelcomeData): string {
     const position = (data.position ?? "Spieler").toLowerCase() === "spieler" ? "Spieler" : data.position;
     const head = `Willkommenskarte: ${data.playerName} ist jetzt ${position} im Team ${data.teamName}${data.guildName ? ` auf ${data.guildName}` : ""}.`;
     const given = RANK_MODES.filter((mode) => isNumber(data.peaks[mode])).map((mode) => `${mode} ${NUMBER.format(Math.round(data.peaks[mode] as number))} (${Rank(mode, data.peaks[mode] as number)})`);
     const missing = RANK_MODES.filter((mode) => !isNumber(data.peaks[mode])).map((mode) => `${mode} ${typeof data.peaks[mode] === "string" ? data.peaks[mode] : "ausstehend"}`);
-    const average = PeakAverage(data.peaks);
+    const value = TeamValue(data);
     const parts = [head];
 
+    const ignored = RANK_MODES.filter((mode) => isNumber(data.peaks[mode]) && !Counted(data, mode));
+
     if (given.length) parts.push(`Peaks: ${given.join(", ")}.`);
+    if (ignored.length) parts.push(`Nicht gewertet: ${ignored.join(", ")}.`);
     if (missing.length) parts.push(`${missing.join(", ")}.`);
 
-    parts.push(average === null ? "Durchschnitt ausstehend." : `Durchschnitt ${NUMBER.format(average)} (${Rank("3v3", average)}).`);
+    parts.push(value === null ? "Team-MMR nicht ermittelbar." : `Dein Team-MMR ${NUMBER.format(value)} (${TeamRankText(value)}).`);
 
     return parts.join(" ").slice(0, 1000);
 }
@@ -260,11 +275,11 @@ export async function RenderTeamWelcomeCard(data: ITeamWelcomeData): Promise<Buf
         chipX += width + 10;
     }
 
-    // Kacheln: 1v1, 2v2, 3v3, Ø
-    const average = PeakAverage(data.peaks);
+    // Kacheln: 1v1, 2v2, 3v3, Dein Team-MMR
+    const value = TeamValue(data);
     const tiles = [
-        ...RANK_MODES.map((mode) => ({ label: mode as string, mode, value: data.peaks[mode], avg: false })),
-        { label: "Ø deine Peaks", mode: "3v3" as RankMode, value: (average ?? "ausstehend") as PeakValue, avg: true },
+        ...RANK_MODES.map((mode) => ({ label: mode as string, mode, value: data.peaks[mode], avg: false, ignored: !Counted(data, mode) })),
+        { label: "Dein Team-MMR", mode: "3v3" as RankMode, value: (value ?? "nicht ermittelbar") as PeakValue, avg: true, ignored: false },
     ];
 
     for (const [index, tile] of tiles.entries()) {
@@ -280,17 +295,19 @@ export async function RenderTeamWelcomeCard(data: ITeamWelcomeData): Promise<Buf
         Caps(ctx, tile.avg ? Fit(ctx, tile.label, 112) : tile.label, x + 14, y + 25, tile.avg ? 1 : 2);
 
         ctx.font = "700 34px Orbitron";
-        ctx.fillStyle = given ? "#f2f4f7" : "#a8b0bc";
-        ctx.fillText(given ? NUMBER.format(Math.round(tile.value as number)) : "–", x + 14, y + 66);
+        ctx.fillStyle = given ? (tile.ignored ? "#7d8695" : "#f2f4f7") : "#a8b0bc";
+        ctx.fillText(given ? NUMBER.format(Math.round(tile.value as number)) : "—", x + 14, y + 66);
 
         ctx.font = "600 13px Rajdhani";
         ctx.fillStyle = "#a8b0bc";
 
         if (given) {
-            const rank = RankFromMMR(tile.mode, tile.value as number);
+            const rank = tile.avg ? TeamRank(tile.value as number) : RankFromMMR(tile.mode, tile.value as number);
 
+            ctx.globalAlpha = tile.ignored ? 0.4 : 1;
             await Badge(ctx, rank.tier, x + 176 - 10 - 44, y + 6, 44);
-            ctx.fillText(Fit(ctx, rank.name, 148), x + 14, y + 88);
+            ctx.globalAlpha = 1;
+            ctx.fillText(Fit(ctx, tile.ignored ? "nicht gewertet" : tile.avg ? RankText(rank.tier, (rank as { division: string | null }).division) : (rank as { name: string }).name, 148), x + 14, y + 88);
         } else {
             ctx.fillText(String(tile.value), x + 14, y + 88);
         }

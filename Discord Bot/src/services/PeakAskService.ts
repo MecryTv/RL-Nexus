@@ -5,8 +5,9 @@ import { PEAK_ATTEMPTS, PEAK_DM_CLOSED, PEAK_DM_GAP_MS, PEAK_KEEP_MS, PEAK_REMIN
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { ITeamWelcomeData, PeakValue, RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
+import { UsedSlots } from "../constants/Teams";
 import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
-import { AskedModes, Complete, EpicOf, ParseEpic, ParsePeaks, PeaksOf } from "./teams/PeakAsk";
+import { AskedModes, Complete, EpicOf, ParseEpic, ParsePeaks, PeaksOf, RatingEntry } from "./teams/PeakAsk";
 import logger from "../utils/logger";
 import { PrimeError } from "./PrimeService";
 import GuildThrottle from "../utils/guildthrottle";
@@ -152,7 +153,7 @@ export default class PeakAskService {
 
             // Alles steht schon: Karte sofort, keine DM.
             if (complete) {
-                await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, true);
+                await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, this.Rating(settings, results.map((result) => result.entry), peaks), true);
                 this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, Peaks sind vollständig, Karte sofort`);
 
                 return;
@@ -167,7 +168,7 @@ export default class PeakAskService {
             if (!needsDm(latest)) return void this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
 
             // Geschlossene DMs: Der Nutzer bekäme sonst nie eine Karte, also kommt sie sofort mit dem Hinweis.
-            if ((await this.Ask(guild, member, latest, teams, modes, settings, epicOpen)) === "closed") await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, true);
+            if ((await this.Ask(guild, member, latest, teams, modes, settings, epicOpen)) === "closed") await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, this.Rating(settings, results.map((result) => result.entry), peaks), true);
         });
     }
 
@@ -299,7 +300,7 @@ export default class PeakAskService {
         if (interaction.isButton()) {
             if (this.Blocked(ask.userId)) return void (await this.Reply(interaction, TooManyReply()));
             // Alles steht schon und es ist die alte Abfrage (zweiter Klick, alte DM): „Schon erledigt“.
-            if (action === "ask" && Complete(context.modes, context.peaks, epic)) return void (await this.Reply(interaction, DoneReply(context.modes, context.peaks)));
+            if (action === "ask" && Complete(context.modes, context.peaks, epic)) return void (await this.Reply(interaction, DoneReply(context.modes, context.peaks, this.Rating(context.settings, context.entries, context.peaks))));
 
             const values: Partial<Record<PlaylistSlot, string | number | null>> = { ...context.peaks, ...(this.lastInput.get(ask.id) ?? {}) };
 
@@ -417,7 +418,8 @@ export default class PeakAskService {
         // J-0073: Mit neuem Epic-Namen holt der Abgleich MMR und Rang. Die Antwort wartet nicht darauf.
         if (epic) void this.client.teamService.Sync(touched).catch((error) => logger.warn(`🎮 Abgleich nach dem Epic-Namen von ${ask.userId} auf ${ask.guildId}: ${String(error)}`));
 
-        const peaks = PeaksOf(touched.flatMap((team) => team.players.filter((player) => player.discordId === ask.userId)));
+        const mine = touched.flatMap((team) => team.players.filter((player) => player.discordId === ask.userId));
+        const peaks = PeaksOf(mine);
         const complete = Complete(context.modes, peaks);
         const member = context.guild.members.cache.get(ask.userId) as GuildMember | undefined;
         const name = member?.displayName ?? context.entries[0]?.name ?? "";
@@ -428,8 +430,8 @@ export default class PeakAskService {
         // Die Antwort zuerst, die Karte danach über die Drossel (sie kann warten).
         const first = Object.values(ask.welcomes).find((place) => place.messageId)?.channelId ?? (complete && ask.cards ? this.WelcomeChannel(context.guild, context.settings, touched[0])?.id ?? null : null);
 
-        await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, welcomeChannelId: first, ...(epic ? { epicName: epic.name } : {}) }));
-        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, items, peaks, context.modes, complete)));
+        await this.Respond(interaction, SavedDm({ askId: ask.id, teams: touched.map((team) => team.name), server: context.guild.name, modes: context.modes, peaks, value: this.Rating(context.settings, mine, peaks), welcomeChannelId: first, ...(epic ? { epicName: epic.name } : {}) }));
+        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, items, peaks, context.modes, this.Rating(context.settings, mine, peaks), complete)));
     }
 
     private async Defer(interaction: ModalSubmitInteraction): Promise<void> {
@@ -508,8 +510,13 @@ export default class PeakAskService {
         return usable(settings.join.channelId);
     }
 
+    /** J-0074: Der Wert der Person nach der Team-Rechnung (TeamService.Value, ohne Prime-Stand gilt aktuell = Peak). null: nicht ermittelbar. */
+    private Rating(settings: ITeamSettings, entries: readonly ITeamPlayer[], peaks: Record<PlaylistSlot, number | null>): number | null {
+        return this.client.teamService.Value(RatingEntry(entries, peaks), settings.mmr);
+    }
+
     /** Schickt die Karte oder bearbeitet die vorhandene. Gibt zurück, wo sie steht (null: kein Kanal, keine Karte von Teil B, Fehler). */
-    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
+    private async ShowWelcome(guild: Guild, settings: ITeamSettings, team: ITeam, name: string, member: GuildMember | undefined, peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], value: number | null, known: { channelId: string; messageId: string } | undefined): Promise<{ channelId: string; messageId: string } | null> {
         try {
             const renderer = await this.Renderer();
             const channel = this.WelcomeChannel(guild, settings, team);
@@ -518,7 +525,7 @@ export default class PeakAskService {
 
             // Logo und Hintergrund als fertige Bilder aus der Galerie des Servers, der Avatar als Adresse von Discords CDN - sonst nichts.
             const images = await this.client.teamService.WelcomeImages(guild, team, settings).catch(() => ({ logo: null, background: null }));
-            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes), background: images.background, guildName: guild.name, date: new Date() };
+            const data: ITeamWelcomeData = { teamName: team.name, logo: images.logo, color: team.color, playerName: name, avatar: AvatarOf(member), peaks: CardPeaks(peaks, modes), value, counted: UsedSlots(settings.mmr), background: images.background, guildName: guild.name, date: new Date() };
             const text = renderer.TeamWelcomeText(data);
             const alt = renderer.TeamWelcomeAlt(data);
             // Dauert das Bild zu lange oder scheitert es, geht der Text ohne Bild raus - die Karte wartet nie auf das Bild.
@@ -546,7 +553,7 @@ export default class PeakAskService {
      * bearbeitet. Läuft immer in einem Auftrag der Drossel: der Stand der Frage wird frisch gelesen, eine Karte, die schon
      * steht, wird nie ein zweites Mal gepostet.
      */
-    private async PostWelcomes(guild: Guild, settings: ITeamSettings, askId: number, member: GuildMember | undefined, items: { team: ITeam; name: string }[], peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], allowNew: boolean): Promise<void> {
+    private async PostWelcomes(guild: Guild, settings: ITeamSettings, askId: number, member: GuildMember | undefined, items: { team: ITeam; name: string }[], peaks: Record<PlaylistSlot, number | null>, modes: PlaylistSlot[], value: number | null, allowNew: boolean): Promise<void> {
         const ask = await this.client.teamPeakAsks.Get(askId);
 
         if (!ask) return;
@@ -561,7 +568,7 @@ export default class PeakAskService {
             if (known && !known.messageId) continue;
             if (!known && !(allowNew && ask.cards)) continue;
 
-            const shown = await this.ShowWelcome(guild, settings, team, name, member, peaks, modes, known);
+            const shown = await this.ShowWelcome(guild, settings, team, name, member, peaks, modes, value, known);
 
             if (shown && (!known || shown.messageId !== known.messageId)) {
                 welcomes[String(team.id)] = shown;
@@ -577,7 +584,7 @@ export default class PeakAskService {
         const member = context.guild.members.cache.get(ask.userId) as GuildMember | undefined;
         const name = member?.displayName ?? context.entries[0]?.name ?? "";
 
-        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, context.teams.map((team) => ({ team, name })), context.peaks, context.modes, true)));
+        await this.throttle.Run(ask.guildId, async () => void (await this.PostWelcomes(context.guild, context.settings, ask.id, member, context.teams.map((team) => ({ team, name })), context.peaks, context.modes, this.Rating(context.settings, context.entries, context.peaks), true)));
     }
 
     private async EditWelcome(place: { channelId: string; messageId: string }, payload: MessageEditOptions): Promise<boolean> {

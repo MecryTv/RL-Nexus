@@ -72,15 +72,17 @@ export function ParsePeaks(modes: readonly PlaylistSlot[], raw: Partial<Record<P
     return { values, errors, empty: false };
 }
 
-/** Der Schnitt der vorhandenen Werte, ganzzahlig gerundet (halbe Zahlen nach oben). null: kein Wert. */
-export function Average(peaks: Partial<Record<PlaylistSlot, number | null>>): number | null {
-    const values = PEAK_ORDER.map((slot) => peaks[slot]).filter((value): value is number => typeof value === "number");
+/**
+ * J-0074: Der Eintrag, aus dem der Team-Wert der Person gerechnet wird (TeamService.Value): ihre Peaks aus allen Einträgen und
+ * der erste brauchbare Prime-Stand. Fehlt der (aktuelle MMR überall 0 oder leer), gilt aktuell = Peak, damit die Kachel
+ * nicht leer bleibt. Nur für Karte und Frage-Fenster - die Übersicht rechnet mit den echten Einträgen.
+ */
+export function RatingEntry(entries: readonly ITeamPlayer[], peaks: Record<PlaylistSlot, number | null>): ITeamPlayer {
+    const usable = (entry: ITeamPlayer): boolean => PEAK_ORDER.some((slot) => (entry.snapshot?.mmr[slot] ?? 0) > 0);
+    const known = entries.find(usable)?.snapshot;
+    const snapshot = known ?? { name: null, platform: null, mmr: { ...peaks }, tier: null, tierName: null, divisionName: null, at: 0, error: null };
 
-    if (!values.length) return null;
-
-    const sum = values.reduce((total, value) => total + value, 0);
-
-    return Math.floor((sum * 2 + values.length) / (values.length * 2));
+    return { id: "", discordId: null, name: "", epicName: "", role: "player", peaks: { ...peaks }, snapshot };
 }
 
 /**

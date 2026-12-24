@@ -2,7 +2,7 @@ import { LabelBuilder, MessageCreateOptions, ModalBuilder, TextDisplayBuilder, T
 import ComponentV2Builder from "./ComponentV2Builder";
 import { PEAK_MAX, PEAK_MAX_FIELDS, PEAK_MIN, PEAK_PREFIX } from "../constants/PeakAsk";
 import { PlaylistSlot } from "../interfaces/services/teams/ITeams";
-import { Average, EPIC_NAME_MAX, Fmt, Quote, ShortTeam } from "../services/teams/PeakAsk";
+import { EPIC_NAME_MAX, Fmt, Quote, ShortTeam } from "../services/teams/PeakAsk";
 import { SafeText } from "../utils/safetext";
 
 /**
@@ -121,15 +121,14 @@ export function PeakModal(input: { askId: number; teams: readonly string[]; mode
    Antworten
    ---------------------------------------------------------- */
 /** Grün, Knopf „Peaks ändern“: die Abfrage-Karte wird zur Bestätigung. */
-export function SavedDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; peaks: Partial<Record<PlaylistSlot, number | null>>; welcomeChannelId: string | null; epicName?: string }): MessageCreateOptions {
+export function SavedDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; peaks: Partial<Record<PlaylistSlot, number | null>>; value: number | null; welcomeChannelId: string | null; epicName?: string }): MessageCreateOptions {
     const shown = (["1v1", "2v2", "3v3"] as const).filter((slot) => input.modes.includes(slot) || typeof input.peaks[slot] === "number");
-    const average = Average(Object.fromEntries(shown.map((slot) => [slot, input.peaks[slot]])));
     const card = new ComponentV2Builder({ accentColor: GREEN })
         .title("✅ Peaks gespeichert", Server(input.server))
         .text(`Das steht jetzt für ${TeamList(input.teams)} im Kader:`)
         .list(shown.map((slot) => (typeof input.peaks[slot] === "number" ? `**${slot}** ${Fmt(input.peaks[slot] as number)}` : `**${slot}** nicht eingetragen`)));
 
-    if (average !== null) card.text(`Durchschnitt: **${Fmt(average)}**`);
+    if (input.value !== null) card.text(`Dein Team-MMR: **${Fmt(input.value)}**`);
     if (input.epicName) card.text(`Epic-Name gefunden: **${SafeText(input.epicName)}**`);
 
     card.subtext(`${input.welcomeChannelId ? `Deine Willkommenskarte steht in <#${input.welcomeChannelId}>. ` : ""}Quelle: deine Angabe.`).buttons({ customId: `${PEAK_PREFIX}:edit:${input.askId}`, label: "Peaks ändern", tone: "secondary" });
@@ -183,11 +182,10 @@ export function FailedReply(askId: number): MessageCreateOptions {
 }
 
 /** Schon erledigt: Grün, ohne Knopf. */
-export function DoneReply(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSlot, number | null>>): MessageCreateOptions {
-    const average = Average(peaks);
+export function DoneReply(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSlot, number | null>>, value: number | null = null): MessageCreateOptions {
     const shown = (["1v1", "2v2", "3v3"] as const).filter((slot) => modes.includes(slot) || typeof peaks[slot] === "number");
 
-    return Note(`Schon erledigt, danke. Eingetragen: ${Values(shown, peaks)}.${average !== null ? ` Durchschnitt: **${Fmt(average)}**.` : ""}`, GREEN);
+    return Note(`Schon erledigt, danke. Eingetragen: ${Values(shown, peaks)}.${value !== null ? ` Dein Team-MMR: **${Fmt(value)}**.` : ""}`, GREEN);
 }
 
 export function GoneReply(team: string): MessageCreateOptions {
