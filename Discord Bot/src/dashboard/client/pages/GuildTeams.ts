@@ -35,6 +35,7 @@ import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, F
 import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
 import type { IInfoSyncTeam, ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
 import { clickSound } from "../core/Sound.js";
+import { IsTyping, ShouldPoll } from "../core/TeamPoll.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
 type Slot = "1v1" | "2v2" | "3v3";
@@ -287,7 +288,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         return answer;
     };
     // Ob gerade etwas Ungespeichertes offen ist - dann lädt dieser Abschnitt nicht von selbst nach.
-    let unsaved = (): boolean => (view === "teams" ? openTeam !== null : false);
+    // Die Karten der Teamliste (Formel, Rollen, Austragen, Abmeldungen) haben je einen eigenen Entwurf; cardsDirty merkt, dass einer davon ungespeichert ist.
+    let cardsDirty = false;
+    let unsaved = (): boolean => (view === "teams" ? openTeam !== null || cardsDirty : false);
 
     let data: IPayload | null = null;
     let openTeam: number | null = null;
@@ -312,10 +315,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     // J-0075: Steht jemand „ausstehend“ im Kader, holt die Liste alle 20 Sekunden den neuen Stand (die Person gibt ihre Peaks in Discord ein).
     // Nur in der Teamliste, nur bei sichtbarem Tab und nie, solange ein Team zum Bearbeiten offen ist.
     window.setInterval(() => {
-        if (document.hidden || view !== "teams" || !data || unsaved()) return;
-        if (!data.teams.some((team) => team.players.some((player) => player.pending))) return;
+        const state = { hidden: document.hidden, view, loaded: !!data, unsaved: unsaved(), pending: !!data?.teams.some((team) => team.players.some((player) => player.pending)), typing: IsTyping(host, document.activeElement) };
 
-        void reload();
+        if (ShouldPoll(state)) void reload();
     }, 20_000);
 
     // Hat der andere Abschnitt gespeichert, gilt dessen Stand - sonst überschriebe ein Speichern hier, was dort geändert wurde.
@@ -1353,6 +1355,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -1433,6 +1436,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -1486,6 +1490,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const absences = draft.absences;
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -2036,6 +2041,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -3414,6 +3420,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
        ------------------------------------------------------------ */
     function paint(): void {
         if (!data) return;
+
+        // Alles wird neu gezeichnet, jeder Entwurf beginnt wieder mit dem gespeicherten Stand.
+        cardsDirty = false;
 
         host.replaceChildren(
             ...(view === "move" ? moveView() : [head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), joinCard(), absenceCard(), formula()])])

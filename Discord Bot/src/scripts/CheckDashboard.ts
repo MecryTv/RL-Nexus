@@ -2221,6 +2221,27 @@ async function checkTeamInfoTab(): Promise<void> {
 }
 
 /**
+ * J-0075: Das Nachladen der Teamliste bei Ausstehenden darf nie ungespeicherte Eingaben verwerfen.
+ */
+async function checkTeamPoll(): Promise<void> {
+    console.log("\n  — Teamliste lädt bei Ausstehenden nach (J-0075) —");
+
+    const { pathToFileURL } = await import("node:url");
+    const poll = (await import(pathToFileURL(path.join(process.cwd(), "src", "dashboard", "client", "core", "TeamPoll.ts")).href)) as typeof import("../dashboard/client/core/TeamPoll.js");
+    const base = { hidden: false, view: "teams", loaded: true, unsaved: false, pending: true, typing: false };
+
+    check("Ausstehender da, nichts offen: lädt nach", poll.ShouldPoll(base));
+    check("Karte geändert und nicht gespeichert (plus Ausstehender): kein Nachladen", !poll.ShouldPoll({ ...base, unsaved: true }));
+    check("Fokus in einem Eingabefeld: kein Nachladen", !poll.ShouldPoll({ ...base, typing: true }));
+    check("Kein Ausstehender: kein Nachladen", !poll.ShouldPoll({ ...base, pending: false }));
+    check("Tab im Hintergrund, andere Ansicht oder noch nicht geladen: kein Nachladen", !poll.ShouldPoll({ ...base, hidden: true }) && !poll.ShouldPoll({ ...base, view: "move" }) && !poll.ShouldPoll({ ...base, loaded: false }));
+
+    const inside = { contains: (node: unknown) => node !== "draussen" };
+
+    check("Fokus: Eingabefeld, Textfeld und Menü in der Seite zählen, Knopf, Fremdes und nichts nicht", poll.IsTyping(inside, { tagName: "input" }) && poll.IsTyping(inside, { tagName: "TEXTAREA" }) && poll.IsTyping(inside, { tagName: "select" }) && !poll.IsTyping(inside, { tagName: "BUTTON" }) && !poll.IsTyping({ contains: () => false }, { tagName: "INPUT" }) && !poll.IsTyping(inside, null));
+}
+
+/**
  * J-0064: Angepinnt und Zuletzt, Statuspunkt, Speicherleiste. Ohne DOM.
  */
 async function checkNavMemory(): Promise<void> {
@@ -3083,6 +3104,7 @@ async function main(): Promise<void> {
     await checkTeamInfoTab();
     await checkChannelPreview();
     await checkNavMemory();
+    await checkTeamPoll();
 
     await client.server.Stop();
 
