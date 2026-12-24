@@ -91,7 +91,9 @@ export function WarningText(here: number, of: number, names: string[]): string {
 }
 
 /** Wer heute fehlt und wer bald fehlt. Gezählt wird, wer mitspielt; nur wer im Kader steht, zählt überhaupt. */
-export function AbsenceStatus(players: ITeamPlayer[], absences: ITeamAbsence[], today: Day): IAbsenceStatus {
+export function AbsenceStatus(all: ITeamPlayer[], absences: ITeamAbsence[], today: Day): IAbsenceStatus {
+    // J-0075: Ausstehende zählen nicht mit.
+    const players = all.filter((player) => !player.pending);
     const roster = new Map(players.filter((player) => player.discordId).map((player) => [player.discordId!, player]));
     const mine = absences.filter((entry) => roster.has(entry.userId)).sort((a, b) => (a.startsOn === b.startsOn ? a.id - b.id : a.startsOn < b.startsOn ? -1 : 1));
     const now = mine.filter((entry) => entry.startsOn <= today && entry.endsOn >= today);

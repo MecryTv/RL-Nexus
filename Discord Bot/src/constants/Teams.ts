@@ -73,6 +73,11 @@ export const ROLE_LABELS: Record<TeamRole, string> = {
 /** In dieser Reihenfolge steht der Kader in der Karte. */
 export const ROLE_ORDER: TeamRole[] = ["captain", "cocaptain", "player", "sub", "trial", "coach", "manager"];
 
+/** J-0075: Offizielle Mitglieder - ohne die Ausstehenden, die per Kontextmenü eingetragen sind und noch Peaks oder Epic-Namen schulden. */
+export function Official<T extends { pending?: true }>(players: readonly T[]): T[] {
+    return players.filter((player) => !player.pending);
+}
+
 /** Wer mitspielt: steht in der Aufstellung und zählt bei {team.players}. */
 export const PLAYING_ROLES: TeamRole[] = ["captain", "cocaptain", "player", "sub", "trial"];
 

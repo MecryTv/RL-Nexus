@@ -143,7 +143,8 @@ export function IsServerTeam(guild: { ownerId: string }, member: { id: string; p
 export function MayTryout(team: Pick<ITeam, "players">, userId: string, serverTeam: boolean): boolean {
     if (serverTeam) return true;
 
-    return team.players.some((player) => player.discordId === userId && TRYOUT_LEADERS.includes(player.role));
+    // J-0075: Ausstehende führen noch nichts.
+    return team.players.some((player) => player.discordId === userId && !player.pending && TRYOUT_LEADERS.includes(player.role));
 }
 
 /**
@@ -156,7 +157,7 @@ export function MayTakeOver(team: Pick<ITeam, "players">, userId: string, server
 
 /** Wessen Verlauf darf diese Person sehen: das Server-Team alle Teams, alle anderen die Teams, in deren Kader sie steht. */
 export function HistoryTeams<T extends Pick<ITeam, "players">>(teams: readonly T[], userId: string, serverTeam: boolean): T[] {
-    return teams.filter((team) => serverTeam || team.players.some((player) => player.discordId === userId));
+    return teams.filter((team) => serverTeam || team.players.some((player) => player.discordId === userId && !player.pending));
 }
 
 /** Den Grund eines Tryouts sehen nur die Führung dieses Teams und das Server-Team; Spieler, Ersatz, Trial und Coach nicht. */
@@ -241,7 +242,7 @@ export function TryoutPings(
     }
 
     if (pings.team === "captainCore" || pings.team === "captain") {
-        const ids = [...new Set(team.players.filter((player) => player.discordId && player.discordId !== userId && TEAM_PING_ROLES[pings.team as "captain"].includes(player.role)).map((player) => player.discordId!))];
+        const ids = [...new Set(team.players.filter((player) => player.discordId && !player.pending && player.discordId !== userId && TEAM_PING_ROLES[pings.team as "captain"].includes(player.role)).map((player) => player.discordId!))];
 
         for (const id of ids) {
             if (!room()) {

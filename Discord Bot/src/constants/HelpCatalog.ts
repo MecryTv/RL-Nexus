@@ -185,6 +185,18 @@ export const HELP_CATALOG: HelpCatalog = {
         after: ["Das Team schaut es sich an", "Anti Villain zählt die Meldungen mehrerer Leute zusammen", "Dieselbe Person melden geht einmal in 24 Stunden"],
         tip: "Geht nur, wenn Anti Villain auf dem Server an ist.",
     },
+    "Ins Team eintragen": {
+        emoji: "🎮",
+        area: "rocket-league",
+        module: "teams",
+        who: "alle",
+        whoText: "Server-Team in jedes Team, Captains, Co-Captains und Manager ins eigene",
+        what: "Trägt ein Mitglied in ein Team ein. Rechtsklick auf die Person, dann Apps. Du wählst Team und Rolle und bestätigst. Die Karte sieht nur du.",
+        examples: [],
+        fields: {},
+        after: ["Fehlen noch Peaks oder der Epic-Name, bekommt die Person eine DM und der Platz ist belegt", "Die Team-Rolle und die Willkommenskarte kommen erst nach dem Eintragen", "Steht schon alles, ist die Person sofort offiziell im Team"],
+        tip: "Die Führung eines Teams trägt nur als Stamm, Ersatz, Trial oder Coach ein. Er geht, sobald das Modul Teams an ist.",
+    },
 
     /* ---------- Support ---------- */
     ticket: {

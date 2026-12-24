@@ -40,6 +40,7 @@ import ApplyService from "../services/ApplyService";
 import ApplyDetailService from "../services/ApplyDetailService";
 import TeamService from "../services/TeamService";
 import TeamMoveService from "../services/TeamMoveService";
+import TeamEnrollService from "../services/TeamEnrollService";
 import LookingForService from "../services/LookingForService";
 import PulseService from "../services/PulseService";
 import PresenceService from "../services/PresenceService";
@@ -165,6 +166,7 @@ export default class BotClient extends Client implements IBotClient {
     teamService: TeamService;
     /** J-0034: Team Move. */
     teamMoveService: TeamMoveService;
+    teamEnrollService: TeamEnrollService;
     tryoutService: TryoutService;
     teamInfoService: TeamInfoService;
     rankRoleService: RankRoleService;
@@ -342,6 +344,7 @@ export default class BotClient extends Client implements IBotClient {
         this.applyDetailService = new ApplyDetailService(this);
         this.teamService = new TeamService(this);
         this.teamMoveService = new TeamMoveService(this);
+        this.teamEnrollService = new TeamEnrollService(this);
         this.tryoutService = new TryoutService(this);
         this.teamInfoService = new TeamInfoService(this);
         this.rankRoleService = new RankRoleService(this);

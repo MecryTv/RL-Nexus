@@ -62,19 +62,32 @@ function Line(entry: ITeamView["players"][number], tracker: boolean, rank: RankF
  * Das ist der Baustein fuer {team.lineup}. Aufgabe und Rang stehen so da, wie
  * „Aufgaben zeigen als“ und „Ränge zeigen als“ es wollen (formats).
  */
+/** J-0075: Ausstehende (eingetragen, Peaks oder Epic-Name fehlen noch) - gekennzeichnet, zählen nicht in die Team-MMR. */
+function PendingLines(view: ITeamView, formats: ITeamFormats, playing: boolean): string[] {
+    return (view.pending ?? [])
+        .filter((entry) => PLAYING_ROLES.includes(entry.player.role) === playing)
+        .map((entry) => `**${formats.role(entry.player.role)}** » ${entry.player.discordId ? `<@${entry.player.discordId}>` : `**${entry.label}**`} *(ausstehend)*`);
+}
+
 export function LineupText(view: ITeamView, tracker = true, formats: ITeamFormats = PLAIN_FORMATS): string {
-    const lines = view.players
-        .filter((entry) => PLAYING_ROLES.includes(entry.player.role))
-        .map((entry) => `**${formats.role(entry.player.role)}** » ${Line(entry, tracker, formats.rank)}`);
+    const lines = [
+        ...view.players
+            .filter((entry) => PLAYING_ROLES.includes(entry.player.role))
+            .map((entry) => `**${formats.role(entry.player.role)}** » ${Line(entry, tracker, formats.rank)}`),
+        ...PendingLines(view, formats, true),
+    ];
 
     return lines.join("\n") || "Noch niemand im Kader.";
 }
 
 /** Coach und Manager - alle, die nicht mitspielen. {team.staff} */
 export function StaffText(view: ITeamView, formats: ITeamFormats = PLAIN_FORMATS): string {
-    const lines = view.players
-        .filter((entry) => !PLAYING_ROLES.includes(entry.player.role))
-        .map((entry) => `**${formats.role(entry.player.role)}** » ${entry.player.discordId ? `<@${entry.player.discordId}>` : `**${entry.label}**`}`);
+    const lines = [
+        ...view.players
+            .filter((entry) => !PLAYING_ROLES.includes(entry.player.role))
+            .map((entry) => `**${formats.role(entry.player.role)}** » ${entry.player.discordId ? `<@${entry.player.discordId}>` : `**${entry.label}**`}`),
+        ...PendingLines(view, formats, false),
+    ];
 
     return lines.join("\n") || "Niemand eingetragen.";
 }
@@ -97,6 +110,12 @@ export function RosterText(view: ITeamView, formats: ITeamFormats = PLAIN_FORMAT
 
             lines.push(`${who} \`${Number_(entry.value)}\`${rank}`);
         }
+    }
+
+    if (view.pending?.length) {
+        lines.push("**Ausstehend**");
+
+        for (const entry of view.pending) lines.push(`${entry.player.discordId ? `<@${entry.player.discordId}>` : entry.label} · ${formats.role(entry.player.role)} *(ausstehend)*`);
     }
 
     return lines.join("\n") || "Noch niemand im Kader.";

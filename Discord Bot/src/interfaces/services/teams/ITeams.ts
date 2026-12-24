@@ -121,8 +121,17 @@ export interface ITeamPlayer {
     peaks: Record<PlaylistSlot, number | null>;
     /** Der letzte Stand von Prime - gehört dem Bot, nicht dem Dashboard. */
     snapshot?: IPlayerSnapshot;
-    /** J-0072: "role": der Eintrag entstand, weil jemand die Team-Rolle bekam. Gehört dem Bot, nicht dem Dashboard. */
-    via?: "role";
+    /**
+     * J-0072: "role": der Eintrag entstand, weil jemand die Team-Rolle bekam (alter Ablauf, bleibt für bestehende Einträge).
+     * J-0075: "staff": Staff oder Führung hat ihn per Kontextmenü eingetragen. Gehört dem Bot, nicht dem Dashboard.
+     */
+    via?: "role" | "staff";
+    /**
+     * J-0075: Ausstehend - per Kontextmenü eingetragen, aber Peaks oder Epic-Name fehlen noch. Der Platz im Kader ist belegt,
+     * der Spieler zählt aber nicht als offiziell: keine Team-Rolle, kein Eintrag in team_members, nicht in Anzeige und MMR.
+     * Gehört dem Bot, nicht dem Dashboard. Fehlt: offiziell.
+     */
+    pending?: true;
 }
 
 /** Ein Link auf eine Liga oder ein Turnier, in dem das Team spielt. */
@@ -273,7 +282,7 @@ export interface ITeamSettings {
     tryout: ITryoutSettings;
     /** J-0063: Team-Info (Info-Kanal je Team mit Bildkarte und Knöpfen). */
     info: ITeamInfoSettings;
-    /** J-0072: Team-Rolle trägt in den Kader ein, mit Peak-DM und Willkommenskarte. */
+    /** J-0075: Eintragen per Kontextmenü, mit Peak-DM und Willkommenskarte (J-0072: vorher per Team-Rolle). */
     join: ITeamJoinSettings;
 }
 
@@ -289,6 +298,8 @@ export interface ITeamView {
         value: number | null;
         label: string;
     }[];
+    /** J-0075: Ausstehende Einträge (Platz belegt, noch nicht offiziell) - sie stehen nicht in players und zählen nicht in mmr. */
+    pending?: { player: ITeamPlayer; label: string }[];
     /** Der älteste Stand im Kader - dafür steht "Stand" unter der Karte. */
     fetchedAt: number;
     /** W-0095: heute da und wer heute fehlt, für {team.available} und {team.absent}. Fehlt: keine Abmeldungen geladen. */

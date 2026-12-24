@@ -1,7 +1,7 @@
 /**
- * Prüft „Team-Rolle trägt in den Kader ein“ und die Peak-DM (J-0072) ohne Discord und Datenbank:
- * Modus-Auswahl je Rechnungsart, Grenzwerte, Eintrag per Rolle, keine Kollisionen (Bot-Vergabe, Doppel-Eintrag,
- * Bots, Abgleich), Austragen, geschlossene DMs, Kader voll, Knopf, Fenster, Sperre, Erinnerung.
+ * Prüft das Eintragen per Kontextmenü (J-0075, AddByStaff: ausstehend → Peak-DM → Eingabe → Team-Rolle und Karte) und die
+ * Peak-DM (J-0072) ohne Discord und Datenbank: Modus-Auswahl je Rechnungsart, Grenzwerte, Rechte, Stab, Kader voll,
+ * keine Kollisionen (Bot-Vergabe, Doppel-Eintrag, Bots, Abgleich), Austragen, geschlossene DMs, Knopf, Fenster, Sperre, Erinnerung.
  *
  *   npm run check:peak
  *
@@ -11,8 +11,10 @@ process.env.CLIENT_SECRET ||= "check-secret";
 process.env.DEV_CLIENT_SECRET ||= "check-secret";
 
 import BotClient from "../client/BotClient";
-import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
+import TeamService, { IStaffAddResult, NormalizeTeamSettings, RoleTargets } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
+import { LineupText, RosterText, StaffText } from "../builder/TeamView";
+import TeamEnrollService from "../services/TeamEnrollService";
 import { AskedModes, Complete, RatingEntry, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
 import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { PublicTeam } from "../routes/DashboardApiTeams";
@@ -22,7 +24,7 @@ import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { IWelcomeRenderer } from "../services/PeakAskService";
 import { ITeamWelcomeData, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
-import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
+import { AttachmentBuilder, Guild, GuildMember, ModalSubmitInteraction, PermissionFlagsBits } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
 import GuildThrottle from "../utils/guildthrottle";
 import TraceLog from "../utils/tracelog";
@@ -31,7 +33,6 @@ import { GoneReply, TeamList } from "../builder/PeakAskView";
 import logger from "../utils/logger";
 import { PrimeError } from "../services/PrimeService";
 import TeamRoleJoin from "../events/teams/TeamRoleJoin";
-import TeamRoleAvailable from "../events/teams/TeamRoleAvailable";
 
 let failures = 0;
 
@@ -70,6 +71,7 @@ const Text = (message: AnyMessage): string => (message.components ? Contents(Tre
 const Buts = (message: AnyMessage): string[] => Buttons(Tree(message)).map((button) => button.custom_id ?? "");
 
 const GUILD = "100000000000000001";
+const OWNER = "400000000000000077";
 const ROLE_A = "200000000000000001";
 const ROLE_B = "200000000000000002";
 const POSITION = "200000000000000003";
@@ -128,7 +130,7 @@ function checkViews(): void {
     const ask = AskDm({ askId: 7, teams: ["RLN Phoenix"], server: "RL Nexus", modes: ["2v2", "3v3"] });
     const text = Text(ask);
 
-    check("Abfrage: Überschrift, Modi, Bereich, Knopf, keine Pings", text.includes("Willkommen im Team RLN Phoenix") && text.includes("**2v2**") && text.includes("**3v3**") && !text.includes("1v1") && text.includes("1 bis 3.000") && Buts(ask).join() === "peak:ask:7" && ask.allowedMentions?.parse?.length === 0, text);
+    check("Abfrage: Überschrift, Modi, Bereich, Knopf, keine Pings", text.includes("Willkommen im Team RLN Phoenix") && text.includes("Peaks eintragen (2v2, 3v3)") && !text.includes("1v1") && text.includes("1 bis 3.000") && Buts(ask).join() === "peak:ask:7" && ask.allowedMentions?.parse?.length === 0, text);
     check("Abfrage: Rechnungsart steht nicht drin", !/wtsi|formel/i.test(text));
     check("Abfrage mit zwei Teams: eine Karte nennt beide", Text(AskDm({ askId: 1, teams: ["A", "B"], server: "S", modes: ["3v3"] })).includes("**A** und **B**"));
     check("Teamname auf 40 Zeichen gekürzt, Markdown entschärft", Text(AskDm({ askId: 1, teams: ["x".repeat(60)], server: "S", modes: ["3v3"] })).includes("…") && !Text(AskDm({ askId: 1, teams: ["_x_"], server: "S", modes: ["3v3"] })).includes("**_x_**"));
@@ -160,9 +162,9 @@ interface ISent {
 }
 
 type IWorld = ReturnType<typeof World>;
-type Applier = { ApplyPlan: (guild: unknown, steps: unknown[]) => Promise<void>; joining: Map<string, number> };
+type Applier = { ApplyPlan: (guild: unknown, steps: unknown[]) => Promise<void> };
 
-function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
+function Member(world: IWorld, id: string, roles: string[] = [], bot = false, register = true) {
     const set = new Set(roles);
     const member = {
         id,
@@ -182,7 +184,7 @@ function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
         roles: {
             cache: { has: (role: string) => set.has(role), keys: () => set.keys() },
             add: async (ids: string[]) => {
-                const before = Member(world, id, [...set]);
+                const before = Member(world, id, [...set], bot, false);
 
                 for (const role of ids) set.add(role);
 
@@ -191,7 +193,7 @@ function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
                 if (world.echo) await world.team.OnMemberUpdate(before as unknown as GuildMember, member as unknown as GuildMember);
             },
             remove: async (ids: string[]) => {
-                const before = Member(world, id, [...set]);
+                const before = Member(world, id, [...set], bot, false);
 
                 for (const role of ids) set.delete(role);
 
@@ -204,7 +206,7 @@ function Member(world: IWorld, id: string, roles: string[] = [], bot = false) {
         guild: world.guild,
     };
 
-    world.members.set(id, member);
+    if (register) world.members.set(id, member);
 
     return member;
 }
@@ -249,6 +251,7 @@ function World(options: { join?: boolean; mmr?: IMMRSettings; players?: ITeamPla
     const role = (id: string) => ({ id, name: `Rolle ${id.slice(-1)}`, managed: false, comparePositionTo: () => -1 });
     const guild = {
         id: GUILD,
+        ownerId: OWNER,
         name: "RL Nexus",
         members: {
             me: { permissions: { has: () => true }, roles: { highest: { comparePositionTo: () => 1 } } },
@@ -330,6 +333,42 @@ async function Change(world: IWorld, id: string, before: string[], after: string
     await Settle(world);
 }
 
+/**
+ * J-0075: Ein Mitglied mit Rechten. owner: Besitzer, manage: „Server verwalten“ (und, wenn nicht anders gesagt, „Rollen verwalten“),
+ * manageRoles: „Rollen verwalten“ einzeln, roles: Rollen (etwa Staff-Rolle), below: false - die Team-Rolle liegt nicht unter seiner höchsten Rolle.
+ */
+function Actor(id: string, options: { owner?: boolean; manage?: boolean; manageRoles?: boolean; roles?: string[]; below?: boolean } = {}): GuildMember {
+    const roles = new Set(options.roles ?? []);
+    const rank = options.below === false ? 1 : -1;
+    const known = new Map([ROLE_A, ROLE_B, POSITION].map((role) => [role, { id: role, name: `Rolle ${role.slice(-1)}`, managed: false, comparePositionTo: () => rank }]));
+
+    return {
+        id,
+        displayName: `Staff ${id.slice(-1)}`,
+        user: { id, bot: false },
+        permissions: { has: (flag: bigint) => (flag === PermissionFlagsBits.ManageGuild ? options.manage === true : options.manageRoles ?? options.manage === true) },
+        roles: { cache: { has: (role: string) => roles.has(role) }, highest: {} },
+        guild: { id: GUILD, ownerId: options.owner ? id : OWNER, roles: { cache: known } },
+    } as unknown as GuildMember;
+}
+
+/** J-0075: Staff trägt jemanden per Kontextmenü ein (AddByStaff). Gibt das Ergebnis zurück; wartet auf die Rollen-Schlange. */
+async function Add(world: IWorld, id: string, role: ITeamPlayer["role"] = "player", teamId = 1, actor: GuildMember = Actor(OWNER, { owner: true }), bot = false): Promise<IStaffAddResult> {
+    const target = (world.members.get(id) as unknown as GuildMember | undefined) ?? (Member(world, id, [], bot) as unknown as GuildMember);
+    const result = await world.team.AddByStaff(world.guild as unknown as Guild, actor, target, teamId, role);
+
+    await Settle(world);
+
+    return result;
+}
+
+/** J-0075: Eintragen und Eingabe in der DM: danach ist die Person offiziell im Team 1 (Frage 1). */
+async function Onboard(world: IWorld, id: string): Promise<void> {
+    await Add(world, id);
+    await Modal(world, 1, id, FULL_PEAKS_INPUT).run();
+    await Settle(world);
+}
+
 /** Wartet, bis die Rollen-Schlange des Servers leer ist (die Rollen gehen im Hintergrund raus). */
 async function Settle(world: IWorld): Promise<void> {
     const chain = (world.team as unknown as { roleChain: Map<string, Promise<void>> }).roleChain;
@@ -343,75 +382,314 @@ const applier = (world: IWorld) => world.team as unknown as Applier;
 const entryOf = (world: IWorld, id: string, teamId = 1) => players(world, teamId).find((player) => player.discordId === id);
 
 /* ----------------------------------------------------------
-   Eintrag per Rolle
+   Eintragen per Kontextmenü (J-0075)
    ---------------------------------------------------------- */
+const STAFF_ROLE = "200000000000000009";
+const FULL_PEAKS_ENTRY = { "1v1": 1210, "2v2": 1450, "3v3": 1612 };
+
 async function checkJoin(): Promise<void> {
-    console.log("\n  — Eintrag per Rolle —");
+    console.log("\n  — Eintragen per Kontextmenü: ausstehend, Eingabe, offiziell —");
 
     const world = World();
 
-    await Change(world, KAI, [], [ROLE_A]);
+    world.echo = true;
 
+    const result = await Add(world, KAI);
     const entry = entryOf(world, KAI);
 
-    check("Team-Rolle bekommen: als Spieler eingetragen, Quelle Rolle gemerkt", entry?.role === "player" && entry.via === "role", JSON.stringify(entry));
-    check("Aufgaben-Rolle „Spieler“ geht nach (über den Plan)", world.adds.some((add) => add.id === KAI && add.roles.includes(POSITION)), JSON.stringify(world.adds));
-    check("Genau eine Abfrage-DM mit Knopf, 1v1 ist Pflicht und dabei", dmsTo(world, KAI).length === 1 && Buts(dmsTo(world, KAI)[0].payload).join() === "peak:ask:1" && Text(dmsTo(world, KAI)[0].payload).includes("**1v1**"), JSON.stringify(world.sent.map((item) => Text(item.payload))));
-    check("Keine Willkommenskarte, solange Peaks fehlen (J-0073)", world.posts.length === 0 && Object.keys(world.asks.get(1)?.welcomes ?? {}).length === 0, JSON.stringify(world.posts));
-    check("Frage gespeichert: DM-Nachricht gemerkt, noch keine Karte", world.asks.get(1)?.messageId === "dm1" && !world.asks.get(1)?.welcomes["1"], JSON.stringify(world.asks.get(1)));
+    check("Staff trägt ein, Peaks fehlen: Ergebnis „ausstehend“, DM gesendet", result.ok && result.state === "pending" && result.dm === "sent", JSON.stringify(result));
+    check("Eintrag steht als Spieler, Quelle Staff, ausstehend", entry?.role === "player" && entry.via === "staff" && entry.pending === true, JSON.stringify(entry));
+    check("Noch keine Team-Rolle und keine Aufgaben-Rolle", world.adds.length === 0, JSON.stringify(world.adds));
+    check("Genau eine Abfrage-DM mit Knopf, 1v1 ist Pflicht, Text nennt die Team-Rolle", dmsTo(world, KAI).length === 1 && Buts(dmsTo(world, KAI)[0].payload).join() === "peak:ask:1" && Text(dmsTo(world, KAI)[0].payload).includes("Peaks eintragen (1v1, 2v2, 3v3)") && Text(dmsTo(world, KAI)[0].payload).includes("Die Team-Rolle bekommst du danach automatisch."), JSON.stringify(world.sent.map((item) => Text(item.payload))));
+    check("Keine Willkommenskarte vor der Eingabe", world.posts.length === 0 && Object.keys(world.asks.get(1)?.welcomes ?? {}).length === 0);
+    check("Ausstehend: nicht in Anzeige und MMR, aber als „ausstehend“ gelistet", (() => {
+        const view = world.team.Look(world.store.get(1)!, [], world.settings);
 
-    await Change(world, KAI, [], [ROLE_A]);
-    check("Dieselbe Rolle noch einmal: kein Doppel-Eintrag, keine zweite DM, keine zweite Karte", players(world).filter((player) => player.discordId === KAI).length === 1 && dmsTo(world, KAI).length === 1 && world.posts.length === 0);
+        return view.players.length === 1 && view.pending?.length === 1 && view.pending[0].player.discordId === KAI;
+    })());
+    check("Ausstehend: Platz belegt (Menü zählt 1 offiziell + 1 ausstehend)", await (async () => {
+        const list = await world.team.ListForMenu(world.guild as unknown as Guild);
+        const phoenix = list.find((team) => team.id === 1);
+
+        return phoenix?.taken === 2 && phoenix.official === 1 && phoenix.pending === 1 && phoenix.max === 12 && !phoenix.full;
+    })());
+
+    const again = await Add(world, KAI);
+
+    check("Noch einmal eingetragen: „schon im Team“ (ausstehend), keine zweite DM", !again.ok && again.reason === "already" && again.message.includes("ausstehend") && dmsTo(world, KAI).length === 1 && players(world).filter((player) => player.discordId === KAI).length === 1, JSON.stringify(again));
+
+    // Die Eingabe in der DM macht den Eintrag offiziell: erst jetzt Rolle und Karte.
+    await Modal(world, 1, KAI, FULL_PEAKS_INPUT).run();
+    await Settle(world);
+    check("Nach der Eingabe: nicht mehr ausstehend, Peaks gespeichert", entryOf(world, KAI)?.pending === undefined && entryOf(world, KAI)?.peaks["2v2"] === 1450 && entryOf(world, KAI)?.via === "staff", JSON.stringify(entryOf(world, KAI)));
+    check("Nach der Eingabe: Team-Rolle und Aufgaben-Rolle vergeben", world.adds.some((add) => add.id === KAI && add.roles.includes(ROLE_A)) && world.adds.some((add) => add.id === KAI && add.roles.includes(POSITION)), JSON.stringify(world.adds));
+    check("Nach der Eingabe: genau eine Willkommenskarte", world.posts.length === 1 && Object.keys(world.asks.get(1)?.welcomes ?? {}).length === 1, String(world.posts.length));
+    check("Der eigene Rollen-Eintrag löst nichts aus (Merker): kein Doppel-Eintrag, keine zweite DM", players(world).filter((player) => player.discordId === KAI).length === 1 && dmsTo(world, KAI).length === 1);
+
+    const roleCount = world.adds.length;
+    const cardCount = world.posts.length;
+
+    await Modal(world, 1, KAI, FULL_PEAKS_INPUT).run();
+    await Settle(world);
+    check("Zweite Eingabe: keine zweite Rolle, keine zweite Karte", world.adds.length === roleCount && world.posts.length === cardCount, JSON.stringify({ adds: world.adds.length, posts: world.posts.length }));
+
+    // Alles steht schon: sofort offiziell.
+    const instant = World();
+
+    instant.echo = true;
+    instant.store.get(2)!.players = [Entry(KAI, "player", { peaks: { ...FULL_PEAKS_ENTRY }, via: "staff" })];
+
+    const done = await Add(instant, KAI);
+
+    check("Peaks stehen schon (anderes Team): sofort offiziell, ohne DM", done.ok && done.state === "official" && done.roleProblem === null && instant.sent.length === 0, JSON.stringify(done));
+    check("Sofort offiziell: Eintrag ohne „ausstehend“, Peaks mitgebracht", entryOf(instant, KAI)?.pending === undefined && entryOf(instant, KAI)?.peaks["1v1"] === 1210);
+    check("Sofort offiziell: Team-Rolle, Aufgaben-Rolle und genau eine Karte", instant.adds.some((add) => add.roles.includes(ROLE_A)) && instant.adds.some((add) => add.roles.includes(POSITION)) && instant.posts.length === 1, JSON.stringify({ adds: instant.adds, posts: instant.posts.length }));
+
+    // Die Rolle allein trägt nicht mehr ein.
+    const gain = World();
+
+    await Change(gain, KAI, [], [ROLE_A]);
+    await Blind(gain, KAI, [ROLE_A]);
+    await Blind(gain, KAI, [ROLE_A], "null");
+    check("Team-Rolle von Hand vergeben: kein Eintrag, keine DM, keine Karte", players(gain).length === 1 && gain.sent.length === 0 && gain.posts.length === 0 && gain.asks.size === 0, JSON.stringify({ n: players(gain).length, sent: gain.sent.length }));
 
     const robot = World();
+    const bot = await Add(robot, BOT, "player", 1, Actor(OWNER, { owner: true }), true);
 
-    await Change(robot, BOT, [], [ROLE_A], true);
-    check("Bots werden ignoriert", players(robot).length === 1 && robot.sent.length === 0);
+    check("Ziel ist ein Bot: Fehler „target_bot“, nichts gespeichert", !bot.ok && bot.reason === "target_bot" && players(robot).length === 1, JSON.stringify(bot));
 
     const off = World({ join: false });
+    const offResult = await Add(off, KAI);
 
-    await Change(off, KAI, [], [ROLE_A]);
-    check("Schalter aus (Standard): nichts passiert", players(off).length === 1 && off.sent.length === 0 && off.posts.length === 0);
+    check("Schalter „Austragen bei Rollenentzug“ aus: das Kontextmenü trägt trotzdem ein (nur das Modul Teams zählt)", offResult.ok && players(off).length === 2, JSON.stringify(offResult));
 
-    const marked = World();
+    const moduleOff = World();
 
-    marked.team.MarkBotRole(GUILD, KAI, ROLE_A);
-    await Change(marked, KAI, [], [ROLE_A]);
-    check("Der Bot selbst hat die Rolle gegeben (Merker): nichts passiert", players(marked).length === 1 && marked.sent.length === 0);
-    await Change(marked, KAI, [ROLE_A], []);
-    await Change(marked, KAI, [], [ROLE_A]);
-    check("Der Merker ist verbraucht: eine spätere Vergabe von Hand zählt wieder", !!entryOf(marked, KAI));
+    (moduleOff.client as unknown as { settings: { Of: () => Promise<{ modules: string[] }> } }).settings.Of = async () => ({ modules: [] });
 
-    // ApplyPlan setzt den Merker selbst, ohne dass der Audit-Reason gelesen wird.
-    const plan = World();
+    const moduleResult = await Add(moduleOff, KAI);
 
-    plan.echo = true;
-    Member(plan, LEA, []);
-    await applier(plan).ApplyPlan(plan.guild, [{ userId: LEA, wanted: [ROLE_A], dropped: [] }]);
-    check("ApplyPlan gibt eine Team-Rolle: das Ereignis dazu löst keinen Eintrag und keine DM aus", plan.adds.length === 1 && players(plan).length === 1 && plan.sent.length === 0, JSON.stringify({ players: players(plan).length, sent: plan.sent.length }));
+    check("Modul Teams aus: Fehler „module_off“", !moduleResult.ok && moduleResult.reason === "module_off" && players(moduleOff).length === 1, JSON.stringify(moduleResult));
 
-    const already = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain")] });
+    const unknown = await Add(World(), KAI, "player", 99);
 
-    await Change(already, KAI, [], [ROLE_A]);
-    check("Wer schon im Kader ist (andere Aufgabe), aber ohne Peaks: kein neuer Eintrag, eine DM nach dem Fehlenden, keine Karte", players(already).length === 2 && dmsTo(already, KAI).length === 1 && already.posts.length === 0 && already.asks.get(1)?.cards === false, JSON.stringify({ n: players(already).length, dms: already.sent.length, posts: already.posts.length }));
-    await Change(already, KAI, [], [ROLE_A]);
-    check("Wer schon im Kader ist, noch einmal ausgelöst: keine zweite DM", dmsTo(already, KAI).length === 1);
+    check("Team nicht gefunden: Fehler „team_not_found“", !unknown.ok && unknown.reason === "team_not_found", JSON.stringify(unknown));
 
-    const full3 = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": 1200, "2v2": 1400, "3v3": 1500 } })] });
+    const badRole = await Add(World(), KAI, "analyst" as ITeamPlayer["role"]);
 
-    await Change(full3, KAI, [], [ROLE_A]);
-    check("Wer schon im Kader ist und vollständig: keine DM, keine Karte", full3.sent.length === 0 && full3.posts.length === 0 && full3.asks.size === 0);
+    check("Unbekannte Aufgabe: Fehler „invalid_role“", !badRole.ok && badRole.reason === "invalid_role", JSON.stringify(badRole));
+}
 
-    const onlyOne = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+async function checkRights(): Promise<void> {
+    console.log("\n  — Eintragen: Rechte, Stab, Kader voll, Bot-Rolle —");
 
-    await Change(onlyOne, KAI, [], [ROLE_A]);
-    check("Im Kader, nur 1v1 fehlt: gilt als nicht vollständig, die DM nennt 1v1 (die anderen Werte stehen schon)", dmsTo(onlyOne, KAI).length === 1 && Text(dmsTo(onlyOne, KAI)[0].payload).includes("**1v1**"), JSON.stringify(onlyOne.sent.map((item) => Text(item.payload))));
+    const world = World({ players: [Entry(CAPTAIN, "captain"), Entry(LEA, "player")] });
 
-    const second = World();
+    world.settings.tryout.staffRoles = [STAFF_ROLE];
 
-    await Change(second, KAI, [], [ROLE_A]);
-    await Change(second, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
-    check("Zweites Team: Eintrag dort, Abfrage-DM bleibt eine", players(second, 2).length === 1 && dmsTo(second, KAI).length === 1 && second.asks.get(1)?.teamIds.join() === "1,2", JSON.stringify(second.asks.get(1)));
+    const nobody = await Add(world, KAI, "player", 1, Actor("400000000000000050"));
+
+    check("Ohne Rechte: „no_rights“, nichts gespeichert", !nobody.ok && nobody.reason === "no_rights" && players(world).length === 2, JSON.stringify(nobody));
+
+    const player = await Add(world, KAI, "player", 1, Actor(LEA));
+
+    check("Spieler des Teams darf nicht eintragen", !player.ok && player.reason === "no_rights", JSON.stringify(player));
+
+    const manager = await Add(world, KAI, "sub", 1, Actor("400000000000000051", { manage: true }));
+
+    check("„Server verwalten“ darf eintragen (Ersatz)", manager.ok && entryOf(world, KAI)?.role === "sub", JSON.stringify(manager));
+
+    const staffRole = await Add(world, "400000000000000052", "trial", 1, Actor("400000000000000053", { roles: [STAFF_ROLE], manageRoles: true }));
+
+    check("Staff-Rolle (tryout.staffRoles) darf eintragen", staffRole.ok, JSON.stringify(staffRole));
+
+    const owner = await Add(world, "400000000000000054", "captain", 1, Actor(OWNER, { owner: true }));
+
+    check("Besitzer darf, auch eine Stab-Aufgabe (Captain) vergeben", owner.ok && entryOf(world, "400000000000000054")?.role === "captain", JSON.stringify(owner));
+
+    const lead = await Add(world, "400000000000000055", "sub", 1, Actor(CAPTAIN));
+
+    check("Captain des Teams darf einen Ersatz eintragen", lead.ok, JSON.stringify(lead));
+
+    const leadStab = await Add(world, "400000000000000056", "cocaptain", 1, Actor(CAPTAIN));
+    const leadManager = await Add(world, "400000000000000056", "manager", 1, Actor(CAPTAIN));
+
+    check("Captain darf keinen Stab (Co-Captain, Manager) vergeben: „role_forbidden“", !leadStab.ok && leadStab.reason === "role_forbidden" && !leadManager.ok && leadManager.reason === "role_forbidden" && !entryOf(world, "400000000000000056"), JSON.stringify([leadStab, leadManager]));
+
+    const serverStab = await Add(world, "400000000000000057", "manager", 1, Actor("400000000000000051", { manage: true }));
+
+    check("Server-Team darf Stab vergeben", serverStab.ok, JSON.stringify(serverStab));
+
+    // Rollenhierarchie wie beim Speichern eines Teams (CheckActor/NewRoleProblem): nur das Server-Team wird daran gemessen.
+    const noRoles = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { roles: [STAFF_ROLE], manageRoles: false }));
+    const tooHigh = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { manage: true, below: false }));
+    const rolesOk = await Add(world, "400000000000000058", "player", 1, Actor("400000000000000059", { roles: [STAFF_ROLE], manageRoles: true }));
+
+    check("Server-Team ohne „Rollen verwalten“ oder mit zu hoher Team-Rolle: „actor_hierarchy“, nichts gespeichert", !noRoles.ok && noRoles.reason === "actor_hierarchy" && !tooHigh.ok && tooHigh.reason === "actor_hierarchy" && rolesOk.ok, JSON.stringify([noRoles, tooHigh, rolesOk].map((entry) => (entry.ok ? entry.state : entry.reason))));
+
+    const ownerHigh = await Add(world, "400000000000000060", "player", 1, Actor(OWNER, { owner: true, below: false }));
+
+    check("Der Besitzer ist von der Hierarchie ausgenommen", ownerHigh.ok, JSON.stringify(ownerHigh));
+
+    const leadHigh = await Add(world, "400000000000000061", "trial", 1, Actor(CAPTAIN, { below: false }));
+
+    check("Die Führung des Teams trägt in ihr eigenes Team ein, ohne „Rollen verwalten“ (Trial)", leadHigh.ok, JSON.stringify(leadHigh));
+
+    const coach = await Add(world, "400000000000000062", "coach", 1, Actor(CAPTAIN));
+
+    check("Die Führung darf auch einen Coach eintragen", coach.ok, JSON.stringify(coach));
+
+    // Staff darf sich selbst eintragen (gleiche Regeln).
+    const selfWorld = World();
+    const self = await Add(selfWorld, "400000000000000063", "player", 1, Actor("400000000000000063", { manage: true }));
+    const selfNo = await Add(selfWorld, "400000000000000064", "player", 1, Actor("400000000000000064"));
+
+    check("Staff trägt sich selbst ein: ausstehend wie jeder andere; ohne Rechte geht es nicht", self.ok && self.state === "pending" && !!entryOf(selfWorld, "400000000000000063") && !selfNo.ok && selfNo.reason === "no_rights", JSON.stringify([self, selfNo].map((entry) => (entry.ok ? entry.state : entry.reason))));
+
+    const other = World({ players: [Entry(CAPTAIN, "captain")] });
+
+    other.store.get(2)!.players = [Entry(LEA, "captain")];
+
+    const foreign = await Add(other, KAI, "player", 1, Actor(LEA));
+
+    check("Captain eines anderen Teams darf hier nicht eintragen", !foreign.ok && foreign.reason === "no_rights", JSON.stringify(foreign));
+
+    const waiting = World({ players: [Entry(CAPTAIN, "captain", { pending: true })] });
+    const pendingLead = await Add(waiting, KAI, "player", 1, Actor(CAPTAIN));
+
+    check("Ein ausstehender Captain führt noch nichts", !pendingLead.ok && pendingLead.reason === "no_rights", JSON.stringify(pendingLead));
+
+    const menu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor(CAPTAIN));
+    const staffMenu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor("400000000000000051", { manage: true }));
+
+    check("Teamauswahl: die Führung sieht nur ihr Team (ohne Stab-Aufgaben), das Server-Team alle", menu.length === 1 && menu[0].id === 1 && menu[0].roles.join() === "player,sub,trial,coach" && staffMenu.length === 2 && staffMenu[0].roles.join() === "player,sub,trial,captain,cocaptain,coach,manager", JSON.stringify({ menu, staffMenu: staffMenu.map((team) => team.id) }));
+
+    // Kader voll: ausstehende belegen Plätze.
+    const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub", index > 8 ? { pending: true } : {})) });
+    const fullResult = await Add(full, KAI);
+
+    check("Kader voll (inklusive Ausstehende): Fehler „full“ mit max, nichts gespeichert, keine DM, keine Nachricht im Kanal", !fullResult.ok && fullResult.reason === "full" && fullResult.max === 12 && players(full).length === 12 && full.sent.length === 0 && full.posts.length === 0, JSON.stringify(fullResult));
+    check("Kader voll: die Teamauswahl markiert es", (await full.team.ListForMenu(full.guild as unknown as Guild)).find((team) => team.id === 1)?.full === true);
+
+    // Der Bot darf die Rolle nicht vergeben: nichts wird gespeichert.
+    const blocked = World();
+
+    (blocked.guild.members.me as unknown as { permissions: { has: () => boolean } }).permissions.has = () => false;
+
+    const blockedResult = await Add(blocked, KAI);
+
+    check("Bot darf Rollen nicht vergeben: Fehler „bot_role“, nichts gespeichert, keine DM", !blockedResult.ok && blockedResult.reason === "bot_role" && players(blocked).length === 1 && blocked.sent.length === 0, JSON.stringify(blockedResult));
+
+    const high = World();
+
+    (high.guild.members.me as unknown as { roles: { highest: { comparePositionTo: () => number } } }).roles.highest.comparePositionTo = () => -1;
+
+    const highResult = await Add(high, KAI);
+
+    check("Team-Rolle steht über der Bot-Rolle: „bot_role“", !highResult.ok && highResult.reason === "bot_role" && players(high).length === 1, JSON.stringify(highResult));
+
+    const noRole = World();
+
+    noRole.store.get(1)!.roleId = null;
+
+    const noRoleResult = await Add(noRole, KAI);
+
+    check("Team ohne Team-Rolle: „team_without_role“", !noRoleResult.ok && noRoleResult.reason === "team_without_role" && players(noRole).length === 1, JSON.stringify(noRoleResult));
+
+    // Gleichzeitig zweimal: ein Eintrag, eine DM.
+    const twice = World();
+    const both = await Promise.all([Add(twice, KAI), Add(twice, KAI)]);
+
+    check("Zweimal gleichzeitig: genau ein Eintrag gelingt, der andere „already“, eine DM", both.filter((entry) => entry.ok).length === 1 && both.filter((entry) => !entry.ok && entry.reason === "already").length === 1 && players(twice).filter((entry) => entry.discordId === KAI).length === 1 && dmsTo(twice, KAI).length === 1, JSON.stringify(both.map((entry) => (entry.ok ? entry.state : entry.reason))));
+
+    // Letzter Platz, zwei gleichzeitig: nur einer bekommt ihn.
+    const last = World({ players: Array.from({ length: 11 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub")) });
+    const race = await Promise.all([Add(last, KAI), Add(last, LEA)]);
+
+    check("Letzter Platz, zwei gleichzeitig: einer bekommt ihn, der andere „full“", race.filter((entry) => entry.ok).length === 1 && race.filter((entry) => !entry.ok && entry.reason === "full").length === 1 && players(last).length === 12, JSON.stringify(race.map((entry) => (entry.ok ? entry.state : entry.reason))));
+}
+
+async function checkRoleFailure(): Promise<void> {
+    console.log("\n  — Offiziell werden: Rolle klappt nicht, Dashboard, Erinnerung —");
+
+    // Schritt 1 (offiziell) klappt, Schritt 2 (Rolle) scheitert einmal: der Eintrag bleibt, der Abgleich holt die Rolle nach.
+    const world = World();
+
+    world.echo = true;
+    await Add(world, KAI);
+
+    let failures = 1;
+    const member = world.members.get(KAI) as unknown as { roles: { add: (ids: string[]) => Promise<void> } };
+    const original = member.roles.add;
+
+    member.roles.add = async (ids: string[]) => {
+        if (failures-- > 0) throw new Error("Discord lehnt ab");
+
+        return original(ids);
+    };
+
+    const lines = await Logged(async () => {
+        await Modal(world, 1, KAI, FULL_PEAKS_INPUT).run();
+        await Settle(world);
+    });
+
+    check("Rolle scheitert: Eintrag trotzdem offiziell, Warnung im Log, Karte kommt", entryOf(world, KAI)?.pending === undefined && lines.warn.some((line) => line.includes("Team-Rolle")) && world.posts.length === 1, JSON.stringify({ warn: lines.warn, posts: world.posts.length }));
+    check("Ersatzweg: der Rollen-Plan (Abgleich) holt die Team-Rolle nach", world.adds.some((add) => add.id === KAI && add.roles.includes(ROLE_A)), JSON.stringify(world.adds));
+
+    // Dashboard: Peaks im Dashboard eingetragen, der Spieler wird beim Speichern offiziell.
+    const dash = World();
+
+    dash.echo = true;
+    await Add(dash, KAI);
+
+    const stored = dash.store.get(1)!;
+
+    stored.players = stored.players.map((entry) => (entry.discordId === KAI ? { ...entry, peaks: { ...FULL_PEAKS_ENTRY } } : entry));
+    await dash.ask.Settle(dash.guild as unknown as Guild, stored);
+    await Settle(dash);
+    check("Peaks im Dashboard vollständig: offiziell, Rolle, genau eine Karte", entryOf(dash, KAI)?.pending === undefined && dash.adds.some((add) => add.roles.includes(ROLE_A)) && dash.posts.length === 1, JSON.stringify({ adds: dash.adds, posts: dash.posts.length }));
+
+    await dash.ask.Settle(dash.guild as unknown as Guild, stored);
+    await Settle(dash);
+    check("Noch einmal geprüft: keine zweite Rolle, keine zweite Karte", dash.posts.length === 1 && dash.adds.filter((add) => add.roles.includes(ROLE_A)).length === 1, JSON.stringify({ posts: dash.posts.length, adds: dash.adds }));
+
+    // Peaks fehlen noch: bleibt ausstehend.
+    const still = World();
+
+    await Add(still, KAI);
+    await still.ask.Settle(still.guild as unknown as Guild, still.store.get(1)!);
+    check("Peaks fehlen weiter: Settle lässt den Eintrag ausstehend", entryOf(still, KAI)?.pending === true && still.adds.length === 0 && still.posts.length === 0);
+
+    // Dashboard-Speichern darf „ausstehend“ und „Staff“ nicht verlieren und nicht setzen.
+    const kept = World();
+
+    await Add(kept, KAI);
+    await kept.team.SaveTeam(kept.guild as unknown as Guild, 1, { players: kept.store.get(1)!.players.map(({ pending: _pending, via: _via, ...rest }) => rest) }, Actor(OWNER, { owner: true }));
+    check("Dashboard-Speichern bewahrt „ausstehend“ und die Quelle (nur der Bot ändert sie)", entryOf(kept, KAI)?.pending === true && entryOf(kept, KAI)?.via === "staff", JSON.stringify(entryOf(kept, KAI)));
+
+    // Erinnerung nach 3 Tagen: für Ausstehende keine Karte.
+    const remind = World();
+
+    await Add(remind, KAI);
+    await remind.ask.Tick(Date.now() + 4 * 24 * 3_600_000);
+    check("Erinnerung nach 3 Tagen: zweite DM mit Hinweis auf die Rolle, aber keine Karte für Ausstehende", remind.posts.length === 0 && dmsTo(remind, KAI).length === 2 && Text(dmsTo(remind, KAI)[1].payload).includes("danach bekommst du die Team-Rolle") && entryOf(remind, KAI)?.pending === true, JSON.stringify(remind.sent.map((item) => Text(item.payload))));
+
+    // DMs zu: bleibt ausstehend, Staff erfährt es.
+    const closed = World();
+
+    closed.closed.add(KAI);
+
+    const closedResult = await Add(closed, KAI);
+
+    check("DMs zu: Ergebnis „closed“, Eintrag ausstehend, keine Rolle, keine Karte (Hinweis im Kanal)", closedResult.ok && closedResult.state === "pending" && closedResult.dm === "closed" && entryOf(closed, KAI)?.pending === true && closed.adds.length === 0 && closed.posts.length === 1 && Text(closed.posts[0].payload).includes("keine DMs"), JSON.stringify(closed.posts.map((post) => Text(post.payload))));
+
+    const broken = World();
+
+    broken.failing.add(KAI);
+
+    const brokenResult = await Add(broken, KAI);
+
+    check("DM scheitert (Fehler): Ergebnis „failed“, Eintrag bleibt ausstehend", brokenResult.ok && brokenResult.state === "pending" && brokenResult.dm === "failed" && entryOf(broken, KAI)?.pending === true, JSON.stringify(brokenResult));
 }
 
 /* ----------------------------------------------------------
@@ -422,9 +700,11 @@ async function checkLeave(): Promise<void> {
 
     const world = World();
 
-    await Change(world, KAI, [], [ROLE_A]);
+    world.echo = true;
+    await Onboard(world, KAI);
+    world.removes.length = 0;
     await Change(world, KAI, [ROLE_A, POSITION], [POSITION]);
-    check("Rolle weg: Eintrag per Rolle wird ausgetragen", !entryOf(world, KAI));
+    check("Rolle weg: vom Staff eingetragener Eintrag wird ausgetragen", !entryOf(world, KAI));
     check("Die Aufgaben-Rolle geht mit, die Team-Rolle ist schon weg", world.removes.length === 1 && world.removes[0].roles.join() === POSITION, JSON.stringify(world.removes));
     check("Die Frage wird geschlossen", world.asks.get(1)?.closedAt !== null);
 
@@ -434,46 +714,65 @@ async function checkLeave(): Promise<void> {
     await Change(manual, LEA, [ROLE_A], []);
     check("Von Hand eingetragener Spieler wird ausgetragen, ein Ersatz nicht", !entryOf(manual, KAI) && !!entryOf(manual, LEA));
 
-    const promoted = World();
+    const viaStaff = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "sub", { via: "staff" }), Entry(LEA, "cocaptain", { via: "staff" })] });
 
-    await Change(promoted, KAI, [], [ROLE_A]);
-    players(promoted)[1].role = "captain";
+    await Change(viaStaff, KAI, [ROLE_A], []);
+    await Change(viaStaff, LEA, [ROLE_A], []);
+    check("Per Staff eingetragener Ersatz geht mit der Rolle, ein Co-Captain bleibt", !entryOf(viaStaff, KAI) && !!entryOf(viaStaff, LEA));
+
+    const legacy = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "sub", { via: "role" })] });
+
+    await Change(legacy, KAI, [ROLE_A], []);
+    check("Alter Eintrag „per Rolle“: wird weiter ausgetragen", !entryOf(legacy, KAI));
+
+    const promoted = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "captain", { via: "staff" })] });
+
     await Change(promoted, KAI, [ROLE_A], []);
-    check("Per Rolle eingetragen, dann befördert: bleibt", !!entryOf(promoted, KAI));
+    check("Per Staff eingetragen, Stab: bleibt", !!entryOf(promoted, KAI));
+
+    const waiting = World();
+
+    await Add(waiting, KAI);
+    await Change(waiting, KAI, [ROLE_A], []);
+    check("Ausstehend: ein Rollenentzug trägt nicht aus (die Rolle gab es nie)", entryOf(waiting, KAI)?.pending === true);
+
+    const off = World({ join: false, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { via: "staff" })] });
+
+    await Change(off, KAI, [ROLE_A], []);
+    check("Schalter aus: Rollenentzug lässt den Kader, wie er ist", !!entryOf(off, KAI));
 
     const echo = World();
 
     echo.echo = true;
-    await Change(echo, KAI, [], [ROLE_A]);
+    await Onboard(echo, KAI);
+    echo.removes.length = 0;
     await Change(echo, KAI, [ROLE_A, POSITION], [POSITION]);
     check("Mit Echo der eigenen Rollenänderungen: keine Schleife, Kader ohne ihn", !entryOf(echo, KAI) && echo.removes.length === 1, JSON.stringify(echo.removes));
 
     const back = World();
 
-    await Change(back, KAI, [], [ROLE_A]);
+    back.echo = true;
+    await Onboard(back, KAI);
+    const asked = back.sent.length;
+
     await Change(back, KAI, [ROLE_A], []);
     await Change(back, KAI, [], [ROLE_A]);
-    check("Rolle weg und wieder da: Eintrag steht wieder, keine zweite DM", !!entryOf(back, KAI) && dmsTo(back, KAI).length === 1, String(dmsTo(back, KAI).length));
+    check("Rolle weg und von Hand wieder da: kein neuer Eintrag, keine zweite DM", !entryOf(back, KAI) && back.sent.length === asked, String(back.sent.length));
 }
 
 /* ----------------------------------------------------------
    Abgleich
    ---------------------------------------------------------- */
 async function checkSync(): Promise<void> {
-    console.log("\n  — Abgleich und Kader voll —");
+    console.log("\n  — Abgleich und Rollen-Plan —");
 
     const world = World();
 
-    await Change(world, KAI, [], [ROLE_A]);
+    world.echo = true;
+    await Onboard(world, KAI);
+    world.removes.length = 0;
     await applier(world).ApplyPlan(world.guild, [{ userId: KAI, wanted: [], dropped: [ROLE_A] }]);
     check("Abgleich mit altem Plan: nimmt dem frisch Eingetragenen die Team-Rolle nicht", world.removes.length === 0, JSON.stringify(world.removes));
-
-    const racing = World();
-
-    Member(racing, LEA, [ROLE_A]);
-    applier(racing).joining.set(`${GUILD}:${LEA}:${ROLE_A}`, Date.now() + 60_000);
-    await applier(racing).ApplyPlan(racing.guild, [{ userId: LEA, wanted: [], dropped: [ROLE_A] }]);
-    check("Abgleich, während der Eintrag noch läuft: Rolle bleibt", racing.removes.length === 0);
 
     const stranger = World();
 
@@ -481,14 +780,27 @@ async function checkSync(): Promise<void> {
     await applier(stranger).ApplyPlan(stranger.guild, [{ userId: LEA, wanted: [], dropped: [ROLE_A] }]);
     check("Abgleich bleibt, wie er war: wer in keinem Kader steht, verliert die Rolle", stranger.removes.length === 1);
 
-    const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub")) });
+    const waiting = World();
 
-    await Change(full, KAI, [], [ROLE_A]);
-    check("Kader voll (maxPlayers): kein Eintrag, keine DM", players(full).length === 12 && full.sent.length === 0);
-    check("Kader voll: nur ein Hinweis im Kanal, ohne Namen und Ping", full.posts.length === 1 && !Text(full.posts[0].payload).includes(KAI) && full.posts[0].payload.allowedMentions?.parse?.length === 0, JSON.stringify(full.posts));
-    await Change(full, KAI, [ROLE_A], []);
-    await Change(full, KAI, [], [ROLE_A]);
-    check("Kader voll, wieder und wieder: der Hinweis kommt nicht doppelt", full.posts.length === 1);
+    await Add(waiting, KAI);
+
+    const targets = RoleTargets([...waiting.store.values()], waiting.settings.roles);
+
+    check("Rollen-Ziele: Ausstehende bekommen weder Team- noch Aufgaben-Rolle, der Captain schon", !targets.has(KAI) && targets.has(CAPTAIN));
+
+    // ApplyPlan setzt den Merker selbst, ohne dass der Audit-Reason gelesen wird.
+    const plan = World();
+
+    plan.echo = true;
+    Member(plan, LEA, []);
+    await applier(plan).ApplyPlan(plan.guild, [{ userId: LEA, wanted: [ROLE_A], dropped: [] }]);
+    check("ApplyPlan gibt eine Team-Rolle: das Ereignis dazu löst keinen Eintrag und keine DM aus", plan.adds.length === 1 && players(plan).length === 1 && plan.sent.length === 0, JSON.stringify({ players: players(plan).length, sent: plan.sent.length }));
+
+    const marked = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { via: "staff" })] });
+
+    marked.team.MarkBotRole(GUILD, KAI, ROLE_A);
+    await Change(marked, KAI, [ROLE_A], []);
+    check("Der Bot selbst hat die Rolle genommen (Merker): kein Austragen", !!entryOf(marked, KAI));
 }
 
 /* ----------------------------------------------------------
@@ -536,7 +848,7 @@ async function checkFlow(): Promise<void> {
 
     const world = World();
 
-    await Change(world, KAI, [], [ROLE_A]);
+    await Add(world, KAI);
 
     const open = Press(world, "peak:ask:1", KAI);
 
@@ -582,7 +894,7 @@ async function checkFlow(): Promise<void> {
 
     const limits = World();
 
-    await Change(limits, KAI, [], [ROLE_A]);
+    await Add(limits, KAI);
 
     for (let index = 0; index < 5; index++) await Modal(limits, 1, KAI, { "1v1": "1210", "2v2": "0", "3v3": "1" }).run();
 
@@ -598,20 +910,21 @@ async function checkFlow(): Promise<void> {
 
     const edges = World();
 
-    await Change(edges, KAI, [], [ROLE_A]);
+    await Add(edges, KAI);
     await Modal(edges, 1, KAI, { "1v1": "1210", "2v2": "1", "3v3": "3000" }).run();
     check("Grenzwerte 1 und 3000 werden gespeichert", entryOf(edges, KAI)!.peaks["2v2"] === 1 && entryOf(edges, KAI)!.peaks["3v3"] === 3000);
 
     const reject = World();
 
-    await Change(reject, KAI, [], [ROLE_A]);
+    await Add(reject, KAI);
     await Modal(reject, 1, KAI, { "1v1": "1210", "2v2": "0", "3v3": "3001" }).run();
     check("0 und 3001 werden nicht gespeichert", entryOf(reject, KAI)!.peaks["2v2"] === null && entryOf(reject, KAI)!.peaks["3v3"] === null);
 
     const left = World();
 
-    await Change(left, KAI, [], [ROLE_A]);
-    await Change(left, KAI, [ROLE_A], []);
+    await Add(left, KAI);
+    // Der Eintrag ist weg (etwa im Dashboard entfernt): die alte DM zeigt den Hinweis.
+    left.store.get(1)!.players = left.store.get(1)!.players.filter((player) => player.discordId !== KAI);
 
     const gone = Press(left, "peak:ask:1", KAI);
 
@@ -620,7 +933,7 @@ async function checkFlow(): Promise<void> {
 
     const remind = World();
 
-    await Change(remind, KAI, [], [ROLE_A]);
+    await Add(remind, KAI);
     await remind.ask.Tick(Date.now() + 86_400_000);
     check("Nach 1 Tag keine Erinnerung", dmsTo(remind, KAI).length === 1);
     await remind.ask.Tick(Date.now() + 3 * 86_400_000 + 1000);
@@ -628,13 +941,13 @@ async function checkFlow(): Promise<void> {
     check("Die alte Karte verliert ihren Knopf", remind.edits.some((item) => item.id.endsWith("/dm1") && Buts(item.payload).length === 0), JSON.stringify(remind.edits.map((item) => item.id)));
     await remind.ask.Tick(Date.now() + 10 * 86_400_000);
     check("Höchstens eine Erinnerung", dmsTo(remind, KAI).length === 2);
-    check("(d) Frage abgelaufen ohne Peaks: die Karte kommt einmal, mit offenen Peaks", remind.posts.length === 1 && Text(remind.posts[0].payload).includes("nicht eingetragen/nicht eingetragen/nicht eingetragen"), JSON.stringify(remind.posts.map((post) => Text(post.payload))));
+    check("(d) Frage abgelaufen ohne Peaks: für Ausstehende keine Karte, der Eintrag bleibt ausstehend", remind.posts.length === 0 && entryOf(remind, KAI)?.pending === true, JSON.stringify(remind.posts.map((post) => Text(post.payload))));
     await Modal(remind, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
-    check("Danach doch eingetragen: die vorhandene Karte wird bearbeitet, keine zweite", remind.posts.length === 1 && remind.edits.some((item) => item.id === "w1" && Text(item.payload).includes("1210/1450/1612")), JSON.stringify(remind.edits));
+    check("Danach doch eingetragen: jetzt wird er offiziell und die Karte kommt genau einmal", remind.posts.length === 1 && entryOf(remind, KAI)?.pending === undefined && Text(remind.posts[0].payload).includes("1210/1450/1612"), JSON.stringify(remind.posts.map((post) => Text(post.payload))));
 
     const done = World();
 
-    await Change(done, KAI, [], [ROLE_A]);
+    await Add(done, KAI);
     await Modal(done, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     await done.ask.Tick(Date.now() + 4 * 86_400_000);
     check("Schon eingetragen: keine Erinnerung, keine zweite Karte", dmsTo(done, KAI).length === 1 && done.posts.length === 1);
@@ -649,46 +962,46 @@ async function checkClosed(): Promise<void> {
     const world = World();
 
     world.closed.add(KAI);
-    await Change(world, KAI, [], [ROLE_A]);
+    await Add(world, KAI);
     check("DMs zu: Eintrag steht, kein Fehler, nichts an den Captain", !!entryOf(world, KAI) && dmsTo(world, CAPTAIN).length === 0 && world.sent.length === 0);
     check("DMs zu: dezenter Hinweis im Team-Kanal ohne Namen und Ping", world.posts.some((post) => Text(post.payload).includes("keine DMs offen") && !Text(post.payload).includes(KAI) && !Text(post.payload).includes("<@") && post.payload.allowedMentions?.parse?.length === 0), JSON.stringify(world.posts.map((post) => Text(post.payload))));
     check("DMs zu: gemerkt", world.asks.get(1)?.dmFailed === true);
-    check("(d) DMs zu: die Karte kommt sofort (mit offenen Peaks) zusammen mit dem Hinweis", world.posts.length === 2 && world.posts.some((post) => Text(post.payload).includes("nicht eingetragen")) && !!world.asks.get(1)?.welcomes["1"], JSON.stringify(world.posts.map((post) => Text(post.payload))));
+    check("DMs zu: nur der Hinweis im Kanal, keine Karte und keine Rolle - der Eintrag bleibt ausstehend", world.posts.length === 1 && !world.asks.get(1)?.welcomes["1"] && entryOf(world, KAI)?.pending === true && world.adds.length === 0, JSON.stringify(world.posts.map((post) => Text(post.payload))));
     await world.ask.Tick(Date.now() + 10 * 86_400_000);
     check("DMs zu: auch später kein zweiter Versuch, keine Erinnerung", world.sent.length === 0);
 
     const noChannel = World({ teamChannel: false });
 
-    await Change(noChannel, KAI, [], [ROLE_A]);
+    await Add(noChannel, KAI);
     await Modal(noChannel, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     check("Weder Team-Kanal noch Einstellung: keine Karte, DM geht trotzdem", noChannel.posts.length === 0 && dmsTo(noChannel, KAI).length === 1);
 
     const fallback = World({ teamChannel: false, noChannel: false });
 
-    await Change(fallback, KAI, [], [ROLE_A]);
+    await Add(fallback, KAI);
     await Modal(fallback, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     check("Kein Team-Kanal, aber „Kanal für Willkommenskarten“: dort steht die Karte (nach den Peaks)", fallback.posts.length === 1 && fallback.posts[0].channelId === CHANNEL);
 
     const none = World({ renderer: false });
 
-    await Change(none, KAI, [], [ROLE_A]);
+    await Add(none, KAI);
     check("Teil B noch nicht da: keine Karte, kein Fehler, Eintrag und DM laufen", none.posts.length === 0 && dmsTo(none, KAI).length === 1 && !!entryOf(none, KAI));
 
     const formula = World({ mmr: Formula("{peak1s} + {peak3s}") });
 
-    await Change(formula, KAI, [], [ROLE_A]);
-    check("Formel mit 1v1 und 3v3: die DM nennt genau diese", Text(dmsTo(formula, KAI)[0].payload).includes("**1v1**") && Text(dmsTo(formula, KAI)[0].payload).includes("**3v3**") && !Text(dmsTo(formula, KAI)[0].payload).includes("**2v2**"));
+    await Add(formula, KAI);
+    check("Formel mit 1v1 und 3v3: die DM nennt genau diese", Text(dmsTo(formula, KAI)[0].payload).includes("Peaks eintragen (1v1, 3v3)") && !Text(dmsTo(formula, KAI)[0].payload).includes("2v2"));
 
     const only3 = World({ mmr: Formula("{peak3s}") });
 
-    await Change(only3, KAI, [], [ROLE_A]);
-    check("Formel nur mit 3v3: 1v1 wird trotzdem gefragt", Text(dmsTo(only3, KAI)[0].payload).includes("**1v1**") && Text(dmsTo(only3, KAI)[0].payload).includes("**3v3**") && !Text(dmsTo(only3, KAI)[0].payload).includes("**2v2**"));
+    await Add(only3, KAI);
+    check("Formel nur mit 3v3: 1v1 wird trotzdem gefragt", Text(dmsTo(only3, KAI)[0].payload).includes("Peaks eintragen (1v1, 3v3)") && !Text(dmsTo(only3, KAI)[0].payload).includes("2v2"));
 
     const second = World();
 
-    await Change(second, KAI, [], [ROLE_A]);
+    await Add(second, KAI);
     await Modal(second, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
-    await Change(second, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
+    await Add(second, KAI, "player", 2);
 
     const carried = entryOf(second, KAI, 2)!;
 
@@ -714,9 +1027,9 @@ async function checkReal(): Promise<void> {
 
     const world = World({ real: true, logo: "logo-key" });
 
-    // Geschlossene DMs: die Karte kommt sofort, mit offenen Peaks.
-    world.closed.add(KAI);
-    await Change(world, KAI, [], [ROLE_A]);
+    await Add(world, KAI);
+    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
+    await Settle(world);
 
     const card = world.posts.find((post) => (post.payload as { files?: unknown[] }).files);
     const file = (card?.payload as { files?: AttachmentBuilder[] } | undefined)?.files?.[0];
@@ -725,15 +1038,15 @@ async function checkReal(): Promise<void> {
     const description = file?.description ?? "";
     const text = Text(card?.payload ?? {});
 
-    check("Echter Renderer: ein WebP entsteht (offene Peaks, Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
-    check("Alt-Text und Begleittext enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /nicht eingetragen/.test(description), `${description} | ${text}`);
+    check("Echter Renderer: nach der Eingabe entsteht ein WebP (Logo aus der Galerie)", header === "RIFFWEBP" && file?.name === "willkommen.webp", header);
+    check("Alt-Text und Begleittext nennen die Werte, enthalten weder „null“ noch „undefined“", description.length > 0 && !/null|undefined/i.test(description + text) && /1\.450/.test(description), `${description} | ${text}`);
 
-    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
+    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1500", "3v3": "1612" }).run();
 
     const edited = world.edits.find((edit) => edit.id === world.asks.get(1)?.welcomes["1"]?.messageId)?.payload as { files?: AttachmentBuilder[] } | undefined;
     const again = edited?.files?.[0];
 
-    check("Nach der Eingabe: neues WebP, Alt-Text nennt die Werte, kein „null“", (again?.attachment as Buffer | undefined)?.subarray(8, 12).toString("latin1") === "WEBP" && /1\.450/.test(again?.description ?? "") && !/null|undefined/i.test(again?.description ?? ""), again?.description ?? "");
+    check("Peaks später geändert: die Karte wird bearbeitet, neues WebP, Alt-Text nennt die Werte", world.posts.length === 1 && (again?.attachment as Buffer | undefined)?.subarray(8, 12).toString("latin1") === "WEBP" && /1\.500/.test(again?.description ?? "") && !/null|undefined/i.test(again?.description ?? ""), again?.description ?? "");
 }
 
 async function checkCard(): Promise<void> {
@@ -741,13 +1054,12 @@ async function checkCard(): Promise<void> {
 
     const world = World();
 
-    // Geschlossene DMs: die Karte kommt sofort, mit offenen Peaks.
-    world.closed.add(KAI);
-    await Change(world, KAI, [], [ROLE_A]);
-    world.closed.delete(KAI);
+    await Add(world, KAI);
+    check("Vor der Eingabe wird keine Karte gezeichnet", world.rendered.length === 0);
+    await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
+    await Settle(world);
 
     const first = world.rendered[0];
-    check("Karte mit offenen Peaks: alle drei (1v1 ist Pflicht) „nicht eingetragen“", first?.peaks["1v1"] === "nicht eingetragen" && first.peaks["2v2"] === "nicht eingetragen" && first.peaks["3v3"] === "nicht eingetragen", JSON.stringify(first?.peaks));
     check("Avatar nur als CDN-Adresse oder gar nicht, Logo nur als Buffer oder null, Name statt ID", (first.avatar === null || (typeof first.avatar === "string" && first.avatar.startsWith("https://cdn.discordapp.com/"))) && (first.logo === null || Buffer.isBuffer(first.logo)) && first.playerName.startsWith("Spieler") && first.guildName === "RL Nexus", JSON.stringify({ ...first, logo: undefined }));
 
     await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
@@ -764,21 +1076,21 @@ async function checkCard(): Promise<void> {
     const snap = { name: null, platform: null, mmr: { "1v1": 900, "2v2": 1300, "3v3": 1100 }, tier: 15, tierName: null, divisionName: null, at: 1, error: null } as NonNullable<ITeamPlayer["snapshot"]>;
     const withSnap = World();
 
-    await Change(withSnap, KAI, [], [ROLE_A]);
+    await Add(withSnap, KAI);
     withSnap.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snap;
     await Modal(withSnap, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
     check("WTSI mit Snapshot: Kartenwert == Value desselben Eintrags", withSnap.rendered.at(-1)!.value === asValue(withSnap, snap) && withSnap.rendered.at(-1)!.value !== last.value, `${withSnap.rendered.at(-1)!.value} ${asValue(withSnap, snap)} ${last.value}`);
 
     const own = World({ mmr: Formula("{peak1s} + {peak3s} + {current2s}") });
 
-    await Change(own, KAI, [], [ROLE_A]);
+    await Add(own, KAI);
     own.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snap;
     await Modal(own, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
     check("Formel mit Snapshot: Kartenwert == Value (1210 + 3000 + 1300)", own.rendered.at(-1)!.value === 5510 && own.rendered.at(-1)!.value === asValue(own, snap) && own.rendered.at(-1)!.counted?.join() === "1v1,2v2,3v3", `${own.rendered.at(-1)!.value} ${own.rendered.at(-1)!.counted}`);
 
     const noSnap = World({ mmr: Formula("{peak3s}") });
 
-    await Change(noSnap, KAI, [], [ROLE_A]);
+    await Add(noSnap, KAI);
     await Modal(noSnap, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
     check("Formel ohne Snapshot: Kartenwert == Value, nur 3v3 (und Pflicht-1v1 als Frage) gewertet", noSnap.rendered.at(-1)!.value === 3000 && noSnap.rendered.at(-1)!.counted?.join() === "3v3", `${noSnap.rendered.at(-1)!.value} ${noSnap.rendered.at(-1)!.counted}`);
 
@@ -786,7 +1098,7 @@ async function checkCard(): Promise<void> {
 
     over.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": 9999, "2v2": 3001, "3v3": 0 } }));
 
-    await Change(over, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Add(over, LEA);
     await Modal(over, 1, LEA, { "1v1": "1210", "2v2": "3001", "3v3": "3000" }).run();
     check("Werte über 3000 oder unter 1 gehen nie an die Karte und nie in den Kader", over.rendered.every((data) => Object.values(data.peaks).every((value) => typeof value === "string" || (value >= 1 && value <= 3000))) && !over.store.get(1)!.players.some((player) => player.peaks["2v2"] === 3001), JSON.stringify(over.rendered.map((data) => data.peaks)));
 
@@ -813,7 +1125,7 @@ async function checkRace(): Promise<void> {
 
     const peaks = world.team.SetPeaks(world.guild as never, KAI, { "2v2": 1450, "3v3": 1612 });
 
-    await Change(world, LEA, [], [ROLE_A]);
+    await Add(world, LEA);
     await peaks;
     slow = false;
     check("Gleichzeitig: Peaks gespeichert und der neue Spieler steht weiter im Kader", entryOf(world, KAI)!.peaks["3v3"] === 1612 && !!entryOf(world, LEA), JSON.stringify(players(world).map((player) => [player.discordId, player.peaks["3v3"]])));
@@ -942,10 +1254,10 @@ async function checkThrottle(): Promise<void> {
 
     const ids = ["400000000000000011", "400000000000000012", "400000000000000013", "400000000000000014"];
 
-    // Geschlossene DMs: jede Karte kommt sofort.
-    for (const id of ids) world.closed.add(id);
+    // Alle Peaks stehen schon (aus Team 2): jede Karte kommt sofort.
+    world.store.get(2)!.players = ids.map((id) => Entry(id, "player", { peaks: { ...FULL_PEAKS_ENTRY } }));
 
-    await Promise.all(ids.map((id) => Change(world, id, [], [ROLE_A])));
+    await Promise.all(ids.map((id) => Add(world, id)));
 
     check("Massen-Vergabe: alle Karten werden gerendert, nie zwei gleichzeitig", real.length === ids.length && !parallel, `${real.length} ${parallel}`);
     check("Massen-Vergabe: höchstens eine DM je Person", ids.every((id) => world.sent.filter((entry) => entry.to === id).length <= 1));
@@ -954,7 +1266,7 @@ async function checkThrottle(): Promise<void> {
     const twice = World();
 
     twice.ask.throttle.gapMs = 0;
-    await Promise.all([Change(twice, KAI, [], [ROLE_A]), Change(twice, KAI, [], [ROLE_A])]);
+    await Promise.all([Add(twice, KAI), Add(twice, KAI)]);
 
     check("Doppelte Auslösung: keine zweite DM", twice.sent.filter((entry) => entry.to === KAI).length === 1, String(twice.sent.length));
 }
@@ -993,42 +1305,16 @@ async function checkBlind(): Promise<void> {
     const world = World();
     const lines = await Logged(() => Blind(world, KAI, [ROLE_A]));
 
-    check("before.partial: als Spieler eingetragen", !!entryOf(world, KAI) && entryOf(world, KAI)?.via === "role");
-    check("before.partial: genau eine DM, keine Karte vor den Peaks", dmsTo(world, KAI).length === 1 && world.posts.length === 0, `${dmsTo(world, KAI).length} ${world.posts.length}`);
-    check("before.partial: Info-Zeile im Log", lines.info.some((line) => line.includes("ohne Vorher-Stand") && line.includes(KAI)), JSON.stringify(lines));
+    check("before.partial, Team-Rolle da: kein Eintrag, keine DM, keine Karte", !entryOf(world, KAI) && world.sent.length === 0 && world.posts.length === 0 && world.asks.size === 0);
+    check("before.partial: keine Warnung", lines.warn.length === 0, JSON.stringify(lines.warn));
 
     await Blind(world, KAI, [ROLE_A], "null");
-    await Blind(world, KAI, [ROLE_A]);
-    check("Wiederholung (Available, zweites Update): keine zweite DM, kein zweiter Eintrag", dmsTo(world, KAI).length === 1 && players(world).filter((player) => player.discordId === KAI).length === 1 && world.posts.length === 0);
-
-    const available = World();
-
-    await Blind(available, LEA, [ROLE_A, ROLE_B], "null");
-    check("Ohne before (Available), zwei Team-Rollen: beide Kader, eine DM", !!entryOf(available, LEA, 1) && !!entryOf(available, LEA, 2) && dmsTo(available, LEA).length === 1, String(dmsTo(available, LEA).length));
-
-    const known = World();
-
-    await Blind(known, CAPTAIN, [ROLE_A]);
-    check("Schon im Kader, ohne Peaks: kein neuer Eintrag, eine DM nach dem Fehlenden, keine Karte", players(known).length === 1 && dmsTo(known, CAPTAIN).length === 1 && known.posts.length === 0);
-
-    await Blind(known, CAPTAIN, [ROLE_A], "null");
-    check("Schon im Kader, wiederholt (Available): keine zweite DM", dmsTo(known, CAPTAIN).length === 1);
+    check("Ohne before (Available): ebenfalls nichts", !entryOf(world, KAI) && world.sent.length === 0);
 
     const other = World();
 
     await Blind(other, KAI, [POSITION]);
     check("Nur eine Rolle ohne Team: nichts passiert", !entryOf(other, KAI) && other.sent.length === 0);
-
-    const off = World({ join: false });
-    const offLines = await Logged(() => Blind(off, KAI, [ROLE_A]));
-
-    check("Schalter aus: nicht eingetragen, Spur im Log", !entryOf(off, KAI) && offLines.info.some((line) => line.includes("Schalter")), JSON.stringify(offLines));
-
-    const own = World();
-
-    own.team.MarkBotRole(GUILD, KAI, ROLE_A);
-    await Blind(own, KAI, [ROLE_A]);
-    check("Bot-Merker gilt auch ohne Vorher-Stand: nicht eingetragen", !entryOf(own, KAI) && own.sent.length === 0);
 
     const bot = World();
 
@@ -1037,20 +1323,15 @@ async function checkBlind(): Promise<void> {
 
     const gone = World();
 
-    await Change(gone, KAI, [], [ROLE_A]);
+    await Add(gone, KAI);
     await Blind(gone, KAI, [], "null");
     await Blind(gone, KAI, [POSITION]);
     check("Austragen ohne Vorher-Stand nie: Eintrag bleibt", !!entryOf(gone, KAI));
 
-    const full = World({ players: Array.from({ length: 40 }, (_, index) => Entry(`5000000000000000${String(index).padStart(2, "0")}`)) });
-    const fullLines = await Logged(() => Blind(full, KAI, [ROLE_A]));
+    const official = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { via: "staff", peaks: { ...FULL_PEAKS_ENTRY } })] });
 
-    check("Kader voll ohne Vorher-Stand: nicht eingetragen, Warnung", !entryOf(full, KAI) && fullLines.warn.some((line) => line.includes("Kader voll")), JSON.stringify(fullLines.warn));
-
-    const done = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": 1200, "2v2": 1450, "3v3": 1600 } })] });
-
-    await Blind(done, KAI, [ROLE_A]);
-    check("Peaks vollständig, schon im Kader: keine DM, keine Karte", done.sent.length === 0 && done.posts.length === 0);
+    await Blind(official, KAI, [], "null");
+    check("Offizieller Eintrag, Rollenentzug ohne Vorher-Stand: bleibt", !!entryOf(official, KAI));
 }
 
 async function checkDmErrors(): Promise<void> {
@@ -1060,27 +1341,34 @@ async function checkDmErrors(): Promise<void> {
 
     world.failing.add(KAI);
 
-    const lines = await Logged(() => Change(world, KAI, [], [ROLE_A]));
+    const lines = await Logged(async () => void (await Add(world, KAI)));
 
     check("Anderer Fehler (500): Warnung mit Grund, Eintrag steht", lines.warn.some((line) => line.includes("Peak-DM") && line.includes("Discord kaputt") && line.includes("erneut")) && !!entryOf(world, KAI), JSON.stringify(lines.warn));
     check("Anderer Fehler: nicht als „DMs zu“ gemerkt, keine Hinweiskarte", world.asks.get(1)?.dmFailed === false && world.asks.get(1)?.dmAt === null && !world.posts.some((post) => Text(post.payload).includes("keine DMs offen")));
 
     world.failing.delete(KAI);
-    await Change(world, KAI, [ROLE_A], []);
-    await Change(world, KAI, [], [ROLE_A]);
-    check("Nächste Vergabe fragt erneut: genau eine DM", dmsTo(world, KAI).length === 1 && world.asks.get(1)?.dmAt !== null, String(dmsTo(world, KAI).length));
+
+    const soon = await Add(world, KAI);
+
+    check("Gleich noch einmal eingetragen: „already“, die DM wird nicht gleich wiederholt", !soon.ok && soon.reason === "already" && dmsTo(world, KAI).length === 0, JSON.stringify(soon));
+
+    world.asks.get(1)!.createdAt -= 11 * 60_000;
+
+    const retry = await Add(world, KAI);
+
+    check("Nach einer Weile noch einmal: die DM wird wiederholt, genau eine, Eintrag nicht doppelt", retry.ok && retry.state === "pending" && retry.dm === "sent" && dmsTo(world, KAI).length === 1 && world.asks.get(1)?.dmAt !== null && players(world).filter((player) => player.discordId === KAI).length === 1, JSON.stringify(retry));
 
     const closed = World({ teamChannel: false });
 
     closed.closed.add(KAI);
 
-    const closedLines = await Logged(() => Change(closed, KAI, [], [ROLE_A]));
+    const closedLines = await Logged(async () => void (await Add(closed, KAI)));
 
     check("DMs zu, kein Team-Kanal: dmFailed bleibt gesetzt, keine Karte, keine Warnung", closed.asks.get(1)?.dmFailed === true && closed.posts.length === 0 && closedLines.warn.filter((line) => !line.includes("PRIME_API_TOKEN")).length === 0);
     check("DMs zu, kein Team-Kanal: Log-Zeile", closedLines.info.some((line) => line.includes("dmFailed") && line.includes(KAI) && line.includes("kein Team-Kanal")), JSON.stringify(closedLines.info));
 
     await Change(closed, KAI, [ROLE_A], []);
-    await Change(closed, KAI, [], [ROLE_A]);
+    await Add(closed, KAI);
     check("DMs zu: auch bei erneuter Vergabe keine DM", closed.sent.length === 0 && closed.asks.get(1)?.dmFailed === true);
 }
 
@@ -1123,23 +1411,14 @@ async function checkListeners(): Promise<void> {
 
     await join.Execute(old as unknown as GuildMember, now as unknown as GuildMember);
     await Settle(world);
-    check("TeamRoleJoin mit dem Event: Eintrag und genau eine DM", !!entryOf(world, KAI) && dmsTo(world, KAI).length === 1);
+    check("TeamRoleJoin: eine vergebene Team-Rolle trägt nicht ein und löst keine DM aus", !entryOf(world, KAI) && world.sent.length === 0 && join.name === "guildMemberUpdate", join.name);
 
-    const blind = new TeamRoleJoin({ teamService: world.team } as unknown as BotClient);
-    const partial = Object.assign(Member(world, LEA, []), { partial: true });
+    const official = World({ players: [Entry(CAPTAIN, "captain"), Entry(LEA, "player", { via: "staff" })] });
+    const leaving = new TeamRoleJoin({ teamService: official.team } as unknown as BotClient);
 
-    await blind.Execute(partial as unknown as GuildMember, Member(world, LEA, [ROLE_A]) as unknown as GuildMember);
-    await Settle(world);
-    check("TeamRoleJoin mit partial before: Eintrag und genau eine DM", !!entryOf(world, LEA) && dmsTo(world, LEA).length === 1);
-
-    const available = new TeamRoleAvailable({ teamService: world.team } as unknown as BotClient);
-    const late = Member(world, "400000000000000009", [ROLE_A]);
-
-    await available.Execute(late as unknown as GuildMember);
-    await Settle(world);
-    await available.Execute(late as unknown as GuildMember);
-    await Settle(world);
-    check("TeamRoleAvailable: Eintrag, genau eine DM auch bei zweitem Aufruf", !!entryOf(world, late.id) && dmsTo(world, late.id).length === 1 && join.name === "guildMemberUpdate" && available.name === "guildMemberAvailable", `${join.name} ${available.name}`);
+    await leaving.Execute(Member(official, LEA, [ROLE_A]) as unknown as GuildMember, Member(official, LEA, []) as unknown as GuildMember);
+    await Settle(official);
+    check("TeamRoleJoin: eine verlorene Team-Rolle trägt den vom Staff Eingetragenen aus", !entryOf(official, LEA));
 
     const failing = new TeamRoleJoin({ teamService: { OnMemberUpdate: async () => { throw new Error("kaputt"); } } } as unknown as BotClient);
     const lines = await Logged(() => failing.Execute(old as unknown as GuildMember, now as unknown as GuildMember));
@@ -1188,30 +1467,30 @@ async function checkCards(): Promise<void> {
     // (b) Eintragen per Rolle: keine Karte, bis alle Peaks da sind - dann genau eine.
     const flow = World();
 
-    await Change(flow, KAI, [], [ROLE_A]);
+    await Add(flow, KAI);
     check("(b) Nach dem Eintragen per Rolle: DM, aber keine Karte", dmsTo(flow, KAI).length === 1 && cardsIn(flow).length === 0);
     await Modal(flow, 1, KAI, { "1v1": "", "2v2": "1450", "3v3": "1612" }).run();
     check("(b) Nur 2v2 und 3v3 ohne 1v1: weiter keine Karte, Frage offen", cardsIn(flow).length === 0 && flow.asks.get(1)?.doneAt === null);
     await Modal(flow, 1, KAI, FULL_PEAKS_INPUT).run();
     check("(b) Nach allen Peaks: genau eine Karte, Frage erledigt", cardsIn(flow).length === 1 && flow.asks.get(1)?.doneAt !== null && Object.keys(flow.asks.get(1)!.welcomes).join() === "1");
     await Modal(flow, 1, KAI, FULL_PEAKS_INPUT).run();
-    await Change(flow, KAI, [], [ROLE_A]);
+    await Add(flow, KAI);
     await Blind(flow, KAI, [ROLE_A], "null");
     check("(e) Wiederholte Eingabe und Auslösung: keine zweite Karte, keine zweite DM", cardsIn(flow).length === 1 && dmsTo(flow, KAI).length === 1, `${cardsIn(flow).length} ${dmsTo(flow, KAI).length}`);
 
     // Rolle weg und wieder da (erneute Vergabe): weder zweite Karte noch zweite DM.
     await Change(flow, KAI, [ROLE_A], []);
-    await Change(flow, KAI, [], [ROLE_A]);
+    await Add(flow, KAI);
     check("(e) Rolle weg und wieder da: keine zweite Karte, keine zweite DM", cardsIn(flow).length === 1 && dmsTo(flow, KAI).length === 1, `${cardsIn(flow).length} ${dmsTo(flow, KAI).length}`);
 
     // (c) Peaks schon vollständig (aus einem anderen Team): Karte sofort, keine DM.
     const complete = World();
 
     complete.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
-    await Change(complete, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Add(complete, LEA);
     check("(c) Peaks schon vollständig: die Karte kommt sofort, keine DM", cardsIn(complete).length === 1 && complete.sent.length === 0 && Text(cardsIn(complete)[0].payload).includes("1210/1450/1612"), JSON.stringify(complete.posts.map((post) => Text(post.payload))));
     check("(c) Frage gleich erledigt", complete.asks.get(1)?.doneAt !== null);
-    await Change(complete, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Add(complete, LEA);
     await Blind(complete, LEA, [ROLE_A, ROLE_B], "null");
     check("(e) (c) wiederholt: weiter eine Karte, keine DM", cardsIn(complete).length === 1 && complete.sent.length === 0, String(cardsIn(complete).length));
 
@@ -1219,7 +1498,7 @@ async function checkCards(): Promise<void> {
     const missing = World();
 
     missing.store.get(2)!.players.push(Entry(LEA, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": 1612 } }));
-    await Change(missing, LEA, [ROLE_B], [ROLE_B, ROLE_A]);
+    await Add(missing, LEA);
     check("Nur 1v1 fehlt: DM, die Frage ist offen, noch keine Karte", dmsTo(missing, LEA).length === 1 && cardsIn(missing).length === 0 && missing.asks.get(1)?.doneAt === null);
     await Modal(missing, 1, LEA, { "1v1": "1210", "2v2": "1450", "3v3": "1612" }).run();
     check("Nur 1v1 fehlt, dann eingetragen: erledigt, 1v1 gespeichert, eine Karte", missing.asks.get(1)?.doneAt !== null && entryOf(missing, LEA)?.peaks["1v1"] === 1210 && cardsIn(missing).length === 1);
@@ -1228,69 +1507,45 @@ async function checkCards(): Promise<void> {
     const closed = World();
 
     closed.closed.add(KAI);
-    await Change(closed, KAI, [], [ROLE_A]);
+    await Add(closed, KAI);
     await Change(closed, KAI, [ROLE_A], []);
-    await Change(closed, KAI, [], [ROLE_A]);
+    await Add(closed, KAI);
     await closed.ask.Tick(Date.now() + 10 * 86_400_000);
-    check("(d) DMs zu: genau eine Karte, auch nach erneuter Vergabe und Tick", cardsIn(closed).length === 1, String(cardsIn(closed).length));
+    check("DMs zu: keine Karte vor den Peaks, auch nach erneutem Eintragen und Tick; nur ein Hinweis im Kanal", cardsIn(closed).length === 0 && closed.posts.length === 1, String(closed.posts.length));
 
     // (e) Wettlauf: zwei Auslösungen gleichzeitig, mit und ohne Vorher-Stand.
     const race = World();
 
     race.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
-    await Promise.all([Change(race, LEA, [ROLE_B], [ROLE_B, ROLE_A]), Blind(race, LEA, [ROLE_A, ROLE_B], "null")]);
+    await Promise.all([Add(race, LEA), Blind(race, LEA, [ROLE_A, ROLE_B], "null")]);
     check("(e) Update und Available gleichzeitig (Peaks vollständig): eine Karte je Team, keine DM", cardsIn(race).length === 1 && race.sent.length === 0, String(cardsIn(race).length));
 
     // (e) Eingabe und neue Rolle gleichzeitig: je Team eine Karte.
     const mixed = World();
 
     mixed.store.get(2)!.channels.textIds = [CHANNEL];
-    await Change(mixed, KAI, [], [ROLE_A]);
-    await Promise.all([Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Change(mixed, KAI, [ROLE_A], [ROLE_A, ROLE_B])]);
+    await Add(mixed, KAI);
+    await Promise.all([Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Modal(mixed, 1, KAI, FULL_PEAKS_INPUT).run(), Add(mixed, KAI, "player", 2)]);
     check("(e) Eingabe doppelt und zweites Team gleichzeitig: je Team höchstens eine Karte", Object.keys(mixed.asks.get(1)!.welcomes).sort().join() === "1,2" && cardsIn(mixed).length === 2, `${cardsIn(mixed).length} ${JSON.stringify(mixed.asks.get(1)!.welcomes)}`);
 
-    // Abgelaufen ohne Eingabe: Karte mit offenen Peaks, nur einmal (Tick zweimal).
+    // Abgelaufen ohne Eingabe: keine Karte, der Eintrag bleibt ausstehend.
     const expired = World();
 
-    await Change(expired, KAI, [], [ROLE_A]);
+    await Add(expired, KAI);
     await expired.ask.Tick(Date.now() + 4 * 86_400_000);
     await expired.ask.Tick(Date.now() + 5 * 86_400_000);
-    check("(d) Frage abgelaufen: eine Karte mit offenen Peaks, der zweite Tick postet nichts", cardsIn(expired).length === 1 && Text(cardsIn(expired)[0].payload).includes("nicht eingetragen"), String(cardsIn(expired).length));
+    check("Frage abgelaufen ohne Peaks: keine Karte für Ausstehende, auch der zweite Tick postet nichts", cardsIn(expired).length === 0 && entryOf(expired, KAI)?.pending === true, String(cardsIn(expired).length));
 
-    // Wer schon im Kader stand: Antwort auf die DM löst keine nachträgliche Karte aus.
+    // Wer schon im Kader steht, lässt sich nicht noch einmal eintragen (auch nicht in eine andere Aufgabe).
     const known = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
+    const knownResult = await Add(known, KAI);
 
-    await Change(known, KAI, [], [ROLE_A]);
-    await Modal(known, 1, KAI, FULL_PEAKS_INPUT).run();
-    check("Schon im Kader, nur 1v1 gefragt und eingetragen: erledigt, aber keine nachträgliche Karte", known.asks.get(1)?.doneAt !== null && entryOf(known, KAI)?.peaks["1v1"] === 1210 && cardsIn(known).length === 0);
-    await known.ask.Tick(Date.now() + 5 * 86_400_000);
-    check("Schon im Kader: auch nach 3 Tagen keine Karte", cardsIn(known).length === 0);
-
-    // Review 1: cards = 0 bleibt nicht an der Person hängen. Bestehender Spieler, nur nach 1v1 gefragt, dann neu in Team B.
-    const later = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "cocaptain", { peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
-
-    later.store.get(2)!.channels.textIds = [CHANNEL];
-    await Change(later, KAI, [], [ROLE_A]);
-    check("Bestehender Spieler: Frage hat cards = false, die DM nennt keine Karte", later.asks.get(1)?.cards === false && !Text(dmsTo(later, KAI)[0].payload).includes("Willkommenskarte") && !Text(dmsTo(later, KAI)[0].payload).includes("jetzt als Spieler"), Text(dmsTo(later, KAI)[0].payload));
-    await Change(later, KAI, [ROLE_A], [ROLE_A, ROLE_B]);
-    check("Danach neu in Team B eingetragen: cards wieder true", later.asks.get(1)?.cards === true);
-    await Modal(later, 1, KAI, FULL_PEAKS_INPUT).run();
-    check("Nach der Eingabe: genau eine Karte, für B und keine für A", cardsIn(later).length === 1 && !!later.asks.get(1)!.welcomes["2"]?.messageId && !later.asks.get(1)!.welcomes["1"]?.messageId, JSON.stringify(later.asks.get(1)!.welcomes));
-
-    // Bestehender Spieler wird gefragt, ausgetragen (Rolle weg) und wieder eingetragen: die Karte kommt.
-    const again = World({ players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { via: "role", peaks: { "1v1": null, "2v2": 1400, "3v3": 1500 } })] });
-
-    await Change(again, KAI, [], [ROLE_A]);
-    await Change(again, KAI, [ROLE_A], []);
-    await Change(again, KAI, [], [ROLE_A]);
-    check("Ausgetragen und wieder eingetragen: cards wieder true", !entryOf(again, KAI)?.peaks["1v1"] && again.asks.get(1)?.cards === true, JSON.stringify(again.asks.get(1)));
-    await Modal(again, 1, KAI, FULL_PEAKS_INPUT).run();
-    check("Danach nach der Eingabe: die Karte kommt, genau eine", cardsIn(again).length === 1, String(cardsIn(again).length));
+    check("Schon im Kader: „already“, keine DM, keine Karte", !knownResult.ok && knownResult.reason === "already" && known.sent.length === 0 && cardsIn(known).length === 0, JSON.stringify(knownResult));
 
     // Peaks per Dashboard nachgetragen, bevor jemand antwortet: Tick erledigt die Frage und die Karte kommt.
     const dashboard = World();
 
-    await Change(dashboard, KAI, [], [ROLE_A]);
+    await Add(dashboard, KAI);
     Object.assign(entryOf(dashboard, KAI)!.peaks, FULL_PEAKS);
     await dashboard.ask.Tick(Date.now() + 4 * 86_400_000);
     check("Peaks anders vollständig geworden: Tick erledigt die Frage, eine Karte, keine Erinnerung", cardsIn(dashboard).length === 1 && dashboard.asks.get(1)?.doneAt !== null && dmsTo(dashboard, KAI).length === 1);
@@ -1326,11 +1581,11 @@ async function checkEpic(): Promise<void> {
     // (a) Ohne Verknüpfung: Epic-Feld als Pflicht vor den Peaks, höchstens 5 Teile.
     const world = World({ prime: { configured: true, profile: Green() } });
 
-    await Change(world, KAI, [], [ROLE_A]);
+    await Add(world, KAI);
 
     const dm = Text(dmsTo(world, KAI)[0].payload);
 
-    check("(a) DM nennt den Epic-Namen vor den Peaks", dm.includes("**Epic-Name**") && dm.indexOf("Epic-Name") < dm.indexOf("**1v1**"), dm);
+    check("(a) DM nennt den Epic-Namen vor den Peaks", dm.includes("Epic-Namen und Peaks eintragen (1v1, 2v2, 3v3)") && dm.indexOf("Epic-Name") < dm.indexOf("1v1"), dm);
 
     const open = modalOf(world, KAI);
 
@@ -1346,7 +1601,7 @@ async function checkEpic(): Promise<void> {
     // (b) Unbekannter Name: nichts gespeichert, Frage offen, erneut möglich.
     const unknown = World({ prime: { configured: true, profile: async () => null } });
 
-    await Change(unknown, KAI, [], [ROLE_A]);
+    await Add(unknown, KAI);
 
     const lost = Modal(unknown, 1, KAI, { epic: "*_Gibtsnicht_*<@1234567>", ...FULL_PEAKS_INPUT });
 
@@ -1368,7 +1623,7 @@ async function checkEpic(): Promise<void> {
 
     const empty = World({ prime: { configured: true, profile: Green() } });
 
-    await Change(empty, KAI, [], [ROLE_A]);
+    await Add(empty, KAI);
 
     const blank = Modal(empty, 1, KAI, { epic: "  ", ...FULL_PEAKS_INPUT });
 
@@ -1387,7 +1642,7 @@ async function checkEpic(): Promise<void> {
     for (const [label, profile] of trouble) {
         const down = World({ prime: { configured: true, profile } });
 
-        await Change(down, KAI, [], [ROLE_A]);
+        await Add(down, KAI);
 
         const lines = await Logged(async () => {
             const reply = Modal(down, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT });
@@ -1411,7 +1666,7 @@ async function checkEpic(): Promise<void> {
     let up = false;
     const later = World({ prime: { configured: true, profile: async () => { if (!up) throw new PrimeError("x", "Timeout"); return { name: "KaiRL", accountId: "acc-kai" }; } } });
 
-    await Change(later, KAI, [], [ROLE_A]);
+    await Add(later, KAI);
     await Modal(later, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
     up = true;
     await Modal(later, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
@@ -1420,7 +1675,8 @@ async function checkEpic(): Promise<void> {
     // (c) Grün plus gültige Peaks.
     const green = World({ prime: { configured: true, profile: Green("KaiRL", "acc-kai") } });
 
-    await Change(green, KAI, [], [ROLE_A, ROLE_B]);
+    await Add(green, KAI);
+    await Add(green, KAI, "player", 2);
 
     check("(c) Vor der Eingabe: keine Karte", green.posts.length === 0);
 
@@ -1442,7 +1698,7 @@ async function checkEpic(): Promise<void> {
     // Grün, aber Peaks ungültig: nichts gespeichert, auch das Epic nicht.
     const badPeaks = World({ prime: { configured: true, profile: Green() } });
 
-    await Change(badPeaks, KAI, [], [ROLE_A]);
+    await Add(badPeaks, KAI);
 
     const wrong = Modal(badPeaks, 1, KAI, { epic: "KaiRL", "1v1": "0", "2v2": "1450", "3v3": "1612" });
 
@@ -1452,7 +1708,7 @@ async function checkEpic(): Promise<void> {
     // Nacharbeit 3: Gehört das Konto bestätigt einer anderen Person, wird nichts gespeichert.
     const foreign = World({ prime: { configured: true, profile: Green() }, owner: LEA });
 
-    await Change(foreign, KAI, [], [ROLE_A]);
+    await Add(foreign, KAI);
     for (let index = 0; index < 4; index++) await Modal(foreign, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
 
     const taken = Modal(foreign, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT });
@@ -1467,21 +1723,21 @@ async function checkEpic(): Promise<void> {
     // Gehört es dem Nutzer selbst: normal weiter.
     const own = World({ prime: { configured: true, profile: Green() }, owner: KAI });
 
-    await Change(own, KAI, [], [ROLE_A]);
+    await Add(own, KAI);
     await Modal(own, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
     check("Eigenes bestätigtes Konto: gespeichert", entryOf(own, KAI)!.epicId === "acc-kai" && entryOf(own, KAI)!.peaks["1v1"] === 1210 && own.asks.get(1)?.doneAt !== null);
 
     // Ohne Besitzer: normal weiter.
     const free = World({ prime: { configured: true, profile: Green() }, owner: null });
 
-    await Change(free, KAI, [], [ROLE_A]);
+    await Add(free, KAI);
     await Modal(free, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
     check("Konto ohne Besitzer: gespeichert", entryOf(free, KAI)!.epicId === "acc-kai" && entryOf(free, KAI)!.peaks["1v1"] === 1210 && free.ownerCalls.length === 1);
 
     // Datenbankfehler bei der Besitzerprüfung: „später erneut“, nichts gespeichert, zählt nicht zur Bremse.
     const broken = World({ prime: { configured: true, profile: Green() }, owner: new Error("DB weg") });
 
-    await Change(broken, KAI, [], [ROLE_A]);
+    await Add(broken, KAI);
     await Modal(broken, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
     check("Besitzerprüfung scheitert: nichts gespeichert, Frage offen", entryOf(broken, KAI)!.epicId === undefined && entryOf(broken, KAI)!.peaks["1v1"] === null && broken.asks.get(1)?.doneAt === null);
 
@@ -1495,7 +1751,7 @@ async function checkEpic(): Promise<void> {
     // (d) Mit zählender Verknüpfung: kein Epic-Feld, wie bisher.
     const linked = World({ prime: { configured: true, profile: Green() }, linked: true });
 
-    await Change(linked, KAI, [], [ROLE_A]);
+    await Add(linked, KAI);
 
     const linkedModal = modalOf(linked, KAI);
 
@@ -1508,7 +1764,7 @@ async function checkEpic(): Promise<void> {
     // (d) Ein bestätigter Name in einem Kader-Eintrag zählt ebenfalls (und wandert in das neue Team).
     const carried = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { epicName: "KaiRL", epicId: "acc-kai" })] });
 
-    await Change(carried, KAI, [], [ROLE_B]);
+    await Add(carried, KAI, "player", 2);
 
     const carriedModal = modalOf(carried, KAI);
 
@@ -1516,33 +1772,12 @@ async function checkEpic(): Promise<void> {
     check("(d) Bestätigter Name aus einem anderen Team: kein Epic-Feld, der neue Eintrag erbt Name und Konto-ID", !carriedModal.out.modals[0].includes('"epic"') && entryOf(carried, KAI, 2)?.epicName === "KaiRL" && entryOf(carried, KAI, 2)?.epicId === "acc-kai", JSON.stringify(entryOf(carried, KAI, 2)));
 
     // (e) Keine DM an Bestehende mit vollständigen Peaks nur wegen des Epic-Namens.
-    const existingFull = World({ prime: { configured: true }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { ...ALL_PEAKS }, epicName: "", via: undefined })] });
-
-    await Change(existingFull, KAI, [], [ROLE_A]);
-    check("(e) Bestehende mit vollständigen Peaks, ohne Epic: keine DM, keine Karte, keine Frage", dmsTo(existingFull, KAI).length === 0 && existingFull.posts.length === 0 && existingFull.asks.size === 0);
-
-    const existingNames = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player", { peaks: { "1v1": null, "2v2": 1450, "3v3": null } })] });
-
-    await Change(existingNames, KAI, [], [ROLE_A]);
-
-    const existingText = Text(dmsTo(existingNames, KAI)[0]?.payload ?? {});
-
-    check("(e) Bestehende, denen Peaks fehlen: DM „Peak Ranks fehlen“ nennt auch den Epic-Namen, ohne Karte", existingText.includes("Peak Ranks fehlen") && existingText.includes("Epic-Name") && existingText.includes("dein Epic-Name und deine Peak Ranks") && existingNames.posts.length === 0, existingText);
-
-    const existingLinked = World({ prime: { configured: true }, linked: true, players: [Entry(CAPTAIN, "captain"), Entry(KAI, "player")] });
-
-    await Change(existingLinked, KAI, [], [ROLE_A]);
-    check("(e) Bestehende mit Verknüpfung: „Peak Ranks fehlen“ ohne Epic-Namen", !Text(dmsTo(existingLinked, KAI)[0].payload).includes("Epic-Name") && Text(dmsTo(existingLinked, KAI)[0].payload).includes("Peak Ranks fehlen"));
-
-    await Modal(existingNames, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
-    check("(e) Bestehende nach der Eingabe: Epic und Peaks gespeichert, weiterhin keine Karte nachträglich", entryOf(existingNames, KAI)!.epicId === "acc-kai" && entryOf(existingNames, KAI)!.peaks["1v1"] === 1210 && existingNames.posts.length === 0);
-
     // (e) Neuer Spieler mit vollständigen Peaks aus einem anderen Team, aber ohne Epic: wird gefragt, Karte erst danach.
     const peaksOnly = World({ prime: { configured: true, profile: Green() }, players: [Entry(CAPTAIN, "captain")] });
 
     peaksOnly.store.get(2)!.players = [Entry(KAI, "player", { peaks: { ...ALL_PEAKS } })];
-    await Change(peaksOnly, KAI, [], [ROLE_A]);
-    check("(e) Neuer Eintrag mit Peaks, aber ohne Epic: DM mit Epic-Feld, noch keine Karte", dmsTo(peaksOnly, KAI).length === 1 && Text(dmsTo(peaksOnly, KAI)[0].payload).includes("**Epic-Name**") && peaksOnly.posts.length === 0);
+    await Add(peaksOnly, KAI);
+    check("(e) Neuer Eintrag mit Peaks, aber ohne Epic: DM mit Epic-Feld, noch keine Karte", dmsTo(peaksOnly, KAI).length === 1 && Text(dmsTo(peaksOnly, KAI)[0].payload).includes("Epic-Namen eintragen") && !Text(dmsTo(peaksOnly, KAI)[0].payload).includes("Peaks eintragen") && peaksOnly.posts.length === 0);
 
     const peaksOnlyModal = modalOf(peaksOnly, KAI);
 
@@ -1553,26 +1788,27 @@ async function checkEpic(): Promise<void> {
     // Erinnerung nach 3 Tagen nennt den Epic-Schritt; die Karte kommt dann einmal, auch ohne Epic.
     const remind = World({ prime: { configured: true, profile: Green() } });
 
-    await Change(remind, KAI, [], [ROLE_A]);
+    await Add(remind, KAI);
     await remind.ask.Tick(Date.now() + 3 * 86_400_000 + 1000);
 
     const reminder = Text(dmsTo(remind, KAI)[1]?.payload ?? {});
 
     check("(e) Erinnerung nennt den Epic-Namen und die Peaks", reminder.includes("dein Epic-Name und deine Peak Ranks") && reminder.includes("**Epic-Name**") && reminder.includes("**1v1**"), reminder);
-    check("(e) Erinnerung: die Karte kommt einmal (Frage abgelaufen)", remind.posts.length === 1);
+    check("(e) Erinnerung: für Ausstehende noch keine Karte", remind.posts.length === 0);
     await Modal(remind, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
-    check("(e) Nach der Erinnerung geht es mit demselben Knopf: Karte wird bearbeitet, keine zweite", entryOf(remind, KAI)!.epicId === "acc-kai" && remind.posts.length === 1 && remind.edits.some((item) => item.id === "w1"));
+    await Settle(remind);
+    check("(e) Nach der Erinnerung geht es mit demselben Knopf: offiziell, genau eine Karte", entryOf(remind, KAI)!.epicId === "acc-kai" && entryOf(remind, KAI)!.pending === undefined && remind.posts.length === 1);
 
     // Geschlossene DMs: Karte sofort wie bisher, auch mit offenem Epic.
     const closed = World({ prime: { configured: true } });
 
     closed.closed.add(KAI);
-    await Change(closed, KAI, [], [ROLE_A]);
-    check("Geschlossene DMs mit offenem Epic: Karte sofort, wie bisher", cardsIn(closed).length === 1 && closed.asks.get(1)?.dmFailed === true);
+    await Add(closed, KAI);
+    check("Geschlossene DMs mit offenem Epic: keine Karte, der Eintrag bleibt ausstehend", cardsIn(closed).length === 0 && closed.asks.get(1)?.dmFailed === true && entryOf(closed, KAI)?.pending === true);
 
     // (g) Ohne PRIME_API_TOKEN: Epic-Schritt entfällt, Peaks gehen, Log-Warnung.
     const none = World();
-    const noneLines = await Logged(() => Change(none, KAI, [], [ROLE_A]));
+    const noneLines = await Logged(async () => void (await Add(none, KAI)));
     const noneModal = modalOf(none, KAI);
 
     await noneModal.run();
@@ -1604,7 +1840,7 @@ async function checkCardValue(): Promise<void> {
         const alts: string[] = [];
 
         world.ask.Renderer = async () => ({ RenderTeamWelcomeCard: async (data) => (world.rendered.push(data), alts.push(TeamWelcomeAlt(data), TeamWelcomeText(data)), Buffer.from("webp")), TeamWelcomeAlt, TeamWelcomeText });
-        await Change(world, KAI, [], [ROLE_A]);
+        await Add(world, KAI);
         if (snapshot) world.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snapshot;
         await Modal(world, 1, KAI, input).run();
 
@@ -1640,6 +1876,411 @@ async function checkCardValue(): Promise<void> {
     }
 }
 
+/* ----------------------------------------------------------
+   J-0075 Teil B: „Ins Team eintragen“ (Kontextmenü, Karten)
+   ---------------------------------------------------------- */
+interface ISelectView {
+    id: string;
+    placeholder: string;
+    options: { label: string; value: string; description: string }[];
+}
+
+function Selects(node: unknown): ISelectView[] {
+    if (Array.isArray(node)) return node.flatMap(Selects);
+    if (!node || typeof node !== "object") return [];
+
+    const entry = node as { type?: unknown; custom_id?: string; placeholder?: string; options?: ISelectView["options"]; components?: unknown; accessory?: unknown };
+
+    return [...(entry.type === 3 ? [{ id: entry.custom_id ?? "", placeholder: entry.placeholder ?? "", options: entry.options ?? [] }] : []), ...Selects(entry.components), ...Selects(entry.accessory)];
+}
+
+/** Eine Sitzung gegen die Welt: Start per Rechtsklick, Klicks auf Knöpfe und Menüs. view = die zuletzt gezeigte Karte. */
+function Enrolling(world: IWorld, actor: GuildMember, targetId: string, options: { bot?: boolean; service?: TeamEnrollService } = {}) {
+    const service = options.service ?? new TeamEnrollService(world.client);
+    const errors: Error[] = [];
+
+    (world.client as unknown as { teamEnrollService: TeamEnrollService }).teamEnrollService = service;
+    (world.client as unknown as { guardian: unknown }).guardian = { ReportError: async (error: Error) => void errors.push(error) };
+    world.members.set(actor.id, actor as never);
+
+    const state = { payload: null as AnyMessage | null, replies: [] as AnyMessage[], edits: 0, history: [] as string[] };
+    const root = {
+        inCachedGuild: () => true,
+        guild: world.guild,
+        member: actor,
+        targetId,
+        targetUser: { id: targetId, bot: options.bot === true },
+        deferReply: async () => undefined,
+        editReply: async (payload: AnyMessage) => void ((state.payload = payload), state.edits++, state.history.push(Text(payload))),
+    };
+    const view = () => ({ text: Text(state.payload ?? {}), buttons: Buttons(Tree(state.payload ?? {})), selects: Selects(Tree(state.payload ?? {})) });
+
+    return {
+        service,
+        errors,
+        state,
+        view,
+        root,
+        start: async () => {
+            await service.Start(root as never);
+            await Settle(world);
+        },
+        /** Klick auf einen Knopf (id: Aktion wie „ok“) oder Wahl im Menü (values). as: wer klickt. */
+        press: async (customId: string, values?: string[], as = actor.id) => {
+            await service.Handle({
+                customId,
+                user: { id: as },
+                guild: world.guild,
+                values: values ?? [],
+                isStringSelectMenu: () => values !== undefined,
+                deferUpdate: async () => undefined,
+                editReply: async (payload: AnyMessage) => void ((state.payload = payload), state.edits++, state.history.push(Text(payload))),
+                reply: async (payload: AnyMessage) => void state.replies.push(payload),
+            } as never);
+            await Settle(world);
+        },
+        /** Die customId des Knopfs oder Menüs mit dieser Aktion auf der aktuellen Karte. */
+        id: (action: string) => [...view().buttons.map((button) => button.custom_id ?? ""), ...view().selects.map((select) => select.id)].find((id) => id.split(":")[1] === action) ?? `enr:${action}:none`,
+    };
+}
+
+async function checkEnroll(): Promise<void> {
+    console.log("\n  — Ins Team eintragen: Kontextmenü, Karten, Fehlerfälle —");
+
+    const owner = () => Actor(OWNER, { owner: true });
+
+    // Der volle Weg: Team, Rolle, Bestätigung, Eintragen - Peaks fehlen, also ausstehend mit DM.
+    const world = World();
+    const flow = Enrolling(world, owner(), KAI);
+
+    Member(world, KAI);
+    await flow.start();
+
+    const step1 = flow.view();
+
+    check("Schritt 1: Überschrift, Person, ein Menü „Team wählen“ mit Kürzel/Belegung, Abbrechen", step1.text.includes("Ins Team eintragen") && step1.text.includes(`<@${KAI}>`) && step1.selects.length === 1 && step1.selects[0].placeholder === "Team wählen" && step1.selects[0].options.length === 2 && /\d+\/12 Spieler/.test(step1.selects[0].options[0].description) && step1.buttons.some((button) => button.label === "Abbrechen"), JSON.stringify(step1));
+    check("Schritt 1: customId trägt Auslösenden, Ziel und Token", /^enr:pick:400000000000000077:400000000000000001:[0-9a-f]{8}$/.test(step1.selects[0].id.replace(/:0$/, "")), step1.selects[0].id);
+
+    await flow.press(step1.selects[0].id, ["1"]);
+
+    const step2 = flow.view();
+
+    check("Schritt 2: „Rolle wählen“, Menü in der Reihenfolge des Entwurfs mit Hinweisen, Zurück und Abbrechen", step2.text.includes("Rolle wählen") && step2.text.includes("RLN Phoenix") && step2.selects[0].options.map((option) => option.value).join() === "player,sub,trial,captain,cocaptain,coach,manager" && step2.selects[0].options[0].description === "Spielt fest mit, zählt in die Team-MMR." && step2.selects[0].options[2].description === "Spielt auf Probe mit, zählt noch nicht in die Team-MMR." && step2.selects[0].options[5].description === "Betreut das Team, spielt nicht mit." && step2.buttons.map((button) => button.label).join() === "Zurück,Abbrechen", JSON.stringify(step2));
+
+    await flow.press(step2.selects[0].id, ["player"]);
+
+    const step3 = flow.view();
+
+    check("Bestätigung: Person, Team, Rolle, Kader x/max → x+1/max, Hinweis mit DM, Knöpfe Zurück/Abbrechen/Eintragen", step3.text.includes("Eintragen bestätigen") && step3.text.includes("**Kader**  1/12 → 2/12 Spieler") && step3.text.includes("Die Person bekommt eine DM für") && step3.text.includes("Bis dahin zählt die Person nicht in die Team-MMR.") && step3.buttons.map((button) => button.label).join() === "Zurück,Abbrechen,Eintragen", step3.text);
+
+    // Zurück von der Bestätigung zur Rolle, von der Rolle zum Team.
+    await flow.press(flow.id("torole"));
+    check("Zurück: von der Bestätigung zur Rolle, von der Rolle zum Team", flow.view().text.includes("Rolle wählen"));
+    await flow.press(flow.id("toteam"));
+    check("Zurück: Team-Auswahl wieder da", flow.view().selects[0]?.placeholder === "Team wählen");
+    await flow.press(flow.view().selects[0].id, ["1"]);
+    await flow.press(flow.view().selects[0].id, ["player"]);
+
+    await flow.press(flow.id("ok"));
+
+    const pending = flow.view();
+    const entry = world.store.get(1)!.players.find((player) => player.discordId === KAI);
+
+    check("Eintragen (Peaks fehlen): gelbe Karte, DM bekommen, Platz belegt, Fußzeile", pending.text.includes("⏳ Eingetragen") && pending.text.includes("Die Person hat eine DM bekommen") && pending.text.includes("Der Platz ist belegt (2/12)") && pending.buttons.length === 0 && entry?.pending === true, pending.text);
+    check("Eintragen: die Person bekommt die Zwei-Schritte-DM von Staff, noch keine Team-Rolle", dmsTo(world, KAI).length === 1 && Text(dmsTo(world, KAI)[0].payload).includes(`<@${OWNER}> hat dich als **Stamm** in den Kader eingetragen. Zwei Schritte noch:`) && world.adds.length === 0, JSON.stringify(world.sent.map((item) => Text(item.payload))));
+    check("Eintragen: die Sitzung ist zu", !flow.service.Has(GUILD, OWNER, KAI));
+
+    // Ausstehende sind im Hub-Text sichtbar und zählen nicht in die Team-MMR.
+    const lookTeam = world.store.get(1)!;
+    const look = world.team.Look(lookTeam, [], world.settings);
+    const coachWorld = World();
+
+    coachWorld.store.get(1)!.players.push(Entry(KAI, "coach", { pending: true }));
+
+    const coachLook = coachWorld.team.Look(coachWorld.store.get(1)!, [], coachWorld.settings);
+
+    check("Hub: Ausstehende stehen in view.pending, nicht in view.players", (look.pending?.length ?? 0) === 1 && !look.players.some((entry) => entry.player.discordId === KAI));
+    check("Hub: Aufstellung, Kader und Staff kennzeichnen „ausstehend“", LineupText(look).includes(`<@${KAI}>`) && LineupText(look).includes("(ausstehend)") && RosterText(look).includes("**Ausstehend**") && StaffText(coachLook).includes(`<@${KAI}>`) && StaffText(coachLook).includes("(ausstehend)") && !StaffText(look).includes(KAI), LineupText(look));
+
+    // Fehlt nichts: sofort offiziell, keine DM.
+    const direct = World();
+
+    direct.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
+    Member(direct, LEA);
+
+    const quick = Enrolling(direct, owner(), LEA);
+
+    await quick.start();
+    await quick.press(quick.view().selects[0].id, ["1"]);
+    await quick.press(quick.view().selects[0].id, ["sub"]);
+    check("Bestätigung ohne Fehlendes: „sofort offiziell“, kein DM-Hinweis", quick.view().text.includes("Die Person ist sofort offiziell im Team.") && !quick.view().text.includes("DM"), quick.view().text);
+    await quick.press(quick.id("ok"));
+    check("Eintragen (nichts fehlt): grüne Karte „ist jetzt Ersatz im Team“, Servername, Rolle vergeben, keine DM", quick.view().text.includes("✅ Eingetragen") && quick.view().text.includes(`<@${LEA}> ist jetzt **Ersatz** im Team **RLN Phoenix**.`) && quick.view().text.includes("RL Nexus") && direct.adds.some((add) => add.id === LEA && add.roles.includes(ROLE_A)) && direct.sent.length === 0, quick.view().text);
+
+    // Nur der Epic-Name fehlt: DM „Epic-Namen eintragen“ und der Hinweis nennt nur ihn.
+    const epic = World();
+
+    epic.store.get(2)!.players.push(Entry(LEA, "player", { peaks: FULL_PEAKS }));
+    Member(epic, LEA);
+
+    const epicFlow = Enrolling(epic, owner(), LEA);
+
+    await epicFlow.start();
+    await epicFlow.press(epicFlow.view().selects[0].id, ["1"]);
+    await epicFlow.press(epicFlow.view().selects[0].id, ["player"]);
+    check("Nur Epic fehlt: Hinweis „für den Epic-Namen“ (nicht für Peaks)", epicFlow.view().text.includes("eine DM für den Epic-Namen.") || epicFlow.view().text.includes("sofort offiziell"), epicFlow.view().text);
+
+    // F7: DMs gesperrt - ohne den Satz „hat eine DM bekommen“.
+    const shut = World();
+
+    shut.closed.add(KAI);
+    Member(shut, KAI);
+
+    const shutFlow = Enrolling(shut, owner(), KAI);
+
+    await shutFlow.start();
+    await shutFlow.press(shutFlow.view().selects[0].id, ["1"]);
+    await shutFlow.press(shutFlow.view().selects[0].id, ["player"]);
+    await shutFlow.press(shutFlow.id("ok"));
+    check("F7 DM gesperrt: gelbe Karte ohne „hat eine DM bekommen“, dafür Hinweis auf das Dashboard, Eintrag steht", !shutFlow.view().text.includes("hat eine DM bekommen") && shutFlow.view().text.includes("Die DM ging nicht raus. Die Peaks lassen sich im Dashboard beim Spieler eintragen.") && shut.store.get(1)!.players.some((player) => player.discordId === KAI && player.pending), shutFlow.view().text);
+
+    // F3: schon im Team - nur „Anderes Team wählen“.
+    const known = World({ players: [Entry(KAI, "coach")] });
+    Member(known, KAI);
+
+    const knownFlow = Enrolling(known, owner(), KAI);
+
+    await knownFlow.start();
+    await knownFlow.press(knownFlow.view().selects[0].id, ["1"]);
+    check("F3 Schon im Team: gelb, „ist schon **Coach** bei **RLN Phoenix**“, nur „Anderes Team wählen“", knownFlow.view().text.includes("⚠ Schon im Team") && knownFlow.view().text.includes(`<@${KAI}> ist schon **Coach** bei **RLN Phoenix**.`) && knownFlow.view().buttons.map((button) => button.label).join() === "Anderes Team wählen" && knownFlow.view().selects.length === 0, JSON.stringify(knownFlow.view()));
+    await knownFlow.press(knownFlow.id("toteam"));
+    check("F3: „Anderes Team wählen“ führt zur Team-Auswahl zurück", knownFlow.view().selects[0]?.placeholder === "Team wählen");
+
+    // F2: Kader voll - Beschreibung im Menü, Karte mit „Anderes Team wählen“.
+    const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub")) });
+    Member(full, KAI);
+
+    const fullFlow = Enrolling(full, owner(), KAI);
+
+    await fullFlow.start();
+    check("Team-Menü: volles Team „Kader voll (12/12)“", fullFlow.view().selects[0].options[0].description === "Kader voll (12/12)", JSON.stringify(fullFlow.view().selects[0].options));
+    await fullFlow.press(fullFlow.view().selects[0].id, ["1"]);
+    check("F2 Kader voll: Satz mit Zahl und Hinweis auf die Einstellungen, „Anderes Team wählen“, nichts gespeichert", fullFlow.view().text.includes("Das Team **RLN Phoenix** ist voll (12/12). Wähl ein anderes Team oder erhöhe die Grenze in den Einstellungen.") && fullFlow.view().buttons.map((button) => button.label).join() === "Anderes Team wählen" && full.store.get(1)!.players.length === 12, fullFlow.view().text);
+
+    // Mehr als 25 Teams: zwei Menüs mit den Platzhaltern „Teams 1 – 25“ und „Teams 26 – 40“.
+    const many = World();
+
+    for (let id = 3; id <= 40; id++) many.store.set(id, { ...structuredClone(many.store.get(2)!), id, name: `Team ${id}`, roleId: ROLE_B });
+    Member(many, KAI);
+
+    const manyFlow = Enrolling(many, owner(), KAI);
+
+    await manyFlow.start();
+    check("40 Teams: zwei Menüs „Teams 1 – 25“ und „Teams 26 – 40“ (höchstens 25 Einträge je Menü)", manyFlow.view().selects.map((select) => `${select.placeholder}:${select.options.length}`).join() === "Teams 1 – 25:25,Teams 26 – 40:15", JSON.stringify(manyFlow.view().selects.map((select) => select.placeholder)));
+    await manyFlow.press(manyFlow.view().selects[1].id, ["30"]);
+    check("40 Teams: Wahl im zweiten Menü führt zur Rolle des richtigen Teams", manyFlow.view().text.includes("Team 30"), manyFlow.view().text);
+
+    // Captain-Grenze, F1 und die Schalter.
+    const lead = World({ players: [Entry(CAPTAIN, "captain")] });
+    Member(lead, KAI);
+
+    const leadFlow = Enrolling(lead, Actor(CAPTAIN), KAI);
+
+    await leadFlow.start();
+    check("Captain: sieht nur das eigene Team", leadFlow.view().selects[0]?.options.map((option) => option.value).join() === "1", JSON.stringify(leadFlow.view().selects));
+    await leadFlow.press(leadFlow.view().selects[0].id, ["1"]);
+    check("Captain: nur Stamm, Ersatz, Trial, Coach im Rollenmenü", leadFlow.view().selects[0].options.map((option) => option.value).join() === "player,sub,trial,coach", JSON.stringify(leadFlow.view().selects[0].options));
+    await leadFlow.press(leadFlow.view().selects[0].id, ["manager"]);
+    check("Captain wählt (gefälscht) Manager: „Du kannst nur ins eigene Team eintragen …“, nichts gespeichert", leadFlow.view().text.includes("Du kannst nur ins eigene Team eintragen und nur als Stamm, Ersatz, Trial oder Coach.") && lead.store.get(1)!.players.length === 1, leadFlow.view().text);
+
+    const nobody = World();
+    Member(nobody, KAI);
+
+    const nobodyFlow = Enrolling(nobody, Actor("400000000000000052"), KAI);
+
+    await nobodyFlow.start();
+    check("F1 Keine Rechte: Satz, keine Auswahl, nichts passiert", nobodyFlow.view().text.includes("Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.") && nobodyFlow.view().selects.length === 0 && !nobodyFlow.service.Has(GUILD, "400000000000000052", KAI), nobodyFlow.view().text);
+
+    // Rollenhierarchie (Chef-Entscheidung): Das Server-Team bekommt nur Teams angeboten, deren Rolle es vergeben dürfte.
+    const NO_HIERARCHY = "Du brauchst „Rollen verwalten“ und eine Rolle über der Team-Rolle.";
+    const rank = World();
+    Member(rank, KAI);
+
+    const noManage = Enrolling(rank, Actor("400000000000000053", { manage: true, manageRoles: false }), KAI);
+
+    await noManage.start();
+    check("Server-Team ohne „Rollen verwalten“: Satz zur Hierarchie statt Menü, nichts passiert", noManage.view().text.includes(NO_HIERARCHY) && noManage.view().selects.length === 0 && !noManage.service.Has(GUILD, "400000000000000053", KAI), noManage.view().text);
+
+    const lowRole = Enrolling(rank, Actor("400000000000000054", { manage: true, below: false }), KAI);
+
+    await lowRole.start();
+    check("Server-Team ohne Rolle über den Team-Rollen: derselbe Satz", lowRole.view().text.includes(NO_HIERARCHY) && lowRole.view().selects.length === 0, lowRole.view().text);
+
+    const partial = Actor("400000000000000055", { manage: true });
+    const roleA = (partial.guild.roles.cache as unknown as Map<string, { comparePositionTo: () => number }>).get(ROLE_A)!;
+
+    roleA.comparePositionTo = () => 1;
+
+    const mixed = Enrolling(rank, partial, KAI);
+
+    await mixed.start();
+    check("Nur ein Team liegt über der Rolle: das Menü bietet nur das andere an", mixed.view().selects[0]?.options.map((option) => option.value).join() === "2", JSON.stringify(mixed.view().selects));
+    check("ListForMenu: das gesperrte Team trägt blocked (nur mit withBlocked), der Zähler im Menü zählt nur Freie", (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial, true)).map((team) => `${team.id}:${team.blocked}`).join() === "1:true,2:false" && (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial)).map((team) => team.id).join() === "2");
+
+    // Die Führung des Teams wird nicht an der Hierarchie gemessen (sie trägt in die eigene Team-Rolle ein).
+    const leadRank = World({ players: [Entry(CAPTAIN, "captain")] });
+    const leadActor = Actor(CAPTAIN, { below: false });
+
+    check("Führung des Teams: nie blockiert", (await leadRank.team.ListForMenu(leadRank.guild as unknown as Guild, leadActor)).map((team) => team.id).join() === "1");
+
+    const off = World({ join: false });
+    Member(off, KAI);
+
+    const offFlow = Enrolling(off, owner(), KAI);
+
+    await offFlow.start();
+    check("Schalter „Austragen bei Rollenentzug“ aus: die Auswahl erscheint trotzdem", offFlow.view().selects.length === 1 && offFlow.view().text.includes("Ins Team eintragen"), offFlow.view().text);
+
+    const modOff = World();
+    Member(modOff, KAI);
+    (modOff.client as unknown as { settings: { Of: () => Promise<{ modules: string[] }> } }).settings.Of = async () => ({ modules: [] });
+
+    const modOffFlow = Enrolling(modOff, owner(), KAI);
+
+    await modOffFlow.start();
+    check("Modul Teams aus: Hinweis statt Auswahl", modOffFlow.view().text.includes("Das Modul Teams ist auf diesem Server aus.") && modOffFlow.view().selects.length === 0, modOffFlow.view().text);
+
+    // Ziel von einem anderen Server: wird nie eingetragen (target kommt aus guild.members des Servers der Interaktion).
+    const foreign = World();
+    const stranger = Member(foreign, KAI);
+
+    (stranger as unknown as { guild: unknown }).guild = { id: "999999999999999999" };
+
+    const foreignResult = await foreign.team.AddByStaff(foreign.guild as unknown as Guild, owner(), stranger as unknown as GuildMember, 1, "player");
+
+    check("Ziel aus einem anderen Server: Fehler, nichts gespeichert, keine DM", !foreignResult.ok && foreign.store.get(1)!.players.length === 1 && foreign.sent.length === 0, JSON.stringify(foreignResult));
+
+    // F4: keine Teams.
+    const none = World();
+
+    none.store.clear();
+    Member(none, KAI);
+
+    const noneFlow = Enrolling(none, owner(), KAI);
+
+    await noneFlow.start();
+    check("F4 Keine Teams: „Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an.“", noneFlow.view().text.includes("Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an."), noneFlow.view().text);
+
+    // F8 Bot, F9 Ziel weg.
+    const botWorld = World();
+    const botFlow = Enrolling(botWorld, owner(), BOT, { bot: true });
+
+    await botFlow.start();
+    check("F8 Bot: „Bots lassen sich nicht in ein Team eintragen.“", botFlow.view().text.includes("Bots lassen sich nicht in ein Team eintragen.") && botFlow.view().selects.length === 0, botFlow.view().text);
+
+    const gone = World();
+    const goneFlow = Enrolling(gone, owner(), KAI);
+
+    await goneFlow.start();
+    check("F9 Ziel nicht mehr auf dem Server: „Die Person ist nicht mehr auf dem Server.“", goneFlow.view().text.includes("Die Person ist nicht mehr auf dem Server."), goneFlow.view().text);
+
+    const leaves = World();
+    Member(leaves, KAI);
+
+    const leavesFlow = Enrolling(leaves, owner(), KAI);
+
+    await leavesFlow.start();
+    await leavesFlow.press(leavesFlow.view().selects[0].id, ["1"]);
+    await leavesFlow.press(leavesFlow.view().selects[0].id, ["player"]);
+
+    const okId = leavesFlow.id("ok");
+
+    leaves.members.delete(KAI);
+    await leavesFlow.press(okId);
+    check("F9 mittendrin: Ziel geht vor dem Eintragen, nichts gespeichert", leavesFlow.view().text.includes("Die Person ist nicht mehr auf dem Server.") && leaves.store.get(1)!.players.length === 1, leavesFlow.view().text);
+
+    // F5: der Bot darf die Rolle nicht vergeben.
+    const blocked = World();
+    Member(blocked, KAI);
+    (blocked.guild.members.me as unknown as { permissions: { has: () => boolean } }).permissions.has = () => false;
+
+    const blockedFlow = Enrolling(blocked, owner(), KAI);
+
+    await blockedFlow.start();
+    await blockedFlow.press(blockedFlow.view().selects[0].id, ["1"]);
+    await blockedFlow.press(blockedFlow.view().selects[0].id, ["player"]);
+    await blockedFlow.press(blockedFlow.id("ok"));
+    check("F5 Bot darf die Rolle nicht vergeben: „Mir fehlen Rechte …“, Person nicht eingetragen", blockedFlow.view().text.includes("Mir fehlen Rechte für die Rolle") && blockedFlow.view().text.includes("Sag bitte einem Admin Bescheid. Die Person ist nicht eingetragen.") && blocked.store.get(1)!.players.length === 1, blockedFlow.view().text);
+
+    // F11 fremde Bedienung, F6 Ablauf und Ersatz.
+    const own = World();
+    Member(own, KAI);
+
+    const ownFlow = Enrolling(own, owner(), KAI);
+
+    await ownFlow.start();
+
+    const before = ownFlow.view().text;
+    const pickId = ownFlow.view().selects[0].id;
+
+    await ownFlow.press(pickId, ["1"], "400000000000000099");
+    check("F11 Fremde Bedienung: eigene Nachricht „Das ist nicht deine Auswahl.“, die Karte des Auslösenden bleibt", Text(ownFlow.state.replies[0] ?? {}) === "Das ist nicht deine Auswahl." && ownFlow.view().text === before && ownFlow.service.Has(GUILD, OWNER, KAI));
+
+    const again = Enrolling(own, owner(), KAI, { service: ownFlow.service });
+
+    await again.start();
+    await ownFlow.press(pickId, ["1"]);
+    check("Neue Auswahl ersetzt die alte: die alte Karte ist „Abgelaufen“, ohne Menü und Knopf", ownFlow.view().text.includes("⌛ Abgelaufen") && ownFlow.view().text.includes("Die Auswahl ist abgelaufen. Starte „Ins Team eintragen“ noch einmal.") && ownFlow.view().selects.length === 0 && ownFlow.view().buttons.length === 0, ownFlow.view().text);
+
+    // Ablauf nach 5 Minuten ohne Klick.
+    const session = (again.service as unknown as { sessions: Map<string, never> }).sessions.get(`${GUILD}:${OWNER}:${KAI}`)!;
+
+    await (again.service as unknown as { Expire: (session: unknown) => Promise<void> }).Expire(session);
+    check("F6 Ablauf nach 5 Minuten: die Karte wird „Abgelaufen“, Sitzung weg", again.view().text.includes("⌛ Abgelaufen") && again.view().buttons.length === 0 && again.view().selects.length === 0 && !again.service.Has(GUILD, OWNER, KAI));
+    await again.press(pickId, ["1"]);
+    check("F6 alter Klick nach Ablauf: „Abgelaufen“ statt Fehler", again.view().text.includes("⌛ Abgelaufen") && again.errors.length === 0);
+
+    // Abbrechen.
+    const stop = Enrolling(own, owner(), KAI);
+
+    await stop.start();
+    await stop.press(stop.id("cancel"));
+    check("Abbrechen: „Abgebrochen“, Sitzung weg, nichts gespeichert", stop.view().text.includes("Abgebrochen") && !stop.service.Has(GUILD, OWNER, KAI) && own.store.get(1)!.players.length === 1);
+
+    // Doppelte Auslösung: zwei „Eintragen“-Klicks gleichzeitig tragen einmal ein, die Karte bleibt „Eingetragen“.
+    const twice = World();
+    Member(twice, KAI);
+
+    const twiceFlow = Enrolling(twice, owner(), KAI);
+
+    await twiceFlow.start();
+    await twiceFlow.press(twiceFlow.view().selects[0].id, ["1"]);
+    await twiceFlow.press(twiceFlow.view().selects[0].id, ["player"]);
+
+    const submit = twiceFlow.id("ok");
+
+    await Promise.all([twiceFlow.press(submit), twiceFlow.press(submit)]);
+    check("Doppelter Klick auf „Eintragen“: ein Eintrag, genau eine DM, Karte bleibt „Eingetragen“", twice.store.get(1)!.players.filter((player) => player.discordId === KAI).length === 1 && dmsTo(twice, KAI).length === 1 && twiceFlow.view().text.includes("⏳ Eingetragen") && !twiceFlow.state.history.some((text) => text.includes("Schon im Team")), twiceFlow.view().text);
+
+    // Fehler im Dienst: Antwort „Da ging etwas schief“, Sitzung zu, Fehler gemeldet.
+    const broken = World();
+    Member(broken, KAI);
+
+    const brokenFlow = Enrolling(broken, owner(), KAI);
+
+    await brokenFlow.start();
+    await brokenFlow.press(brokenFlow.view().selects[0].id, ["1"]);
+    await brokenFlow.press(brokenFlow.view().selects[0].id, ["player"]);
+    broken.team.AddByStaff = async () => {
+        throw new Error("kaputt");
+    };
+    await brokenFlow.press(brokenFlow.id("ok"));
+    check("F10 Fehler beim Eintragen: „Da ging etwas schief. Versuch es gleich nochmal.“, gemeldet, Sitzung zu", brokenFlow.view().text.includes("Da ging etwas schief. Versuch es gleich nochmal.") && brokenFlow.errors.length === 1 && !brokenFlow.service.Has(GUILD, OWNER, KAI), brokenFlow.view().text);
+
+    // Alle Karten: keine Pings, ephemer wird von Discord übernommen; Mentions auf der Bestätigung sind Anzeige.
+    check("Karten pingen nicht", step3.text.length > 0 && (flow.state.payload as AnyMessage).allowedMentions?.parse?.length === 0);
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -1648,6 +2289,8 @@ async function main(): Promise<void> {
     checkSafeText();
     checkEpicPure();
     await checkJoin();
+    await checkRights();
+    await checkRoleFailure();
     await checkLeave();
     await checkSync();
     await checkFlow();
@@ -1664,6 +2307,7 @@ async function main(): Promise<void> {
     await checkTraceLog();
     await checkListeners();
     await checkEpic();
+    await checkEnroll();
 
     console.log(failures === 0 ? "\n✅ Alle Prüfungen bestanden.\n" : `\n❌ ${failures} Prüfung(en) fehlgeschlagen.\n`);
 

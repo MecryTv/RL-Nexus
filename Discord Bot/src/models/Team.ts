@@ -293,7 +293,8 @@ export default class Team extends Model<ITeamRow> {
      */
     async SyncMembers(id: number, players: ITeamPlayer[]): Promise<void> {
         const map: Record<string, TeamRole> = { captain: "captain", cocaptain: "captain", player: "player", sub: "substitute", trial: "substitute", coach: "coach", manager: "coach" };
-        const wanted = players.filter((player) => player.discordId);
+        // J-0075: Ausstehende sind noch keine Mitglieder.
+        const wanted = players.filter((player) => player.discordId && !player.pending);
 
         await this.db.Write(`DELETE FROM \`${TABLES.members}\` WHERE team_id = ?`, [id]);
 

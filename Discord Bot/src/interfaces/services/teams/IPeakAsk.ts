@@ -37,7 +37,7 @@ export interface IPeakParsed {
 
 /** Schalter und Kanal für Team-Rolle → Kader. */
 export interface ITeamJoinSettings {
-    /** „Team-Rolle trägt in den Kader ein“. Standard: aus. */
+    /** J-0075: „Austragen bei Rollenentzug“ (vorher „Team-Rolle trägt in den Kader ein“). Das Kontextmenü hängt NICHT daran, nur am Modul Teams. Standard: aus. */
     enabled: boolean;
     /** „Kanal für Willkommenskarten“: gilt, wenn ein Team keinen eigenen Textkanal hat. */
     channelId: string | null;

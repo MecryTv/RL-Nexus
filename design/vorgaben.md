@@ -770,3 +770,228 @@ Discord meldet sie mit 50007 und 50278 (Menge `DM_CLOSED` in `ApplyFlow.ts`). Di
 4. Der Wertebereich 1–3000 ist vorgegeben. Spieler mit Peak über 3000 können sich nicht eintragen. Prüfen, ob das gewollt ist.
 5. Die Erinnerung nach 3 Tagen ist ein Vorschlag, angelehnt an „seit 3 Tagen nicht reagiert“ in `CaptainDm`.
 6. Das Fehlerlimit (5 Versuche in 10 Minuten) und die Bündelung (eine DM je 10 Minuten) sind Vorschläge ohne Vorbild im Code.
+
+---
+---
+
+# Design-Vorgaben J-0075: Discord-Interaktionen und „Ins Team eintragen“
+
+Gegenstand: `Discord Bot/src/builder/` und das neue User-Kontextmenü „Ins Team eintragen“.
+Dieses Dokument ändert keinen Code. Es hängt hinter den Vorgaben der früheren Aufträge; die Teile oben (Dashboard, Peak-DM K1–K14) bleiben gültig.
+
+Herkunft: gelesen wurden `ComponentV2Builder.ts`, `TeamMoveView.ts`, `PeakAskView.ts`, `NoAccessCard.ts`, `commands/moderation/SaveEvidence.ts` (einziges Kontextmenü-Vorbild), `constants/Teams.ts`, `constants/PeakAsk.ts`, `TeamService.ts` (`JoinByRole`). `constants/Colors.ts` enthält nur ANSI-Konsolenfarben und ist für Discord-Nachrichten nicht gemeint. Die Skill-Datenbank von ui-ux-pro-max zielt auf Web und Apps; übernommen wurden nur die allgemeinen Regeln (Kontrast, Zustand nie nur per Farbe, Rückmeldung bei Aktionen, vorhersehbares „Zurück“, Fehler mit Ausweg). Kein neuer Stil.
+
+## A. Grundsätze für Discord-Nachrichten im Bot
+
+1. **Components V2 ist der Standard.** Der Bot baut Nachrichten mit `ComponentV2Builder` (ein `ContainerBuilder` mit Farbstreifen). Neue Abläufe nutzen ihn; klassische Embeds nur, wo es sie schon gibt. Bei V2 gilt: kein `content`, kein `embeds`, Flag `IsComponentsV2`. Grenzen des Builders: 40 Komponenten, 4000 Zeichen Text, 25 Optionen je Menü, 5 Knöpfe je Zeile.
+2. **Aufbau einer Karte** (von oben nach unten): Überschrift (`heading(…, 3)` bei Abläufen, `title` bei DMs) → Text → optional `separator()` → Menüs → Knopfzeile → `subtext` (Fußzeile, `-# …`). Pro Karte höchstens eine Knopfzeile mit Hauptaktionen.
+3. **Ephemer** sind alle Antworten, die nur der Auslösende sehen soll: Abläufe für Staff, Fehler, Hinweise. Erste Antwort `deferReply({ flags: Ephemeral })`, weil die Datenbankabfrage länger als 3 Sekunden dauern kann (wie `SaveEvidence`). Bearbeiten (`editReply`, `interaction.update`) übernimmt die Ephemeral-Eigenschaft; das Flag nicht noch einmal mitgeben (`TryoutService` entfernt es mit `& ~Ephemeral`).
+4. **Erwähnungen:** immer `allowedMentions: { parse: [] }`. Personen werden in der Karte erwähnt (`<@id>`), aber nie gepingt. Fremder Text (Team- und Anzeigenamen) läuft durch `Name()` aus `TeamMoveView` bzw. `SafeText`.
+5. **Texte:** deutsch, Du-Form, kurz, Satz endet mit Punkt, keine Ausrufezeichen. Zeitangaben als Discord-Zeitstempel (`<t:…:R>`).
+6. **Knopfnamen sind Verben:** „Eintragen“, „Zurück“, „Abbrechen“. Keine Emojis in Knöpfen und Menü-Einträgen dieses Ablaufs; Emojis nur als eine Marke vorn in der Überschrift (siehe C).
+7. **Zustand nie nur durch Farbe:** jede Farbe hat ein Wort in der Überschrift (Tabelle C).
+8. **Alte Nachrichten dürfen nichts anrichten:** jede `customId` trägt die Anfrage mit (Nutzer-ID und Zielperson, Muster `MoveId` in `TeamMoveView`). Nur der Auslösende darf bedienen; jeder andere bekommt einen kurzen ephemeren Hinweis „Das ist nicht deine Auswahl.“ in Grau.
+
+## B. Bausteine
+
+### B1. Knöpfe
+
+| Zweck | Stil (`tone`) | Beschriftung |
+|---|---|---|
+| Weiter / Hauptaktion | `primary` (Blau), bei endgültiger Aktion `success` (Grün) | „Eintragen“ |
+| Zurück | `secondary` | „Zurück“ |
+| Abbrechen | `secondary` (nicht `danger`, es geht nichts kaputt) | „Abbrechen“ |
+| Zerstörend | `danger` | nur für Löschen, in diesem Ablauf nicht vorhanden |
+
+- Reihenfolge links → rechts: **Zurück, Abbrechen, Hauptaktion**. Die Hauptaktion steht ganz rechts. Zurück und Abbrechen sind in jedem Schritt erreichbar, außer „Zurück“ in Schritt 1.
+- Beschriftung höchstens 80 Zeichen, besser unter 20. Nicht verfügbare Knöpfe `disabled`, mit Grund im Text darüber.
+- Nach einem Klick wird die Karte per `interaction.update` ersetzt (Rückmeldung sofort). Nach dem Abschluss tragen Karten **keine** Knöpfe mehr.
+
+### B2. Auswahlmenüs
+
+- Platzhalter nennt die Aufgabe („Team wählen“). Bei mehreren Menüs nennt er die Spanne, wie `MoveMenus`: „Teams 1 – 25“, „Teams 26 – 40“.
+- Mehr als 25 Einträge: auf mehrere Menüs verteilen, nach Reihenfolge der Übersicht (`MAX_MENU_TEAMS` = 25, `MAX_TEAMS` = 40, also höchstens zwei Menüs). Menü ist je eine Zeile; zwei Menüs, eine Knopfzeile: 2 × 2 + 1 + Text bleibt weit unter 40 Komponenten.
+- Eintrag: `label` = Teamname (auf 100 Zeichen gekürzt, leer → „Team <id>“), `value` = Team-ID als Text, `description` = „Kürzel · x/max Spieler“ (kurz, 100 Zeichen). Das zeigt voll belegte Kader schon in der Auswahl.
+- `minValues`/`maxValues` je 1. Ein ausgewählter Eintrag wird beim erneuten Zeigen mit `default: true` markiert (nötig bei „Zurück“).
+- Kein Pflicht-Emoji im Eintrag.
+
+### B3. Embeds
+
+Neue Abläufe bekommen keine Embeds. Wo Embeds vorkommen (Moderation, Dashboard-Vorschau), gilt: Farbleiste nach Tabelle C, Titel ≤ 256, Beschreibung ≤ 4096, keine Felder für Fließtext.
+
+### B4. Farben (Streifen der Karte)
+
+Der Bot nutzt keine einheitliche Tabelle, sondern lokale Konstanten je View. Für neue Abläufe gilt dieser Satz (Werte stammen aus `TeamMoveView` und `PeakAskView`; `constants/Colors.ts` ist ANSI und tabu):
+
+| Bedeutung | Hex | Vorbild |
+|---|---|---|
+| Ablauf läuft / Auswahl (Hausfarbe) | `#ff1e2d` | `RED` in `TeamMoveView` (Frage, Menü) |
+| Info / Zusammenfassung | `#00afff` | `BLUE` in `TeamMoveView`, Standard-Akzent der Übersicht |
+| Erfolg | `#23a55a` | `GREEN` in `TeamMoveView` |
+| Warnung, Hinweis, „ausstehend“ | `#f0b232` | `YELLOW` in `TeamMoveView` |
+| Fehler, Verweigerung | `#ff1e2d` mit Überschrift „✖“ | `RED` |
+| Erledigt, abgelaufen, Neutral | `#80848e` | `GREY` |
+
+Hinweis: `PeakAskView` nutzt andere Töne (`0x5865f2`, `0x57f287`, `0xfee75c`). Das ist ein bestehender Bruch zwischen DM-Stil und Team-Move-Stil. **Für „Ins Team eintragen“ gilt die Team-Move-Palette**, weil der Ablauf wie Team Move am Server und für Staff läuft. Angleichen der DMs ist nicht Teil dieses Auftrags.
+
+## C. Überschriften und Marken
+
+Ein Zeichen vorn, dann ein Wort. Gleiche Marken wie `TeamMoveView`:
+
+| Zustand | Überschrift | Farbe |
+|---|---|---|
+| Schritt 1 | „Ins Team eintragen“ | Rot |
+| Schritt 2 | „Rolle wählen“ | Rot |
+| Bestätigung | „Eintragen bestätigen“ | Blau |
+| Erfolg sofort | „✅ Eingetragen“ | Grün |
+| Erfolg, wartet auf Peaks | „⏳ Eingetragen, Peaks fehlen“ | Gelb |
+| Fehler / nicht möglich | „⚠ Eintragen nicht möglich“ | Rot |
+| Abgebrochen / abgelaufen | „⌛ Abgelaufen“ bzw. „Abgebrochen“ | Grau |
+
+## D. Ablauf „Ins Team eintragen“
+
+Befehl: User-Kontextmenü (`ApplicationCommandType.User`, `ContextMenuCommandBuilder`, Kontext nur Server), Rechtsklick auf ein Mitglied → Apps → „Ins Team eintragen“. Aufbau wie `SaveEvidence`: erst `deferReply({ flags: Ephemeral })`, dann Server prüfen, dann Rechte, dann Daten holen. Alle Antworten sind ephemer; der Auslösende ist der einzige Betrachter. Zusätzlich beim Anlegen des Befehls den Menüeintrag für Nicht-Staff unsichtbar halten (`setDefaultMemberPermissions`); die Prüfung im Ablauf bleibt trotzdem Pflicht, weil Server die Sichtbarkeit ändern können. Welches Recht Staff bedeutet, ist offen (siehe H).
+
+Sitzung: eine Auswahl-Karte lebt 5 Minuten ohne Klick (`idle`). Zeitstempel in der Fußzeile: „Läuft ab <t:…:R>“. Pro Staff-Mitglied und Zielperson höchstens eine offene Sitzung; eine neue ersetzt die alte.
+
+### D1. Schritt 1: Team wählen
+
+```
+┃ (rot)
+┃ ## Ins Team eintragen
+┃ Person: <@Ziel> · Anzeigename
+┃ Wähl das Team, in das die Person soll.
+┃ [Menü: Team wählen]            ← bei ≤ 25 Teams
+┃ [Menü: Teams 1 – 25]           ← bei > 25 Teams
+┃ [Menü: Teams 26 – 40]
+┃ [Abbrechen]
+┃ -# Läuft ab <t:…:R>
+```
+
+- Die Zielperson steht **in der ersten Zeile unter der Überschrift** und bleibt in allen Schritten sichtbar. Wenn die Person Avatar-Daten hat, optional `section` mit `thumbnail` (Avatar) statt reinem Text; das spart eine Zeile, kostet 3 Komponenten.
+- Sortierung der Teams: wie in der Übersicht (Gruppen, dann Reihenfolge). Teams ohne Team-Rolle oder ohne freien Platz bleiben in der Liste, damit Staff sieht, warum sie fehlen. Voll belegte Teams zeigen in `description` „Kader voll (12/12)“ und führen beim Wählen zum Fehler F2.
+- Kein Zurück (erster Schritt), nur „Abbrechen“.
+
+### D2. Schritt 2: Rolle wählen
+
+Sieben Rollen in der Reihenfolge des Dashboards (`ROLE_ORDER` ist die Anzeigereihenfolge im Kader; hier die gewünschte Auswahl-Reihenfolge nach Häufigkeit):
+
+| Eintrag (`label`) | `value` | Hinweis (`description`) |
+|---|---|---|
+| Stamm | `player` | Spielt fest mit, zählt in die Team-MMR. |
+| Ersatz | `sub` | Springt ein, zählt in die Team-MMR. |
+| Trial | `trial` | Spielt auf Probe mit, zählt noch nicht in die Team-MMR. |
+| Captain | `captain` | Führt das Team, zählt in die Team-MMR. |
+| Co-Captain | `cocaptain` | Vertritt den Captain, zählt in die Team-MMR. |
+| Coach | `coach` | Betreut das Team, spielt nicht mit. |
+| Manager | `manager` | Organisiert das Team, spielt nicht mit. |
+
+Quelle der Wahrheit: `ROLE_LABELS`, `COUNTING_ROLES` (Trial zählt nicht), `PLAYING_ROLES` (Coach, Manager spielen nicht). Die Hinweise folgen diesen Konstanten; ändert sich dort etwas, ändern sich die Hinweise mit. Texte kommen aus **einer** Tabelle im Code, nicht doppelt.
+
+```
+┃ (rot)
+┃ ## Rolle wählen
+┃ Person: <@Ziel> → Team **<Teamname>**
+┃ [Menü: Rolle wählen]  (Hinweis je Eintrag in der Beschreibung)
+┃ [Zurück] [Abbrechen]
+┃ -# Läuft ab <t:…:R>
+```
+
+- „Zurück“ zeigt Schritt 1 mit der bisherigen Teamwahl markiert (`default`).
+- Gewählte Rolle führt sofort zur Bestätigung (kein eigener Weiter-Knopf; ein Klick weniger, die Bestätigung fängt Fehlklicks ab).
+- Rollen, die im Team schon doppelt wären (z. B. zweiter Captain): in der Beschreibung „Im Team gibt es schon einen Captain.“ ergänzen; Wahl bleibt erlaubt, weil Staff es überschreiben darf. Offen, ob das gewollt ist (siehe H).
+
+### D3. Bestätigung
+
+```
+┃ (blau)
+┃ ## Eintragen bestätigen
+┃ **Person**   <@Ziel>
+┃ **Team**     <Teamname>
+┃ **Rolle**    <Rolle>
+┃ **Kader**    <x>/<max> Spieler → danach <x+1>/<max>
+┃ ───────────────
+┃ <Hinweis, siehe unten>
+┃ [Zurück] [Abbrechen] [Eintragen]
+┃ -# Läuft ab <t:…:R>
+```
+
+- „Kader x/max“ zählt Mitglieder mit **spielender** Rolle? Offen (H). Vorgabe: dieselbe Zahl, die auch `JoinByRole` prüft (`team.players.length >= max`, `max = ModuleValue("teams","maxPlayers",guildId)`), also alle Einträge inklusive Coach und Manager. Eine Zeile „davon spielend“ nur, wenn der Chef es verlangt.
+- „Zurück“ führt zu Schritt 2 mit der Rolle markiert.
+- Zwei Hinweisvarianten, abhängig davon, was der Person noch fehlt (Epic-Name, Peaks für die gebrauchten Modi, siehe `AskDm`):
+
+  - **Es fehlt etwas** (Farbe Blau, Zeile in Gelb-Ton nicht nötig): „Die Person bekommt eine DM für Peaks und Epic-Namen. Die Team-Rolle folgt nach dem Eintragen.“
+  - **Es fehlt nichts**: „Die Person ist sofort offiziell im Team.“
+
+  Der Hinweis nennt nur, was zutrifft; steht nur der Epic-Name aus, heißt es „…eine DM für den Epic-Namen…“, steht nur ein Peak aus „…für Peaks…“. Nie eine DM versprechen, die der Bot nicht schickt (Spieler mit gesperrten DMs: siehe F7).
+- „Eintragen“ ist grün (`success`) und deaktiviert, solange eine Prüfung (Kader voll, schon im Team) fehlschlägt.
+
+### D4. Ergebnis
+
+- **Sofort offiziell:** Grün, „✅ Eingetragen“, Text „<@Ziel> ist jetzt **<Rolle>** im Team **<Team>**.“, Fußzeile Server. Keine Knöpfe.
+- **Ausstehend:** Gelb, „⏳ Eingetragen, Peaks fehlen“, Text „<@Ziel> steht als **<Rolle>** im Kader von **<Team>**. Die Peaks fehlen noch. Die Person hat eine DM bekommen; die Team-Rolle folgt nach dem Eintragen.“ Wenn die DM nicht ankam (gesperrt): zusätzliche Zeile „Die DM ging nicht raus. Die Peaks lassen sich im Dashboard beim Spieler eintragen.“ (Wortlaut wie `ClosedNote`.)
+- Erfolgsmeldungen enthalten **kein** neues Menü. Wer weitere Personen eintragen will, startet das Kontextmenü neu.
+
+## E. Status „ausstehend“ (Dashboard und Übersicht)
+
+Ein Eintrag im Kader hat drei Zustände. Die Kennung hängt am Spieler, nicht am Team.
+
+| Status | Bedeutung | Chip-Text | Farbe |
+|---|---|---|---|
+| Offiziell | Eingetragen, alles vollständig, Team-Rolle da | „Offiziell“ | Grün (`--live`) |
+| Ausstehend | Eingetragen, wartet auf Peaks und/oder Epic-Namen; Team-Rolle folgt | „Ausstehend“ | Gelb (`--warn`) |
+| Unbekannt | Rolle ohne Eintrag (Rolle manuell vergeben, Kader voll) | „Nicht eingetragen“ | Grau |
+
+- Chip-Aufbau wie `.pill` im Dashboard (Text immer dabei, Rahmen 28–42 %, Fläche 7–12 %), Symbol Sanduhr/Uhr aus dem Sprite, kein Emoji im Dashboard.
+- Wo er steht: in der Spielerzeile der Teamkarte im Dashboard, im Kader-Dialog und als Zähler in der Teamzeile („3 ausstehend“). In der Discord-Übersicht (Hub/Karte) nur dann, wenn die Spielerzeile das schon zeigt: dahinter „⏳“, Text „ausstehend“ in der Legende. Ausstehende Personen zählen **nicht** in die Team-MMR, solange Peaks fehlen (Rechenregeln wie bei Trial; Entscheidung beim Chef, siehe H).
+- Beschriftung `Ausstehend` nur für diesen Zustand; „Trial“ ist eine Rolle und nie ein Status.
+- Technisch: gebraucht wird ein Merker am Eintrag (z. B. ein weiterer Wert neben `via: "role"`). Das ist ein Vorschlag, nicht geprüft; die Schnittstelle zwischen Bot und Admin-Dashboard muss beidseitig angepasst werden.
+
+## F. Fehler- und Grenzzustände
+
+Alle Fälle sind ephemer. Eine Karte, ein Satz Ursache, ein Satz Ausweg, wo es einen gibt. Farbe und Überschrift nach Tabelle C.
+
+| # | Fall | Karte | Text | Knöpfe |
+|---|---|---|---|---|
+| F1 | **Keine Rechte** (Auslösender ist kein Staff) | Rot, „⚠ Eintragen nicht möglich“ | „Das dürfen nur Teammitglieder mit Rechten dafür.“ | keine |
+| F2 | **Kader voll** | Rot | „Das Team **<Team>** ist voll (<max>/<max>). Wähl ein anderes Team oder erhöhe die Grenze in den Einstellungen.“ | „Anderes Team wählen“ (zurück zu Schritt 1) |
+| F3 | **Schon im Team** | Gelb, „⚠ Schon im Team“ | „<@Ziel> ist schon **<Rolle>** bei **<Team>**.“ | „Rolle ändern“ nur, wenn es das gibt; sonst „Anderes Team wählen“ |
+| F4 | **Keine Teams** | Grau | „Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an.“ | keine |
+| F5 | **Bot darf die Rolle nicht vergeben** | Rot | „Mir fehlen Rechte für die Rolle **<Rolle>**. Sag bitte einem Admin Bescheid. Die Person ist trotzdem im Kader eingetragen.“ bzw. „… nicht eingetragen“ (je nach Ablauf, siehe H) | „Zurück“ |
+| F6 | **Zeit abgelaufen** (5 Minuten ohne Klick) | Grau, „⌛ Abgelaufen“ | „Die Auswahl ist abgelaufen. Starte „Ins Team eintragen“ noch einmal.“ | keine (Komponenten entfernen, wie `MoveExpiredMessage`) |
+| F7 | **DM nicht möglich** | Gelb (nach Erfolg) | siehe D4 | keine |
+| F8 | **Ziel ist ein Bot oder der Auslösende selbst** | Rot | „Bots lassen sich nicht in ein Team eintragen.“ bzw. nur falls der Chef es verbietet | keine |
+| F9 | **Ziel nicht mehr auf dem Server** | Rot | „Die Person ist nicht mehr auf dem Server.“ | keine |
+| F10 | **Allgemeiner Fehler** | Rot | „Da ging etwas schief. Versuch es gleich nochmal.“ (Wortlaut wie `SaveEvidence`) | keine |
+| F11 | **Fremde Bedienung** | Grau, ephemer | „Das ist nicht deine Auswahl.“ | keine |
+
+Regeln:
+- Prüfungen laufen **vor** der Bestätigung (F2, F3, F8, F9), damit „Eintragen“ nichts Unerwartetes tut. Bei der letzten Bestätigung noch einmal prüfen (jemand anderes war schneller): schlägt es jetzt fehl, die Fehlerkarte zeigen, nicht abstürzen.
+- Fehlermeldungen nennen nie IDs, Stacktraces oder Rohtext der Discord-API.
+- Datenbank-Grenzen (`LimitError`) laufen über `ReplyLimit` wie in `SaveEvidence`.
+
+## G. Barrierefreiheit und Mobilgeräte
+
+- Alle Menüs und Knöpfe haben Text (kein Icon-only). Bilder (z. B. Avatar) sind nicht nötig für das Verständnis; sonst `description` setzen.
+- Auf dem Handy zeigt Discord Menü-Beschreibungen klein: wichtigstes zuerst, höchstens 60 Zeichen, Rest weglassen.
+- Kontrast: Discord setzt Textfarbe selbst; wichtig sind die Wörter (siehe C), nicht die Farbe.
+- Keine Doppel-Interaktion: ein Klick wird sofort mit `update` beantwortet; ein zweiter Klick auf dieselbe alte Karte trifft F11 oder den neuen Stand.
+
+## H. Entscheidungen des Chefs (vorher „Offene Fragen“)
+
+Vom Chef entschieden und so umgesetzt (Teil A Service, Teil B Oberfläche):
+
+1. **H1 – Wer darf eintragen?** Server-Staff (Besitzer, „Server verwalten“ oder eine Rolle aus den Staff-Rollen der Einstellungen `tryout.staffRoles`) darf in **alle Teams** und mit **allen Rollen** eintragen. Dabei gilt die Rollenhierarchie wie bei `CheckActor` und `NewRoleProblem`: Staff vergibt nur Team-Rollen, die er selbst vergeben dürfte. Captain, Co-Captain und Manager (offiziell, nicht ausstehend) dürfen **nur ins eigene Team** und **nur als Stamm, Ersatz, Trial oder Coach**. Alle anderen haben keine Rechte und bekommen die ephemere Meldung F1.
+2. **H3 – Reihenfolge:** Der Eintrag steht sofort im Kader (Status „ausstehend“). Die Team-Rolle und die Willkommenskarte folgen erst, wenn Peaks und Epic-Name da sind. Fehlt nichts, ist die Person sofort offiziell (Rolle und Karte gleich, keine DM). F5: Kann der Bot die Team-Rolle nicht vergeben, wird vor dem Eintragen geprüft und nichts gespeichert („Die Person ist nicht eingetragen.“). Scheitert die Rolle erst nach dem Eintragen, bleibt der Eintrag („…trotzdem im Kader eingetragen.“).
+3. **H5 – „Ausstehend“ im Kader:** Der Platz ist belegt (zählt in „Kader x/max“ und gegen die Obergrenze), die Person zählt aber **nicht** in die Team-MMR und nicht als offiziell. Das Admin Dashboard toleriert ausstehende Einträge (Hinweis zu `teams.*` in `shared/userdata.ts`).
+4. **Selbsteintrag erlaubt:** Staff darf sich selbst eintragen.
+5. **Menü-Reihenfolge der Rollen:** Stamm, Ersatz, Trial, Captain, Co-Captain, Coach, Manager.
+
+Ohne ausdrückliche Festlegung so umgesetzt (bitte bei Bedarf ändern):
+
+- **Kader x/max** zählt alle Einträge inklusive Ausstehende.
+- **Zweiter Captain, Co-Captain oder Manager:** erlaubt, das Rollenmenü weist darauf hin („Im Team gibt es schon einen Captain.“).
+- **Teams ohne Team-Rolle** stehen in der Liste („Keine Team-Rolle“); die Wahl führt zu einer Fehlerkarte, nichts wird gespeichert.
+- **Farben:** Team-Move-Palette, Zusammenführung mit `PeakAskView` bleibt ein eigener Auftrag.
+- **Befehlsname** „Ins Team eintragen“ (17 Zeichen, Grenze 32).
+- **Befehl ohne `setDefaultMemberPermissions`**, damit auch die Führung eines Teams ihn sieht; die Rechte prüft der Service.

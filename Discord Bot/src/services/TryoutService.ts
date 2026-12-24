@@ -580,7 +580,7 @@ export default class TryoutService {
         try {
             const roleId = team.roleId && guild.roles.cache.has(team.roleId) ? team.roleId : null;
             const staff = (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id));
-            const wanted = TryoutChannelOverwrites(guild.id, roleId, me.id, team.players.flatMap((player) => (player.discordId ? [player.discordId] : [])), staff);
+            const wanted = TryoutChannelOverwrites(guild.id, roleId, me.id, team.players.flatMap((player) => (player.discordId && !player.pending ? [player.discordId] : [])), staff);
 
             for (const entry of wanted) {
                 if (OverwriteHolds(channel.permissionOverwrites.cache.get(entry.id), entry)) continue;
@@ -664,7 +664,7 @@ export default class TryoutService {
                     guild.id,
                     roleId,
                     me.id,
-                    fresh.players.flatMap((player) => (player.discordId ? [player.discordId] : [])),
+                    fresh.players.flatMap((player) => (player.discordId && !player.pending ? [player.discordId] : [])),
                     (await this.client.teamService.Settings(guild.id)).tryout.staffRoles.filter((id) => guild.roles.cache.has(id))
                 ),
                 reason: `RL Team-Übersicht: Tryout-Kanal für ${fresh.name}`,
@@ -979,7 +979,7 @@ export default class TryoutService {
 
             if (!channel) continue;
 
-            const keep = new Set<string>([me.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))]);
+            const keep = new Set<string>([me.id, ...team.players.flatMap((player) => (player.discordId && !player.pending ? [player.discordId] : []))]);
 
             let unsure = false;
 
@@ -1129,7 +1129,7 @@ export default class TryoutService {
             }
 
             // Wer in den privaten Thread soll, holt der Bot einzeln hinein - eine Rollen-Erwähnung lädt niemanden ein.
-            const wanted = [...new Set([target.id, ...team.players.flatMap((player) => (player.discordId ? [player.discordId] : []))])];
+            const wanted = [...new Set([target.id, ...team.players.flatMap((player) => (player.discordId && !player.pending ? [player.discordId] : []))])];
             let missed = 0;
 
             for (const id of wanted) {

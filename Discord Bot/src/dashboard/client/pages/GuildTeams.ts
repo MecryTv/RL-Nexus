@@ -35,6 +35,7 @@ import { AllowedTimeouts, CappedTimeout, DefaultMoveMessages, DefaultTeamMove, F
 import type { ITeamMoveSettings } from "../../../interfaces/services/teams/ITeamMove.js";
 import type { IInfoSyncTeam, ITeamInfoSettings } from "../../../interfaces/services/teams/ITeamInfo.js";
 import { clickSound } from "../core/Sound.js";
+import { IsTyping, ShouldPoll } from "../core/TeamPoll.js";
 import { emojiNode, IServerEmoji, openEmojiPicker } from "../layout/EmojiPicker.js";
 
 type Slot = "1v1" | "2v2" | "3v3";
@@ -46,6 +47,8 @@ interface IPlayer {
     epicName: string;
     role: string;
     peaks: Record<Slot, number | null>;
+    /** J-0075: ausstehend - per Kontextmenü eingetragen, noch ohne Peaks/Epic-Name, noch ohne Team-Rolle. Nur der Bot setzt es. */
+    pending?: boolean;
 }
 
 interface ISnapshot {
@@ -113,7 +116,7 @@ interface ISettings {
     layout: "hub" | "cards";
     mmr: { mode: "wtsi" | "formula"; formula: string };
     roles: { sync: boolean; positions: Record<string, string | null> };
-    /** J-0072: Team-Rolle trägt in den Kader ein. */
+    /** J-0075: join.enabled ist jetzt „Austragen bei Rollenentzug“ (vorher „Team-Rolle trägt in den Kader ein“); das Kontextmenü braucht nur das Modul Teams. */
     join: { enabled: boolean; channelId: string | null };
     rankStyle: "text" | "icon" | "both";
     roleStyle: "text" | "icon" | "both";
@@ -285,7 +288,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         return answer;
     };
     // Ob gerade etwas Ungespeichertes offen ist - dann lädt dieser Abschnitt nicht von selbst nach.
-    let unsaved = (): boolean => (view === "teams" ? openTeam !== null : false);
+    // Die Karten der Teamliste (Formel, Rollen, Austragen, Abmeldungen) haben je einen eigenen Entwurf; cardsDirty merkt, dass einer davon ungespeichert ist.
+    let cardsDirty = false;
+    let unsaved = (): boolean => (view === "teams" ? openTeam !== null || cardsDirty : false);
 
     let data: IPayload | null = null;
     let openTeam: number | null = null;
@@ -306,6 +311,14 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         data = answer;
         paint();
     };
+
+    // J-0075: Steht jemand „ausstehend“ im Kader, holt die Liste alle 20 Sekunden den neuen Stand (die Person gibt ihre Peaks in Discord ein).
+    // Nur in der Teamliste, nur bei sichtbarem Tab und nie, solange ein Team zum Bearbeiten offen ist.
+    window.setInterval(() => {
+        const state = { hidden: document.hidden, view, loaded: !!data, unsaved: unsaved(), pending: !!data?.teams.some((team) => team.players.some((player) => player.pending)), typing: IsTyping(host, document.activeElement) };
+
+        if (ShouldPoll(state)) void reload();
+    }, 20_000);
 
     // Hat der andere Abschnitt gespeichert, gilt dessen Stand - sonst überschriebe ein Speichern hier, was dort geändert wurde.
     window.addEventListener(TEAMS_CHANGED, (event) => {
@@ -1282,6 +1295,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
 
         const asked = player.discordId ? data!.peakAsks?.[player.discordId] : undefined;
 
+        if (player.pending) facts.push("ausstehend: noch keine Team-Rolle");
+
         if (asked) facts.push(asked === "done" ? "Peak-DM: Peaks eingetragen" : asked === "closed" ? "Peak-DM: DMs zu" : "Peak-DM: gesendet");
 
         hint.textContent = `${value ? `Wert ${value}` : "kein Wert"}${facts.length ? ` · ${facts.join(" · ")}` : ""}`;
@@ -1340,6 +1355,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -1414,12 +1430,13 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     }
 
     /* ------------------------------------------------------------
-       J-0072: Team-Rolle trägt in den Kader ein
+       J-0075: Eintragen per Kontextmenü (immer mit dem Modul Teams) und der Schalter join.enabled „Austragen bei Rollenentzug“
        ------------------------------------------------------------ */
     function joinCard(): HTMLElement {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -1433,19 +1450,19 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 return;
             }
 
-            toast("info", "Gespeichert", draft.join.enabled ? "Wer eine Team-Rolle bekommt, steht ab sofort im Kader." : "Team-Rollen tragen niemanden mehr in den Kader ein.");
+            toast("info", "Gespeichert", draft.join.enabled ? "Austragen bei Rollenentzug ist an. Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder." : "Austragen bei Rollenentzug ist aus.");
             void reload();
         });
 
         const state = el("span", "", draft.join.enabled ? "an" : "aus");
 
         return card(
-            "Team-Rolle trägt in den Kader ein",
-            "Bekommt jemand die Rolle eines Teams, trägt der Bot ihn als Spieler ein und fragt per DM nach seinen Peak Ranks. Verliert er die Rolle, geht der Eintrag wieder (nur, wenn er so entstand oder „Spieler“ ist).",
+            "Eintragen und Austragen",
+            "Server-Team und Teamführung tragen Mitglieder per Kontextmenü in ein Team ein. Fehlen Peaks oder Epic-Name, ist der Eintrag „ausstehend“: Der Spieler bekommt eine DM, sein Platz ist belegt, offiziell ist er aber noch nicht. Erst nach seiner Eingabe vergibt der Bot die Team-Rolle und postet die Willkommenskarte. Das Kontextmenü „Ins Team eintragen“ geht immer, solange das Modul Teams an ist. Wer eine Team-Rolle von Hand bekommt, wird nicht mehr eingetragen. Der Schalter unten betrifft nur das Austragen.",
             row(
-                "Team-Rolle trägt in den Kader ein",
-                "Aus: Rollen von Hand ändern den Kader nicht. Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.",
-                el("label", "snitem__switch", toggle(draft.join.enabled, "Team-Rolle trägt in den Kader ein", (on) => {
+                "Austragen bei Rollenentzug",
+                "An: Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder (nur, wenn er per Kontextmenü entstand oder „Spieler“ ist). Aus: Ein Rollenentzug lässt den Kader, wie er ist. Das Eintragen per Kontextmenü bleibt davon unberührt. Den Rollenentzug sieht der Bot sicher nur mit dem Members-Intent.",
+                el("label", "snitem__switch", toggle(draft.join.enabled, "Austragen bei Rollenentzug", (on) => {
                     draft.join.enabled = on;
                     state.textContent = on ? "an" : "aus";
                     touch();
@@ -1459,8 +1476,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     touch();
                 }, "Kanal für Willkommenskarten")
             ),
-            ...(data!.memberIntent ? [] : [el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Dem Bot fehlt das Members-Intent (GUILD_MEMBER_INTENT). Ohne es sieht er nicht jede Rollenvergabe: bei Mitgliedern, die er nicht kennt, bleibt der Eintrag in den Kader und die Peak-DM aus. Es muss im Discord Developer Portal und in der .env an sein."))]),
-            el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ist der Kader voll, trägt der Bot niemanden ein und schreibt nur einen Hinweis in den Team-Kanal."),
+            ...(data!.memberIntent ? [] : [el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Dem Bot fehlt das Members-Intent (GUILD_MEMBER_INTENT). Ohne es sieht er nicht jeden Rollenentzug: bei Mitgliedern, die er nicht kennt, bleibt der Eintrag im Kader stehen. Es muss im Discord Developer Portal und in der .env an sein."))]),
+            el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ausstehende belegen einen Platz im Kader, zählen aber nicht in die Team-MMR. Ist der Kader voll, trägt das Kontextmenü niemanden ein."),
             el("div", "mcsave lvsave", save)
         );
     }
@@ -1473,6 +1490,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const absences = draft.absences;
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -2023,6 +2041,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         const draft = structuredClone(data!.settings);
         const save = button("btn btn--primary", icon("#i-check"), "Speichern");
         const touch = (): void => {
+            cardsDirty = true;
             save.disabled = false;
         };
 
@@ -3401,6 +3420,9 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
        ------------------------------------------------------------ */
     function paint(): void {
         if (!data) return;
+
+        // Alles wird neu gezeichnet, jeder Entwurf beginnt wieder mit dem gespeicherten Stand.
+        cardsDirty = false;
 
         host.replaceChildren(
             ...(view === "move" ? moveView() : [head(), ...(view === "board" ? board() : [groups(), ...teamList(), roleCard(), joinCard(), absenceCard(), formula()])])

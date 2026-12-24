@@ -1,11 +1,11 @@
 import { AttachmentBuilder, ButtonInteraction, ChannelType, Guild, GuildMember, InteractionEditReplyOptions, InteractionReplyOptions, Message, MessageCreateOptions, MessageEditOptions, MessageFlags, ModalSubmitInteraction, PermissionFlagsBits, SendableChannels } from "discord.js";
 import BotClient from "../client/BotClient";
-import { AlreadyReply, AskDm, ClosedNote, DoneReply, EPIC_FIELD, EpicErrorDm, ErrorDm, FailedReply, FullNote, GoneReply, PeakModal, ReminderDm, SavedDm, TooManyReply } from "../builder/PeakAskView";
+import { AlreadyReply, AskDm, ClosedNote, DoneReply, EPIC_FIELD, EpicErrorDm, ErrorDm, FailedReply, GoneReply, PeakModal, ReminderDm, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { PEAK_ATTEMPTS, PEAK_DM_CLOSED, PEAK_DM_GAP_MS, PEAK_KEEP_MS, PEAK_REMIND_AFTER_MS, PEAK_WINDOW_MS } from "../constants/PeakAsk";
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { ITeamWelcomeData, PeakValue, RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
-import { UsedSlots } from "../constants/Teams";
+import { ROLE_LABELS, UsedSlots } from "../constants/Teams";
 import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
 import { AskedModes, Complete, EpicOf, ParseEpic, ParsePeaks, PeaksOf, RatingEntry } from "./teams/PeakAsk";
 import logger from "../utils/logger";
@@ -42,8 +42,6 @@ function CardPeaks(peaks: Record<PlaylistSlot, number | null>, modes: readonly P
 
     return out;
 }
-/** Der Hinweis „Kader voll“ geht je Team höchstens einmal in dieser Zeit raus. */
-const FULL_NOTE_GAP_MS = 3_600_000;
 
 type PeakInteraction = ButtonInteraction | ModalSubmitInteraction;
 
@@ -74,7 +72,6 @@ export default class PeakAskService {
     private readonly lastInput = new Map<number, Partial<Record<PlaylistSlot, string>>>();
     /** Zuletzt eingegebener Epic-Name nach einem Fehler, fürs Vorbelegen. */
     private readonly lastEpic = new Map<number, string>();
-    private readonly fullNoted = new Map<number, number>();
     /** DMs und Willkommenskarten je Server nacheinander, mit Pause und Obergrenze. */
     readonly throttle = new GuildThrottle();
     /** Spuren, wenn keine DM geht (J-0073), je Person höchstens alle 10 Minuten. */
@@ -87,37 +84,48 @@ export default class PeakAskService {
     }
 
     /* ----------------------------------------------------------
-       Eintrag per Rolle
+       Eintrag durch Staff (J-0075)
        ---------------------------------------------------------- */
+    /** Steht für die Person alles da (Pflicht-Peaks und Epic-Name)? entries: ihre Einträge auf diesem Server; fehlt es, werden sie gelesen. */
+    async IsComplete(guildId: string, userId: string, entries?: readonly ITeamPlayer[]): Promise<boolean> {
+        const settings = await this.client.teamService.Settings(guildId);
+        const all = entries ?? (await this.client.teamService.Teams(guildId)).flatMap((team) => team.players.filter((player) => player.discordId === userId));
+
+        return Complete(AskedModes(settings.mmr), PeaksOf(all), await this.EpicOpen(guildId, userId, all));
+    }
+
     /**
-     * Jemand wurde als Spieler eingetragen (oder steht schon im Kader und hat noch nicht alle Pflicht-Peaks: existing).
-     * Die Willkommenskarte kommt erst, wenn alle Pflicht-Peaks stehen: sofort, wenn sie es schon tun, sonst nach der Eingabe,
-     * bei geschlossenen DMs sofort, und nach 3 Tagen ohne Eingabe (Tick). Fehlen Peaks oder der Epic-Name, geht eine DM raus.
-     * Wer schon im Kader steht und vollständige Peaks hat, wird nie nur wegen des Epic-Namens gefragt (J-0073).
+     * J-0075: Was der Person noch fehlt, bevor sie offiziell wird: Pflicht-Peaks (je Modus) und der Epic-Name. Die Bestätigung im
+     * Kontextmenü nennt es vorher, die DM danach. entries: ihre Einträge auf diesem Server; fehlt es, werden sie gelesen.
      */
-    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[], existing = false): Promise<void> {
+    async Missing(guildId: string, userId: string, entries?: readonly ITeamPlayer[]): Promise<{ modes: PlaylistSlot[]; epic: boolean }> {
+        const settings = await this.client.teamService.Settings(guildId);
+        const all = entries ?? (await this.client.teamService.Teams(guildId)).flatMap((team) => team.players.filter((player) => player.discordId === userId));
+        const peaks = PeaksOf(all);
+
+        return { modes: AskedModes(settings.mmr).filter((slot) => typeof peaks[slot] !== "number"), epic: await this.EpicOpen(guildId, userId, all) };
+    }
+
+    /**
+     * Jemand wurde von Staff eingetragen (TeamService.AddByStaff). Stehen alle Pflicht-Peaks und der Epic-Name, kommt die
+     * Willkommenskarte sofort und es geht keine DM raus ("card"). Sonst bekommt die Person die DM (der Eintrag ist ausstehend,
+     * die Team-Rolle kommt erst nach der Eingabe). Gibt zurück, was passiert ist: "sent", "closed" (DMs zu: Hinweis im Team-Kanal,
+     * der Eintrag bleibt ausstehend), "failed" (DM nicht zugestellt), "none" (schon gefragt, keine zweite DM).
+     */
+    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[], by?: string): Promise<"card" | "sent" | "closed" | "failed" | "none"> {
         const now = Date.now();
         const settings = await this.client.teamService.Settings(guild.id);
         const modes = AskedModes(settings.mmr);
         const peaks = PeaksOf(results.map((result) => result.entry));
-        const peaksOk = Complete(modes, peaks);
-
-        // Wer schon im Kader steht und vollständige Peaks hat, braucht weder DM noch Karte (die Karte kam damals oder nie) - auch ohne Epic-Namen.
-        if (existing && peaksOk) return void this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, Peaks sind vollständig`);
-
         const epicOpen = await this.EpicOpen(guild.id, member.id, results.map((result) => result.entry));
         const complete = Complete(modes, peaks, epicOpen);
 
-        let { ask, created } = await this.client.teamPeakAsks.Add(guild.id, member.id, results[0].team.id, now);
+        let { ask } = await this.client.teamPeakAsks.Add(guild.id, member.id, results[0].team.id, now);
         const teamIds = [...new Set([...ask.teamIds, ...results.map((result) => result.team.id)])];
 
-        // Wer schon im Kader stand, bekommt nur die Frage, keine Karte nachträglich.
-        // Ein echter neuer Eintrag bekommt immer Karten (auch wenn die Frage früher cards = 0 hatte); nur wer schon im Kader stand und neu gefragt wird, nicht.
-        const cards = existing ? (created ? false : ask.cards) : true;
-
-        // Eine Person, die ausgetragen war und wiederkommt, ist wieder offen.
-        await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null, ...(cards !== ask.cards ? { cards } : {}) });
-        ask = { ...ask, teamIds, closedAt: null, cards };
+        // Ein neuer Eintrag bekommt immer Karten (auch wenn die Frage früher cards = 0 hatte). Eine Person, die ausgetragen war und wiederkommt, ist wieder offen.
+        await this.client.teamPeakAsks.Save(ask.id, { teamIds, closedAt: null, ...(ask.cards ? {} : { cards: true }) });
+        ask = { ...ask, teamIds, closedAt: null, cards: true };
 
         const needsDm = (current: IPeakAsk): boolean => !complete && (current.dmAt === null || ((current.doneAt !== null || current.closedAt !== null) && now - (current.dmAt ?? 0) >= PEAK_DM_GAP_MS));
 
@@ -126,25 +134,20 @@ export default class PeakAskService {
             ask = { ...ask, doneAt: now };
         }
 
-        // DM und Karte gehen über die Drossel des Servers (eine Welle von Rollen soll keine Welle von Nachrichten werden).
-        // Die Einträge im Kader sind da längst gespeichert. Die Sperre „eine Frage je Person“ gilt erst im Auftrag, mit frischem Stand.
+        // DM und Karte gehen über die Drossel des Servers. Die Einträge im Kader sind da längst gespeichert.
+        // Die Sperre „eine Frage je Person“ gilt erst im Auftrag, mit frischem Stand.
         const askId = ask.id;
         const teams = results.map((result) => result.team);
         const items = results.map((result) => ({ team: result.team, name: member.displayName || result.entry.name }));
+        let outcome: "card" | "sent" | "closed" | "failed" | "none" = "none";
 
         await this.throttle.Run(guild.id, async () => {
             let fresh = (await this.client.teamPeakAsks.Of(guild.id, member.id)) ?? ask;
 
-            // Teams, in denen die Person schon stand: nie eine nachträgliche Karte (leerer Platzhalter in welcomes).
-            // Ein echter neuer Eintrag (auch nach Austragen und Wiedereintragen) nimmt den Platzhalter weg: dort kommt eine Karte.
+            // Ein neuer Eintrag nimmt einen Platzhalter ohne Karte weg: dort kommt jetzt eine Karte.
             const marked = { ...fresh.welcomes };
 
-            for (const { team } of results) {
-                const key = String(team.id);
-
-                if (existing) marked[key] ??= { channelId: "", messageId: "" };
-                else if (marked[key] && !marked[key].messageId) delete marked[key];
-            }
+            for (const { team } of results) if (marked[String(team.id)] && !marked[String(team.id)].messageId) delete marked[String(team.id)];
 
             if (JSON.stringify(marked) !== JSON.stringify(fresh.welcomes)) {
                 await this.client.teamPeakAsks.Save(askId, { welcomes: marked });
@@ -155,11 +158,12 @@ export default class PeakAskService {
             if (complete) {
                 await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, this.Rating(settings, results.map((result) => result.entry), peaks), true);
                 this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, Peaks sind vollständig, Karte sofort`);
+                outcome = "card";
 
                 return;
             }
 
-            if (!needsDm(fresh)) return void this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, ${fresh.dmAt !== null ? "schon gefragt" : "Sperre"}, keine Karte vor den Peaks`);
+            if (!needsDm(fresh)) return void this.trace.Write("debug", `nodm:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} keine DM, ${fresh.dmAt !== null ? "schon gefragt" : "Sperre"}`);
 
             await this.throttle.Pause();
             // Zwischen Frage und DM kann eine zweite Auslösung dieselbe DM schon geschickt haben: noch einmal lesen.
@@ -167,9 +171,32 @@ export default class PeakAskService {
 
             if (!needsDm(latest)) return void this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
 
-            // Geschlossene DMs: Der Nutzer bekäme sonst nie eine Karte, also kommt sie sofort mit dem Hinweis.
-            if ((await this.Ask(guild, member, latest, teams, modes, settings, epicOpen)) === "closed") await this.PostWelcomes(guild, settings, askId, member, items, peaks, modes, this.Rating(settings, results.map((result) => result.entry), peaks), true);
+            // Geschlossene DMs: Der Eintrag bleibt ausstehend (keine Rolle, keine Karte), im Team-Kanal steht ein Hinweis.
+            outcome = await this.Ask(guild, member, latest, teams, modes, settings, epicOpen, peaks, by, results[0].entry.role);
         });
+
+        return outcome;
+    }
+
+    /**
+     * Prüft die ausstehenden Einträge eines Teams: wer inzwischen alles hat (etwa weil der Captain die Peaks im Dashboard eingetragen
+     * hat), wird offiziell (Rolle) und bekommt die Willkommenskarte. Ein zweiter Aufruf tut nichts mehr.
+     */
+    async Settle(guild: Guild, team: ITeam): Promise<void> {
+        for (const userId of new Set(team.players.filter((player) => player.pending && player.discordId).map((player) => player.discordId!))) {
+            if (!(await this.IsComplete(guild.id, userId))) continue;
+
+            const member = await guild.members.fetch(userId).catch(() => null);
+
+            if (!member) continue;
+
+            const { teams } = await this.client.teamService.Activate(guild, userId);
+
+            if (!teams.length) continue;
+
+            await this.client.teamPeakAsks.Save((await this.client.teamPeakAsks.Add(guild.id, userId, teams[0].id, Date.now())).ask.id, { closedAt: null });
+            await this.Joined(guild, member, teams.map((entry) => ({ team: entry, entry: entry.players.find((player) => player.discordId === userId)! })));
+        }
     }
 
     /** Jemand wurde per Rollenentzug ausgetragen: ohne Team bleibt die Frage zu. */
@@ -185,28 +212,15 @@ export default class PeakAskService {
         await this.client.teamPeakAsks.Save(ask.id, rest.length ? { teamIds: rest } : { closedAt: Date.now() });
     }
 
-    /** Kader voll: nur ein Hinweis im Team-Kanal, ohne Namen und ohne Ping. */
-    async Full(guild: Guild, team: ITeam, max: number): Promise<void> {
-        const now = Date.now();
-
-        if (now - (this.fullNoted.get(team.id) ?? 0) < FULL_NOTE_GAP_MS) return;
-
-        this.fullNoted.set(team.id, now);
-
-        const channel = this.WelcomeChannel(guild, await this.client.teamService.Settings(guild.id), team);
-
-        if (channel) await channel.send(FullNote(max)).catch(() => undefined);
-    }
-
     /* ----------------------------------------------------------
        DM
        ---------------------------------------------------------- */
-    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings, epic: boolean): Promise<"sent" | "closed" | "failed"> {
+    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings, epic: boolean, peaks: Partial<Record<PlaylistSlot, number | null>> = {}, by?: string, role?: ITeamPlayer["role"]): Promise<"sent" | "closed" | "failed"> {
         const all = await this.TeamsOf(guild.id, ask.teamIds, member.id);
         const names = (all.length ? all : teams).map((team) => team.name);
 
         try {
-            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes, cards: ask.cards, epic }));
+            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes, cards: ask.cards, epic, missing: modes.filter((slot) => typeof peaks[slot] !== "number"), ...(by ? { by } : {}), ...(role ? { roleLabel: ROLE_LABELS[role] } : {}) }));
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
 
@@ -215,7 +229,7 @@ export default class PeakAskService {
             // Geschlossene DMs sind ein erwarteter Fall: kein Fehler fürs Log, keine DM an den Captain, nur ein Hinweis im Team-Kanal.
             // Alles andere (Netz, Rate-Limit, Discord-Fehler) ist ein Fehler: Warnung, dmAt bleibt leer - die nächste Vergabe fragt erneut.
             if (!PEAK_DM_CLOSED.has((error as { code?: unknown }).code)) {
-                logger.warn(`🎮 Peak-DM auf ${guild.id}: ${member.id} nicht zugestellt, die nächste Rollenvergabe fragt erneut: ${String(error)}`);
+                logger.warn(`🎮 Peak-DM auf ${guild.id}: ${member.id} nicht zugestellt, Staff kann es nach einer Weile erneut versuchen: ${String(error)}`);
 
                 return "failed";
             }
@@ -251,23 +265,28 @@ export default class PeakAskService {
         if (!context || !context.teams.length) return void (await this.client.teamPeakAsks.Save(ask.id, { closedAt: now }));
         const epic = this.EpicRequired(ask, context);
 
-        // Alles steht schon (etwa vom Captain im Dashboard eingetragen): erledigt, und die Karte kommt, falls sie noch fehlt.
+        // J-0075: Ausstehende sind erst mit Peaks und Epic-Namen offiziell - bis dahin keine Karte, auch nicht nach Ablauf der Frage.
+        const waiting = context.entries.some((entry) => entry.pending);
+
+        // Alles steht schon (etwa vom Captain im Dashboard eingetragen): erledigt, Ausstehende werden offiziell, und die Karte kommt, falls sie noch fehlt.
         if (Complete(context.modes, context.peaks, epic)) {
             await this.client.teamPeakAsks.Save(ask.id, { doneAt: now });
+
+            if (waiting) return void (await Promise.all(context.teams.map((team) => this.Settle(context.guild, team))));
 
             return void (await this.CardsFor(ask, context));
         }
 
         // Zuerst abhaken: kommt der Tick zweimal, geht trotzdem nur eine Erinnerung raus.
         await this.client.teamPeakAsks.Save(ask.id, { remindedAt: now });
-        // Die Frage ist nach 3 Tagen abgelaufen: die Karte kommt mit offenen Peaks (und wird nach einer späteren Eingabe bearbeitet).
-        await this.CardsFor(ask, context);
+        // Die Frage ist nach 3 Tagen abgelaufen: die Karte kommt mit offenen Peaks (und wird nach einer späteren Eingabe bearbeitet) - nicht für Ausstehende.
+        if (!waiting) await this.CardsFor(ask, context);
 
         const names = context.teams.map((team) => team.name);
 
         try {
             const user = await this.client.users.fetch(ask.userId);
-            const sent = await user.send(ReminderDm({ askId: ask.id, teams: names, modes: context.modes, firstAt: ask.dmAt ?? ask.createdAt, epic }));
+            const sent = await user.send(ReminderDm({ askId: ask.id, teams: names, modes: context.modes, firstAt: ask.dmAt ?? ask.createdAt, epic, role: ask.cards }));
 
             // Nur ein Knopf offen: die alte Karte verliert ihren.
             await this.EditMessage(ask.channelId, ask.messageId, AskDm({ askId: ask.id, teams: names, server: context.guild.name, modes: context.modes, withButton: false, cards: ask.cards, epic }));
@@ -426,6 +445,9 @@ export default class PeakAskService {
         const items = touched.map((team) => ({ team, name }));
 
         if (complete) await this.client.teamPeakAsks.Save(ask.id, { doneAt: Date.now() });
+
+        // J-0075: Erst jetzt wird ein ausstehender Eintrag offiziell: Team-Rolle, Übersicht - die Karte folgt unten. Ein zweites Absenden findet nichts Ausstehendes mehr.
+        if (complete) await this.client.teamService.Activate(context.guild, ask.userId).catch((error) => logger.warn(`🎮 Team-Rolle nach der Eingabe von ${ask.userId} auf ${ask.guildId}: ${String(error)}`));
 
         // Die Antwort zuerst, die Karte danach über die Drossel (sie kann warten).
         const first = Object.values(ask.welcomes).find((place) => place.messageId)?.channelId ?? (complete && ask.cards ? this.WelcomeChannel(context.guild, context.settings, touched[0])?.id ?? null : null);
