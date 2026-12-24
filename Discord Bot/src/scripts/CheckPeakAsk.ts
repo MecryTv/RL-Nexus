@@ -13,14 +13,14 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
-import { AskedModes, Average, Complete, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
+import { AskedModes, Complete, RatingEntry, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
 import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { PublicTeam } from "../routes/DashboardApiTeams";
 import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
 import { DefaultTeamSettings } from "../constants/Teams";
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { IWelcomeRenderer } from "../services/PeakAskService";
-import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
+import { ITeamWelcomeData, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
 import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
@@ -111,8 +111,6 @@ function checkPure(): void {
     check("Zwei Fehler: eine Zeile je Feld, nichts übernommen", parsed.errors.length === 2 && Object.keys(parsed.values).length === 0 && !parsed.empty);
     check("Alles leer: empty", ParsePeaks(["2v2", "3v3"], { "2v2": "", "3v3": " " }).empty);
     check("Ein Feld leer, eines gefüllt: Fehler am leeren", ParsePeaks(["2v2", "3v3"], { "2v2": "1450", "3v3": "" }).errors[0]?.slot === "3v3");
-    check("Schnitt ganzzahlig: 1531 und 1424", Average({ "2v2": 1450, "3v3": 1612 }) === 1531 && Average({ "1v1": 1210, "2v2": 1450, "3v3": 1612 }) === 1424);
-    check("Schnitt ohne Werte: null, halbe Zahlen nach oben", Average({}) === null && Average({ "2v2": 1, "3v3": 2 }) === 2);
 
     const settings = JoinOf({ enabled: "yes", channelId: "abc" });
 
@@ -140,9 +138,9 @@ function checkViews(): void {
 
     check("Fenster: Titel, zwei Felder in der Reihenfolge, Vorbelegung, höchstens 5 Zeichen", modal.title === "Deine Peak Ranks" && modal.custom_id === "peak:modal:7" && json.indexOf("Peak 1v1") < json.indexOf("Peak 3v3") && !json.includes("Peak 2v2") && json.includes('"value":"1612"') && json.includes('"max_length":5'), json);
 
-    const saved = SavedDm({ askId: 7, teams: ["RLN Phoenix"], server: "RL Nexus", modes: ["2v2", "3v3"], peaks: { "1v1": null, "2v2": 1450, "3v3": 1612 }, welcomeChannelId: CHANNEL });
+    const saved = SavedDm({ askId: 7, teams: ["RLN Phoenix"], server: "RL Nexus", modes: ["2v2", "3v3"], peaks: { "1v1": null, "2v2": 1450, "3v3": 1612 }, value: 1531, welcomeChannelId: CHANNEL });
 
-    check("Bestätigung: Werte, Schnitt, Quelle „deine Angabe“, Knopf „Peaks ändern“", Text(saved).includes("1.450") && Text(saved).includes("1.612") && Text(saved).includes("1.531") && Text(saved).includes("Quelle: deine Angabe.") && Buts(saved).join() === "peak:edit:7" && Text(saved).includes(`<#${CHANNEL}>`), Text(saved));
+    check("Bestätigung: Werte, Team-MMR, Quelle „deine Angabe“, Knopf „Peaks ändern“", Text(saved).includes("1.450") && Text(saved).includes("1.612") && Text(saved).includes("Dein Team-MMR: **1.531**") && !Text(saved).includes("Durchschnitt") && Text(saved).includes("Quelle: deine Angabe.") && Buts(saved).join() === "peak:edit:7" && Text(saved).includes(`<#${CHANNEL}>`), Text(saved));
     check("Bestätigung: ungefragter 1v1 ohne Wert wird nicht gezeigt", !Text(saved).includes("1v1"));
 
     const error = ErrorDm({ askId: 7, errors: [{ slot: "3v3", text: "x" }], empty: false });
@@ -755,6 +753,34 @@ async function checkCard(): Promise<void> {
     await Modal(world, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
     const last = world.rendered.at(-1)!;
     check("Nach der Eingabe: Zahlen an der Karte, auch 1v1", last.peaks["2v2"] === 1450 && last.peaks["3v3"] === 3000 && last.peaks["1v1"] === 1210, JSON.stringify(last.peaks));
+
+    // J-0074: Kartenwert = Value nach Team-Einstellung, nie der feste Schnitt.
+    const none: ITeamPlayer["peaks"] = { "1v1": 1210, "2v2": 1450, "3v3": 3000 };
+    const asValue = (w: IWorld, snapshot?: ITeamPlayer["snapshot"]): number | null => w.team.Value(Entry(KAI, "player", { peaks: none, ...(snapshot ? { snapshot } : {}) }), w.settings.mmr);
+
+    check("WTSI ohne Snapshot: Kartenwert == Value (aktuell = Peak), nicht der Schnitt 1887", last.value === asValue(world, { name: null, platform: null, mmr: none, tier: null, tierName: null, divisionName: null, at: 0, error: null }) && last.value !== 1887 && last.value !== null, String(last.value));
+    check("WTSI: 1v1 geht nicht in die Rechnung (counted = 2v2, 3v3)", last.counted?.join() === "2v2,3v3", String(last.counted));
+
+    const snap = { name: null, platform: null, mmr: { "1v1": 900, "2v2": 1300, "3v3": 1100 }, tier: 15, tierName: null, divisionName: null, at: 1, error: null } as NonNullable<ITeamPlayer["snapshot"]>;
+    const withSnap = World();
+
+    await Change(withSnap, KAI, [], [ROLE_A]);
+    withSnap.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snap;
+    await Modal(withSnap, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
+    check("WTSI mit Snapshot: Kartenwert == Value desselben Eintrags", withSnap.rendered.at(-1)!.value === asValue(withSnap, snap) && withSnap.rendered.at(-1)!.value !== last.value, `${withSnap.rendered.at(-1)!.value} ${asValue(withSnap, snap)} ${last.value}`);
+
+    const own = World({ mmr: Formula("{peak1s} + {peak3s} + {current2s}") });
+
+    await Change(own, KAI, [], [ROLE_A]);
+    own.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snap;
+    await Modal(own, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
+    check("Formel mit Snapshot: Kartenwert == Value (1210 + 3000 + 1300)", own.rendered.at(-1)!.value === 5510 && own.rendered.at(-1)!.value === asValue(own, snap) && own.rendered.at(-1)!.counted?.join() === "1v1,2v2,3v3", `${own.rendered.at(-1)!.value} ${own.rendered.at(-1)!.counted}`);
+
+    const noSnap = World({ mmr: Formula("{peak3s}") });
+
+    await Change(noSnap, KAI, [], [ROLE_A]);
+    await Modal(noSnap, 1, KAI, { "1v1": "1210", "2v2": "1450", "3v3": "3000" }).run();
+    check("Formel ohne Snapshot: Kartenwert == Value, nur 3v3 (und Pflicht-1v1 als Frage) gewertet", noSnap.rendered.at(-1)!.value === 3000 && noSnap.rendered.at(-1)!.counted?.join() === "3v3", `${noSnap.rendered.at(-1)!.value} ${noSnap.rendered.at(-1)!.counted}`);
 
     const over = World();
 
@@ -1459,7 +1485,7 @@ async function checkEpic(): Promise<void> {
     await Modal(broken, 1, KAI, { epic: "KaiRL", ...FULL_PEAKS_INPUT }).run();
     check("Besitzerprüfung scheitert: nichts gespeichert, Frage offen", entryOf(broken, KAI)!.epicId === undefined && entryOf(broken, KAI)!.peaks["1v1"] === null && broken.asks.get(1)?.doneAt === null);
 
-    check("Text: „Epic-Name gefunden“ statt „von Prime bestätigt“", Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, welcomeChannelId: null, epicName: "KaiRL" })).includes("Epic-Name gefunden") && !Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, welcomeChannelId: null, epicName: "KaiRL" })).includes("bestätigt"));
+    check("Text: „Epic-Name gefunden“ statt „von Prime bestätigt“", Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, value: 1210, welcomeChannelId: null, epicName: "KaiRL" })).includes("Epic-Name gefunden") && !Text(SavedDm({ askId: 1, teams: ["A"], server: "S", modes: ["1v1"], peaks: { "1v1": 1210 }, value: 1210, welcomeChannelId: null, epicName: "KaiRL" })).includes("bestätigt"));
 
     const prefilled = modalOf(badPeaks, KAI);
 
@@ -1569,6 +1595,51 @@ async function checkEpic(): Promise<void> {
     check("Dashboard-Speichern: neuer Name oder andere Person: Konto-ID fällt weg, eine geschickte ID wird nie übernommen", !clean([{ ...before, epicName: "Anders" }], [before])[0].epicId && !clean([{ ...before, discordId: LEA }], [before])[0].epicId && !clean([{ ...Entry(KAI), epicName: "Neu", epicId: "x" }], [])[0].epicId);
 }
 
+/** J-0074: Der Kartenwert läuft über den echten Weg (Modal → Rating → TeamService.Value, UsedSlots) und wird mit TeamService.Value verglichen. Alt-Text und Text sind die echten, nur das Zeichnen ist eine Attrappe. */
+async function checkCardValue(): Promise<void> {
+    console.log("\n  — Kartenwert nach Team-Einstellung —");
+
+    const run = async (mmr: IMMRSettings, input: Record<string, string>, snapshot?: ITeamPlayer["snapshot"]) => {
+        const world = World({ mmr });
+        const alts: string[] = [];
+
+        world.ask.Renderer = async () => ({ RenderTeamWelcomeCard: async (data) => (world.rendered.push(data), alts.push(TeamWelcomeAlt(data), TeamWelcomeText(data)), Buffer.from("webp")), TeamWelcomeAlt, TeamWelcomeText });
+        await Change(world, KAI, [], [ROLE_A]);
+        if (snapshot) world.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snapshot;
+        await Modal(world, 1, KAI, input).run();
+
+        const entry = world.store.get(1)!.players.find((player) => player.discordId === KAI)!;
+
+        // Ohne Prime-Stand rechnet die Karte mit aktuell = Peak (RatingEntry); mit Stand ist das derselbe Eintrag wie im Kader.
+        const card = world.rendered.at(-1);
+        const expected = world.team.Value(RatingEntry(world.store.get(1)!.players, entry.peaks), world.settings.mmr);
+
+        return { world, card, alt: alts.join(" | "), expected, stored: world.team.Value(entry, world.settings.mmr) };
+    };
+
+    // (a) WTSI ohne Prime-Snapshot: nur 2v2 und 3v3 zählen, kein Schnitt 961.
+    const a = await run({ mode: "wtsi", formula: "" }, { "1v1": "600", "2v2": "1161", "3v3": "1123" });
+
+    check("(a) WTSI ohne Snapshot, 600/1161/1123: Kartenwert 1142 == TeamService.Value", a.card?.value === 1142 && a.card.value === a.expected, `${a.card?.value} ${a.expected}`);
+    check("(a) 1v1 als nicht gewertet markiert (counted = 2v2, 3v3)", a.card?.counted?.join() === "2v2,3v3", String(a.card?.counted));
+    check("(a) Alt-Text: 1.142, „Nicht gewertet: 1v1.“, kein 961 und kein Durchschnitt", a.alt.includes("1.142") && a.alt.includes("Nicht gewertet: 1v1.") && !a.alt.includes("961") && !a.alt.includes("Durchschnitt"), a.alt);
+
+    // (b) Formel mit Snapshot: 0,5 * Peak 1v1 (1200) + 0,5 * aktuell 3v3 (1300) = 1250.
+    const snap = { name: null, platform: null, mmr: { "1v1": 900, "2v2": 1000, "3v3": 1300 }, tier: 15, tierName: null, divisionName: null, at: 1, error: null } as NonNullable<ITeamPlayer["snapshot"]>;
+    const b = await run(Formula("{peak1s}*0.5+{current3s}*0.5"), { "1v1": "1200", "2v2": "1400", "3v3": "1500" }, snap);
+
+    check("(b) Formel mit Snapshot: Kartenwert 1250 == TeamService.Value desselben Eintrags", b.card?.value === 1250 && b.card.value === b.expected && b.card.value === b.stored, `${b.card?.value} ${b.expected} ${b.stored}`);
+    check("(b) Gewertet: 1v1 und 3v3, 2v2 nicht; Alt-Text nennt 1.250, 2v2 nicht gefragt", b.card?.counted?.join() === "1v1,3v3" && b.alt.includes("1.250") && b.alt.includes("2v2 nicht gefragt") && !b.alt.includes("961"), `${b.card?.counted} ${b.alt}`);
+
+    // (c) Nichts ermittelbar: Formel ergibt 0 (und eine kaputte Formel) -> Wert null.
+    for (const [label, formula] of [["Formel ergibt 0", "{peak3s}-{peak3s}"], ["kaputte Formel", "{peak3s}+("]] as const) {
+        const c = await run(Formula(formula), { "1v1": "1200", "2v2": "1400", "3v3": "1500" });
+
+        check(`(c) ${label}: Kartenwert null == TeamService.Value`, c.card !== undefined && c.card.value === null && c.expected === null, `${c.card?.value} ${c.expected}`);
+        check(`(c) ${label}: Alt-Text und Text „nicht ermittelbar“, keine Zahl als Team-MMR`, c.alt.includes("Team-MMR nicht ermittelbar") && !c.alt.includes("Dein Team-MMR"), c.alt);
+    }
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -1582,6 +1653,7 @@ async function main(): Promise<void> {
     await checkFlow();
     await checkClosed();
     await checkCard();
+    await checkCardValue();
     await checkCards();
     await checkReal();
     await checkRace();
