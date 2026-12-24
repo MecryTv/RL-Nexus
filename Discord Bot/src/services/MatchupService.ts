@@ -222,7 +222,7 @@ export default class MatchupService {
         const mine: IMatchupTeam[] = [];
 
         for (const team of teams) {
-            const seat = team.players.find((player) => player.discordId === member.id && ENTRY_ROLES.includes(player.role));
+            const seat = team.players.find((player) => player.discordId === member.id && !player.pending && ENTRY_ROLES.includes(player.role));
 
             if (manage || seat) mine.push({ id: team.id, name: team.name, tag: team.tag, role: seat?.role ?? "manage" });
         }

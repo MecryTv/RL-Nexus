@@ -55,7 +55,7 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
     const what = epic ? "dein Epic-Name und deine Peak Ranks" : "deine Peak Ranks";
 
     if (input.reminder) {
-        card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${what}:`).list(lines(false));
+        card.text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${what}${input.cards === false ? "" : ", danach bekommst du die Team-Rolle"}:`).list(lines(false));
     } else if (input.cards === false) {
         // Wer schon im Kader stand: nur der fehlende Peak, keine Willkommenskarte.
         card.title("🎮 Peak Ranks fehlen", Server(input.server))
@@ -66,9 +66,9 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
         const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${SafeText(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
 
         card.title(title, Server(input.server))
-            .text(`Du bist jetzt als Spieler im Kader${input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : ""}. Trag ${epic ? "deinen Epic-Namen und " : ""}deine Peak Ranks ein, damit der Kader stimmt:`)
+            .text(`Du wurdest für ${input.teams.length > 1 ? `die Teams ${TeamList(input.teams)}` : "das Team"} eingetragen. Trag ${epic ? "deinen Epic-Namen und " : ""}deine Peak Ranks ein, danach bekommst du die Team-Rolle:`)
             .list(lines(true))
-            .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Deine Willkommenskarte steht im Teamkanal, sobald alles eingetragen ist. Ändern kannst du die Werte später mit „Peaks ändern“.`);
+            .subtext(`Zahl von ${Range()}. Dein Platz ist reserviert, offiziell im Team bist du aber erst nach der Eingabe: Dann bekommst du die Team-Rolle und deine Willkommenskarte erscheint im Teamkanal. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     }
 
     if (input.withButton !== false) card.buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });
@@ -76,9 +76,9 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
     return Message(card);
 }
 
-export function ReminderDm(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; firstAt: number; epic?: boolean }): MessageCreateOptions {
+export function ReminderDm(input: { askId: number; teams: readonly string[]; modes: readonly PlaylistSlot[]; firstAt: number; epic?: boolean; role?: boolean }): MessageCreateOptions {
     const card = new ComponentV2Builder({ accentColor: BLUE })
-        .text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${input.epic ? "dein Epic-Name und deine Peak Ranks" : "deine Peak Ranks"}:`)
+        .text(`Für deinen Platz im Team ${TeamList(input.teams)} fehlen noch ${input.epic ? "dein Epic-Name und deine Peak Ranks" : "deine Peak Ranks"}${input.role ? ", danach bekommst du die Team-Rolle" : ""}:`)
         .list([...(input.epic ? ["**Epic-Name**"] : []), ...input.modes.map((slot) => `**${slot}**`)])
         .subtext(`Erste Nachricht am ${DAY.format(input.firstAt)}.`)
         .buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });
@@ -194,12 +194,7 @@ export function GoneReply(team: string): MessageCreateOptions {
 
 /** Im Team-Kanal, wenn die DM nicht ankam: ohne Namen, ohne Ping, ohne Werte. */
 export function ClosedNote(): MessageCreateOptions {
-    return { content: "-# Ein neues Teammitglied hat keine DMs offen. Die Peak Ranks lassen sich im Dashboard beim Spieler eintragen.", allowedMentions: { parse: [] } };
-}
-
-/** Im Team-Kanal, wenn der Kader voll ist: ohne Namen, ohne Ping. */
-export function FullNote(max: number): MessageCreateOptions {
-    return { content: `-# Ein Mitglied hat die Team-Rolle bekommen, der Kader ist aber mit ${Fmt(max)} Spielern voll. Es wurde nicht eingetragen.`, allowedMentions: { parse: [] } };
+    return { content: "-# Ein neu eingetragenes Teammitglied hat keine DMs offen und ist deshalb noch nicht offiziell im Team. Epic-Name und Peak Ranks lassen sich im Dashboard beim Spieler eintragen, danach wird er offiziell.", allowedMentions: { parse: [] } };
 }
 
 /** Für eine Frage, die es nicht mehr gibt oder die jemand anderem gehört: wie bei „Schon erledigt“. */
