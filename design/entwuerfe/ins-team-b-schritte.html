@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>J-0075 Entwurf B: Schritt-Anzeige 1/2/3</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#1e1f22;color:#dbdee1;font:16px/1.375 "gg sans","Segoe UI",Helvetica,Arial,sans-serif}
+header.top{padding:28px 32px 8px;max-width:1240px;margin:0 auto}
+header.top h1{margin:0 0 6px;font-size:26px;color:#f2f3f5}
+header.top p{margin:4px 0;color:#b5bac1;max-width:78ch}
+.tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;background:#383a40;color:#b5bac1;margin-right:10px;vertical-align:4px}
+main{max-width:1240px;margin:0 auto;padding:0 32px 64px}
+h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:#949ba4;margin:40px 0 4px;border-bottom:1px solid #3f4147;padding-bottom:6px}
+.grid{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start;margin-top:14px}
+figure{margin:0;width:480px;max-width:100%}
+figcaption{font-size:13px;color:#949ba4;margin-top:8px}
+figcaption b{color:#dbdee1}
+.chan{background:#313338;padding:14px 16px 16px}
+.msg{display:flex;gap:12px}
+.av{flex:none;width:40px;height:40px;border-radius:50%;background:#ff1e2d;color:#fff;display:grid;place-items:center;font-weight:800;font-size:15px}
+.mb{min-width:0;flex:1}
+.who{font-weight:600;color:#f2f3f5}
+.app{font-size:10px;font-weight:700;background:#5865f2;color:#fff;padding:1px 5px;margin-left:6px;vertical-align:2px;border-radius:3px}
+.eph{font-size:12px;color:#949ba4;margin-top:6px}
+.cont{background:#2b2d31;border:1px solid #3f4147;border-left:4px solid var(--c);padding:14px 16px;margin-top:6px;border-radius:8px}
+.cont>*+*{margin-top:10px}
+.cont h3{margin:0;font-size:20px;font-weight:700;color:#f2f3f5;line-height:1.25}
+.cont p{margin:0}
+.sub{font-size:12px;color:#949ba4}
+.sep{height:1px;background:#3f4147}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:3px 8px}
+.kv b:nth-child(odd){color:#b5bac1;font-weight:600}
+.mention{background:rgba(88,101,242,.3);color:#c9cdfb;padding:0 3px;border-radius:3px}
+b{color:#f2f3f5}
+.sel{display:flex;justify-content:space-between;align-items:center;background:#1e1f22;padding:9px 12px;color:#949ba4;border-radius:4px;font-size:15px}
+.sel.has{color:#dbdee1}
+.sel.off{opacity:.5}
+.sel::after{content:"";width:8px;height:8px;border-right:2px solid #b5bac1;border-bottom:2px solid #b5bac1;transform:rotate(45deg);margin:-4px 2px 0 8px;flex:none}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{padding:7px 16px;font:600 14px/20px "gg sans","Segoe UI",Arial,sans-serif;color:#fff;border-radius:3px;min-height:32px}
+.btn.primary{background:#5865f2}.btn.success{background:#248046}.btn.secondary{background:#4e5058}
+.btn.off{opacity:.5}
+.menu{background:#111214;border:1px solid #1e1f22;border-radius:4px;padding:6px;box-shadow:0 8px 16px rgba(0,0,0,.4)}
+.menu .o{padding:7px 10px;border-radius:3px}
+.menu .o b{display:block;font-weight:600;color:#f2f3f5;font-size:15px}
+.menu .o span{display:block;font-size:12.5px;color:#949ba4}
+.menu .o.dim b{color:#949ba4}
+.ctx{background:#111214;width:260px;padding:6px;border-radius:4px;box-shadow:0 8px 16px rgba(0,0,0,.4);font-size:14px}
+.ctx div{padding:6px 8px;border-radius:3px;color:#dbdee1}
+.ctx .hl{background:#5865f2;color:#fff}
+.ctx .gr{color:#949ba4;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.note{background:#232428;border-left:3px solid #5865f2;padding:10px 14px;margin:14px 0 0;color:#b5bac1;font-size:14px;max-width:96ch}
+.steps{font-size:12px;color:#b5bac1}
+.steps .d{color:#f2f3f5;font-weight:700}
+.legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:13px;color:#b5bac1}
+.legend i{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px}
+</style></head><body>
+<header class="top"><h1><span class="tag">Entwurf B</span>Schritt-Anzeige 1/2/3</h1><p>Wie A, dazu eine Fortschrittszeile unter der Überschrift. Die Zeichen ● ◉ ○ sind Text und tragen den Zustand auch ohne Farbe.</p><p><b>Stärken:</b> Staff sieht, wie weit der Weg ist; die DM nennt der Person ebenfalls zwei Schritte. <b>Preis:</b> eine Zeile mehr je Karte; bei nur drei Schritten ist der Gewinn klein.</p>
+<div class="legend"><span><i style="background:#ff1e2d"></i>Rot: Ablauf läuft, Fehler</span><span><i style="background:#00afff"></i>Blau: Zusammenfassung</span><span><i style="background:#23a55a"></i>Grün: Erfolg</span><span><i style="background:#f0b232"></i>Gelb: ausstehend, Hinweis</span><span><i style="background:#80848e"></i>Grau: abgelaufen</span></div></header>
+<main><h2>Start</h2><div class="grid"><figure><div class="ctx"><div class="gr">Apps</div><div>Beweis speichern</div><div class="hl">Ins Team eintragen</div><div>Profil</div></div><figcaption>Rechtsklick auf ein Mitglied, Apps, „Ins Team eintragen“. Für Nicht-Staff per Standardrecht verborgen, die Prüfung im Ablauf bleibt Pflicht.</figcaption></figure></div>
+<h2>Schritt 1 von 3: Team</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Ins Team eintragen</h3><div class="sub"><span class="steps"><span class="d">Schritt 1 von 3</span> · ◉ Team · ○ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> · Mecry</p><p>Wähl das Team, in das die Person soll.</p><div class="sel">Team wählen</div><div class="row"><span class="btn secondary">Abbrechen</span></div><div class="sub">Läuft ab in 5 Minuten</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Schritt 1.</b> Person in der ersten Zeile, nur „Abbrechen“, Ablaufzeit in der Fußzeile.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Ins Team eintragen</h3><div class="sub"><span class="steps"><span class="d">Schritt 1 von 3</span> · ◉ Team · ○ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> · Mecry</p><div class="sel">Team wählen</div><div class="menu"><div class="o"><b>Nexus Red</b><span>NXR · 7/12 Spieler</span></div><div class="o dim"><b>Nexus Blue</b><span>NXB · Kader voll (12/12)</span></div><div class="o"><b>Nexus Academy</b><span>ACA · 5/12 Spieler</span></div><div class="o"><b>Nexus Girls</b><span>NXG · 9/12 Spieler</span></div></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Menü geöffnet.</b> Das volle Team bleibt sichtbar, „Kader voll“ steht in der Beschreibung (D1). Bei mehr als 25 Teams zwei Menüs „Teams 1 – 25“ und „Teams 26 – 40“.</figcaption></figure></div>
+<h2>Schritt 2 von 3: Rolle</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Rolle wählen</h3><div class="sub"><span class="steps"><span class="d">Schritt 2 von 3</span> · ● Team · ◉ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> → Team <b>Nexus Red</b></p><div class="sel">Rolle wählen</div><div class="row"><span class="btn secondary">Zurück</span><span class="btn secondary">Abbrechen</span></div><div class="sub">Läuft ab in 5 Minuten</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Rolle wählen.</b> Die gewählte Rolle führt sofort zur Bestätigung, kein Weiter-Knopf.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Rolle wählen</h3><div class="sub"><span class="steps"><span class="d">Schritt 2 von 3</span> · ● Team · ◉ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> → Team <b>Nexus Red</b></p><div class="sel">Rolle wählen</div><div class="menu"><div class="o"><b>Stamm</b><span>Spielt fest mit, zählt in die Team-MMR.</span></div><div class="o"><b>Ersatz</b><span>Springt ein, zählt in die Team-MMR.</span></div><div class="o"><b>Trial</b><span>Spielt auf Probe mit, zählt noch nicht in die Team-MMR.</span></div><div class="o"><b>Captain</b><span>Im Team gibt es schon einen Captain.</span></div><div class="o"><b>Co-Captain</b><span>Vertritt den Captain, zählt in die Team-MMR.</span></div><div class="o"><b>Coach</b><span>Betreut das Team, spielt nicht mit.</span></div><div class="o"><b>Manager</b><span>Organisiert das Team, spielt nicht mit.</span></div></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Menü in der Reihenfolge nach Häufigkeit</b> (D2). Doppelter Captain: Hinweis in der Beschreibung, Wahl bleibt erlaubt.</figcaption></figure></div>
+<h2>Schritt 3 von 3: Bestätigung</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#00afff"><h3>Eintragen bestätigen</h3><div class="sub"><span class="steps"><span class="d">Schritt 3 von 3</span> · ● Team · ● Rolle · ◉ Bestätigen</span></div><div class="kv"><b>Person</b><span><span class="mention">@Mecry</span></span><b>Team</b><span>Nexus Red</span><b>Rolle</b><span>Stamm</span><b>Kader</b><span>7/12 → 8/12 Spieler</span></div><div class="sep"></div><p>Die Person bekommt eine DM für Peaks und Epic-Namen. Der Platz ist ab jetzt belegt, die Team-Rolle folgt nach dem Eintragen. Bis dahin zählt die Person nicht in die Team-MMR.</p><div class="row"><span class="btn secondary">Zurück</span><span class="btn secondary">Abbrechen</span><span class="btn success">Eintragen</span></div><div class="sub">Läuft ab in 5 Minuten</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Es fehlt etwas.</b> Der Hinweis nennt nur, was zutrifft (Peaks, Epic-Name oder beides). „Ausstehend“ belegt schon einen Platz (H5).</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#00afff"><h3>Eintragen bestätigen</h3><div class="sub"><span class="steps"><span class="d">Schritt 3 von 3</span> · ● Team · ● Rolle · ◉ Bestätigen</span></div><div class="kv"><b>Person</b><span><span class="mention">@Mecry</span></span><b>Team</b><span>Nexus Red</span><b>Rolle</b><span>Stamm</span><b>Kader</b><span>7/12 → 8/12 Spieler</span></div><div class="sep"></div><p>Die Person ist sofort offiziell im Team.</p><div class="row"><span class="btn secondary">Zurück</span><span class="btn secondary">Abbrechen</span><span class="btn success">Eintragen</span></div><div class="sub">Läuft ab in 5 Minuten</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Es fehlt nichts.</b> Sofort offiziell, die Team-Rolle wird gleich vergeben.</figcaption></figure></div>
+<h2>Ansicht für Captain, Co-Captain und Manager</h2><p class="note">Server-Staff (Besitzer, Server verwalten, Staff-Rollen) sieht alle Teams und alle sieben Rollen. Captain, Co-Captain und Manager sehen nur das eigene Team und vier Rollen (H1).</p><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Ins Team eintragen</h3><div class="sub"><span class="steps"><span class="d">Schritt 1 von 3</span> · ◉ Team · ○ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> · Mecry</p><div class="sel">Team wählen</div><div class="menu"><div class="o"><b>Nexus Red</b><span>NXR · 7/12 Spieler</span></div></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Captain, Co-Captain, Manager</b> sehen nur das eigene Team. Server-Staff sieht alle.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>Rolle wählen</h3><div class="sub"><span class="steps"><span class="d">Schritt 2 von 3</span> · ● Team · ◉ Rolle · ○ Bestätigen</span></div><p>Person: <span class="mention">@Mecry</span> → Team <b>Nexus Red</b></p><div class="sel">Rolle wählen</div><div class="menu"><div class="o"><b>Stamm</b><span>Spielt fest mit, zählt in die Team-MMR.</span></div><div class="o"><b>Ersatz</b><span>Springt ein, zählt in die Team-MMR.</span></div><div class="o"><b>Trial</b><span>Spielt auf Probe mit, zählt noch nicht in die Team-MMR.</span></div><div class="o"><b>Coach</b><span>Betreut das Team, spielt nicht mit.</span></div></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Nur vier Rollen</b> für Captain, Co-Captain und Manager: Stamm, Ersatz, Trial, Coach (H1).</figcaption></figure></div>
+<h2>Ergebnis</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#23a55a"><h3>✅ Eingetragen</h3><p><span class="mention">@Mecry</span> ist jetzt <b>Stamm</b> im Team <b>Nexus Red</b>.</p><div class="sub">Server: Nexus Esports</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Sofort offiziell.</b> Grün, keine Knöpfe, kein neues Menü. Die Team-Rolle ist schon vergeben.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#f0b232"><h3>⏳ Eingetragen, Peaks fehlen</h3><p><span class="mention">@Mecry</span> steht als <b>Stamm</b> im Kader von <b>Nexus Red</b>. Die Peaks fehlen noch. Die Person hat eine DM bekommen; die Team-Rolle folgt nach dem Eintragen.</p><div class="sub">Der Platz ist belegt (8/12). Zählt erst mit Peaks in die Team-MMR.</div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Ausstehend.</b> Gelb mit Sanduhr und Wort. Die Fußzeile sagt, dass der Platz belegt ist (H5).</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#f0b232"><h3>⏳ Eingetragen, Peaks fehlen</h3><p><span class="mention">@Mecry</span> steht als <b>Stamm</b> im Kader von <b>Nexus Red</b>. Die Peaks fehlen noch. Die Person hat eine DM bekommen; die Team-Rolle folgt nach dem Eintragen.</p><p>Die DM ging nicht raus. Die Peaks lassen sich im Dashboard beim Spieler eintragen.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>Ausstehend, DM gesperrt (F7).</b> Eine Zeile mehr mit dem Ausweg. Der Satz „hat eine DM bekommen“ entfällt in diesem Fall im Bau.</figcaption></figure></div>
+<h2>Fehler und Grenzfälle</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>⚠ Eintragen nicht möglich</h3><p>Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F1 Keine Rechte.</b> Neuer Wortlaut wegen H1. Keine Knöpfe.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>⚠ Eintragen nicht möglich</h3><p>Du kannst nur ins eigene Team eintragen und nur als Stamm, Ersatz, Trial oder Coach.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>H1 Grenze für Captain/Manager.</b> Greift, wenn eine alte Karte oder ein Rechteverlust dazwischenkommt. Im Menü stehen die gesperrten Einträge gar nicht erst.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>⚠ Eintragen nicht möglich</h3><p>Das Team <b>Nexus Blue</b> ist voll (12/12). Wähl ein anderes Team oder erhöhe die Grenze in den Einstellungen.</p><div class="row"><span class="btn secondary">Anderes Team wählen</span></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F2 Kader voll (D1).</b> Das Team stand mit „Kader voll“ im Menü; erst die Wahl führt hierher. Knopf zurück zu Schritt 1.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#f0b232"><h3>⚠ Schon im Team</h3><p><span class="mention">@Mecry</span> ist schon <b>Stamm</b> bei <b>Nexus Red</b>.</p><div class="row"><span class="btn secondary">Anderes Team wählen</span></div></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F3 Schon im Team.</b> Gelb. Nur „Anderes Team wählen“, kein „Rolle ändern“ im ersten Bau.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>⚠ Eintragen nicht möglich</h3><p>Mir fehlen Rechte für die Rolle <b>Nexus Red Spieler</b>. Sag bitte einem Admin Bescheid. Die Person ist trotzdem im Kader eingetragen.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F5 Bot darf die Rolle nicht vergeben.</b> Eintrag bleibt; der Satz muss zum echten Ablauf passen.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#ff1e2d"><h3>⚠ Eintragen nicht möglich</h3><p>Bots lassen sich nicht in ein Team eintragen.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F8 Ziel ist ein Bot.</b> Sich selbst eintragen darf Staff, dafür gibt es keinen Fehler.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#80848e"><h3>⌛ Abgelaufen</h3><p>Die Auswahl ist abgelaufen. Starte „Ins Team eintragen“ noch einmal.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F6 Zeit abgelaufen.</b> Grau, alle Komponenten entfernt.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#80848e"><p>Das ist nicht deine Auswahl.</p></div>
+<div class="eph">Nur du kannst das sehen</div>
+</div></div></div><figcaption><b>F11 Fremde Bedienung.</b> Grau, ephemer, ein Satz.</figcaption></figure></div>
+<h2>DM an die eingetragene Person</h2><div class="grid"><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#5865f2"><h3>🎮 Willkommen im Team Nexus Red</h3><div class="sub">Nexus Esports</div>
+<p><span class="mention">@Lena</span> hat dich als <b>Stamm</b> in den Kader eingetragen. Zwei Schritte noch:</p>
+<div class="kv" style="grid-template-columns:24px 1fr"><b>1</b><span>Peaks eintragen (2v2, 3v3)</span><b>2</b><span>Die Team-Rolle bekommst du danach automatisch.</span></div>
+<div class="sub">Peak = deine höchste MMR im Modus, von 1 bis 3000.</div>
+<div class="row"><span class="btn primary">Peaks eintragen</span></div></div>
+
+</div></div></div><figcaption><b>Spieler-DM, es fehlt alles.</b> Blau wie die bisherige Peak-DM (K3). Neu: wer eingetragen hat und dass die Team-Rolle folgt. Die Rechnungsart steht nie drin.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#5865f2"><h3>🎮 Willkommen im Team Nexus Red</h3><div class="sub">Nexus Esports</div>
+<p><span class="mention">@Lena</span> hat dich als <b>Stamm</b> in den Kader eingetragen. Zwei Schritte noch:</p>
+<div class="kv" style="grid-template-columns:24px 1fr"><b>1</b><span>Peaks eintragen (2v2, 3v3)</span><b>2</b><span>Die Team-Rolle bekommst du danach automatisch.</span></div>
+<div class="sub">Peak = deine höchste MMR im Modus, von 1 bis 3000.</div>
+<div class="row"><span class="btn primary">Peaks eintragen</span></div></div>
+
+</div></div></div><figcaption><b>Nur Peaks fehlen.</b> Die Liste nennt nur, was gefragt wird. Gleicher Knopf, gleiche <code>peak:ask</code>-Kennung.</figcaption></figure><figure><div class="chan "><div class="msg"><div class="av">RL</div><div class="mb">
+<div><span class="who">RL Nexus</span><span class="app">APP</span></div>
+<div class="cont" style="--c:#57f287"><h3>✅ Peaks gespeichert</h3><p>Danke. Du bist jetzt offiziell im Team <b>Nexus Red</b> und hast die Team-Rolle.</p></div>
+
+</div></div></div><figcaption><b>Bestätigung nach dem Eintragen</b> (K5, Grün wie bisher). Der neue Satz sagt, dass die Team-Rolle jetzt kommt (H3). Fehlt nichts, geht keine Abfrage-DM raus.</figcaption></figure></div></main></body></html>
