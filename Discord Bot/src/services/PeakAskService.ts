@@ -5,7 +5,7 @@ import { PEAK_ATTEMPTS, PEAK_DM_CLOSED, PEAK_DM_GAP_MS, PEAK_KEEP_MS, PEAK_REMIN
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { ITeamWelcomeData, PeakValue, RenderTeamWelcomeCard, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { MMR_MAX, MMR_MIN, RANK_MODES, RankMode } from "../constants/RankTable";
-import { UsedSlots } from "../constants/Teams";
+import { ROLE_LABELS, UsedSlots } from "../constants/Teams";
 import { ITeam, ITeamPlayer, ITeamSettings, PlaylistSlot } from "../interfaces/services/teams/ITeams";
 import { AskedModes, Complete, EpicOf, ParseEpic, ParsePeaks, PeaksOf, RatingEntry } from "./teams/PeakAsk";
 import logger from "../utils/logger";
@@ -95,12 +95,24 @@ export default class PeakAskService {
     }
 
     /**
+     * J-0075: Was der Person noch fehlt, bevor sie offiziell wird: Pflicht-Peaks (je Modus) und der Epic-Name. Die Bestätigung im
+     * Kontextmenü nennt es vorher, die DM danach. entries: ihre Einträge auf diesem Server; fehlt es, werden sie gelesen.
+     */
+    async Missing(guildId: string, userId: string, entries?: readonly ITeamPlayer[]): Promise<{ modes: PlaylistSlot[]; epic: boolean }> {
+        const settings = await this.client.teamService.Settings(guildId);
+        const all = entries ?? (await this.client.teamService.Teams(guildId)).flatMap((team) => team.players.filter((player) => player.discordId === userId));
+        const peaks = PeaksOf(all);
+
+        return { modes: AskedModes(settings.mmr).filter((slot) => typeof peaks[slot] !== "number"), epic: await this.EpicOpen(guildId, userId, all) };
+    }
+
+    /**
      * Jemand wurde von Staff eingetragen (TeamService.AddByStaff). Stehen alle Pflicht-Peaks und der Epic-Name, kommt die
      * Willkommenskarte sofort und es geht keine DM raus ("card"). Sonst bekommt die Person die DM (der Eintrag ist ausstehend,
      * die Team-Rolle kommt erst nach der Eingabe). Gibt zurück, was passiert ist: "sent", "closed" (DMs zu: Hinweis im Team-Kanal,
      * der Eintrag bleibt ausstehend), "failed" (DM nicht zugestellt), "none" (schon gefragt, keine zweite DM).
      */
-    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[]): Promise<"card" | "sent" | "closed" | "failed" | "none"> {
+    async Joined(guild: Guild, member: GuildMember, results: { team: ITeam; entry: ITeamPlayer }[], by?: string): Promise<"card" | "sent" | "closed" | "failed" | "none"> {
         const now = Date.now();
         const settings = await this.client.teamService.Settings(guild.id);
         const modes = AskedModes(settings.mmr);
@@ -160,7 +172,7 @@ export default class PeakAskService {
             if (!needsDm(latest)) return void this.trace.Write("debug", `nodm2:${guild.id}:${member.id}`, `🎮 Peak-DM auf ${guild.id}: ${member.id} schon gefragt (zweite Auslösung), keine zweite DM`);
 
             // Geschlossene DMs: Der Eintrag bleibt ausstehend (keine Rolle, keine Karte), im Team-Kanal steht ein Hinweis.
-            outcome = await this.Ask(guild, member, latest, teams, modes, settings, epicOpen);
+            outcome = await this.Ask(guild, member, latest, teams, modes, settings, epicOpen, peaks, by, results[0].entry.role);
         });
 
         return outcome;
@@ -203,12 +215,12 @@ export default class PeakAskService {
     /* ----------------------------------------------------------
        DM
        ---------------------------------------------------------- */
-    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings, epic: boolean): Promise<"sent" | "closed" | "failed"> {
+    private async Ask(guild: Guild, member: GuildMember, ask: IPeakAsk, teams: ITeam[], modes: PlaylistSlot[], settings: ITeamSettings, epic: boolean, peaks: Partial<Record<PlaylistSlot, number | null>> = {}, by?: string, role?: ITeamPlayer["role"]): Promise<"sent" | "closed" | "failed"> {
         const all = await this.TeamsOf(guild.id, ask.teamIds, member.id);
         const names = (all.length ? all : teams).map((team) => team.name);
 
         try {
-            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes, cards: ask.cards, epic }));
+            const sent = await member.user.send(AskDm({ askId: ask.id, teams: names, server: guild.name, modes, cards: ask.cards, epic, missing: modes.filter((slot) => typeof peaks[slot] !== "number"), ...(by ? { by } : {}), ...(role ? { roleLabel: ROLE_LABELS[role] } : {}) }));
 
             await this.client.teamPeakAsks.Save(ask.id, { dmAt: Date.now(), dmFailed: false, doneAt: null, closedAt: null, remindedAt: null, channelId: sent.channelId, messageId: sent.id });
 

@@ -1970,14 +1970,22 @@ export default class TeamService {
      * Gespeichert wird nur, wenn der Bot die Team-Rolle vergeben könnte (vorher geprüft). Zwei gleichzeitige Aufrufe tragen nicht
      * doppelt ein: Prüfung und Schreiben laufen in der Schlange des Servers mit frisch gelesenem Kader.
      */
+    /** Modul Teams und Schalter „Eintragen per Kontextmenü“ - vor jedem Schritt des Menüs und in AddByStaff. null: darf weitergehen. */
+    async StaffGate(guild: Guild): Promise<IStaffAddResult | null> {
+        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return { ok: false, reason: "module_off", message: "Das Modul Teams ist auf diesem Server aus." };
+        if (!(await this.Settings(guild.id)).join.enabled) return { ok: false, reason: "feature_off", message: "Eintragen per Kontextmenü ist auf diesem Server ausgeschaltet. Ein Admin schaltet es im Dashboard unter Teams ein." };
+
+        return null;
+    }
+
     async AddByStaff(guild: Guild, actor: GuildMember, target: GuildMember, teamId: number, role: TeamRole): Promise<IStaffAddResult> {
         const fail = (reason: StaffAddFailure, message: string, extra: { max?: number } = {}): IStaffAddResult => ({ ok: false, reason, message, ...extra });
+        const gate = await this.StaffGate(guild);
 
-        if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return fail("module_off", "Das Modul Teams ist auf diesem Server aus.");
+        if (gate) return gate;
 
         const [teams, settings] = await Promise.all([this.Teams(guild.id), this.Settings(guild.id)]);
 
-        if (!settings.join.enabled) return fail("feature_off", "Eintragen per Kontextmenü ist auf diesem Server ausgeschaltet. Ein Admin schaltet es im Dashboard unter Teams ein.");
         if (target.user.bot) return fail("target_bot", "Bots lassen sich nicht in ein Team eintragen.");
         if (!(Object.keys(ROLE_LABELS) as TeamRole[]).includes(role)) return fail("invalid_role", "Diese Aufgabe gibt es nicht.");
 
@@ -2062,7 +2070,7 @@ export default class TeamService {
         logger.user(`🎮 Team ${saved.id} auf ${guild.id}: ${target.id} von ${actor.id} als ${role} eingetragen${written.pending ? " (ausstehend)" : ""}`);
 
         if (written.pending) {
-            const dm = await this.client.peakAskService.Joined(guild, target, [{ team: saved, entry: written }]).catch((error) => {
+            const dm = await this.client.peakAskService.Joined(guild, target, [{ team: saved, entry: written }], actor.id).catch((error) => {
                 logger.warn(`🎮 Peak-DM auf ${guild.id}: ${String(error)}`);
 
                 return "failed" as const;

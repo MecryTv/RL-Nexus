@@ -221,6 +221,9 @@ async function checkCatalog(client: BotClient): Promise<void> {
     check("„Als Beweis sichern“ ist ein Rechtsklick auf eine Nachricht", save?.commands[0].menu === "message", String(save?.commands[0].menu));
     check("Die Hilfe sagt „Rechtsklick auf die Nachricht“", JSON.stringify(blocksOf("Als Beweis sichern")).includes("Rechtsklick auf die Nachricht"));
     check("„Hack melden“ bleibt ein Rechtsklick auf die Person", JSON.stringify(blocksOf("Hack melden")).includes("Rechtsklick auf die Person"));
+    const enroll = real.find((entry) => entry.name === "Ins Team eintragen");
+
+    check("„Ins Team eintragen“ ist ein Rechtsklick auf die Person", enroll?.commands[0].menu === "user" && JSON.stringify(blocksOf("Ins Team eintragen")).includes("Rechtsklick auf die Person"), enroll?.commands[0].display);
     const menus = new Set(real.flatMap((entry) => entry.commands.filter((command) => command.menu).map((command) => command.key)));
     const bare = texts.filter(([key, text]) => !menus.has(key) && text.examples.length === 0).map(([key]) => key);
 

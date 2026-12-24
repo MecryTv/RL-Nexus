@@ -47,7 +47,7 @@ function Values(modes: readonly PlaylistSlot[], peaks: Partial<Record<PlaylistSl
 /* ----------------------------------------------------------
    Abfrage und Erinnerung
    ---------------------------------------------------------- */
-export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean; cards?: boolean; epic?: boolean }): MessageCreateOptions {
+export function AskDm(input: { askId: number; teams: readonly string[]; server: string; modes: readonly PlaylistSlot[]; withButton?: boolean; reminder?: boolean; cards?: boolean; epic?: boolean; by?: string; roleLabel?: string; missing?: readonly PlaylistSlot[] }): MessageCreateOptions {
     const card = new ComponentV2Builder({ accentColor: BLUE });
     // J-0073: Fehlt der Epic-Name, steht er an erster Stelle und wird bei Prime gesucht.
     const epic = input.epic === true;
@@ -63,15 +63,22 @@ export function AskDm(input: { askId: number; teams: readonly string[]; server: 
             .list(lines(true))
             .subtext(`Zahl von ${Range()}. Ohne Eingabe bleibt dein Platz im Kader bestehen. Ändern kannst du die Werte später mit „Peaks ändern“.`);
     } else {
+        // J-0075 (Entwurf A mit der Zwei-Schritte-Liste aus B): wer eingetragen hat, was noch fehlt, danach kommt die Team-Rolle.
         const title = input.teams.length === 1 ? `🎮 Willkommen im Team ${SafeText(ShortTeam(input.teams[0]))}` : "🎮 Willkommen im Kader";
+        const missing = input.missing ?? input.modes;
+        const peaks = missing.length ? `Peaks eintragen (${missing.join(", ")})` : "";
+        const first = epic ? (peaks ? `Epic-Namen und ${peaks}` : "Epic-Namen eintragen") : peaks;
+        const who = input.by ? `<@${input.by}> hat dich` : "Du wurdest";
+        const as = input.roleLabel ? ` als **${SafeText(input.roleLabel)}**` : "";
+        const where = input.teams.length > 1 ? ` von ${TeamList(input.teams)}` : "";
 
         card.title(title, Server(input.server))
-            .text(`Du wurdest für ${input.teams.length > 1 ? `die Teams ${TeamList(input.teams)}` : "das Team"} eingetragen. Trag ${epic ? "deinen Epic-Namen und " : ""}deine Peak Ranks ein, danach bekommst du die Team-Rolle:`)
-            .list(lines(true))
-            .subtext(`Zahl von ${Range()}. Dein Platz ist reserviert, offiziell im Team bist du aber erst nach der Eingabe: Dann bekommst du die Team-Rolle und deine Willkommenskarte erscheint im Teamkanal. Ändern kannst du die Werte später mit „Peaks ändern“.`);
+            .text(`${who}${as} in den Kader${where} eingetragen. Zwei Schritte noch:`)
+            .list([first, "Die Team-Rolle bekommst du danach automatisch."], { ordered: true })
+            .subtext(missing.length ? `Peak = deine höchste MMR im Modus, von ${Range()}.` : "Mit dem Epic-Namen finden wir dich in der Lobby.");
     }
 
-    if (input.withButton !== false) card.buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: "Peaks eintragen", tone: "primary" });
+    if (input.withButton !== false) card.buttons({ customId: `${PEAK_PREFIX}:ask:${input.askId}`, label: epic && !(input.missing ?? input.modes).length ? "Epic-Namen eintragen" : "Peaks eintragen", tone: "primary" });
 
     return Message(card);
 }
