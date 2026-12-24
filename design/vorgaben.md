@@ -977,13 +977,21 @@ Regeln:
 - Kontrast: Discord setzt Textfarbe selbst; wichtig sind die Wörter (siehe C), nicht die Farbe.
 - Keine Doppel-Interaktion: ein Klick wird sofort mit `update` beantwortet; ein zweiter Klick auf dieselbe alte Karte trifft F11 oder den neuen Stand.
 
-## H. Offene Fragen an den Chef
+## H. Entscheidungen des Chefs (vorher „Offene Fragen“)
 
-1. **Wer ist Staff?** Bisher kennt der Code `TeamGate` in `ModerationService` und andere Rollen-Prüfungen. Es braucht eine Festlegung: Moderations-Staff, Team-Verwalter oder ein eigenes Recht. Der Kontextmenü-Befehl ist ohne diese Antwort nicht sicher baubar.
-2. **Kader x/max:** zählt alles (wie `JoinByRole`), oder nur spielende Rollen? Vorschlag: alles, wie der Code.
-3. **Reihenfolge Eintragen und Rolle:** Das Beispiel sagt „Die Team-Rolle folgt nach dem Eintragen“. Heißt das: erst Eintrag im Kader, Discord-Rolle erst nach den Peaks? Vorschlag: ja, so steht es im Text oben (Status „Ausstehend“). Bei F5 gilt dann: Eintrag bleibt, Rolle kann nicht vergeben werden, Staff bekommt den Hinweis.
-4. **Doppelte Funktion** (zweiter Captain): erlauben oder sperren? Vorschlag: erlauben mit Hinweis.
-5. **Team-MMR bei „ausstehend“:** Person zählt erst mit Peaks. Passt das zu `COUNTING_ROLES`?
-6. **Teamsicht:** Sollen Teams ohne Team-Rolle (`team.roleId` leer) in der Liste stehen? `JoinByRole` springt dort ohne Meldung heraus. Vorschlag: sichtbar, Wahl führt zu F5.
-7. **Farben:** Team-Move-Palette (hier) gegen `PeakAskView`-Palette: Zusammenführung sinnvoll, aber eigener Auftrag.
-8. **Befehlsname** „Ins Team eintragen“ ist 17 Zeichen; Discord erlaubt 32 Zeichen im Kontextmenü. Passt.
+Vom Chef entschieden und so umgesetzt (Teil A Service, Teil B Oberfläche):
+
+1. **H1 – Wer darf eintragen?** Server-Staff (Besitzer, „Server verwalten“ oder eine Rolle aus den Staff-Rollen der Einstellungen `tryout.staffRoles`) darf in **alle Teams** und mit **allen Rollen** eintragen. Dabei gilt die Rollenhierarchie wie bei `CheckActor` und `NewRoleProblem`: Staff vergibt nur Team-Rollen, die er selbst vergeben dürfte. Captain, Co-Captain und Manager (offiziell, nicht ausstehend) dürfen **nur ins eigene Team** und **nur als Stamm, Ersatz, Trial oder Coach**. Alle anderen haben keine Rechte und bekommen die ephemere Meldung F1.
+2. **H3 – Reihenfolge:** Der Eintrag steht sofort im Kader (Status „ausstehend“). Die Team-Rolle und die Willkommenskarte folgen erst, wenn Peaks und Epic-Name da sind. Fehlt nichts, ist die Person sofort offiziell (Rolle und Karte gleich, keine DM). F5: Kann der Bot die Team-Rolle nicht vergeben, wird vor dem Eintragen geprüft und nichts gespeichert („Die Person ist nicht eingetragen.“). Scheitert die Rolle erst nach dem Eintragen, bleibt der Eintrag („…trotzdem im Kader eingetragen.“).
+3. **H5 – „Ausstehend“ im Kader:** Der Platz ist belegt (zählt in „Kader x/max“ und gegen die Obergrenze), die Person zählt aber **nicht** in die Team-MMR und nicht als offiziell. Das Admin Dashboard toleriert ausstehende Einträge (Hinweis zu `teams.*` in `shared/userdata.ts`).
+4. **Selbsteintrag erlaubt:** Staff darf sich selbst eintragen.
+5. **Menü-Reihenfolge der Rollen:** Stamm, Ersatz, Trial, Captain, Co-Captain, Coach, Manager.
+
+Ohne ausdrückliche Festlegung so umgesetzt (bitte bei Bedarf ändern):
+
+- **Kader x/max** zählt alle Einträge inklusive Ausstehende.
+- **Zweiter Captain, Co-Captain oder Manager:** erlaubt, das Rollenmenü weist darauf hin („Im Team gibt es schon einen Captain.“).
+- **Teams ohne Team-Rolle** stehen in der Liste („Keine Team-Rolle“); die Wahl führt zu einer Fehlerkarte, nichts wird gespeichert.
+- **Farben:** Team-Move-Palette, Zusammenführung mit `PeakAskView` bleibt ein eigener Auftrag.
+- **Befehlsname** „Ins Team eintragen“ (17 Zeichen, Grenze 32).
+- **Befehl ohne `setDefaultMemberPermissions`**, damit auch die Führung eines Teams ihn sieht; die Rechte prüft der Service.
