@@ -148,8 +148,10 @@ export interface IStaffMenuTeam {
     full: boolean;
     /** Das Team hat eine Team-Rolle. Ohne sie lässt sich nicht eintragen. */
     roleReady: boolean;
-    /** Die Aufgaben, die der Eintragende vergeben darf. */
+    /** Die Aufgaben, die der Eintragende vergeben darf (beim Server-Team nur die, deren Rollen er nach der Rollenhierarchie vergeben dürfte). */
     roles: TeamRole[];
+    /** J-0075: Das Server-Team dürfte die Team-Rolle (oder die Aufgaben-Rolle) nach der Hierarchie nicht vergeben: Das Team wird nicht angeboten. */
+    blocked: boolean;
 }
 
 /** Harte Obergrenzen aus dem Verzeichnis; was ein Server darf, liegt darunter (ModuleValue). */
@@ -1945,7 +1947,7 @@ export default class TeamService {
      * Die Teamauswahl für das Kontextmenü: Name, Belegung (Platz belegt = offiziell + ausstehend) und Höchstzahl. Mit actor nur
      * die Teams, in die er eintragen darf, samt der Aufgaben, die er vergeben darf.
      */
-    async ListForMenu(guild: Guild, actor?: GuildMember): Promise<IStaffMenuTeam[]> {
+    async ListForMenu(guild: Guild, actor?: GuildMember, withBlocked = false): Promise<IStaffMenuTeam[]> {
         const [teams, settings] = await Promise.all([this.Teams(guild.id), this.Settings(guild.id)]);
         const max = ModuleValue("teams", "maxPlayers", guild.id);
         const serverTeam = actor ? IsServerTeam(guild, actor, settings.tryout.staffRoles) : true;
@@ -1956,7 +1958,20 @@ export default class TeamService {
 
             const pending = team.players.filter((player) => player.pending).length;
 
-            list.push({ id: team.id, name: team.name, tag: team.tag, taken: team.players.length, official: team.players.length - pending, pending, max, full: team.players.length >= max, roleReady: !!team.roleId, roles: this.AssignableRoles(serverTeam) });
+            // Rollenhierarchie wie in AddByStaff (CheckActor/NewRoleProblem), nur für das Server-Team: Was es nicht vergeben dürfte, bietet das Menü nicht an.
+            const assignable = this.AssignableRoles(serverTeam);
+            const roles = actor && serverTeam && team.roleId
+                ? assignable.filter((role) => {
+                      const position = settings.roles.sync ? settings.roles.positions[role] : null;
+
+                      return !NewRoleProblem(actor, [team.roleId, position], []);
+                  })
+                : assignable;
+            const blocked = !!actor && serverTeam && !!team.roleId && roles.length === 0;
+
+            if (blocked && !withBlocked) continue;
+
+            list.push({ id: team.id, name: team.name, tag: team.tag, taken: team.players.length, official: team.players.length - pending, pending, max, full: team.players.length >= max, roleReady: !!team.roleId, roles, blocked });
         }
 
         return list;

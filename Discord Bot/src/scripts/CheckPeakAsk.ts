@@ -2101,6 +2101,38 @@ async function checkEnroll(): Promise<void> {
     await nobodyFlow.start();
     check("F1 Keine Rechte: Satz, keine Auswahl, nichts passiert", nobodyFlow.view().text.includes("Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.") && nobodyFlow.view().selects.length === 0 && !nobodyFlow.service.Has(GUILD, "400000000000000052", KAI), nobodyFlow.view().text);
 
+    // Rollenhierarchie (Chef-Entscheidung): Das Server-Team bekommt nur Teams angeboten, deren Rolle es vergeben dürfte.
+    const NO_HIERARCHY = "Du brauchst „Rollen verwalten“ und eine Rolle über der Team-Rolle.";
+    const rank = World();
+    Member(rank, KAI);
+
+    const noManage = Enrolling(rank, Actor("400000000000000053", { manage: true, manageRoles: false }), KAI);
+
+    await noManage.start();
+    check("Server-Team ohne „Rollen verwalten“: Satz zur Hierarchie statt Menü, nichts passiert", noManage.view().text.includes(NO_HIERARCHY) && noManage.view().selects.length === 0 && !noManage.service.Has(GUILD, "400000000000000053", KAI), noManage.view().text);
+
+    const lowRole = Enrolling(rank, Actor("400000000000000054", { manage: true, below: false }), KAI);
+
+    await lowRole.start();
+    check("Server-Team ohne Rolle über den Team-Rollen: derselbe Satz", lowRole.view().text.includes(NO_HIERARCHY) && lowRole.view().selects.length === 0, lowRole.view().text);
+
+    const partial = Actor("400000000000000055", { manage: true });
+    const roleA = (partial.guild.roles.cache as unknown as Map<string, { comparePositionTo: () => number }>).get(ROLE_A)!;
+
+    roleA.comparePositionTo = () => 1;
+
+    const mixed = Enrolling(rank, partial, KAI);
+
+    await mixed.start();
+    check("Nur ein Team liegt über der Rolle: das Menü bietet nur das andere an", mixed.view().selects[0]?.options.map((option) => option.value).join() === "2", JSON.stringify(mixed.view().selects));
+    check("ListForMenu: das gesperrte Team trägt blocked (nur mit withBlocked), der Zähler im Menü zählt nur Freie", (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial, true)).map((team) => `${team.id}:${team.blocked}`).join() === "1:true,2:false" && (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial)).map((team) => team.id).join() === "2");
+
+    // Die Führung des Teams wird nicht an der Hierarchie gemessen (sie trägt in die eigene Team-Rolle ein).
+    const leadRank = World({ players: [Entry(CAPTAIN, "captain")] });
+    const leadActor = Actor(CAPTAIN, { below: false });
+
+    check("Führung des Teams: nie blockiert", (await leadRank.team.ListForMenu(leadRank.guild as unknown as Guild, leadActor)).map((team) => team.id).join() === "1");
+
     const off = World({ join: false });
     Member(off, KAI);
 

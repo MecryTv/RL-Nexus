@@ -204,6 +204,8 @@ export function Refusal(text: string, again?: IEnrollRef): IEnrollPayload {
 }
 
 export const NO_RIGHTS = "Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.";
+/** Das Server-Team darf nach der Rollenhierarchie in kein Team eintragen (die Team-Rollen liegen über seiner höchsten Rolle oder „Rollen verwalten“ fehlt). */
+export const NO_HIERARCHY = "Du brauchst „Rollen verwalten“ und eine Rolle über der Team-Rolle.";
 export const OWN_TEAM_ONLY = "Du kannst nur ins eigene Team eintragen und nur als Stamm, Ersatz, Trial oder Coach.";
 export const NO_TEAMS = "Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an.";
 export const GONE_PERSON = "Die Person ist nicht mehr auf dem Server.";

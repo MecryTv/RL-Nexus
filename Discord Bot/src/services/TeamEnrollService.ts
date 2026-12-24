@@ -14,6 +14,7 @@ import {
     IEnrollRole,
     IEnrollTeam,
     KnownCard,
+    NO_HIERARCHY,
     NO_RIGHTS,
     NoTeamsCard,
     NotYoursReply,
@@ -124,9 +125,14 @@ export default class TeamEnrollService {
 
             if (!all.length) return await say(NoTeamsCard());
 
-            const mine = await this.client.teamService.ListForMenu(guild, actor);
+            const allowed = await this.client.teamService.ListForMenu(guild, actor, true);
 
-            if (!mine.length) return await say(Refusal(NO_RIGHTS));
+            if (!allowed.length) return await say(Refusal(NO_RIGHTS));
+
+            // Teams, deren Rolle das Server-Team nach der Hierarchie nicht vergeben dürfte, bietet das Menü nicht an; gibt es keins, sagt es der Satz.
+            const mine = allowed.filter((team) => !team.blocked);
+
+            if (!mine.length) return await say(Refusal(NO_HIERARCHY));
 
             const previous = this.sessions.get(this.Key(guild.id, actor.id, target.id));
 
@@ -206,6 +212,8 @@ export default class TeamEnrollService {
             this.Touch(session);
 
             const mine = await this.client.teamService.ListForMenu(guild, actor);
+
+            if (!mine.length && (await this.client.teamService.ListForMenu(guild, actor, true)).length) return await this.Finish(session, show, Refusal(NO_HIERARCHY));
 
             if (id.action === "toteam") {
                 session.teamId = null;
