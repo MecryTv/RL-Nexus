@@ -128,7 +128,7 @@ export class TeamError extends Error {
 export const MENU_ROLE_ORDER: readonly TeamRole[] = ["player", "sub", "trial", "captain", "cocaptain", "coach", "manager"];
 
 /** J-0075: Warum AddByStaff nicht eingetragen hat. */
-export type StaffAddFailure = "module_off" | "feature_off" | "target_bot" | "invalid_role" | "team_not_found" | "no_rights" | "role_forbidden" | "team_without_role" | "bot_role" | "actor_hierarchy" | "already" | "full" | "failed";
+export type StaffAddFailure = "module_off" | "target_bot" | "invalid_role" | "team_not_found" | "no_rights" | "role_forbidden" | "team_without_role" | "bot_role" | "actor_hierarchy" | "already" | "full" | "failed";
 
 /** J-0075: Ergebnis von AddByStaff. message ist ein fertiger Satz für die Antwort an den Eintragenden. */
 export type IStaffAddResult =
@@ -1767,7 +1767,7 @@ export default class TeamService {
 
     private async ApplyPlan(guild: Guild, plan: IRoleStep[]): Promise<void> {
         let changed = 0;
-        // J-0072: Ist „Eintragen per Kontextmenü“ (join.enabled) an, gilt zum Zeitpunkt des Nehmens der frische Kader - wer inzwischen
+        // J-0072: Ist „Austragen bei Rollenentzug“ (join.enabled) an, gilt zum Zeitpunkt des Nehmens der frische Kader - wer inzwischen
         // eingetragen wurde (oder gerade eingetragen wird), behält seine Rolle, auch wenn der Plan älter ist.
         const keep = (await this.Settings(guild.id)).join.enabled ? await this.KeptRoles(guild) : null;
 
@@ -1847,7 +1847,7 @@ export default class TeamService {
 
     /**
      * GuildMemberUpdate: Verliert jemand die Rolle eines Teams, geht sein Eintrag wieder, wenn er per Rolle oder vom Staff
-     * entstand (oder „Spieler“ ist) - das gilt nur mit dem Schalter „Eintragen per Kontextmenü“ (join.enabled). J-0075: Eine
+     * entstand (oder „Spieler“ ist) - das gilt nur mit dem Schalter „Austragen bei Rollenentzug“ (join.enabled). J-0075: Eine
      * Team-Rolle, die jemand bekommt, trägt NICHT mehr ein und löst keine DM aus; eingetragen wird nur per AddByStaff. Bots und
      * Änderungen des Bots selbst (auch das Vergeben nach der Eingabe) bleiben außen vor.
      *
@@ -1877,7 +1877,7 @@ export default class TeamService {
         const left = teams.filter((team) => team.roleId && wanted.includes(team.roleId));
 
         if (!left.length) return void this.trace.Write("debug", `nomatch:${guild.id}:${after.id}`, `🎮 Team-Rolle auf ${guild.id}: entzogene Rolle gehört keinem Team, übersprungen`);
-        if (!settings.join.enabled) return void this.trace.Write("info", `off:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Schalter „Eintragen per Kontextmenü“ ist aus, ${after.id} nicht ausgetragen`);
+        if (!settings.join.enabled) return void this.trace.Write("info", `off:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Schalter „Austragen bei Rollenentzug“ ist aus, ${after.id} nicht ausgetragen`);
         if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return void this.trace.Write("info", `module:${guild.id}`, `🎮 Team-Rolle auf ${guild.id}: Modul Teams ist aus, ${after.id} nicht ausgetragen`);
 
         const gone: ITeam[] = [];
@@ -1970,10 +1970,12 @@ export default class TeamService {
      * Gespeichert wird nur, wenn der Bot die Team-Rolle vergeben könnte (vorher geprüft). Zwei gleichzeitige Aufrufe tragen nicht
      * doppelt ein: Prüfung und Schreiben laufen in der Schlange des Servers mit frisch gelesenem Kader.
      */
-    /** Modul Teams und Schalter „Eintragen per Kontextmenü“ - vor jedem Schritt des Menüs und in AddByStaff. null: darf weitergehen. */
+    /**
+     * Nur das Modul Teams entscheidet, ob das Kontextmenü eintragen darf (Chef-Entscheidung J-0075). Der Schalter join.enabled
+     * („Austragen bei Rollenentzug“) hängt hier nicht dran: Sein Standard „aus“ würde den Hauptweg sperren. null: darf weitergehen.
+     */
     async StaffGate(guild: Guild): Promise<IStaffAddResult | null> {
         if (!(await this.client.settings.Of(guild.id)).modules.includes(TEAMS_MODULE)) return { ok: false, reason: "module_off", message: "Das Modul Teams ist auf diesem Server aus." };
-        if (!(await this.Settings(guild.id)).join.enabled) return { ok: false, reason: "feature_off", message: "Eintragen per Kontextmenü ist auf diesem Server ausgeschaltet. Ein Admin schaltet es im Dashboard unter Teams ein." };
 
         return null;
     }
@@ -1987,6 +1989,8 @@ export default class TeamService {
         const [teams, settings] = await Promise.all([this.Teams(guild.id), this.Settings(guild.id)]);
 
         if (target.user.bot) return fail("target_bot", "Bots lassen sich nicht in ein Team eintragen.");
+        // Das Ziel muss ein Mitglied dieses Servers sein (aus interaction.guild geholt), nie von woanders.
+        if (target.guild?.id !== guild.id) return fail("failed", "Die Person gehört nicht zu diesem Server.");
         if (!(Object.keys(ROLE_LABELS) as TeamRole[]).includes(role)) return fail("invalid_role", "Diese Aufgabe gibt es nicht.");
 
         const team = teams.find((entry) => entry.id === teamId);

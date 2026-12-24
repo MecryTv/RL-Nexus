@@ -116,7 +116,7 @@ export default class TeamEnrollService {
             if (gate && !gate.ok) return await say(Refusal(gate.message));
             if (interaction.targetUser.bot) return await say(Refusal(BOT_TARGET));
 
-            const target = await guild.members.fetch(interaction.targetId).catch(() => null);
+            const target = await this.Member(guild, interaction.targetId);
 
             if (!target) return await say(Refusal(GONE_PERSON));
 
@@ -142,6 +142,13 @@ export default class TeamEnrollService {
             await this.Report(error, interaction, "Start");
             await say(Refusal(SOMETHING_WRONG)).catch(() => undefined);
         }
+    }
+
+    /** Ein Mitglied genau dieses Servers (aus guild.members), sonst null - nie eines von woanders. */
+    private async Member(guild: Guild, userId: string): Promise<GuildMember | null> {
+        const member = await guild.members.fetch(userId).catch(() => null);
+
+        return member && member.guild?.id === guild.id ? member : null;
     }
 
     private TeamsOf(list: IStaffMenuTeam[]): IEnrollTeam[] {
@@ -180,8 +187,8 @@ export default class TeamEnrollService {
         if (claim) session.busy = true;
 
         try {
-            const actor = await guild.members.fetch(id.actorId).catch(() => null);
-            const target = await guild.members.fetch(id.targetId).catch(() => null);
+            const actor = await this.Member(guild, id.actorId);
+            const target = await this.Member(guild, id.targetId);
 
             if (id.action === "cancel") {
                 this.Close(session);

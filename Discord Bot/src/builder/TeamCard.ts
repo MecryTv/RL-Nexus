@@ -778,7 +778,8 @@ async function DrawStaff(ctx: SKRSContext2D, data: ITeamCardData, layout: ILayou
 
 function DrawFoot(ctx: SKRSContext2D, data: ITeamCardData, layout: ILayout): void {
     const y = layout.height - 26;
-    const left = data.lines.footer;
+    const waiting = data.view.pending?.length ?? 0;
+    const left = [waiting ? `${waiting} ausstehend` : "", data.lines.footer].filter(Boolean).join(" · ");
     const right = data.view.fetchedAt > 0 ? `Ränge vom ${Stamp(data.view.fetchedAt)}` : "Ränge fehlen noch";
 
     ctx.font = "700 15px Rajdhani";

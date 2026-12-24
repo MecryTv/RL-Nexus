@@ -5,7 +5,7 @@ import logger from "../../utils/logger";
 
 /**
  * J-0072/J-0075: Wer die Rolle eines Teams verliert, wird ausgetragen, wenn er per Kontextmenü (oder früher per Rolle)
- * eingetragen wurde (Schalter „Eintragen per Kontextmenü“). Eine Team-Rolle zu bekommen trägt niemanden mehr ein. Die Arbeit macht
+ * eingetragen wurde (Schalter „Austragen bei Rollenentzug“). Eine Team-Rolle zu bekommen trägt niemanden mehr ein. Die Arbeit macht
  * TeamService.OnMemberUpdate in seiner Rollen-Schlange. Braucht den Mitglieder-Intent.
  */
 export default class TeamRoleJoin extends Event {

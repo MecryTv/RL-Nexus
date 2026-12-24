@@ -115,7 +115,7 @@ interface ISettings {
     layout: "hub" | "cards";
     mmr: { mode: "wtsi" | "formula"; formula: string };
     roles: { sync: boolean; positions: Record<string, string | null> };
-    /** J-0075: Eintragen per Kontextmenü (J-0072: vorher „Team-Rolle trägt in den Kader ein“). */
+    /** J-0075: join.enabled ist jetzt „Austragen bei Rollenentzug“ (vorher „Team-Rolle trägt in den Kader ein“); das Kontextmenü braucht nur das Modul Teams. */
     join: { enabled: boolean; channelId: string | null };
     rankStyle: "text" | "icon" | "both";
     roleStyle: "text" | "icon" | "both";
@@ -308,6 +308,15 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
         data = answer;
         paint();
     };
+
+    // J-0075: Steht jemand „ausstehend“ im Kader, holt die Liste alle 20 Sekunden den neuen Stand (die Person gibt ihre Peaks in Discord ein).
+    // Nur in der Teamliste, nur bei sichtbarem Tab und nie, solange ein Team zum Bearbeiten offen ist.
+    window.setInterval(() => {
+        if (document.hidden || view !== "teams" || !data || unsaved()) return;
+        if (!data.teams.some((team) => team.players.some((player) => player.pending))) return;
+
+        void reload();
+    }, 20_000);
 
     // Hat der andere Abschnitt gespeichert, gilt dessen Stand - sonst überschriebe ein Speichern hier, was dort geändert wurde.
     window.addEventListener(TEAMS_CHANGED, (event) => {
@@ -1418,7 +1427,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     }
 
     /* ------------------------------------------------------------
-       J-0075: Eintragen per Kontextmenü (Schalter join.enabled, vorher „Team-Rolle trägt in den Kader ein“)
+       J-0075: Eintragen per Kontextmenü (immer mit dem Modul Teams) und der Schalter join.enabled „Austragen bei Rollenentzug“
        ------------------------------------------------------------ */
     function joinCard(): HTMLElement {
         const draft = structuredClone(data!.settings);
@@ -1437,19 +1446,19 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 return;
             }
 
-            toast("info", "Gespeichert", draft.join.enabled ? "Eintragen per Kontextmenü ist an. Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder." : "Eintragen per Kontextmenü ist aus.");
+            toast("info", "Gespeichert", draft.join.enabled ? "Austragen bei Rollenentzug ist an. Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder." : "Austragen bei Rollenentzug ist aus.");
             void reload();
         });
 
         const state = el("span", "", draft.join.enabled ? "an" : "aus");
 
         return card(
-            "Eintragen per Kontextmenü",
-            "Server-Team und Teamführung tragen Mitglieder per Kontextmenü in ein Team ein. Fehlen Peaks oder Epic-Name, ist der Eintrag „ausstehend“: Der Spieler bekommt eine DM, sein Platz ist belegt, offiziell ist er aber noch nicht. Erst nach seiner Eingabe vergibt der Bot die Team-Rolle und postet die Willkommenskarte. Wer eine Team-Rolle von Hand bekommt, wird nicht mehr eingetragen. Verliert ein so Eingetragener seine Team-Rolle von außen, geht der Eintrag wieder (nur, wenn er per Kontextmenü entstand oder „Spieler“ ist).",
+            "Eintragen und Austragen",
+            "Server-Team und Teamführung tragen Mitglieder per Kontextmenü in ein Team ein. Fehlen Peaks oder Epic-Name, ist der Eintrag „ausstehend“: Der Spieler bekommt eine DM, sein Platz ist belegt, offiziell ist er aber noch nicht. Erst nach seiner Eingabe vergibt der Bot die Team-Rolle und postet die Willkommenskarte. Das Kontextmenü „Ins Team eintragen“ geht immer, solange das Modul Teams an ist. Wer eine Team-Rolle von Hand bekommt, wird nicht mehr eingetragen. Der Schalter unten betrifft nur das Austragen.",
             row(
-                "Eintragen per Kontextmenü",
-                "Aus: Das Kontextmenü trägt nicht ein, und ein Rollenentzug lässt den Kader, wie er ist. An: Eingetragen wird nur per Kontextmenü. Den Rollenentzug sieht der Bot sicher nur mit dem Members-Intent.",
-                el("label", "snitem__switch", toggle(draft.join.enabled, "Eintragen per Kontextmenü", (on) => {
+                "Austragen bei Rollenentzug",
+                "An: Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder (nur, wenn er per Kontextmenü entstand oder „Spieler“ ist). Aus: Ein Rollenentzug lässt den Kader, wie er ist. Das Eintragen per Kontextmenü bleibt davon unberührt. Den Rollenentzug sieht der Bot sicher nur mit dem Members-Intent.",
+                el("label", "snitem__switch", toggle(draft.join.enabled, "Austragen bei Rollenentzug", (on) => {
                     draft.join.enabled = on;
                     state.textContent = on ? "an" : "aus";
                     touch();

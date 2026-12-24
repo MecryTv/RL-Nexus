@@ -13,6 +13,7 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import BotClient from "../client/BotClient";
 import TeamService, { IStaffAddResult, NormalizeTeamSettings, RoleTargets } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
+import { LineupText, RosterText, StaffText } from "../builder/TeamView";
 import TeamEnrollService from "../services/TeamEnrollService";
 import { AskedModes, Complete, RatingEntry, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
 import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
@@ -347,7 +348,7 @@ function Actor(id: string, options: { owner?: boolean; manage?: boolean; manageR
         user: { id, bot: false },
         permissions: { has: (flag: bigint) => (flag === PermissionFlagsBits.ManageGuild ? options.manage === true : options.manageRoles ?? options.manage === true) },
         roles: { cache: { has: (role: string) => roles.has(role) }, highest: {} },
-        guild: { ownerId: options.owner ? id : OWNER, roles: { cache: known } },
+        guild: { id: GUILD, ownerId: options.owner ? id : OWNER, roles: { cache: known } },
     } as unknown as GuildMember;
 }
 
@@ -460,7 +461,7 @@ async function checkJoin(): Promise<void> {
     const off = World({ join: false });
     const offResult = await Add(off, KAI);
 
-    check("Schalter aus: Fehler „feature_off“, nichts gespeichert", !offResult.ok && offResult.reason === "feature_off" && players(off).length === 1 && off.sent.length === 0, JSON.stringify(offResult));
+    check("Schalter „Austragen bei Rollenentzug“ aus: das Kontextmenü trägt trotzdem ein (nur das Modul Teams zählt)", offResult.ok && players(off).length === 2, JSON.stringify(offResult));
 
     const moduleOff = World();
 
@@ -1989,6 +1990,18 @@ async function checkEnroll(): Promise<void> {
     check("Eintragen: die Person bekommt die Zwei-Schritte-DM von Staff, noch keine Team-Rolle", dmsTo(world, KAI).length === 1 && Text(dmsTo(world, KAI)[0].payload).includes(`<@${OWNER}> hat dich als **Stamm** in den Kader eingetragen. Zwei Schritte noch:`) && world.adds.length === 0, JSON.stringify(world.sent.map((item) => Text(item.payload))));
     check("Eintragen: die Sitzung ist zu", !flow.service.Has(GUILD, OWNER, KAI));
 
+    // Ausstehende sind im Hub-Text sichtbar und zählen nicht in die Team-MMR.
+    const lookTeam = world.store.get(1)!;
+    const look = world.team.Look(lookTeam, [], world.settings);
+    const coachWorld = World();
+
+    coachWorld.store.get(1)!.players.push(Entry(KAI, "coach", { pending: true }));
+
+    const coachLook = coachWorld.team.Look(coachWorld.store.get(1)!, [], coachWorld.settings);
+
+    check("Hub: Ausstehende stehen in view.pending, nicht in view.players", (look.pending?.length ?? 0) === 1 && !look.players.some((entry) => entry.player.discordId === KAI));
+    check("Hub: Aufstellung, Kader und Staff kennzeichnen „ausstehend“", LineupText(look).includes(`<@${KAI}>`) && LineupText(look).includes("(ausstehend)") && RosterText(look).includes("**Ausstehend**") && StaffText(coachLook).includes(`<@${KAI}>`) && StaffText(coachLook).includes("(ausstehend)") && !StaffText(look).includes(KAI), LineupText(look));
+
     // Fehlt nichts: sofort offiziell, keine DM.
     const direct = World();
 
@@ -2094,7 +2107,26 @@ async function checkEnroll(): Promise<void> {
     const offFlow = Enrolling(off, owner(), KAI);
 
     await offFlow.start();
-    check("Schalter aus: Hinweis statt Auswahl", offFlow.view().text.includes("ausgeschaltet") && offFlow.view().selects.length === 0, offFlow.view().text);
+    check("Schalter „Austragen bei Rollenentzug“ aus: die Auswahl erscheint trotzdem", offFlow.view().selects.length === 1 && offFlow.view().text.includes("Ins Team eintragen"), offFlow.view().text);
+
+    const modOff = World();
+    Member(modOff, KAI);
+    (modOff.client as unknown as { settings: { Of: () => Promise<{ modules: string[] }> } }).settings.Of = async () => ({ modules: [] });
+
+    const modOffFlow = Enrolling(modOff, owner(), KAI);
+
+    await modOffFlow.start();
+    check("Modul Teams aus: Hinweis statt Auswahl", modOffFlow.view().text.includes("Das Modul Teams ist auf diesem Server aus.") && modOffFlow.view().selects.length === 0, modOffFlow.view().text);
+
+    // Ziel von einem anderen Server: wird nie eingetragen (target kommt aus guild.members des Servers der Interaktion).
+    const foreign = World();
+    const stranger = Member(foreign, KAI);
+
+    (stranger as unknown as { guild: unknown }).guild = { id: "999999999999999999" };
+
+    const foreignResult = await foreign.team.AddByStaff(foreign.guild as unknown as Guild, owner(), stranger as unknown as GuildMember, 1, "player");
+
+    check("Ziel aus einem anderen Server: Fehler, nichts gespeichert, keine DM", !foreignResult.ok && foreign.store.get(1)!.players.length === 1 && foreign.sent.length === 0, JSON.stringify(foreignResult));
 
     // F4: keine Teams.
     const none = World();

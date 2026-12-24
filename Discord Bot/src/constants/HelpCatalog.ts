@@ -195,7 +195,7 @@ export const HELP_CATALOG: HelpCatalog = {
         examples: [],
         fields: {},
         after: ["Fehlen noch Peaks oder der Epic-Name, bekommt die Person eine DM und der Platz ist belegt", "Die Team-Rolle und die Willkommenskarte kommen erst nach dem Eintragen", "Steht schon alles, ist die Person sofort offiziell im Team"],
-        tip: "Die Führung eines Teams trägt nur als Stamm, Ersatz, Trial oder Coach ein. Aus ist der Befehl, wenn Eintragen per Kontextmenü im Dashboard unter Teams ausgeschaltet ist.",
+        tip: "Die Führung eines Teams trägt nur als Stamm, Ersatz, Trial oder Coach ein. Er geht, sobald das Modul Teams an ist.",
     },
 
     /* ---------- Support ---------- */
