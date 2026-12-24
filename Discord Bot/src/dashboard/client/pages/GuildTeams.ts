@@ -46,6 +46,8 @@ interface IPlayer {
     epicName: string;
     role: string;
     peaks: Record<Slot, number | null>;
+    /** J-0075: ausstehend - per Kontextmenü eingetragen, noch ohne Peaks/Epic-Name, noch ohne Team-Rolle. Nur der Bot setzt es. */
+    pending?: boolean;
 }
 
 interface ISnapshot {
@@ -113,7 +115,7 @@ interface ISettings {
     layout: "hub" | "cards";
     mmr: { mode: "wtsi" | "formula"; formula: string };
     roles: { sync: boolean; positions: Record<string, string | null> };
-    /** J-0072: Team-Rolle trägt in den Kader ein. */
+    /** J-0075: Eintragen per Kontextmenü (J-0072: vorher „Team-Rolle trägt in den Kader ein“). */
     join: { enabled: boolean; channelId: string | null };
     rankStyle: "text" | "icon" | "both";
     roleStyle: "text" | "icon" | "both";
@@ -1282,6 +1284,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
 
         const asked = player.discordId ? data!.peakAsks?.[player.discordId] : undefined;
 
+        if (player.pending) facts.push("ausstehend: noch keine Team-Rolle");
+
         if (asked) facts.push(asked === "done" ? "Peak-DM: Peaks eingetragen" : asked === "closed" ? "Peak-DM: DMs zu" : "Peak-DM: gesendet");
 
         hint.textContent = `${value ? `Wert ${value}` : "kein Wert"}${facts.length ? ` · ${facts.join(" · ")}` : ""}`;
@@ -1414,7 +1418,7 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
     }
 
     /* ------------------------------------------------------------
-       J-0072: Team-Rolle trägt in den Kader ein
+       J-0075: Eintragen per Kontextmenü (Schalter join.enabled, vorher „Team-Rolle trägt in den Kader ein“)
        ------------------------------------------------------------ */
     function joinCard(): HTMLElement {
         const draft = structuredClone(data!.settings);
@@ -1433,19 +1437,19 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                 return;
             }
 
-            toast("info", "Gespeichert", draft.join.enabled ? "Wer eine Team-Rolle bekommt, steht ab sofort im Kader." : "Team-Rollen tragen niemanden mehr in den Kader ein.");
+            toast("info", "Gespeichert", draft.join.enabled ? "Eintragen per Kontextmenü ist an. Verliert jemand seine Team-Rolle von außen, geht sein Eintrag wieder." : "Eintragen per Kontextmenü ist aus.");
             void reload();
         });
 
         const state = el("span", "", draft.join.enabled ? "an" : "aus");
 
         return card(
-            "Team-Rolle trägt in den Kader ein",
-            "Bekommt jemand die Rolle eines Teams, trägt der Bot ihn als Spieler ein und fragt per DM nach seinen Peak Ranks. Verliert er die Rolle, geht der Eintrag wieder (nur, wenn er so entstand oder „Spieler“ ist).",
+            "Eintragen per Kontextmenü",
+            "Server-Team und Teamführung tragen Mitglieder per Kontextmenü in ein Team ein. Fehlen Peaks oder Epic-Name, ist der Eintrag „ausstehend“: Der Spieler bekommt eine DM, sein Platz ist belegt, offiziell ist er aber noch nicht. Erst nach seiner Eingabe vergibt der Bot die Team-Rolle und postet die Willkommenskarte. Wer eine Team-Rolle von Hand bekommt, wird nicht mehr eingetragen. Verliert ein so Eingetragener seine Team-Rolle von außen, geht der Eintrag wieder (nur, wenn er per Kontextmenü entstand oder „Spieler“ ist).",
             row(
-                "Team-Rolle trägt in den Kader ein",
-                "Aus: Rollen von Hand ändern den Kader nicht. Nur einschalten, wenn die Team-Rollen nicht selbst zuweisbar sind (Reaction-Roles/Onboarding). Wer die Rolle bekommt, landet im Kader und erhält die Aufgaben-Rolle.",
-                el("label", "snitem__switch", toggle(draft.join.enabled, "Team-Rolle trägt in den Kader ein", (on) => {
+                "Eintragen per Kontextmenü",
+                "Aus: Das Kontextmenü trägt nicht ein, und ein Rollenentzug lässt den Kader, wie er ist. An: Eingetragen wird nur per Kontextmenü. Den Rollenentzug sieht der Bot sicher nur mit dem Members-Intent.",
+                el("label", "snitem__switch", toggle(draft.join.enabled, "Eintragen per Kontextmenü", (on) => {
                     draft.join.enabled = on;
                     state.textContent = on ? "an" : "aus";
                     touch();
@@ -1459,8 +1463,8 @@ function mount(guildId: string, view: keyof typeof MOUNTS): void {
                     touch();
                 }, "Kanal für Willkommenskarten")
             ),
-            ...(data!.memberIntent ? [] : [el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Dem Bot fehlt das Members-Intent (GUILD_MEMBER_INTENT). Ohne es sieht er nicht jede Rollenvergabe: bei Mitgliedern, die er nicht kennt, bleibt der Eintrag in den Kader und die Peak-DM aus. Es muss im Discord Developer Portal und in der .env an sein."))]),
-            el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ist der Kader voll, trägt der Bot niemanden ein und schreibt nur einen Hinweis in den Team-Kanal."),
+            ...(data!.memberIntent ? [] : [el("div", "notice snnotice", icon("#i-warn"), el("span", "", "Dem Bot fehlt das Members-Intent (GUILD_MEMBER_INTENT). Ohne es sieht er nicht jeden Rollenentzug: bei Mitgliedern, die er nicht kennt, bleibt der Eintrag im Kader stehen. Es muss im Discord Developer Portal und in der .env an sein."))]),
+            el("p", "hintline", "Gefragt wird nach den Peaks, mit denen die Team-MMR rechnet. Ausstehende belegen einen Platz im Kader, zählen aber nicht in die Team-MMR. Ist der Kader voll, trägt das Kontextmenü niemanden ein."),
             el("div", "mcsave lvsave", save)
         );
     }

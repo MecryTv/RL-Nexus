@@ -90,7 +90,7 @@ const NO_TESTERS: ReadonlySet<string> = new Set();
  * dafür sitzen müssen (im Team-Voice), prüft der Aufrufer.
  */
 export function MayDecide(team: Pick<ITeam, "players">, userId: string, testers: ReadonlySet<string> = NO_TESTERS): boolean {
-    return testers.has(userId) || team.players.some((player) => player.discordId === userId);
+    return testers.has(userId) || team.players.some((player) => player.discordId === userId && !player.pending);
 }
 
 /** Warum niemand in diesen Voice verschoben werden kann. null: es geht. */
