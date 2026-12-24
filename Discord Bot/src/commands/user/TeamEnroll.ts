@@ -6,9 +6,9 @@ import { ENROLL_COMMAND } from "../../constants/TeamEnroll";
 import { TEAMS_MODULE } from "../../constants/Teams";
 
 /**
- * „Ins Team eintragen“ (J-0075): Rechtsklick auf ein Mitglied → Apps. Server-Staff tragen in jedes Team ein, Captains,
- * Co-Captains und Manager in das eigene. Bewusst ohne setDefaultMemberPermissions: sonst sähe die Führung eines Teams den
- * Befehl nicht. Wer es nicht darf, bekommt eine ephemere Meldung (TeamService.MayAdd).
+ * „Ins Team eintragen“ (J-0075): Rechtsklick auf ein Mitglied → Apps. Nur das Server-Team (Besitzer, „Server verwalten“,
+ * Rollen aus tryout.staffRoles) trägt ein, in jedes Team (ab J-0076; die Teamführung nicht mehr). Der Befehl bleibt ohne
+ * setDefaultMemberPermissions, die Rechte prüft der Service. Wer es nicht darf, bekommt eine ephemere Meldung (TeamService.MayAdd).
  */
 export default class TeamEnroll extends Command {
     constructor(client: BotClient) {

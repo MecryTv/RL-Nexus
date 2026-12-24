@@ -953,7 +953,7 @@ Alle Fälle sind ephemer. Eine Karte, ein Satz Ursache, ein Satz Ausweg, wo es e
 
 | # | Fall | Karte | Text | Knöpfe |
 |---|---|---|---|---|
-| F1 | **Keine Rechte** (Auslösender ist kein Staff) | Rot, „⚠ Eintragen nicht möglich“ | „Das dürfen nur Teammitglieder mit Rechten dafür.“ | keine |
+| F1 | **Keine Rechte** (Auslösender ist kein Staff) | Rot, „⚠ Eintragen nicht möglich“ | „Das darf nur das Server-Team.“ (J-0076) | keine |
 | F2 | **Kader voll** | Rot | „Das Team **<Team>** ist voll (<max>/<max>). Wähl ein anderes Team oder erhöhe die Grenze in den Einstellungen.“ | „Anderes Team wählen“ (zurück zu Schritt 1) |
 | F3 | **Schon im Team** | Gelb, „⚠ Schon im Team“ | „<@Ziel> ist schon **<Rolle>** bei **<Team>**.“ | „Rolle ändern“ nur, wenn es das gibt; sonst „Anderes Team wählen“ |
 | F4 | **Keine Teams** | Grau | „Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an.“ | keine |
@@ -981,7 +981,7 @@ Regeln:
 
 Vom Chef entschieden und so umgesetzt (Teil A Service, Teil B Oberfläche):
 
-1. **H1 – Wer darf eintragen?** Server-Staff (Besitzer, „Server verwalten“ oder eine Rolle aus den Staff-Rollen der Einstellungen `tryout.staffRoles`) darf in **alle Teams** und mit **allen Rollen** eintragen. Dabei gilt die Rollenhierarchie wie bei `CheckActor` und `NewRoleProblem`: Staff vergibt nur Team-Rollen, die er selbst vergeben dürfte. Captain, Co-Captain und Manager (offiziell, nicht ausstehend) dürfen **nur ins eigene Team** und **nur als Stamm, Ersatz, Trial oder Coach**. Alle anderen haben keine Rechte und bekommen die ephemere Meldung F1.
+1. **H1 – Wer darf eintragen?** Server-Staff (Besitzer, „Server verwalten“ oder eine Rolle aus den Staff-Rollen der Einstellungen `tryout.staffRoles`) darf in **alle Teams** und mit **allen Rollen** eintragen. Dabei gilt die Rollenhierarchie wie bei `CheckActor` und `NewRoleProblem`: Staff vergibt nur Team-Rollen, die er selbst vergeben dürfte. **Nachtrag J-0076:** Captain, Co-Captain und Manager dürfen über das Kontextmenü **nicht mehr** eintragen (vorher: nur ins eigene Team als Stamm, Ersatz, Trial oder Coach). Nur das Server-Team darf; alle anderen haben keine Rechte und bekommen die ephemere Meldung F1, beim Start und bei jedem Klick.
 2. **H3 – Reihenfolge:** Der Eintrag steht sofort im Kader (Status „ausstehend“). Die Team-Rolle und die Willkommenskarte folgen erst, wenn Peaks und Epic-Name da sind. Fehlt nichts, ist die Person sofort offiziell (Rolle und Karte gleich, keine DM). F5: Kann der Bot die Team-Rolle nicht vergeben, wird vor dem Eintragen geprüft und nichts gespeichert („Die Person ist nicht eingetragen.“). Scheitert die Rolle erst nach dem Eintragen, bleibt der Eintrag („…trotzdem im Kader eingetragen.“).
 3. **H5 – „Ausstehend“ im Kader:** Der Platz ist belegt (zählt in „Kader x/max“ und gegen die Obergrenze), die Person zählt aber **nicht** in die Team-MMR und nicht als offiziell. Das Admin Dashboard toleriert ausstehende Einträge (Hinweis zu `teams.*` in `shared/userdata.ts`).
 4. **Selbsteintrag erlaubt:** Staff darf sich selbst eintragen.
@@ -994,4 +994,4 @@ Ohne ausdrückliche Festlegung so umgesetzt (bitte bei Bedarf ändern):
 - **Teams ohne Team-Rolle** stehen in der Liste („Keine Team-Rolle“); die Wahl führt zu einer Fehlerkarte, nichts wird gespeichert.
 - **Farben:** Team-Move-Palette, Zusammenführung mit `PeakAskView` bleibt ein eigener Auftrag.
 - **Befehlsname** „Ins Team eintragen“ (17 Zeichen, Grenze 32).
-- **Befehl ohne `setDefaultMemberPermissions`**, damit auch die Führung eines Teams ihn sieht; die Rechte prüft der Service.
+- **Befehl ohne `setDefaultMemberPermissions`**; die Rechte prüft der Service (ab J-0076 nur Server-Team).

@@ -508,13 +508,16 @@ async function checkRights(): Promise<void> {
     check("Besitzer darf, auch eine Stab-Aufgabe (Captain) vergeben", owner.ok && entryOf(world, "400000000000000054")?.role === "captain", JSON.stringify(owner));
 
     const lead = await Add(world, "400000000000000055", "sub", 1, Actor(CAPTAIN));
-
-    check("Captain des Teams darf einen Ersatz eintragen", lead.ok, JSON.stringify(lead));
-
     const leadStab = await Add(world, "400000000000000056", "cocaptain", 1, Actor(CAPTAIN));
-    const leadManager = await Add(world, "400000000000000056", "manager", 1, Actor(CAPTAIN));
 
-    check("Captain darf keinen Stab (Co-Captain, Manager) vergeben: „role_forbidden“", !leadStab.ok && leadStab.reason === "role_forbidden" && !leadManager.ok && leadManager.reason === "role_forbidden" && !entryOf(world, "400000000000000056"), JSON.stringify([leadStab, leadManager]));
+    check("J-0076: Captain des Teams darf über das Kontextmenü nicht eintragen („no_rights“, nichts gespeichert)", !lead.ok && lead.reason === "no_rights" && !leadStab.ok && leadStab.reason === "no_rights" && !entryOf(world, "400000000000000055") && !entryOf(world, "400000000000000056"), JSON.stringify([lead, leadStab]));
+
+    const coWorld = World({ players: [Entry(CAPTAIN, "captain"), Entry("400000000000000070", "cocaptain"), Entry("400000000000000071", "manager")] });
+    const coResult = await Add(coWorld, KAI, "player", 1, Actor("400000000000000070"));
+    const mgrResult = await Add(coWorld, KAI, "player", 1, Actor("400000000000000071"));
+
+    check("J-0076: Co-Captain und Manager bekommen ebenfalls „no_rights“", !coResult.ok && coResult.reason === "no_rights" && !mgrResult.ok && mgrResult.reason === "no_rights" && !entryOf(coWorld, KAI), JSON.stringify([coResult, mgrResult]));
+    check("J-0076: der neue Text nennt nur das Server-Team", !lead.ok && lead.message.includes("nur das Server-Team") && !lead.message.includes("Führung"), JSON.stringify(lead));
 
     const serverStab = await Add(world, "400000000000000057", "manager", 1, Actor("400000000000000051", { manage: true }));
 
@@ -532,12 +535,9 @@ async function checkRights(): Promise<void> {
     check("Der Besitzer ist von der Hierarchie ausgenommen", ownerHigh.ok, JSON.stringify(ownerHigh));
 
     const leadHigh = await Add(world, "400000000000000061", "trial", 1, Actor(CAPTAIN, { below: false }));
-
-    check("Die Führung des Teams trägt in ihr eigenes Team ein, ohne „Rollen verwalten“ (Trial)", leadHigh.ok, JSON.stringify(leadHigh));
-
     const coach = await Add(world, "400000000000000062", "coach", 1, Actor(CAPTAIN));
 
-    check("Die Führung darf auch einen Coach eintragen", coach.ok, JSON.stringify(coach));
+    check("J-0076: Die Führung des Teams trägt nicht ein, auch nicht Trial oder Coach in ihr eigenes Team", !leadHigh.ok && leadHigh.reason === "no_rights" && !coach.ok && coach.reason === "no_rights" && !entryOf(world, "400000000000000061") && !entryOf(world, "400000000000000062"), JSON.stringify([leadHigh, coach]));
 
     // Staff darf sich selbst eintragen (gleiche Regeln).
     const selfWorld = World();
@@ -562,7 +562,7 @@ async function checkRights(): Promise<void> {
     const menu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor(CAPTAIN));
     const staffMenu = await world.team.ListForMenu(world.guild as unknown as Guild, Actor("400000000000000051", { manage: true }));
 
-    check("Teamauswahl: die Führung sieht nur ihr Team (ohne Stab-Aufgaben), das Server-Team alle", menu.length === 1 && menu[0].id === 1 && menu[0].roles.join() === "player,sub,trial,coach" && staffMenu.length === 2 && staffMenu[0].roles.join() === "player,sub,trial,captain,cocaptain,coach,manager", JSON.stringify({ menu, staffMenu: staffMenu.map((team) => team.id) }));
+    check("Teamauswahl: die Führung bekommt keine Teams (auch mit withBlocked), das Server-Team alle", menu.length === 0 && (await world.team.ListForMenu(world.guild as unknown as Guild, Actor(CAPTAIN), true)).length === 0 && staffMenu.length === 2 && staffMenu[0].roles.join() === "player,sub,trial,captain,cocaptain,coach,manager", JSON.stringify({ menu, staffMenu: staffMenu.map((team) => team.id) }));
 
     // Kader voll: ausstehende belegen Plätze.
     const full = World({ players: Array.from({ length: 12 }, (_, index) => Entry(`4000000000000001${String(index).padStart(2, "0")}`, "sub", index > 8 ? { pending: true } : {})) });
@@ -2087,11 +2087,20 @@ async function checkEnroll(): Promise<void> {
     const leadFlow = Enrolling(lead, Actor(CAPTAIN), KAI);
 
     await leadFlow.start();
-    check("Captain: sieht nur das eigene Team", leadFlow.view().selects[0]?.options.map((option) => option.value).join() === "1", JSON.stringify(leadFlow.view().selects));
-    await leadFlow.press(leadFlow.view().selects[0].id, ["1"]);
-    check("Captain: nur Stamm, Ersatz, Trial, Coach im Rollenmenü", leadFlow.view().selects[0].options.map((option) => option.value).join() === "player,sub,trial,coach", JSON.stringify(leadFlow.view().selects[0].options));
-    await leadFlow.press(leadFlow.view().selects[0].id, ["manager"]);
-    check("Captain wählt (gefälscht) Manager: „Du kannst nur ins eigene Team eintragen …“, nichts gespeichert", leadFlow.view().text.includes("Du kannst nur ins eigene Team eintragen und nur als Stamm, Ersatz, Trial oder Coach.") && lead.store.get(1)!.players.length === 1, leadFlow.view().text);
+    check("J-0076 Captain: „⚠ Eintragen nicht möglich“ mit neuem Text, keine Auswahl, nichts gespeichert", leadFlow.view().text.includes("Eintragen nicht möglich") && leadFlow.view().text.includes("Das darf nur das Server-Team.") && leadFlow.view().selects.length === 0 && lead.store.get(1)!.players.length === 1, leadFlow.view().text);
+
+    // Eine schon offene Auswahl scheitert beim Klick, sobald der Server-Team-Status weg ist.
+    const lost = World({ players: [Entry(CAPTAIN, "captain")] });
+    Member(lost, KAI);
+
+    const lostActor = Actor("400000000000000072", { manage: true });
+    const lostFlow = Enrolling(lost, lostActor, KAI);
+
+    await lostFlow.start();
+    check("Server-Team: Auswahl offen", lostFlow.view().selects.length > 0, lostFlow.view().text);
+    (lostActor as unknown as { permissions: { has: () => boolean } }).permissions.has = () => false;
+    await lostFlow.press(lostFlow.view().selects[0].id, ["1"]);
+    check("Offene Auswahl: ohne Server-Team-Status scheitert der Klick mit dem neuen Text, nichts gespeichert", lostFlow.view().text.includes("Das darf nur das Server-Team.") && lost.store.get(1)!.players.length === 1, lostFlow.view().text);
 
     const nobody = World();
     Member(nobody, KAI);
@@ -2099,7 +2108,7 @@ async function checkEnroll(): Promise<void> {
     const nobodyFlow = Enrolling(nobody, Actor("400000000000000052"), KAI);
 
     await nobodyFlow.start();
-    check("F1 Keine Rechte: Satz, keine Auswahl, nichts passiert", nobodyFlow.view().text.includes("Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.") && nobodyFlow.view().selects.length === 0 && !nobodyFlow.service.Has(GUILD, "400000000000000052", KAI), nobodyFlow.view().text);
+    check("F1 Keine Rechte: Satz, keine Auswahl, nichts passiert", nobodyFlow.view().text.includes("Das darf nur das Server-Team.") && nobodyFlow.view().selects.length === 0 && !nobodyFlow.service.Has(GUILD, "400000000000000052", KAI), nobodyFlow.view().text);
 
     // Rollenhierarchie (Chef-Entscheidung): Das Server-Team bekommt nur Teams angeboten, deren Rolle es vergeben dürfte.
     const NO_HIERARCHY = "Du brauchst „Rollen verwalten“ und eine Rolle über der Team-Rolle.";
@@ -2127,11 +2136,11 @@ async function checkEnroll(): Promise<void> {
     check("Nur ein Team liegt über der Rolle: das Menü bietet nur das andere an", mixed.view().selects[0]?.options.map((option) => option.value).join() === "2", JSON.stringify(mixed.view().selects));
     check("ListForMenu: das gesperrte Team trägt blocked (nur mit withBlocked), der Zähler im Menü zählt nur Freie", (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial, true)).map((team) => `${team.id}:${team.blocked}`).join() === "1:true,2:false" && (await rank.team.ListForMenu(rank.guild as unknown as Guild, partial)).map((team) => team.id).join() === "2");
 
-    // Die Führung des Teams wird nicht an der Hierarchie gemessen (sie trägt in die eigene Team-Rolle ein).
+    // Die Führung des Teams bekommt (J-0076) in keinem Fall Teams angeboten.
     const leadRank = World({ players: [Entry(CAPTAIN, "captain")] });
     const leadActor = Actor(CAPTAIN, { below: false });
 
-    check("Führung des Teams: nie blockiert", (await leadRank.team.ListForMenu(leadRank.guild as unknown as Guild, leadActor)).map((team) => team.id).join() === "1");
+    check("Führung des Teams: Liste leer", (await leadRank.team.ListForMenu(leadRank.guild as unknown as Guild, leadActor)).length === 0 && (await leadRank.team.ListForMenu(leadRank.guild as unknown as Guild, leadActor, true)).length === 0);
 
     const off = World({ join: false });
     Member(off, KAI);
