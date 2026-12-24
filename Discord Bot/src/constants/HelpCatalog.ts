@@ -190,12 +190,12 @@ export const HELP_CATALOG: HelpCatalog = {
         area: "rocket-league",
         module: "teams",
         who: "alle",
-        whoText: "Server-Team in jedes Team, Captains, Co-Captains und Manager ins eigene",
+        whoText: "Nur das Server-Team (Besitzer, „Server verwalten“, Server-Team-Rollen), in jedes Team",
         what: "Trägt ein Mitglied in ein Team ein. Rechtsklick auf die Person, dann Apps. Du wählst Team und Rolle und bestätigst. Die Karte sieht nur du.",
         examples: [],
         fields: {},
         after: ["Fehlen noch Peaks oder der Epic-Name, bekommt die Person eine DM und der Platz ist belegt", "Die Team-Rolle und die Willkommenskarte kommen erst nach dem Eintragen", "Steht schon alles, ist die Person sofort offiziell im Team"],
-        tip: "Die Führung eines Teams trägt nur als Stamm, Ersatz, Trial oder Coach ein. Er geht, sobald das Modul Teams an ist.",
+        tip: "Captain, Co-Captain und Manager tragen hierüber nicht ein; das darf nur das Server-Team. Der Befehl geht, sobald das Modul Teams an ist.",
     },
 
     /* ---------- Support ---------- */

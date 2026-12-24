@@ -109,7 +109,7 @@ import type { ITeamJoinSettings } from "../interfaces/services/teams/IPeakAsk";
 import { EpicOf, PeaksOf } from "./teams/PeakAsk";
 import { MMR_MAX, MMR_MIN } from "../constants/RankTable";
 import { IsWaitVoice } from "./teams/TeamMove";
-import { IsServerTeam, MayTryout, TRYOUT_LEADERS } from "./teams/Tryout";
+import { IsServerTeam, TRYOUT_LEADERS } from "./teams/Tryout";
 import logger from "../utils/logger";
 import TraceLog from "../utils/tracelog";
 import { CanAssignRole, NewRoleProblem } from "../utils/rolegate";
@@ -1926,21 +1926,25 @@ export default class TeamService {
     }
 
     /* ----------------------------------------------------------
-       J-0075: Eintragen durch Staff oder Führung (Kontextmenü)
+       J-0075: Eintragen durch das Server-Team (Kontextmenü, ab J-0076 nur Server-Team)
        ---------------------------------------------------------- */
     /**
      * Welche Aufgaben darf jemand vergeben, in der Reihenfolge des Menüs (Stamm, Ersatz, Trial, Captain, Co-Captain, Coach, Manager):
-     * das Server-Team alle, die Führung des Teams nur die ohne Stab - also Stamm, Ersatz, Trial und Coach.
+     * das Server-Team alle (Nachtrag J-0076: Das Kontextmenü gehört nur dem Server-Team; für alle anderen ist die Liste leer).
      */
     AssignableRoles(serverTeam: boolean): TeamRole[] {
         return MENU_ROLE_ORDER.filter((role) => serverTeam || !TRYOUT_LEADERS.includes(role));
     }
 
-    /** Wer darf eintragen? Das Server-Team (Besitzer, „Server verwalten“, Rollen aus tryout.staffRoles) für jedes Team, sonst die offizielle Führung des Teams. */
-    async MayAdd(guild: Guild, actor: GuildMember, team: Pick<ITeam, "players">): Promise<{ may: boolean; serverTeam: boolean }> {
+    /**
+     * Wer darf eintragen? Nur das Server-Team (Besitzer, „Server verwalten“, Rollen aus tryout.staffRoles), für jedes Team. Die Führung
+     * eines Teams (Captain, Co-Captain, Manager) darf über das Kontextmenü nicht eintragen (J-0076). MayAdd wird nur hier genutzt;
+     * Dashboard und Tryout-Annahme gehen eigene Wege (MayTryout) und bleiben unverändert.
+     */
+    async MayAdd(guild: Guild, actor: GuildMember, _team?: Pick<ITeam, "players">): Promise<{ may: boolean; serverTeam: boolean }> {
         const serverTeam = IsServerTeam(guild, actor, (await this.Settings(guild.id)).tryout.staffRoles);
 
-        return { may: MayTryout(team, actor.id, serverTeam), serverTeam };
+        return { may: serverTeam, serverTeam };
     }
 
     /**
@@ -1953,9 +1957,10 @@ export default class TeamService {
         const serverTeam = actor ? IsServerTeam(guild, actor, settings.tryout.staffRoles) : true;
         const list: IStaffMenuTeam[] = [];
 
-        for (const team of teams) {
-            if (actor && !MayTryout(team, actor.id, serverTeam)) continue;
+        // J-0076: Wer nicht zum Server-Team gehört, bekommt keine Teams (auch nicht als Captain im eigenen).
+        if (!serverTeam) return list;
 
+        for (const team of teams) {
             const pending = team.players.filter((player) => player.pending).length;
 
             // Rollenhierarchie wie in AddByStaff (CheckActor/NewRoleProblem), nur für das Server-Team: Was es nicht vergeben dürfte, bietet das Menü nicht an.
@@ -2014,8 +2019,7 @@ export default class TeamService {
 
         const { may, serverTeam } = await this.MayAdd(guild, actor, team);
 
-        if (!may) return fail("no_rights", "Du darfst in dieses Team nicht eintragen. Das dürfen das Server-Team und die Führung des Teams (Captain, Co-Captain, Manager).");
-        if (!serverTeam && TRYOUT_LEADERS.includes(role)) return fail("role_forbidden", `Die Aufgabe ${ROLE_LABELS[role]} vergibt nur das Server-Team.`);
+        if (!may) return fail("no_rights", "Du darfst in dieses Team nicht eintragen. Das darf nur das Server-Team.");
         if (!team.roleId) return fail("team_without_role", `Das Team ${team.name} hat keine Team-Rolle, die der Bot vergeben könnte.`);
 
         const problem = RoleProblem(guild, team.roleId);
@@ -2028,7 +2032,6 @@ export default class TeamService {
         if (positionProblem) return fail("bot_role", positionProblem);
 
         // Rollenhierarchie wie beim Speichern eines Teams (CheckActor): Das Server-Team vergibt nur Rollen, die es selbst vergeben dürfte.
-        // Die Führung des Teams trägt in die eigene, schon bekannte Team-Rolle ein und braucht dafür kein „Rollen verwalten“.
         if (serverTeam) {
             const hierarchy = NewRoleProblem(actor, [team.roleId, position], []);
 

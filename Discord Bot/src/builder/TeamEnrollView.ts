@@ -203,10 +203,10 @@ export function Refusal(text: string, again?: IEnrollRef): IEnrollPayload {
     return Notice({ color: RED, title: "⚠ Eintragen nicht möglich", text, ...(again ? { again } : {}) });
 }
 
-export const NO_RIGHTS = "Das dürfen nur Server-Staff sowie Captains, Co-Captains und Manager im eigenen Team.";
+export const NO_RIGHTS = "Das darf nur das Server-Team.";
 /** Das Server-Team darf nach der Rollenhierarchie in kein Team eintragen (die Team-Rollen liegen über seiner höchsten Rolle oder „Rollen verwalten“ fehlt). */
 export const NO_HIERARCHY = "Du brauchst „Rollen verwalten“ und eine Rolle über der Team-Rolle.";
-export const OWN_TEAM_ONLY = "Du kannst nur ins eigene Team eintragen und nur als Stamm, Ersatz, Trial oder Coach.";
+export const OWN_TEAM_ONLY = "Diese Aufgabe kannst du hier nicht vergeben.";
 export const NO_TEAMS = "Es gibt noch keine Teams. Lege zuerst im Dashboard ein Team an.";
 export const GONE_PERSON = "Die Person ist nicht mehr auf dem Server.";
 export const BOT_TARGET = "Bots lassen sich nicht in ein Team eintragen.";
