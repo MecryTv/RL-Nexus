@@ -13,14 +13,14 @@ process.env.DEV_CLIENT_SECRET ||= "check-secret";
 import BotClient from "../client/BotClient";
 import TeamService, { NormalizeTeamSettings } from "../services/TeamService";
 import PeakAskService from "../services/PeakAskService";
-import { AskedModes, Complete, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
+import { AskedModes, Complete, RatingEntry, EpicOf, ParseEpic, ParsePeak, ParsePeaks } from "../services/teams/PeakAsk";
 import { AskDm, ClosedNote, EpicErrorDm, ErrorDm, PeakModal, SavedDm, TooManyReply } from "../builder/PeakAskView";
 import { PublicTeam } from "../routes/DashboardApiTeams";
 import { JoinOf, PEAK_MAX, PEAK_MIN } from "../constants/PeakAsk";
 import { DefaultTeamSettings } from "../constants/Teams";
 import { IPeakAsk } from "../interfaces/services/teams/IPeakAsk";
 import { IWelcomeRenderer } from "../services/PeakAskService";
-import { ITeamWelcomeData } from "../builder/TeamWelcomeCard";
+import { ITeamWelcomeData, TeamWelcomeAlt, TeamWelcomeText } from "../builder/TeamWelcomeCard";
 import { IMMRSettings, ITeam, ITeamPlayer, ITeamSettings } from "../interfaces/services/teams/ITeams";
 import { AttachmentBuilder, GuildMember, ModalSubmitInteraction } from "discord.js";
 import { createCanvas } from "@napi-rs/canvas";
@@ -1595,6 +1595,51 @@ async function checkEpic(): Promise<void> {
     check("Dashboard-Speichern: neuer Name oder andere Person: Konto-ID fällt weg, eine geschickte ID wird nie übernommen", !clean([{ ...before, epicName: "Anders" }], [before])[0].epicId && !clean([{ ...before, discordId: LEA }], [before])[0].epicId && !clean([{ ...Entry(KAI), epicName: "Neu", epicId: "x" }], [])[0].epicId);
 }
 
+/** J-0074: Der Kartenwert läuft über den echten Weg (Modal → Rating → TeamService.Value, UsedSlots) und wird mit TeamService.Value verglichen. Alt-Text und Text sind die echten, nur das Zeichnen ist eine Attrappe. */
+async function checkCardValue(): Promise<void> {
+    console.log("\n  — Kartenwert nach Team-Einstellung —");
+
+    const run = async (mmr: IMMRSettings, input: Record<string, string>, snapshot?: ITeamPlayer["snapshot"]) => {
+        const world = World({ mmr });
+        const alts: string[] = [];
+
+        world.ask.Renderer = async () => ({ RenderTeamWelcomeCard: async (data) => (world.rendered.push(data), alts.push(TeamWelcomeAlt(data), TeamWelcomeText(data)), Buffer.from("webp")), TeamWelcomeAlt, TeamWelcomeText });
+        await Change(world, KAI, [], [ROLE_A]);
+        if (snapshot) world.store.get(1)!.players.find((player) => player.discordId === KAI)!.snapshot = snapshot;
+        await Modal(world, 1, KAI, input).run();
+
+        const entry = world.store.get(1)!.players.find((player) => player.discordId === KAI)!;
+
+        // Ohne Prime-Stand rechnet die Karte mit aktuell = Peak (RatingEntry); mit Stand ist das derselbe Eintrag wie im Kader.
+        const card = world.rendered.at(-1);
+        const expected = world.team.Value(RatingEntry(world.store.get(1)!.players, entry.peaks), world.settings.mmr);
+
+        return { world, card, alt: alts.join(" | "), expected, stored: world.team.Value(entry, world.settings.mmr) };
+    };
+
+    // (a) WTSI ohne Prime-Snapshot: nur 2v2 und 3v3 zählen, kein Schnitt 961.
+    const a = await run({ mode: "wtsi", formula: "" }, { "1v1": "600", "2v2": "1161", "3v3": "1123" });
+
+    check("(a) WTSI ohne Snapshot, 600/1161/1123: Kartenwert 1142 == TeamService.Value", a.card?.value === 1142 && a.card.value === a.expected, `${a.card?.value} ${a.expected}`);
+    check("(a) 1v1 als nicht gewertet markiert (counted = 2v2, 3v3)", a.card?.counted?.join() === "2v2,3v3", String(a.card?.counted));
+    check("(a) Alt-Text: 1.142, „Nicht gewertet: 1v1.“, kein 961 und kein Durchschnitt", a.alt.includes("1.142") && a.alt.includes("Nicht gewertet: 1v1.") && !a.alt.includes("961") && !a.alt.includes("Durchschnitt"), a.alt);
+
+    // (b) Formel mit Snapshot: 0,5 * Peak 1v1 (1200) + 0,5 * aktuell 3v3 (1300) = 1250.
+    const snap = { name: null, platform: null, mmr: { "1v1": 900, "2v2": 1000, "3v3": 1300 }, tier: 15, tierName: null, divisionName: null, at: 1, error: null } as NonNullable<ITeamPlayer["snapshot"]>;
+    const b = await run(Formula("{peak1s}*0.5+{current3s}*0.5"), { "1v1": "1200", "2v2": "1400", "3v3": "1500" }, snap);
+
+    check("(b) Formel mit Snapshot: Kartenwert 1250 == TeamService.Value desselben Eintrags", b.card?.value === 1250 && b.card.value === b.expected && b.card.value === b.stored, `${b.card?.value} ${b.expected} ${b.stored}`);
+    check("(b) Gewertet: 1v1 und 3v3, 2v2 nicht; Alt-Text nennt 1.250, 2v2 nicht gefragt", b.card?.counted?.join() === "1v1,3v3" && b.alt.includes("1.250") && b.alt.includes("2v2 nicht gefragt") && !b.alt.includes("961"), `${b.card?.counted} ${b.alt}`);
+
+    // (c) Nichts ermittelbar: Formel ergibt 0 (und eine kaputte Formel) -> Wert null.
+    for (const [label, formula] of [["Formel ergibt 0", "{peak3s}-{peak3s}"], ["kaputte Formel", "{peak3s}+("]] as const) {
+        const c = await run(Formula(formula), { "1v1": "1200", "2v2": "1400", "3v3": "1500" });
+
+        check(`(c) ${label}: Kartenwert null == TeamService.Value`, c.card !== undefined && c.card.value === null && c.expected === null, `${c.card?.value} ${c.expected}`);
+        check(`(c) ${label}: Alt-Text und Text „nicht ermittelbar“, keine Zahl als Team-MMR`, c.alt.includes("Team-MMR nicht ermittelbar") && !c.alt.includes("Dein Team-MMR"), c.alt);
+    }
+}
+
 async function main(): Promise<void> {
     console.log("\n🎮  Team-Rolle → Kader und Peak-DM\n");
 
@@ -1608,6 +1653,7 @@ async function main(): Promise<void> {
     await checkFlow();
     await checkClosed();
     await checkCard();
+    await checkCardValue();
     await checkCards();
     await checkReal();
     await checkRace();
